@@ -32,8 +32,8 @@ against the OpenID conformance suite's SSF and CAEP receiver test plans, with PU
 | **Quarkus** | `io.quarkiverse.openid-ssf:quarkus-openid-ssf-receiver` | The Quarkiverse extension, built on `easyssf-receiver`: configuration, CDI, a Vert.x push route, Dev UI, native images. Maintained in [its own repository](https://github.com/quarkiverse/quarkus-openid-ssf), documented at [docs.quarkiverse.io](https://docs.quarkiverse.io/quarkus-openid-ssf/dev/index.html). |
 
 The library and the starter are released together under the group id `org.easyssf` and require
-Java 21 or later; the extension follows every easyssf release under the same version, 0.7.0 on
-easyssf 0.7.0.
+Java 21 or later; the extension follows every easyssf release under the same version, 0.8.0 on
+easyssf 0.8.0.
 
 | Module | | Depends on |
 |---|---|---|
@@ -102,7 +102,7 @@ session are rejected and local sessions are ended as the events arrive. The
 <dependency>
     <groupId>io.quarkiverse.openid-ssf</groupId>
     <artifactId>quarkus-openid-ssf-receiver</artifactId>
-    <version>0.7.0</version>
+    <version>0.8.0</version>
 </dependency>
 ```
 
