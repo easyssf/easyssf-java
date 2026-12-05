@@ -6,6 +6,16 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+A release of maintenance that keeps the version in step with the ports for Go, .NET, Python
+and Rust. The protocol behaviour, the API, the properties and the database tables are those of
+0.7.0. The Quarkus extension has nothing to mirror when it adopts this release.
+
+### Changed
+
+- The Spring Boot starter is built and tested against Spring Boot 4.1.3 (was 4.1.2), and with it
+  against the Spring Security 7.1 patch release that version manages.
+- The Keycloak of the examples is 26.8.2-3 (was 26.8.1).
+
 ## [0.7.0] - 2026-10-30
 
 A release of hardening. A host name like `127.attacker.example` no longer passes for
