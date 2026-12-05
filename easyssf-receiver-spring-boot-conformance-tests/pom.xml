@@ -5,7 +5,7 @@
     <parent>
         <groupId>org.easyssf</groupId>
         <artifactId>easyssf-parent</artifactId>
-        <version>0.8.0</version>
+        <version>0.9.0-SNAPSHOT</version>
     </parent>
     <artifactId>easyssf-receiver-spring-boot-conformance-tests</artifactId>
     <name>easyssf-receiver-spring-boot-conformance-tests</name>
