@@ -6,6 +6,8 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-05
+
 A release of maintenance that keeps the version in step with the ports for Go, .NET, Python
 and Rust. The protocol behaviour, the API, the properties and the database tables are those of
 0.7.0. The Quarkus extension has nothing to mirror when it adopts this release.
@@ -277,7 +279,8 @@ Java library and as a Spring Boot 4.1 starter.
 - The framework-free modules are Java modules; every artifact is signed, carries a CycloneDX
   SBOM and a self-contained POM.
 
-[Unreleased]: https://github.com/easyssf/easyssf/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/easyssf/easyssf/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/easyssf/easyssf/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/easyssf/easyssf/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/easyssf/easyssf/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/easyssf/easyssf/compare/v0.4.0...v0.5.0
