@@ -348,6 +348,11 @@ Ready-made pieces for the common reactions:
 - `SsfStreamClient` and `SsfStreamRegistrar` for stream management,
   `ClientCredentialsSsfTransmitterTokenProvider` for the access token, `MicrometerSsfReceiverMetrics`
   for metrics.
+- Mutual TLS (RFC 8705): `ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication`
+  for an authorization server that authenticates the client by its certificate instead of a secret,
+  with an HTTP client that presents it, such as
+  `new JdkSsfHttpClient(connectTimeout, readTimeout, sslContext)`. Use the same client for stream
+  management and polling, as the access token is usually bound to the certificate.
 
 The Spring Boot starter (`easyssf-receiver-spring-boot-autoconfigure`) and the Quarkus extension are
 such integrations; read either to see the parts assembled.

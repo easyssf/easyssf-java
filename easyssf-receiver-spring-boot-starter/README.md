@@ -394,11 +394,46 @@ easyssf:
 For anything else provide a `SsfTransmitterTokenProvider` bean. Metadata and JWK Set are fetched
 without authentication.
 
+An authorization server that authenticates its clients with mutual TLS (RFC 8705, `tls_client_auth`
+or `self_signed_tls_client_auth`) gets the client certificate of the receiver from an
+[SSL bundle](https://docs.spring.io/spring-boot/reference/features/ssl.html) instead of a secret:
+
+```yaml
+spring:
+  ssl:
+    bundle:
+      pem:
+        ssf-receiver:
+          keystore:
+            certificate: file:/etc/ssf/receiver.crt
+            private-key: file:/etc/ssf/receiver.key
+          # truststore.certificate: … if the servers are not trusted by the JDK
+easyssf:
+  receiver:
+    http:
+      ssl:
+        bundle: ssf-receiver
+    oauth2:
+      token-uri: https://mtls.idp.example/realms/demo/protocol/openid-connect/token
+      client-id: my-receiver
+      client-authentication-method: tls-client-auth
+```
+
+- The token request then carries `client_id` and no secret. For `token-uri` take the
+  `token_endpoint` of the `mtls_endpoint_aliases` if the authorization server publishes them
+  (RFC 8705, section 5).
+- The bundle applies to every call of the receiver, with the `RestClient` and the HTTP client of the
+  JDK alike, so an access token bound to the certificate (RFC 8705, section 3) is accepted at the
+  stream management and poll endpoints. It is also the way to trust a private CA without mutual TLS.
+- The transmitters under `easyssf.receiver.transmitters` share the bundle; a server that asks for a
+  client certificate gets it. The bundle is read at startup, a renewed certificate needs a restart.
+
 All calls to the transmitter go through the `SsfHttpClient` bean:
 
 - If the application has a `RestClient.Builder` (`spring-boot-starter-restclient`), the calls are
   made with a `RestClient` built from it. They then use the HTTP client library, the
-  `spring.http.clients.*` settings (SSL bundle, redirects) and the `RestClientCustomizer`s of the
+  `spring.http.clients.*` settings (redirects, and the SSL bundle unless
+  `easyssf.receiver.http.ssl.bundle` names one) and the `RestClientCustomizer`s of the
   application, and are observed like its other HTTP calls (`http.client.requests` metric, tracing).
   `easyssf.receiver.http.use-rest-client=false` switches this off.
 - Otherwise the HTTP client of the JDK is used.
@@ -454,11 +489,12 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.http.connect-timeout` / `read-timeout` | `5s` | Calls to the transmitter. Unset, `spring.http.clients.*` applies to the `RestClient` before the 5 seconds do. |
 | `easyssf.receiver.http.user-agent` | default of the HTTP client | `User-Agent` header for calls to the transmitter. |
 | `easyssf.receiver.http.max-response-size` | `4MB` | Largest response body accepted from the transmitter (metadata, JWK Set, stream configuration, poll response); a larger one fails the call. |
+| `easyssf.receiver.http.ssl.bundle` | | Name of the SSL bundle (`spring.ssl.bundle.*`) for calls to the transmitter and the token endpoint: trust material and, for mutual TLS, the client certificate. Unset, `spring.http.clients.ssl.bundle` applies to the `RestClient` and the default of the JDK otherwise. |
 | `easyssf.receiver.transmitter-access-token` | | Static access token for stream management and polling. |
 | `easyssf.receiver.oauth2.token-uri` | | Token endpoint for the client credentials grant. |
-| `easyssf.receiver.oauth2.client-id` / `client-secret` | | |
+| `easyssf.receiver.oauth2.client-id` / `client-secret` | | No secret with `tls-client-auth`. |
 | `easyssf.receiver.oauth2.scopes` | | |
-| `easyssf.receiver.oauth2.client-authentication-method` | `basic` | `basic` or `post`. |
+| `easyssf.receiver.oauth2.client-authentication-method` | `basic` | `basic` (`client_secret_basic`), `post` (`client_secret_post`) or `tls-client-auth` (RFC 8705, with the client certificate of `easyssf.receiver.http.ssl.bundle`). |
 | `easyssf.receiver.oauth2.expiry-safety-window` | `30s` | How long before its expiry an access token is renewed, at most a quarter of its lifetime. |
 | `easyssf.receiver.oauth2.additional-parameters.*` | | Form parameters sent with the token request in addition to the grant. |
 | `easyssf.receiver.stream.management` | `transmitter` | `receiver` makes the application create or update its stream on startup. |

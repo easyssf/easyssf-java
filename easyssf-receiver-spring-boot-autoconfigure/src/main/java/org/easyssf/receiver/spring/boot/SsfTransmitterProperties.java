@@ -162,7 +162,8 @@ public class SsfTransmitterProperties {
         private String clientId;
 
         /**
-         * Client secret of this receiver.
+         * Client secret of this receiver. Not needed when it authenticates with its TLS
+         * client certificate ('tls-client-auth').
          */
         private String clientSecret;
 
@@ -173,7 +174,9 @@ public class SsfTransmitterProperties {
 
         /**
          * How the client authenticates at the token endpoint: 'basic'
-         * (client_secret_basic) or 'post' (client_secret_post).
+         * (client_secret_basic), 'post' (client_secret_post) or 'tls-client-auth' with
+         * the client certificate of the SSL bundle 'easyssf.receiver.http.ssl.bundle'
+         * (tls_client_auth and self_signed_tls_client_auth of RFC 8705).
          */
         private ClientAuthenticationMethod clientAuthenticationMethod = ClientAuthenticationMethod.BASIC;
 
@@ -243,7 +246,22 @@ public class SsfTransmitterProperties {
 
         public enum ClientAuthenticationMethod {
 
-            BASIC, POST
+            /**
+             * {@code client_secret_basic}: the secret with HTTP basic authentication.
+             */
+            BASIC,
+
+            /**
+             * {@code client_secret_post}: the secret in the request body.
+             */
+            POST,
+
+            /**
+             * {@code tls_client_auth} or {@code self_signed_tls_client_auth} (RFC 8705,
+             * section 2): the client certificate the HTTP client presents in the TLS
+             * handshake, and {@code client_id} in the request body.
+             */
+            TLS_CLIENT_AUTH
 
         }
 

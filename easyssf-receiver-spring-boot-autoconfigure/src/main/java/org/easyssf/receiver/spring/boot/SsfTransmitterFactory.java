@@ -29,6 +29,9 @@ import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.receiver.transmitter.SsfTransmitterUriPolicy;
 import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
+import org.springframework.boot.ssl.NoSuchSslBundleException;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.SslBundles;
 import org.springframework.util.StringUtils;
 
 /**
@@ -142,6 +145,31 @@ public final class SsfTransmitterFactory {
         return verifier;
     }
 
+    /**
+     * The SSL bundle for calls to the transmitter and to the token endpoint,
+     * {@code easyssf.receiver.http.ssl.bundle}: the trust material and, for mutual TLS
+     * (RFC 8705), the client certificate of the receiver.
+     * @param http the {@code easyssf.receiver.http.*} properties
+     * @param sslBundles the SSL bundles of the application, {@code null} if it has none
+     * @return the bundle, {@code null} if none is configured
+     */
+    public static SslBundle sslBundle(SsfReceiverProperties.Http http, SslBundles sslBundles) {
+        String bundle = (http != null) ? http.getSsl().getBundle() : null;
+        if (!StringUtils.hasText(bundle)) {
+            return null;
+        }
+        if (sslBundles != null) {
+            try {
+                return sslBundles.getBundle(bundle);
+            }
+            catch (NoSuchSslBundleException ex) {
+                // reported below
+            }
+        }
+        throw new InvalidConfigurationPropertyValueException("easyssf.receiver.http.ssl.bundle", bundle,
+                "There is no SSL bundle of that name, configure it at spring.ssl.bundle.*");
+    }
+
     public static SsfTransmitterTokenProvider tokenProvider(String name, SsfTransmitterProperties properties,
             SsfHttpClient httpClient) {
         if (StringUtils.hasText(properties.getTransmitterAccessToken())) {
@@ -152,15 +180,24 @@ public final class SsfTransmitterFactory {
         if (oauth2.getTokenUri() == null) {
             return () -> null;
         }
-        if (!StringUtils.hasText(oauth2.getClientId()) || !StringUtils.hasText(oauth2.getClientSecret())) {
+        // RFC 8705, section 2: the certificate of the HTTP client authenticates, no
+        // secret
+        boolean tlsClientAuthentication = oauth2
+            .getClientAuthenticationMethod() == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.TLS_CLIENT_AUTH;
+        if (!StringUtils.hasText(oauth2.getClientId())
+                || (!tlsClientAuthentication && !StringUtils.hasText(oauth2.getClientSecret()))) {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.client-id",
                     oauth2.getClientId(),
                     prefix(name) + "oauth2.client-id and " + prefix(name)
                             + "oauth2.client-secret are required to obtain access tokens from " + prefix(name)
-                            + "oauth2.token-uri");
+                            + "oauth2.token-uri (no secret with " + prefix(name)
+                            + "oauth2.client-authentication-method=tls-client-auth)");
         }
-        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = new ClientCredentialsSsfTransmitterTokenProvider(
-                httpClient, oauth2.getTokenUri(), oauth2.getClientId(), oauth2.getClientSecret());
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = tlsClientAuthentication
+                ? ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication(httpClient,
+                        oauth2.getTokenUri(), oauth2.getClientId())
+                : new ClientCredentialsSsfTransmitterTokenProvider(httpClient, oauth2.getTokenUri(),
+                        oauth2.getClientId(), oauth2.getClientSecret());
         tokenProvider.setScopes(oauth2.getScopes());
         tokenProvider.setAuthenticateWithRequestBody(oauth2
             .getClientAuthenticationMethod() == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.POST);
@@ -222,6 +259,22 @@ public final class SsfTransmitterFactory {
      */
     public static SsfHttpClient pollHttpClient(String name, SsfTransmitterProperties properties,
             SsfHttpClient httpClient, SsfReceiverProperties.Http http) {
+        return pollHttpClient(name, properties, httpClient, http, null);
+    }
+
+    /**
+     * The HTTP client the poller of a transmitter calls the transmitter with, see
+     * {@link #pollHttpClient(String, SsfTransmitterProperties, SsfHttpClient, SsfReceiverProperties.Http)}.
+     * @param httpClient the client of the application
+     * @param http the {@code easyssf.receiver.http.*} properties, {@code null} for their
+     * defaults
+     * @param sslBundle the {@link #sslBundle SSL bundle} of the {@code http} properties
+     * for a JDK client of the poller's own, {@code null} for the default of the JDK. A
+     * poller that left the client certificate of the receiver behind could not use an
+     * access token bound to it (RFC 8705, section 3).
+     */
+    public static SsfHttpClient pollHttpClient(String name, SsfTransmitterProperties properties,
+            SsfHttpClient httpClient, SsfReceiverProperties.Http http, SslBundle sslBundle) {
         SsfTransmitterProperties.Poll poll = properties.getPoll();
         if (properties.getDeliveryMethod() != SsfDeliveryMethod.POLL || !poll.isLongPolling()
                 || httpClient instanceof JdkSsfHttpClient) {
@@ -229,7 +282,8 @@ public final class SsfTransmitterFactory {
         }
         Duration connectTimeout = (http != null && http.getConnectTimeout() != null) ? http.getConnectTimeout()
                 : SsfReceiverProperties.Http.DEFAULT_TIMEOUT;
-        JdkSsfHttpClient pollClient = new JdkSsfHttpClient(connectTimeout, poll.getLongPollingHold().plusSeconds(15));
+        JdkSsfHttpClient pollClient = new JdkSsfHttpClient(connectTimeout, poll.getLongPollingHold().plusSeconds(15),
+                (sslBundle != null) ? sslBundle.createSslContext() : null);
         if (http != null) {
             pollClient.setUserAgent(http.getUserAgent());
             pollClient.setMaxResponseSize(http.getMaxResponseSize().toBytes());
@@ -301,6 +355,22 @@ public final class SsfTransmitterFactory {
     public static SsfTransmitter.Builder builder(String name, SsfTransmitterProperties properties,
             SsfHttpClient httpClient, SsfSetProcessor processor, SsfReceiverMetrics metrics, SsfPollAckStore ackStore,
             SsfReceiverProperties.Http http) {
+        return builder(name, properties, httpClient, processor, metrics, ackStore, http, null);
+    }
+
+    /**
+     * A builder with every part of the transmitter built from its properties.
+     * @param ackStore keeps the acknowledgements a poller owes the transmitter,
+     * {@code null} for the in-memory default
+     * @param http the {@code easyssf.receiver.http.*} properties, for the
+     * {@link #pollHttpClient poll client} of a long polling transmitter; {@code null} for
+     * their defaults
+     * @param sslBundle the {@link #sslBundle SSL bundle} of the {@code http} properties,
+     * for that poll client as well; {@code null} for the default of the JDK
+     */
+    public static SsfTransmitter.Builder builder(String name, SsfTransmitterProperties properties,
+            SsfHttpClient httpClient, SsfSetProcessor processor, SsfReceiverMetrics metrics, SsfPollAckStore ackStore,
+            SsfReceiverProperties.Http http, SslBundle sslBundle) {
         SsfReceiverStream receiverStream = new SsfReceiverStream();
         SsfTransmitterMetadataResolver metadataResolver = metadataResolver(name, properties, httpClient);
         SsfTransmitterTokenProvider tokenProvider = tokenProvider(name, properties, httpClient);
@@ -313,8 +383,8 @@ public final class SsfTransmitterFactory {
             .receiverStream(receiverStream)
             .streamVerification(streamVerification(receiverStream))
             .streamRegistrar(streamRegistrar(name, properties, streamClient, receiverStream))
-            .poller(poller(name, properties, pollHttpClient(name, properties, httpClient, http), tokenProvider,
-                    processor, receiverStream, metrics, ackStore), properties.getPoll().isAutoStartup())
+            .poller(poller(name, properties, pollHttpClient(name, properties, httpClient, http, sslBundle),
+                    tokenProvider, processor, receiverStream, metrics, ackStore), properties.getPoll().isAutoStartup())
             .pushAuthorizationHeader(properties.getPush().getExpectedAuthHeader());
     }
 

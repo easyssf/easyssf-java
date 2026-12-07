@@ -24,6 +24,11 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 /**
  * {@link SsfTransmitterTokenProvider} that obtains access tokens with the OAuth2 client
  * credentials grant and caches them until shortly before they expire.
+ *
+ * <p>
+ * The client authenticates with its secret ({@code client_secret_basic}, or
+ * {@code client_secret_post} with {@link #setAuthenticateWithRequestBody}), or with its
+ * TLS client certificate, see {@link #withTlsClientAuthentication}.
  */
 public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmitterTokenProvider {
 
@@ -53,16 +58,50 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
 
     private Map<String, String> additionalParameters = Map.of();
 
+    /**
+     * A provider for a client that authenticates with its secret.
+     */
     public ClientCredentialsSsfTransmitterTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
             String clientSecret) {
+        this(httpClient, tokenUri, clientId, clientSecret, false);
+    }
+
+    private ClientCredentialsSsfTransmitterTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
+            String clientSecret, boolean tlsClientAuthentication) {
         SsfAssert.notNull(httpClient, "httpClient must not be null");
         SsfAssert.notNull(tokenUri, "tokenUri must not be null");
         SsfAssert.hasText(clientId, "clientId must not be empty");
-        SsfAssert.hasText(clientSecret, "clientSecret must not be empty");
+        if (!tlsClientAuthentication) {
+            SsfAssert.hasText(clientSecret, "clientSecret must not be empty");
+        }
         this.httpClient = httpClient;
         this.tokenUri = tokenUri;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
+    }
+
+    /**
+     * A provider for a client that authenticates with its X.509 certificate in the TLS
+     * handshake, OAuth 2.0 Mutual-TLS Client Authentication (RFC 8705, section 2): the
+     * methods {@code tls_client_auth} and {@code self_signed_tls_client_auth}, which
+     * differ only in how the authorization server checks the certificate. The token
+     * request names the client with {@code client_id} (RFC 8705, section 2) and carries
+     * no secret.
+     *
+     * <p>
+     * The certificate is not part of the request, the HTTP client presents it: use a
+     * client with the key material, for example a
+     * {@link org.easyssf.receiver.http.JdkSsfHttpClient} built with an
+     * {@code SSLContext}. The access tokens of such a client are usually bound to its
+     * certificate (RFC 8705, section 3), so the calls to the transmitter have to present
+     * it as well: give the stream client and the poller the same HTTP client.
+     * @param tokenUri the token endpoint; of an authorization server that publishes
+     * {@code mtls_endpoint_aliases} (RFC 8705, section 5) the {@code token_endpoint} of
+     * those
+     */
+    public static ClientCredentialsSsfTransmitterTokenProvider withTlsClientAuthentication(SsfHttpClient httpClient,
+            URI tokenUri, String clientId) {
+        return new ClientCredentialsSsfTransmitterTokenProvider(httpClient, tokenUri, clientId, null, true);
     }
 
     public void setScopes(Collection<String> scopes) {
@@ -72,7 +111,8 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
     /**
      * Whether the client credentials are sent in the request body
      * ({@code client_secret_post}) instead of with HTTP basic authentication
-     * ({@code client_secret_basic}).
+     * ({@code client_secret_basic}). Without effect on a client that authenticates
+     * {@link #withTlsClientAuthentication with its certificate}.
      */
     public void setAuthenticateWithRequestBody(boolean authenticateWithRequestBody) {
         this.authenticateWithRequestBody = authenticateWithRequestBody;
@@ -137,7 +177,11 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         }
         this.additionalParameters.forEach(form::putIfAbsent);
         SsfHttpRequest request = SsfHttpRequest.of("POST", this.tokenUri).withHeader("Accept", "application/json");
-        if (this.authenticateWithRequestBody) {
+        if (this.clientSecret == null) {
+            // RFC 8705, section 2: the certificate authenticates, client_id tells whose
+            form.put("client_id", this.clientId);
+        }
+        else if (this.authenticateWithRequestBody) {
             form.put("client_id", this.clientId);
             form.put("client_secret", this.clientSecret);
         }

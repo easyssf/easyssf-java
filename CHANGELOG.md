@@ -6,6 +6,23 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+### Added
+
+- The receiver can authenticate at the token endpoint with its TLS client certificate instead of a
+  secret, OAuth 2.0 Mutual-TLS Client Authentication (RFC 8705, `tls_client_auth` and
+  `self_signed_tls_client_auth`), for authorization servers that require it. New API:
+  `ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication`, which sends `client_id`
+  and no secret, and the constructor `JdkSsfHttpClient(connectTimeout, readTimeout, sslContext)` for
+  the key and trust material. The same HTTP client calls the transmitter, so certificate-bound access
+  tokens (RFC 8705, section 3) work at the stream management and poll endpoints. The Quarkus
+  extension can mirror both with a client authentication method and its TLS registry.
+- Spring Boot starter: `easyssf.receiver.oauth2.client-authentication-method=tls-client-auth`, which
+  needs no `client-secret`, and `easyssf.receiver.http.ssl.bundle`, the SSL bundle with the client
+  certificate and trust material for calls to the transmitter and the token endpoint. It applies to
+  the `RestClient`, the HTTP client of the JDK and the JDK client of a long poll
+  (`SsfTransmitterFactory.sslBundle`, and overloads of `pollHttpClient` and `builder` that take the
+  bundle).
+
 ## [0.8.0] - 2026-12-05
 
 A release of maintenance that keeps the version in step with the ports for Go, .NET, Python

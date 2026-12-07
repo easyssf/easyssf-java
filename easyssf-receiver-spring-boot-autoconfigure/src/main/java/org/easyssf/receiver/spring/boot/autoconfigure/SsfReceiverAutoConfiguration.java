@@ -42,6 +42,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.core.Ordered;
@@ -93,12 +95,14 @@ public final class SsfReceiverAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(SsfHttpClient.class)
-    JdkSsfHttpClient ssfHttpClient(SsfReceiverProperties properties) {
+    JdkSsfHttpClient ssfHttpClient(SsfReceiverProperties properties, ObjectProvider<SslBundles> sslBundles) {
         SsfReceiverProperties.Http http = properties.getHttp();
+        SslBundle sslBundle = SsfTransmitterFactory.sslBundle(http, sslBundles.getIfAvailable());
         JdkSsfHttpClient httpClient = new JdkSsfHttpClient(
                 (http.getConnectTimeout() != null) ? http.getConnectTimeout()
                         : SsfReceiverProperties.Http.DEFAULT_TIMEOUT,
-                (http.getReadTimeout() != null) ? http.getReadTimeout() : SsfReceiverProperties.Http.DEFAULT_TIMEOUT);
+                (http.getReadTimeout() != null) ? http.getReadTimeout() : SsfReceiverProperties.Http.DEFAULT_TIMEOUT,
+                (sslBundle != null) ? sslBundle.createSslContext() : null);
         httpClient.setUserAgent(http.getUserAgent());
         httpClient.setMaxResponseSize(http.getMaxResponseSize().toBytes());
         return httpClient;
@@ -169,9 +173,11 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnProperty(name = "easyssf.receiver.delivery-method", havingValue = "poll")
     SsfPoller ssfPoller(SsfReceiverProperties properties, SsfHttpClient httpClient,
             SsfTransmitterTokenProvider tokenProvider, SsfSetProcessor processor, SsfReceiverStream receiverStream,
-            ObjectProvider<SsfReceiverMetrics> metrics, ObjectProvider<SsfPollAckStore> ackStore) {
+            ObjectProvider<SsfReceiverMetrics> metrics, ObjectProvider<SsfPollAckStore> ackStore,
+            ObjectProvider<SslBundles> sslBundles) {
         SsfHttpClient pollClient = SsfTransmitterFactory.pollHttpClient(SsfTransmitter.DEFAULT_NAME, properties,
-                httpClient, properties.getHttp());
+                httpClient, properties.getHttp(),
+                SsfTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable()));
         return SsfTransmitterFactory.poller(SsfTransmitter.DEFAULT_NAME, properties, pollClient, tokenProvider,
                 processor, receiverStream, metrics.getIfAvailable(), ackStore.getIfAvailable());
     }
@@ -223,7 +229,9 @@ public final class SsfReceiverAutoConfiguration {
             ObjectProvider<SsfTransmitterTokenProvider> tokenProvider, ObjectProvider<SsfStreamClient> streamClient,
             ObjectProvider<SsfReceiverStream> receiverStream, ObjectProvider<SsfStreamVerification> streamVerification,
             ObjectProvider<SsfStreamRegistrar> streamRegistrar, ObjectProvider<SsfPoller> poller,
-            ObjectProvider<SsfTransmitterCustomizer> customizers, ObjectProvider<SsfPollAckStore> ackStore) {
+            ObjectProvider<SsfTransmitterCustomizer> customizers, ObjectProvider<SsfPollAckStore> ackStore,
+            ObjectProvider<SslBundles> sslBundles) {
+        SslBundle sslBundle = SsfTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable());
         Map<String, SsfTransmitterProperties> configured;
         try {
             configured = properties.getConfiguredTransmitters();
@@ -255,7 +263,7 @@ public final class SsfReceiverAutoConfiguration {
             }
             else {
                 builder = SsfTransmitterFactory.builder(name, transmitterProperties, httpClient, processor,
-                        metrics.getIfAvailable(), ackStore.getIfAvailable(), properties.getHttp());
+                        metrics.getIfAvailable(), ackStore.getIfAvailable(), properties.getHttp(), sslBundle);
             }
             customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
             transmitters.add(builder.build());

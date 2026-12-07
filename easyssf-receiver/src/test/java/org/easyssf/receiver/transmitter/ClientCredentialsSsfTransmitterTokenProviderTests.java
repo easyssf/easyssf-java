@@ -13,17 +13,20 @@ import org.easyssf.receiver.http.ScriptedSsfHttpClient;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 class ClientCredentialsSsfTransmitterTokenProviderTests {
 
     private static final String TOKEN_RESPONSE = "{\"access_token\":\"t-%d\",\"token_type\":\"Bearer\",\"expires_in\":300}";
+
+    private static final URI TOKEN_URI = URI.create("https://idp.example/token");
 
     private final ScriptedSsfHttpClient http = new ScriptedSsfHttpClient();
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-10-03T10:00:00Z"));
 
     private final ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
-            this.http, URI.create("https://idp.example/token"), "receiver", "secret");
+            this.http, TOKEN_URI, "receiver", "secret");
 
     ClientCredentialsSsfTransmitterTokenProviderTests() {
         this.provider.setClock(this.clock);
@@ -41,6 +44,32 @@ class ClientCredentialsSsfTransmitterTokenProviderTests {
             .contains("audience=https%3A%2F%2Ftr.example")
             .doesNotContain("grant_type=ignored");
         assertThat(this.http.requests().get(0).headers()).containsKey("Authorization");
+    }
+
+    @Test
+    void clientWithoutCertificateAuthenticationNeedsItsSecret() {
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new ClientCredentialsSsfTransmitterTokenProvider(this.http, TOKEN_URI, "receiver", null))
+            .withMessageContaining("clientSecret");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication(this.http,
+                    TOKEN_URI, " "))
+            .withMessageContaining("clientId");
+    }
+
+    @Test
+    void clientAuthenticatingWithItsCertificateSendsItsIdAndNoSecret() {
+        ClientCredentialsSsfTransmitterTokenProvider mtls = ClientCredentialsSsfTransmitterTokenProvider
+            .withTlsClientAuthentication(this.http, TOKEN_URI, "receiver");
+        // the secret methods do not apply, whatever is asked for
+        mtls.setAuthenticateWithRequestBody(true);
+        mtls.setScopes(List.of("ssf.read"));
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1));
+        assertThat(mtls.getAccessToken()).isEqualTo("t-1");
+        // RFC 8705, section 2: client_id in the request, the certificate in the handshake
+        assertThat(this.http.requests().get(0).body())
+            .isEqualTo("grant_type=client_credentials&scope=ssf.read&client_id=receiver");
+        assertThat(this.http.requests().get(0).headers()).doesNotContainKey("Authorization");
     }
 
     @Test
