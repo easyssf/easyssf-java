@@ -25,6 +25,7 @@ import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
@@ -508,7 +509,14 @@ public final class TestTransmitter implements AutoCloseable {
     }
 
     public void publishJwks(RSAKey... keys) {
-        this.documents.put("/realms/test/jwks", new JWKSet(List.of(keys)).toString(true));
+        publishJwks(List.of(keys));
+    }
+
+    /**
+     * Publishes keys of any type, for a transmitter that does not sign with RSA.
+     */
+    public void publishJwks(List<? extends JWK> keys) {
+        this.documents.put("/realms/test/jwks", new JWKSet(List.copyOf(keys)).toString(true));
     }
 
     public String issuer() {

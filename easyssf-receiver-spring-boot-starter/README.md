@@ -415,6 +415,8 @@ easyssf:
 - The algorithm follows the key: `RS256` for an RSA key, `ES256`, `ES384` or `ES512` by the curve of
   an EC key. `private-key-jwt.algorithm` selects another one for an RSA key, such as `PS256`.
 - Register the public key, as a certificate or a JWK Set, with the client at the authorization server.
+- Prefer an RSA key of 3072 bits or more or an EC key of the curve P-384. A key of the curve P-256
+  works, with a warning in the log: `ES256` is being deprecated for JOSE.
 
 Where the platform issues a JWT for the workload, such as the projected service account token of a
 Kubernetes pod, and the authorization server federates with the issuer of the platform, the receiver
@@ -571,8 +573,8 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.poll.rate-limit.fallback-backoff` | | Pause after a `429` without `Retry-After`; unset, the next poll comes at the regular interval. |
 | `easyssf.receiver.poll.rate-limit.max-backoff` | `5m` | Longest pause a `Retry-After` header or the fallback can cause. |
 | `easyssf.receiver.metrics.enabled` | `true` | |
-| `easyssf.receiver.set-validation.accepted-algorithms` | `RS256` | JWS algorithms accepted for SETs. |
-| `easyssf.receiver.set-validation.min-rsa-key-size` | `2048` | `0` disables the check. |
+| `easyssf.receiver.set-validation.accepted-algorithms` | `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES384`, `ES512` | JWS algorithms accepted for SETs. `ES256`, `ES256K`, `EdDSA` and `Ed25519` are on 256-bit elliptic curves, which are being deprecated for JOSE: they are accepted only when listed, with a warning in the log. |
+| `easyssf.receiver.set-validation.min-rsa-key-size` | `2048` | `0` disables the check. Set `3072` where the transmitter signs with such a key. |
 | `easyssf.receiver.set-validation.require-type-header` | `true` | Requires `typ: secevent+jwt`. |
 | `easyssf.receiver.set-validation.subject-compatibility` | `strict-ssf-1-0` | Requires the top-level `sub_id` claim of SSF 1.0. `legacy` accepts SETs of transmitters following earlier drafts, which put the subject into the event. |
 | `easyssf.receiver.set-validation.clock-skew` | `60s` | Tolerance for `iat` in the future. |

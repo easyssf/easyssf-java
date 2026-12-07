@@ -10,6 +10,7 @@ import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SubjectCompatibilityMode;
+import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 
 /**
  * The settings of one SSF transmitter. {@link SsfReceiverProperties} binds them at
@@ -630,13 +631,16 @@ public class SsfTransmitterProperties {
     public static class SetValidation {
 
         /**
-         * JWS algorithms accepted for SET signatures. Defaults to RS256 as required by
-         * the CAEP interoperability profile.
+         * JWS algorithms accepted for SET signatures. Defaults to RS256, RS384, RS512,
+         * PS256, PS384, PS512, ES384 and ES512. The algorithms on 256-bit elliptic curves
+         * (ES256, ES256K, EdDSA, Ed25519) are being deprecated and accepted only when
+         * listed here, with a warning.
          */
-        private List<String> acceptedAlgorithms = new ArrayList<>(List.of("RS256"));
+        private List<String> acceptedAlgorithms = new ArrayList<>(NimbusSsfSetVerifier.DEFAULT_ACCEPTED_ALGORITHMS);
 
         /**
-         * Minimum RSA key size in bits for SET signing keys. Use 0 to disable the check.
+         * Minimum RSA key size in bits for SET signing keys. Use 0 to disable the check,
+         * and 3072 where the transmitter signs with such a key.
          */
         private int minRsaKeySize = 2048;
 

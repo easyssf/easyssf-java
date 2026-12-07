@@ -3,6 +3,7 @@ package org.easyssf.receiver.set;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -18,11 +19,18 @@ import org.junit.jupiter.api.Test;
 
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
@@ -88,10 +96,55 @@ class NimbusSsfSetVerifierTests {
     @Test
     void rejectsAlgorithmThatIsNotAccepted() {
         String set = TestTransmitter.sign(transmitter.key(), JWSAlgorithm.RS512, SECEVENT, sessionRevoked().build());
+        this.verifier.setAcceptedAlgorithms(Set.of("RS256"));
         assertRejected(set, SsfSetVerificationException.INVALID_KEY);
         this.verifier = verifier(transmitter.jwksUri());
         this.verifier.setAcceptedAlgorithms(Set.of("RS256", "RS512"));
         assertThat(this.verifier.verify(set)).isNotNull();
+    }
+
+    @Test
+    void rejectsAlgorithmOn256BitCurveUnlessItIsAskedFor() throws Exception {
+        // draft-jones-jose-update-alg-recommendations-00, section 3.1: ES256 is
+        // deprecated
+        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("p-256").generate();
+        transmitter.publishJwks(List.of(key));
+        String set = sign(key, JWSAlgorithm.ES256);
+        assertRejected(set, SsfSetVerificationException.INVALID_KEY);
+        this.verifier = verifier(transmitter.jwksUri());
+        this.verifier.setAcceptedAlgorithms(Set.of("ES256"));
+        assertThat(this.verifier.verify(set)).isNotNull();
+    }
+
+    @Test
+    void rejectsSymmetricAndUnknownAlgorithms() {
+        assertThatIllegalArgumentException().isThrownBy(() -> this.verifier.setAcceptedAlgorithms(Set.of("HS256")));
+        assertThatIllegalArgumentException().isThrownBy(() -> this.verifier.setAcceptedAlgorithms(Set.of("none")));
+        assertThatIllegalArgumentException().isThrownBy(() -> this.verifier.setAcceptedAlgorithms(Set.of()));
+    }
+
+    @Test
+    void acceptsRsaAndTheLargerCurvesByDefault() throws Exception {
+        assertThat(NimbusSsfSetVerifier.DEFAULT_ACCEPTED_ALGORITHMS).containsExactly("RS256", "RS384", "RS512", "PS256",
+                "PS384", "PS512", "ES384", "ES512");
+        for (JWSAlgorithm algorithm : List.of(JWSAlgorithm.RS256, JWSAlgorithm.RS384, JWSAlgorithm.RS512,
+                JWSAlgorithm.PS256, JWSAlgorithm.PS384, JWSAlgorithm.PS512)) {
+            String set = TestTransmitter.sign(transmitter.key(), algorithm, SECEVENT, sessionRevoked().build());
+            assertThat(this.verifier.verify(set)).as(algorithm.getName()).isNotNull();
+        }
+        ECKey p384 = new ECKeyGenerator(Curve.P_384).keyID("p-384").generate();
+        ECKey p521 = new ECKeyGenerator(Curve.P_521).keyID("p-521").generate();
+        transmitter.publishJwks(List.of(p384, p521));
+        this.verifier = verifier(transmitter.jwksUri());
+        assertThat(this.verifier.verify(sign(p384, JWSAlgorithm.ES384))).isNotNull();
+        assertThat(this.verifier.verify(sign(p521, JWSAlgorithm.ES512))).isNotNull();
+    }
+
+    private static String sign(ECKey key, JWSAlgorithm algorithm) throws Exception {
+        SignedJWT set = new SignedJWT(new JWSHeader.Builder(algorithm).type(SECEVENT).keyID(key.getKeyID()).build(),
+                sessionRevoked().build());
+        set.sign(new ECDSASigner(key));
+        return set.serialize();
     }
 
     @Test

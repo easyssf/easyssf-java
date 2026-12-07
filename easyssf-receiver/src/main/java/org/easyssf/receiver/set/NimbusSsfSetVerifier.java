@@ -24,6 +24,8 @@ import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
 import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
@@ -59,6 +61,25 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
      */
     public static final String SECEVENT_JWT_TYPE = "secevent+jwt";
 
+    /**
+     * The JWS algorithms a SET may be signed with unless {@link #setAcceptedAlgorithms
+     * others} are set: RSA with PKCS #1 v1.5 or PSS padding and ECDSA on the curves P-384
+     * and P-521. Neither SSF 1.0 nor the CAEP Interoperability Profile prescribes an
+     * algorithm; the profile required {@code RS256} in earlier drafts. Algorithms on
+     * 256-bit elliptic curves ({@code ES256}, {@code ES256K}, {@code EdDSA},
+     * {@code Ed25519}) are left out, as draft-jones-jose-update-alg-recommendations
+     * deprecates them.
+     */
+    public static final List<String> DEFAULT_ACCEPTED_ALGORITHMS = List.of("RS256", "RS384", "RS512", "PS256", "PS384",
+            "PS512", "ES384", "ES512");
+
+    // draft-jones-jose-update-alg-recommendations-00, section 3: deprecated; EdDSA
+    // (RFC 8037) covers Ed25519 as well
+    private static final Set<JWSAlgorithm> ALGORITHMS_ON_256_BIT_CURVES = Set.of(JWSAlgorithm.ES256,
+            JWSAlgorithm.ES256K, JWSAlgorithm.EdDSA, JWSAlgorithm.Ed25519);
+
+    private static final Logger logger = LoggerFactory.getLogger(NimbusSsfSetVerifier.class);
+
     private final String issuer;
 
     private final Supplier<String> jwkSetUri;
@@ -67,7 +88,7 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
 
     private Supplier<? extends Collection<String>> expectedAudiences = List::of;
 
-    private Set<JWSAlgorithm> acceptedAlgorithms = Set.of(JWSAlgorithm.RS256);
+    private Set<JWSAlgorithm> acceptedAlgorithms = parse(DEFAULT_ACCEPTED_ALGORITHMS);
 
     private int minRsaKeySize = 2048;
 
@@ -117,14 +138,31 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     }
 
     /**
-     * Sets the JWS algorithms SETs may be signed with, for example {@code RS256}. Only
-     * asymmetric signature algorithms are allowed. Has to be called before the first SET
-     * is verified.
+     * Sets the JWS algorithms SETs may be signed with,
+     * {@link #DEFAULT_ACCEPTED_ALGORITHMS} by default. Only asymmetric signature
+     * algorithms are allowed. An algorithm on a 256-bit elliptic curve ({@code ES256},
+     * {@code ES256K}, {@code EdDSA}, {@code Ed25519}) is accepted when asked for, with a
+     * warning. Has to be called before the first SET is verified.
      * @throws IllegalArgumentException if an algorithm is unknown or not a signature
      * algorithm with a public key
      */
     public void setAcceptedAlgorithms(Collection<String> acceptedAlgorithms) {
         SsfAssert.notEmpty(acceptedAlgorithms, "acceptedAlgorithms must not be empty");
+        Set<JWSAlgorithm> algorithms = parse(acceptedAlgorithms);
+        List<String> deprecated = algorithms.stream()
+            .filter(ALGORITHMS_ON_256_BIT_CURVES::contains)
+            .map(JWSAlgorithm::getName)
+            .sorted()
+            .toList();
+        if (!deprecated.isEmpty()) {
+            logger.warn("SETs of " + this.issuer + " may be signed with " + String.join(", ", deprecated)
+                    + ": algorithms on 256-bit elliptic curves are being deprecated for JOSE, "
+                    + "ask the transmitter for RSA with 3072 bits or more, ES384 or ES512");
+        }
+        this.acceptedAlgorithms = algorithms;
+    }
+
+    private static Set<JWSAlgorithm> parse(Collection<String> acceptedAlgorithms) {
         Set<JWSAlgorithm> algorithms = new HashSet<>();
         for (String name : acceptedAlgorithms) {
             JWSAlgorithm algorithm = JWSAlgorithm.parse(name.trim());
@@ -132,11 +170,13 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
                     "Not an asymmetric signature algorithm: " + name);
             algorithms.add(algorithm);
         }
-        this.acceptedAlgorithms = Set.copyOf(algorithms);
+        return Set.copyOf(algorithms);
     }
 
     /**
-     * Sets the minimum size of RSA signing keys in bits, {@code 0} to accept any.
+     * Sets the minimum size of RSA signing keys in bits, 2048 by default, {@code 0} to
+     * accept any. Neither SSF 1.0 nor the CAEP Interoperability Profile prescribes a
+     * size; set 3072 where the transmitter signs with such a key.
      */
     public void setMinRsaKeySize(int minRsaKeySize) {
         this.minRsaKeySize = minRsaKeySize;
