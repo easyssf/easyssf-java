@@ -3,14 +3,19 @@ package org.easyssf.receiver.transmitter;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.PrivateKey;
+import java.security.interfaces.ECKey;
+import java.security.interfaces.ECPrivateKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Collection;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
@@ -19,7 +24,15 @@ import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
 import org.easyssf.receiver.http.SsfHttpResponse;
 
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSSigner;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.util.JSONObjectUtils;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 /**
  * {@link SsfTransmitterTokenProvider} that obtains access tokens with the OAuth2 client
@@ -28,11 +41,17 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  * <p>
  * The client authenticates with its secret ({@code client_secret_basic}, or
  * {@code client_secret_post} with {@link #setAuthenticateWithRequestBody}), or with its
- * TLS client certificate, see {@link #withTlsClientAuthentication}.
+ * TLS client certificate, see {@link #withTlsClientAuthentication}, or with a JWT it
+ * signs with its private key, see {@link #withPrivateKeyJwt}, or with a JWT of the
+ * platform it runs on, see {@link #withClientAssertion}.
  */
 public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmitterTokenProvider {
 
     private static final Duration DEFAULT_EXPIRY_SAFETY_WINDOW = Duration.ofSeconds(30);
+
+    private static final String CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+
+    private static final Duration CLIENT_ASSERTION_LIFETIME = Duration.ofSeconds(60);
 
     private final SsfHttpClient httpClient;
 
@@ -58,19 +77,33 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
 
     private Map<String, String> additionalParameters = Map.of();
 
+    private PrivateKey assertionKey;
+
+    private String assertionKeyId;
+
+    private JWSAlgorithm assertionAlgorithm;
+
+    private String assertionAudience;
+
+    private SsfClientAssertionProvider assertionProvider;
+
     /**
      * A provider for a client that authenticates with its secret.
      */
     public ClientCredentialsSsfTransmitterTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
             String clientSecret) {
-        this(httpClient, tokenUri, clientId, clientSecret, false);
+        this(httpClient, tokenUri, requireClientId(clientId), clientSecret, false);
+    }
+
+    private static String requireClientId(String clientId) {
+        SsfAssert.hasText(clientId, "clientId must not be empty");
+        return clientId;
     }
 
     private ClientCredentialsSsfTransmitterTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
             String clientSecret, boolean tlsClientAuthentication) {
         SsfAssert.notNull(httpClient, "httpClient must not be null");
         SsfAssert.notNull(tokenUri, "tokenUri must not be null");
-        SsfAssert.hasText(clientId, "clientId must not be empty");
         if (!tlsClientAuthentication) {
             SsfAssert.hasText(clientSecret, "clientSecret must not be empty");
         }
@@ -101,7 +134,101 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
      */
     public static ClientCredentialsSsfTransmitterTokenProvider withTlsClientAuthentication(SsfHttpClient httpClient,
             URI tokenUri, String clientId) {
-        return new ClientCredentialsSsfTransmitterTokenProvider(httpClient, tokenUri, clientId, null, true);
+        return new ClientCredentialsSsfTransmitterTokenProvider(httpClient, tokenUri, requireClientId(clientId), null,
+                true);
+    }
+
+    /**
+     * A provider for a client that authenticates with a JWT it is given instead of one it
+     * signs (RFC 7523, section 2.2): the token of the workload that the platform issues,
+     * such as the projected service account token of a Kubernetes pod, accepted by an
+     * authorization server that federates with the issuer of the platform. The assertion
+     * is asked for with every token request.
+     * @param clientId the client id to send as {@code client_id}; {@code null} to send
+     * none, for an authorization server that tells the client by the assertion alone
+     * @param assertionProvider where the assertion comes from, for example a
+     * {@link FileSsfClientAssertionProvider}
+     */
+    public static ClientCredentialsSsfTransmitterTokenProvider withClientAssertion(SsfHttpClient httpClient,
+            URI tokenUri, String clientId, SsfClientAssertionProvider assertionProvider) {
+        SsfAssert.notNull(assertionProvider, "assertionProvider must not be null");
+        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
+                httpClient, tokenUri, (clientId != null && !clientId.isBlank()) ? clientId : null, null, true);
+        provider.assertionProvider = assertionProvider;
+        return provider;
+    }
+
+    /**
+     * A provider for a client that authenticates with a JWT it signs with its private
+     * key, the method {@code private_key_jwt} (OpenID Connect Core 1.0, section 9; RFC
+     * 7523, sections 2.2 and 3). The authorization server verifies the JWT with the
+     * public key registered for the client, as a certificate or in its JWK Set. Every
+     * token request carries a new assertion that is valid for a minute, with the client
+     * id as {@code iss} and {@code sub}, a {@code jti} of its own and the token endpoint
+     * as {@code aud}, unless {@link #setClientAssertionAudience another audience} is set.
+     * @param privateKey the RSA or EC key to sign with. The algorithm is {@code RS256}
+     * for an RSA key and {@code ES256}, {@code ES384} or {@code ES512} by the curve of an
+     * EC key, unless {@link #setClientAssertionAlgorithm another one} is set.
+     * @param keyId the {@code kid} header of the assertion, by which an authorization
+     * server picks the key from the JWK Set of the client; {@code null} to send none
+     */
+    public static ClientCredentialsSsfTransmitterTokenProvider withPrivateKeyJwt(SsfHttpClient httpClient, URI tokenUri,
+            String clientId, PrivateKey privateKey, String keyId) {
+        SsfAssert.notNull(privateKey, "privateKey must not be null");
+        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
+                httpClient, tokenUri, requireClientId(clientId), null, true);
+        provider.assertionAlgorithm = defaultAlgorithm(privateKey);
+        provider.assertionKey = privateKey;
+        provider.assertionKeyId = (keyId != null && !keyId.isBlank()) ? keyId : null;
+        return provider;
+    }
+
+    private static JWSAlgorithm defaultAlgorithm(PrivateKey privateKey) {
+        if ("RSA".equals(privateKey.getAlgorithm())) {
+            return JWSAlgorithm.RS256;
+        }
+        if (privateKey instanceof ECKey ecKey) {
+            // RFC 7518, section 3.4: the curve decides the algorithm
+            switch (ecKey.getParams().getOrder().bitLength()) {
+                case 256:
+                    return JWSAlgorithm.ES256;
+                case 384:
+                    return JWSAlgorithm.ES384;
+                case 521:
+                    return JWSAlgorithm.ES512;
+                default:
+            }
+        }
+        throw new IllegalArgumentException(
+                "privateKey must be an RSA key or an EC key of the curve P-256, P-384 or P-521, not a "
+                        + privateKey.getAlgorithm() + " key");
+    }
+
+    /**
+     * @param algorithm the JWS algorithm of the client assertion, when the default for
+     * the key does not suit the authorization server: {@code RS256}, {@code RS384},
+     * {@code RS512}, {@code PS256}, {@code PS384} or {@code PS512} for an RSA key
+     */
+    public void setClientAssertionAlgorithm(String algorithm) {
+        SsfAssert.hasText(algorithm, "algorithm must not be empty");
+        SsfAssert.isTrue(this.assertionKey != null, "The client does not authenticate with private_key_jwt");
+        JWSAlgorithm parsed = JWSAlgorithm.parse(algorithm);
+        SsfAssert.isTrue(
+                parsed.equals(defaultAlgorithm(this.assertionKey))
+                        || ("RSA".equals(this.assertionKey.getAlgorithm()) && JWSAlgorithm.Family.RSA.contains(parsed)),
+                "The algorithm " + algorithm + " does not fit the " + this.assertionKey.getAlgorithm()
+                        + " key of the client");
+        this.assertionAlgorithm = parsed;
+    }
+
+    /**
+     * @param audience the {@code aud} of the client assertion, for an authorization
+     * server that expects its issuer identifier there instead of the token endpoint;
+     * {@code null} for the token endpoint. Without effect on an assertion
+     * {@link #withClientAssertion the client is given}.
+     */
+    public void setClientAssertionAudience(String audience) {
+        this.assertionAudience = (audience != null && !audience.isBlank()) ? audience : null;
     }
 
     public void setScopes(Collection<String> scopes) {
@@ -112,7 +239,8 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
      * Whether the client credentials are sent in the request body
      * ({@code client_secret_post}) instead of with HTTP basic authentication
      * ({@code client_secret_basic}). Without effect on a client that authenticates
-     * {@link #withTlsClientAuthentication with its certificate}.
+     * {@link #withTlsClientAuthentication with its certificate} or with a JWT
+     * ({@link #withPrivateKeyJwt}, {@link #withClientAssertion}).
      */
     public void setAuthenticateWithRequestBody(boolean authenticateWithRequestBody) {
         this.authenticateWithRequestBody = authenticateWithRequestBody;
@@ -169,6 +297,49 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         }
     }
 
+    /**
+     * The JWT the client authenticates with: RFC 7523, section 3 for the claims, a new
+     * {@code jti} each time, as the authorization server may refuse a second use.
+     */
+    private String clientAssertion() {
+        Instant now = this.clock.instant();
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(this.clientId)
+            .subject(this.clientId)
+            .audience((this.assertionAudience != null) ? this.assertionAudience : this.tokenUri.toString())
+            .jwtID(UUID.randomUUID().toString())
+            .issueTime(Date.from(now))
+            .expirationTime(Date.from(now.plus(CLIENT_ASSERTION_LIFETIME)))
+            .build();
+        SignedJWT assertion = new SignedJWT(
+                new JWSHeader.Builder(this.assertionAlgorithm).keyID(this.assertionKeyId).build(), claims);
+        try {
+            JWSSigner signer = (this.assertionKey instanceof ECPrivateKey ecKey) ? new ECDSASigner(ecKey)
+                    : new RSASSASigner(this.assertionKey);
+            assertion.sign(signer);
+        }
+        catch (JOSEException ex) {
+            throw new SsfTransmitterUnavailableException(
+                    "Could not sign the client assertion for the token endpoint " + this.tokenUri, ex);
+        }
+        return assertion.serialize();
+    }
+
+    private String providedClientAssertion() {
+        String assertion;
+        try {
+            assertion = this.assertionProvider.getClientAssertion();
+        }
+        catch (RuntimeException ex) {
+            throw new SsfTransmitterUnavailableException(
+                    "Could not obtain the client assertion for the token endpoint " + this.tokenUri, ex);
+        }
+        if (assertion == null || assertion.isBlank()) {
+            throw new SsfTransmitterUnavailableException(
+                    "There is no client assertion for the token endpoint " + this.tokenUri, null);
+        }
+        return assertion;
+    }
+
     private void requestToken() {
         Map<String, String> form = new LinkedHashMap<>();
         form.put("grant_type", "client_credentials");
@@ -177,7 +348,16 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         }
         this.additionalParameters.forEach(form::putIfAbsent);
         SsfHttpRequest request = SsfHttpRequest.of("POST", this.tokenUri).withHeader("Accept", "application/json");
-        if (this.clientSecret == null) {
+        if (this.assertionKey != null || this.assertionProvider != null) {
+            // RFC 7523, section 2.2; client_id is not needed, but some servers ask for it
+            if (this.clientId != null) {
+                form.put("client_id", this.clientId);
+            }
+            form.put("client_assertion_type", CLIENT_ASSERTION_TYPE);
+            form.put("client_assertion",
+                    (this.assertionProvider != null) ? providedClientAssertion() : clientAssertion());
+        }
+        else if (this.clientSecret == null) {
             // RFC 8705, section 2: the certificate authenticates, client_id tells whose
             form.put("client_id", this.clientId);
         }

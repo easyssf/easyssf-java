@@ -1,6 +1,9 @@
 package org.easyssf.receiver.spring.boot;
 
+import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.PrivateKey;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
@@ -23,6 +26,8 @@ import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.stream.SsfStreamVerification;
 import org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider;
+import org.easyssf.receiver.transmitter.FileSsfClientAssertionProvider;
+import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
@@ -32,6 +37,8 @@ import org.springframework.boot.context.properties.source.InvalidConfigurationPr
 import org.springframework.boot.ssl.NoSuchSslBundleException;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundles;
+import org.springframework.boot.ssl.pem.PemContent;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.util.StringUtils;
 
 /**
@@ -172,6 +179,17 @@ public final class SsfTransmitterFactory {
 
     public static SsfTransmitterTokenProvider tokenProvider(String name, SsfTransmitterProperties properties,
             SsfHttpClient httpClient) {
+        return tokenProvider(name, properties, httpClient, null);
+    }
+
+    /**
+     * The token provider of a transmitter.
+     * @param clientAssertionProvider provides the JWT for the client authentication
+     * method {@code client-assertion} when no {@code oauth2.client-assertion.file} is
+     * configured; {@code null} if there is none
+     */
+    public static SsfTransmitterTokenProvider tokenProvider(String name, SsfTransmitterProperties properties,
+            SsfHttpClient httpClient, SsfClientAssertionProvider clientAssertionProvider) {
         if (StringUtils.hasText(properties.getTransmitterAccessToken())) {
             String accessToken = properties.getTransmitterAccessToken();
             return () -> accessToken;
@@ -180,29 +198,92 @@ public final class SsfTransmitterFactory {
         if (oauth2.getTokenUri() == null) {
             return () -> null;
         }
-        // RFC 8705, section 2: the certificate of the HTTP client authenticates, no
-        // secret
-        boolean tlsClientAuthentication = oauth2
-            .getClientAuthenticationMethod() == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.TLS_CLIENT_AUTH;
-        if (!StringUtils.hasText(oauth2.getClientId())
-                || (!tlsClientAuthentication && !StringUtils.hasText(oauth2.getClientSecret()))) {
+        SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod method = oauth2.getClientAuthenticationMethod();
+        // RFC 8705, section 2: the certificate of the HTTP client authenticates; RFC
+        // 7523, section 2.2: a JWT does, which may tell the client as well. No secret
+        // in either case.
+        boolean assertion = method == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.CLIENT_ASSERTION;
+        boolean secret = !assertion
+                && method != SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.TLS_CLIENT_AUTH
+                && method != SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.PRIVATE_KEY_JWT;
+        if ((!assertion && !StringUtils.hasText(oauth2.getClientId()))
+                || (secret && !StringUtils.hasText(oauth2.getClientSecret()))) {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.client-id",
                     oauth2.getClientId(),
                     prefix(name) + "oauth2.client-id and " + prefix(name)
                             + "oauth2.client-secret are required to obtain access tokens from " + prefix(name)
                             + "oauth2.token-uri (no secret with " + prefix(name)
-                            + "oauth2.client-authentication-method=tls-client-auth)");
+                            + "oauth2.client-authentication-method=tls-client-auth, private-key-jwt or client-assertion)");
         }
-        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = tlsClientAuthentication
-                ? ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication(httpClient,
-                        oauth2.getTokenUri(), oauth2.getClientId())
-                : new ClientCredentialsSsfTransmitterTokenProvider(httpClient, oauth2.getTokenUri(),
-                        oauth2.getClientId(), oauth2.getClientSecret());
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = switch (method) {
+            case TLS_CLIENT_AUTH -> ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication(httpClient,
+                    oauth2.getTokenUri(), oauth2.getClientId());
+            case PRIVATE_KEY_JWT -> privateKeyJwtTokenProvider(name, oauth2, httpClient);
+            case CLIENT_ASSERTION ->
+                ClientCredentialsSsfTransmitterTokenProvider.withClientAssertion(httpClient, oauth2.getTokenUri(),
+                        oauth2.getClientId(), clientAssertionProvider(name, oauth2, clientAssertionProvider));
+            default -> new ClientCredentialsSsfTransmitterTokenProvider(httpClient, oauth2.getTokenUri(),
+                    oauth2.getClientId(), oauth2.getClientSecret());
+        };
         tokenProvider.setScopes(oauth2.getScopes());
-        tokenProvider.setAuthenticateWithRequestBody(oauth2
-            .getClientAuthenticationMethod() == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.POST);
+        tokenProvider
+            .setAuthenticateWithRequestBody(method == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.POST);
         tokenProvider.setExpirySafetyWindow(oauth2.getExpirySafetyWindow());
         tokenProvider.setAdditionalParameters(oauth2.getAdditionalParameters());
+        return tokenProvider;
+    }
+
+    private static SsfClientAssertionProvider clientAssertionProvider(String name,
+            SsfTransmitterProperties.Oauth2 oauth2, SsfClientAssertionProvider clientAssertionProvider) {
+        if (oauth2.getClientAssertion().getFile() != null) {
+            // the file may appear later, it is read with every token request
+            return new FileSsfClientAssertionProvider(oauth2.getClientAssertion().getFile());
+        }
+        if (clientAssertionProvider == null) {
+            throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.client-assertion.file", null,
+                    "The file with the client assertion or a SsfClientAssertionProvider bean is required for "
+                            + prefix(name) + "oauth2.client-authentication-method=client-assertion");
+        }
+        return clientAssertionProvider;
+    }
+
+    private static ClientCredentialsSsfTransmitterTokenProvider privateKeyJwtTokenProvider(String name,
+            SsfTransmitterProperties.Oauth2 oauth2, SsfHttpClient httpClient) {
+        SsfTransmitterProperties.Oauth2.PrivateKeyJwt jwt = oauth2.getPrivateKeyJwt();
+        String property = prefix(name) + "oauth2.private-key-jwt.";
+        if (!StringUtils.hasText(jwt.getPrivateKey())) {
+            throw new InvalidConfigurationPropertyValueException(property + "private-key", null,
+                    "The private key to sign the client assertion with is required for " + prefix(name)
+                            + "oauth2.client-authentication-method=private-key-jwt");
+        }
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider;
+        try {
+            // a location or the PEM content itself, like the PEM SSL bundles
+            String pem = PemContent.isPresentInText(jwt.getPrivateKey()) ? jwt.getPrivateKey()
+                    : new DefaultResourceLoader().getResource(jwt.getPrivateKey())
+                        .getContentAsString(StandardCharsets.UTF_8);
+            PrivateKey privateKey = PemContent.of(pem).getPrivateKey(jwt.getPrivateKeyPassword());
+            if (privateKey == null) {
+                throw new IllegalArgumentException("It holds no private key");
+            }
+            tokenProvider = ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt(httpClient,
+                    oauth2.getTokenUri(), oauth2.getClientId(), privateKey, jwt.getKeyId());
+        }
+        catch (IOException | RuntimeException ex) {
+            // never the value: it may be the key itself
+            throw new InvalidConfigurationPropertyValueException(property + "private-key", null,
+                    "The private key could not be read: " + ex.getMessage());
+        }
+        if (StringUtils.hasText(jwt.getAlgorithm())) {
+            try {
+                tokenProvider.setClientAssertionAlgorithm(jwt.getAlgorithm());
+            }
+            catch (IllegalArgumentException ex) {
+                throw new InvalidConfigurationPropertyValueException(property + "algorithm", jwt.getAlgorithm(),
+                        ex.getMessage());
+            }
+        }
+        tokenProvider.setClientAssertionAudience(jwt.getAudience());
         return tokenProvider;
     }
 
