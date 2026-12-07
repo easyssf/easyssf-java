@@ -189,6 +189,8 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
          */
         private DataSize maxResponseSize = DataSize.ofBytes(SsfHttpResponse.DEFAULT_MAX_BODY_SIZE);
 
+        private final Ssl ssl = new Ssl();
+
         public boolean isUseRestClient() {
             return this.useRestClient;
         }
@@ -227,6 +229,35 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
 
         public void setMaxResponseSize(DataSize maxResponseSize) {
             this.maxResponseSize = maxResponseSize;
+        }
+
+        public Ssl getSsl() {
+            return this.ssl;
+        }
+
+        /**
+         * TLS for calls to the transmitter and to the token endpoint.
+         */
+        public static class Ssl {
+
+            /**
+             * Name of the SSL bundle (spring.ssl.bundle.*) for calls to the transmitter
+             * and to the token endpoint: its trust material and, for mutual TLS, the
+             * client certificate of this receiver. When not set, the RestClient uses the
+             * bundle of the HTTP clients of the application
+             * (spring.http.clients.ssl.bundle), and the JDK HTTP client the default of
+             * the JDK.
+             */
+            private String bundle;
+
+            public String getBundle() {
+                return this.bundle;
+            }
+
+            public void setBundle(String bundle) {
+                this.bundle = bundle;
+            }
+
         }
 
     }

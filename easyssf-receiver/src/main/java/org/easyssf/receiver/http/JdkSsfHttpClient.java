@@ -7,6 +7,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.support.SsfAssert;
 
@@ -32,7 +33,20 @@ public class JdkSsfHttpClient implements SsfHttpClient {
     }
 
     public JdkSsfHttpClient(Duration connectTimeout, Duration readTimeout) {
-        this(HttpClient.newBuilder().connectTimeout(connectTimeout).build(), readTimeout);
+        this(connectTimeout, readTimeout, null);
+    }
+
+    /**
+     * A client with a TLS configuration of its own: the trust material to verify the
+     * transmitter with and, for mutual TLS, the key material with the client certificate
+     * of the receiver. The certificate is presented to every server that asks for one,
+     * which is what an authorization server with OAuth 2.0 Mutual-TLS Client
+     * Authentication and a transmitter with certificate-bound access tokens do (RFC 8705,
+     * sections 2 and 3).
+     * @param sslContext the TLS configuration, {@code null} for the default of the JDK
+     */
+    public JdkSsfHttpClient(Duration connectTimeout, Duration readTimeout, SSLContext sslContext) {
+        this(httpClient(connectTimeout, sslContext), readTimeout);
     }
 
     /**
@@ -44,6 +58,15 @@ public class JdkSsfHttpClient implements SsfHttpClient {
         SsfAssert.notNull(readTimeout, "readTimeout must not be null");
         this.httpClient = httpClient;
         this.readTimeout = readTimeout;
+    }
+
+    private static HttpClient httpClient(Duration connectTimeout, SSLContext sslContext) {
+        SsfAssert.notNull(connectTimeout, "connectTimeout must not be null");
+        HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(connectTimeout);
+        if (sslContext != null) {
+            builder.sslContext(sslContext);
+        }
+        return builder.build();
     }
 
     /**

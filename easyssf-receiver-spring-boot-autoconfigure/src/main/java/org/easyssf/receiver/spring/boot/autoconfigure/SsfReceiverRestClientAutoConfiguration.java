@@ -6,6 +6,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
+import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
 import org.easyssf.receiver.spring.boot.http.RestClientSsfHttpClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -17,6 +18,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.http.client.HttpClientSettings;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
@@ -53,16 +56,28 @@ public final class SsfReceiverRestClientAutoConfiguration {
     @ConditionalOnMissingBean(SsfHttpClient.class)
     RestClientSsfHttpClient ssfRestClientHttpClient(RestClient.Builder restClientBuilder,
             ObjectProvider<ClientHttpRequestFactoryBuilder<?>> requestFactoryBuilder,
-            ObjectProvider<HttpClientSettings> httpClientSettings, SsfReceiverProperties properties) {
+            ObjectProvider<HttpClientSettings> httpClientSettings, SsfReceiverProperties properties,
+            ObjectProvider<SslBundles> sslBundles) {
         SsfReceiverProperties.Http http = properties.getHttp();
+        SslBundle sslBundle = SsfTransmitterFactory.sslBundle(http, sslBundles.getIfAvailable());
         // the builder may be shared with the application
         RestClient.Builder builder = restClientBuilder.clone();
         ClientHttpRequestFactoryBuilder<?> factoryBuilder = requestFactoryBuilder.getIfAvailable();
+        if (factoryBuilder == null && sslBundle != null) {
+            // the bundle of the receiver needs a request factory of its own
+            factoryBuilder = ClientHttpRequestFactoryBuilder.detect();
+        }
         if (factoryBuilder != null) {
             HttpClientSettings settings = httpClientSettings.getIfAvailable(HttpClientSettings::defaults);
             Duration connectTimeout = timeout(http.getConnectTimeout(), settings.connectTimeout());
             Duration readTimeout = timeout(http.getReadTimeout(), settings.readTimeout());
-            builder.requestFactory(factoryBuilder.build(settings.withTimeouts(connectTimeout, readTimeout)));
+            settings = settings.withTimeouts(connectTimeout, readTimeout);
+            if (sslBundle != null) {
+                // instead of spring.http.clients.ssl.bundle: the client certificate of
+                // the receiver goes to the transmitter and its token endpoint only
+                settings = settings.withSslBundle(sslBundle);
+            }
+            builder.requestFactory(factoryBuilder.build(settings));
         }
         if (StringUtils.hasText(http.getUserAgent())) {
             builder.defaultHeader(HttpHeaders.USER_AGENT, http.getUserAgent());

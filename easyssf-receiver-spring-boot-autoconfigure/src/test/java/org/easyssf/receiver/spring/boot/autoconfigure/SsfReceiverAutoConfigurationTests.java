@@ -2,13 +2,17 @@ package org.easyssf.receiver.spring.boot.autoconfigure;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
+import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.jdbc.JdbcSsfJtiDedupStore;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.jdbc.JdbcSsfStoreCleanup;
@@ -37,6 +41,7 @@ import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
+import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitters;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.Test;
@@ -50,6 +55,13 @@ import org.springframework.boot.restclient.RestClientCustomizer;
 import org.springframework.boot.restclient.autoconfigure.RestClientAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
+import org.springframework.boot.ssl.DefaultSslBundleRegistry;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.SslBundleKey;
+import org.springframework.boot.ssl.SslBundles;
+import org.springframework.boot.ssl.SslManagerBundle;
+import org.springframework.boot.ssl.SslOptions;
+import org.springframework.boot.ssl.SslStoreBundle;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
@@ -584,6 +596,77 @@ class SsfReceiverAutoConfigurationTests {
     }
 
     @Test
+    void oauth2TokenUriNeedsClientIdButNoSecretWithTlsClientAuthentication() {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                    "easyssf.receiver.oauth2.client-authentication-method=tls-client-auth")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oauth2.client-id");
+            });
+        this.webContextRunner.withUserConfiguration(TokenEndpointConfiguration.class)
+            .withPropertyValues("easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                    "easyssf.receiver.oauth2.client-id=receiver",
+                    "easyssf.receiver.oauth2.client-authentication-method=tls-client-auth")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+                // RFC 8705, section 2: client_id in the request, no secret
+                SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
+                assertThat(request.body()).isEqualTo("grant_type=client_credentials&client_id=receiver");
+                assertThat(request.headers()).doesNotContainKey("Authorization");
+            });
+    }
+
+    @Test
+    void failsWhenTheSslBundleForCallsToTheTransmitterDoesNotExist() {
+        this.webContextRunner.withPropertyValues("easyssf.receiver.http.ssl.bundle=receiver").run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .hasMessageContaining("easyssf.receiver.http.ssl.bundle")
+                .hasMessageContaining("spring.ssl.bundle");
+        });
+        this.webContextRunner.withUserConfiguration(SslBundleConfiguration.class)
+            .withConfiguration(REST_CLIENT)
+            .withPropertyValues("easyssf.receiver.http.ssl.bundle=other")
+            .run((context) -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void sslBundleAppliesToTheJdkClientTheRestClientAndTheLongPollClient() {
+        // none configured: the bundles of the application are left alone
+        this.webContextRunner.withUserConfiguration(SslBundleConfiguration.class).run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(RecordingSslBundle.class).uses()).isZero();
+        });
+        this.webContextRunner.withUserConfiguration(SslBundleConfiguration.class)
+            .withPropertyValues("easyssf.receiver.http.ssl.bundle=receiver")
+            .run((context) -> {
+                assertThat(context).hasNotFailed().hasSingleBean(JdkSsfHttpClient.class);
+                assertThat(context.getBean(RecordingSslBundle.class).uses()).isEqualTo(1);
+            });
+        this.webContextRunner.withUserConfiguration(SslBundleConfiguration.class)
+            .withConfiguration(REST_CLIENT)
+            .withPropertyValues("easyssf.receiver.http.ssl.bundle=receiver")
+            .run((context) -> {
+                assertThat(context).hasNotFailed().hasSingleBean(RestClientSsfHttpClient.class);
+                assertThat(context.getBean(RecordingSslBundle.class).uses()).isEqualTo(1);
+            });
+        // the JDK client of a long poll presents the certificate as the RestClient does:
+        // an access token bound to it is of no use otherwise (RFC 8705, section 3)
+        this.webContextRunner.withUserConfiguration(SslBundleConfiguration.class)
+            .withConfiguration(REST_CLIENT)
+            .withPropertyValues("easyssf.receiver.http.ssl.bundle=receiver", "easyssf.receiver.delivery-method=poll",
+                    "easyssf.receiver.poll.endpoint-url=https://idp.example/realms/test/poll",
+                    "easyssf.receiver.poll.long-polling=true", "easyssf.receiver.poll.auto-startup=false")
+            .run((context) -> {
+                assertThat(context).hasNotFailed().hasSingleBean(RestClientSsfHttpClient.class);
+                assertThat(context.getBean(RecordingSslBundle.class).uses()).isEqualTo(2);
+            });
+    }
+
+    @Test
     void recordsMetricsWhenApplicationHasMeterRegistry() {
         this.webContextRunner.withUserConfiguration(MeterRegistryConfiguration.class)
             .run((context) -> assertThat(context).hasSingleBean(MicrometerSsfReceiverMetrics.class));
@@ -612,6 +695,85 @@ class SsfReceiverAutoConfigurationTests {
         SecurityFilterChain applicationSecurityFilterChain(HttpSecurity http) {
             http.authorizeHttpRequests((requests) -> requests.anyRequest().authenticated());
             return http.build();
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class TokenEndpointConfiguration {
+
+        @Bean
+        List<SsfHttpRequest> tokenRequests() {
+            return new CopyOnWriteArrayList<>();
+        }
+
+        @Bean
+        SsfHttpClient tokenEndpoint(List<SsfHttpRequest> tokenRequests) {
+            return (request) -> {
+                tokenRequests.add(request);
+                return new SsfHttpResponse(200, Map.of(), "{\"access_token\":\"t-1\",\"expires_in\":300}");
+            };
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class SslBundleConfiguration {
+
+        @Bean
+        RecordingSslBundle receiverSslBundle() {
+            return new RecordingSslBundle();
+        }
+
+        @Bean
+        SslBundles sslBundles(RecordingSslBundle receiverSslBundle) {
+            return new DefaultSslBundleRegistry("receiver", receiverSslBundle);
+        }
+
+    }
+
+    /**
+     * Counts the SSL contexts made of it, one for every HTTP client it is given to.
+     */
+    static class RecordingSslBundle implements SslBundle {
+
+        private final SslBundle bundle = SslBundle.of(SslStoreBundle.NONE);
+
+        private final AtomicInteger uses = new AtomicInteger();
+
+        int uses() {
+            return this.uses.get();
+        }
+
+        @Override
+        public SSLContext createSslContext() {
+            this.uses.incrementAndGet();
+            return this.bundle.createSslContext();
+        }
+
+        @Override
+        public SslStoreBundle getStores() {
+            return this.bundle.getStores();
+        }
+
+        @Override
+        public SslBundleKey getKey() {
+            return this.bundle.getKey();
+        }
+
+        @Override
+        public SslOptions getOptions() {
+            return this.bundle.getOptions();
+        }
+
+        @Override
+        public String getProtocol() {
+            return this.bundle.getProtocol();
+        }
+
+        @Override
+        public SslManagerBundle getManagers() {
+            return this.bundle.getManagers();
         }
 
     }
