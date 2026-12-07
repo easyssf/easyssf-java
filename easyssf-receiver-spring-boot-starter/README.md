@@ -394,6 +394,59 @@ easyssf:
 For anything else provide a `SsfTransmitterTokenProvider` bean. Metadata and JWK Set are fetched
 without authentication.
 
+An authorization server that authenticates its clients with a signed JWT (`private_key_jwt`, OpenID
+Connect Core 1.0, section 9 and RFC 7523) gets one signed with the private key of the receiver:
+
+```yaml
+easyssf:
+  receiver:
+    oauth2:
+      token-uri: https://idp.example/realms/demo/protocol/openid-connect/token
+      client-id: my-receiver
+      client-authentication-method: private-key-jwt
+      private-key-jwt:
+        private-key: file:/etc/ssf/receiver.key   # RSA or EC, PEM; a location or the PEM content
+        key-id: receiver-2026                     # optional, the kid of the key in the client's JWK Set
+```
+
+- Every token request carries a new JWT that is valid for a minute, with the client id as `iss` and
+  `sub` and the token endpoint as `aud`; set `private-key-jwt.audience` for an authorization server
+  that expects its issuer there.
+- The algorithm follows the key: `RS256` for an RSA key, `ES256`, `ES384` or `ES512` by the curve of
+  an EC key. `private-key-jwt.algorithm` selects another one for an RSA key, such as `PS256`.
+- Register the public key, as a certificate or a JWK Set, with the client at the authorization server.
+
+Where the platform issues a JWT for the workload, such as the projected service account token of a
+Kubernetes pod, and the authorization server federates with the issuer of the platform, the receiver
+authenticates with that JWT instead of one it signs (RFC 7523, section 2.2):
+
+```yaml
+easyssf:
+  receiver:
+    oauth2:
+      token-uri: https://idp.example/realms/demo/protocol/openid-connect/token
+      client-id: my-receiver                      # optional, if the assertion tells the client
+      client-authentication-method: client-assertion
+      client-assertion:
+        file: /var/run/secrets/tokens/ssf-receiver
+```
+
+- The file is read for every token request, as the platform replaces the token before it expires.
+  The audience and lifetime of the token are those the platform was asked for, for Kubernetes in the
+  `serviceAccountToken` projection of the pod.
+- Without `client-assertion.file` the JWT comes from the `SsfClientAssertionProvider` bean of the
+  application, for a platform that hands it out in another way (a metadata service, an agent):
+
+  ```java
+  @Bean
+  SsfClientAssertionProvider ssfClientAssertionProvider(WorkloadIdentity identity) {
+      return () -> identity.tokenFor("https://idp.example/realms/demo");
+  }
+  ```
+
+  The bean serves the default transmitter. A transmitter under `easyssf.receiver.transmitters` reads
+  a file, or gets its token provider from a `SsfTransmitterCustomizer`.
+
 An authorization server that authenticates its clients with mutual TLS (RFC 8705, `tls_client_auth`
 or `self_signed_tls_client_auth`) gets the client certificate of the receiver from an
 [SSL bundle](https://docs.spring.io/spring-boot/reference/features/ssl.html) instead of a secret:
@@ -492,9 +545,15 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.http.ssl.bundle` | | Name of the SSL bundle (`spring.ssl.bundle.*`) for calls to the transmitter and the token endpoint: trust material and, for mutual TLS, the client certificate. Unset, `spring.http.clients.ssl.bundle` applies to the `RestClient` and the default of the JDK otherwise. |
 | `easyssf.receiver.transmitter-access-token` | | Static access token for stream management and polling. |
 | `easyssf.receiver.oauth2.token-uri` | | Token endpoint for the client credentials grant. |
-| `easyssf.receiver.oauth2.client-id` / `client-secret` | | No secret with `tls-client-auth`. |
+| `easyssf.receiver.oauth2.client-id` / `client-secret` | | No secret with `private-key-jwt`, `client-assertion` and `tls-client-auth`; the client id is optional with `client-assertion`. |
 | `easyssf.receiver.oauth2.scopes` | | |
-| `easyssf.receiver.oauth2.client-authentication-method` | `basic` | `basic` (`client_secret_basic`), `post` (`client_secret_post`) or `tls-client-auth` (RFC 8705, with the client certificate of `easyssf.receiver.http.ssl.bundle`). |
+| `easyssf.receiver.oauth2.client-authentication-method` | `basic` | `basic` (`client_secret_basic`), `post` (`client_secret_post`), `private-key-jwt` (a JWT signed with `private-key-jwt.private-key`), `client-assertion` (a JWT of the platform, from `client-assertion.file` or a `SsfClientAssertionProvider` bean) or `tls-client-auth` (RFC 8705, with the client certificate of `easyssf.receiver.http.ssl.bundle`). |
+| `easyssf.receiver.oauth2.private-key-jwt.private-key` | | RSA or EC private key in PEM format to sign the client assertion with: a location (`file:`, `classpath:`) or the PEM content. |
+| `easyssf.receiver.oauth2.private-key-jwt.private-key-password` | | Password of an encrypted private key. |
+| `easyssf.receiver.oauth2.private-key-jwt.key-id` | | `kid` header of the client assertion. |
+| `easyssf.receiver.oauth2.private-key-jwt.algorithm` | by the key | `RS256` for an RSA key, `ES256`, `ES384` or `ES512` for an EC key; `RS384`, `RS512`, `PS256`, `PS384` or `PS512` can be set for an RSA key. |
+| `easyssf.receiver.oauth2.private-key-jwt.audience` | the token endpoint | `aud` of the client assertion. |
+| `easyssf.receiver.oauth2.client-assertion.file` | | File with the JWT to authenticate with, read for every token request, such as a projected Kubernetes service account token. |
 | `easyssf.receiver.oauth2.expiry-safety-window` | `30s` | How long before its expiry an access token is renewed, at most a quarter of its lifetime. |
 | `easyssf.receiver.oauth2.additional-parameters.*` | | Form parameters sent with the token request in addition to the grant. |
 | `easyssf.receiver.stream.management` | `transmitter` | `receiver` makes the application create or update its stream on startup. |
@@ -543,7 +602,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 
 Beans you can replace: `SsfSetVerifier`, `SsfTransmitterMetadataResolver`, `SsfJtiDedupStore`,
 `SsfTokenRevocationStore`, `SsfRevokedTokenValidator`, `SsfSessionTerminator`, `SsfSessionMatcher`,
-`SsfTransmitterTokenProvider`, `SsfStreamClient`, `SsfStreamRegistrar`, `SsfPoller`, `SsfReceiverMetrics`,
+`SsfTransmitterTokenProvider`, `SsfClientAssertionProvider`, `SsfStreamClient`, `SsfStreamRegistrar`, `SsfPoller`, `SsfReceiverMetrics`,
 `SsfHttpClient`, `SsfPushHandler`.
 
 ## Not included (yet)

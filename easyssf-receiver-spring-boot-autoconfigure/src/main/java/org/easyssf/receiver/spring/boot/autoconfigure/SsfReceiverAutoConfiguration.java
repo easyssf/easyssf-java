@@ -28,6 +28,7 @@ import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.stream.SsfStreamVerification;
+import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
@@ -144,9 +145,10 @@ public final class SsfReceiverAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
-    SsfTransmitterTokenProvider ssfTransmitterTokenProvider(SsfReceiverProperties properties,
-            SsfHttpClient httpClient) {
-        return SsfTransmitterFactory.tokenProvider(SsfTransmitter.DEFAULT_NAME, properties, httpClient);
+    SsfTransmitterTokenProvider ssfTransmitterTokenProvider(SsfReceiverProperties properties, SsfHttpClient httpClient,
+            ObjectProvider<SsfClientAssertionProvider> clientAssertionProvider) {
+        return SsfTransmitterFactory.tokenProvider(SsfTransmitter.DEFAULT_NAME, properties, httpClient,
+                clientAssertionProvider.getIfAvailable());
     }
 
     @Bean

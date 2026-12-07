@@ -1,6 +1,7 @@
 package org.easyssf.receiver.spring.boot;
 
 import java.net.URI;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -157,13 +158,15 @@ public class SsfTransmitterProperties {
         private URI tokenUri;
 
         /**
-         * Client id of this receiver.
+         * Client id of this receiver. Optional with 'client-assertion', for an
+         * authorization server that tells the client by the assertion.
          */
         private String clientId;
 
         /**
          * Client secret of this receiver. Not needed when it authenticates with its TLS
-         * client certificate ('tls-client-auth').
+         * client certificate ('tls-client-auth') or a JWT ('private-key-jwt',
+         * 'client-assertion').
          */
         private String clientSecret;
 
@@ -174,9 +177,13 @@ public class SsfTransmitterProperties {
 
         /**
          * How the client authenticates at the token endpoint: 'basic'
-         * (client_secret_basic), 'post' (client_secret_post) or 'tls-client-auth' with
-         * the client certificate of the SSL bundle 'easyssf.receiver.http.ssl.bundle'
-         * (tls_client_auth and self_signed_tls_client_auth of RFC 8705).
+         * (client_secret_basic), 'post' (client_secret_post), 'private-key-jwt' with a
+         * JWT signed with the key of 'private-key-jwt.private-key' (private_key_jwt),
+         * 'client-assertion' with a JWT of the platform, read from
+         * 'client-assertion.file' or provided by a SsfClientAssertionProvider bean, or
+         * 'tls-client-auth' with the client certificate of the SSL bundle
+         * 'easyssf.receiver.http.ssl.bundle' (tls_client_auth and
+         * self_signed_tls_client_auth of RFC 8705).
          */
         private ClientAuthenticationMethod clientAuthenticationMethod = ClientAuthenticationMethod.BASIC;
 
@@ -191,6 +198,10 @@ public class SsfTransmitterProperties {
          * extensions of the token endpoint.
          */
         private final Map<String, String> additionalParameters = new LinkedHashMap<>();
+
+        private final PrivateKeyJwt privateKeyJwt = new PrivateKeyJwt();
+
+        private final ClientAssertion clientAssertion = new ClientAssertion();
 
         public URI getTokenUri() {
             return this.tokenUri;
@@ -244,6 +255,115 @@ public class SsfTransmitterProperties {
             return this.additionalParameters;
         }
 
+        public PrivateKeyJwt getPrivateKeyJwt() {
+            return this.privateKeyJwt;
+        }
+
+        public ClientAssertion getClientAssertion() {
+            return this.clientAssertion;
+        }
+
+        /**
+         * The JWT of the platform the client authenticates with at the token endpoint,
+         * with the client authentication method 'client-assertion'.
+         */
+        public static class ClientAssertion {
+
+            /**
+             * File that holds the JWT, such as the projected service account token of a
+             * Kubernetes pod. It is read for every token request. When not set, the
+             * SsfClientAssertionProvider bean of the application provides the JWT.
+             */
+            private Path file;
+
+            public Path getFile() {
+                return this.file;
+            }
+
+            public void setFile(Path file) {
+                this.file = file;
+            }
+
+        }
+
+        /**
+         * The JWT the client authenticates with at the token endpoint, with the client
+         * authentication method 'private-key-jwt'.
+         */
+        public static class PrivateKeyJwt {
+
+            /**
+             * Private key of this receiver to sign the JWT with, an RSA or EC key in PEM
+             * format: its location ('file:/etc/ssf/receiver.key', 'classpath:...') or the
+             * PEM content itself.
+             */
+            private String privateKey;
+
+            /**
+             * Password of the private key, if it is encrypted.
+             */
+            private String privateKeyPassword;
+
+            /**
+             * Key id ('kid') of the JWT, by which the authorization server picks the key
+             * from the JWK Set of the client. None is sent when not set.
+             */
+            private String keyId;
+
+            /**
+             * JWS algorithm of the JWT. When not set: RS256 for an RSA key, ES256, ES384
+             * or ES512 by the curve of an EC key.
+             */
+            private String algorithm;
+
+            /**
+             * Audience ('aud') of the JWT, for an authorization server that expects its
+             * issuer there. The token endpoint when not set.
+             */
+            private String audience;
+
+            public String getPrivateKey() {
+                return this.privateKey;
+            }
+
+            public void setPrivateKey(String privateKey) {
+                this.privateKey = privateKey;
+            }
+
+            public String getPrivateKeyPassword() {
+                return this.privateKeyPassword;
+            }
+
+            public void setPrivateKeyPassword(String privateKeyPassword) {
+                this.privateKeyPassword = privateKeyPassword;
+            }
+
+            public String getKeyId() {
+                return this.keyId;
+            }
+
+            public void setKeyId(String keyId) {
+                this.keyId = keyId;
+            }
+
+            public String getAlgorithm() {
+                return this.algorithm;
+            }
+
+            public void setAlgorithm(String algorithm) {
+                this.algorithm = algorithm;
+            }
+
+            public String getAudience() {
+                return this.audience;
+            }
+
+            public void setAudience(String audience) {
+                this.audience = audience;
+            }
+
+        }
+
         public enum ClientAuthenticationMethod {
 
             /**
@@ -255,6 +375,19 @@ public class SsfTransmitterProperties {
              * {@code client_secret_post}: the secret in the request body.
              */
             POST,
+
+            /**
+             * {@code private_key_jwt} (OpenID Connect Core 1.0, section 9; RFC 7523): a
+             * JWT signed with the private key of the client.
+             */
+            PRIVATE_KEY_JWT,
+
+            /**
+             * A JWT the client is given instead of one it signs (RFC 7523, section 2.2),
+             * such as the service account token of a Kubernetes pod: from a file or an
+             * {@code SsfClientAssertionProvider}.
+             */
+            CLIENT_ASSERTION,
 
             /**
              * {@code tls_client_auth} or {@code self_signed_tls_client_auth} (RFC 8705,

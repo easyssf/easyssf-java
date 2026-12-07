@@ -16,6 +16,23 @@ The notable changes of every release. The section of a version is the text of it
   the key and trust material. The same HTTP client calls the transmitter, so certificate-bound access
   tokens (RFC 8705, section 3) work at the stream management and poll endpoints. The Quarkus
   extension can mirror both with a client authentication method and its TLS registry.
+- The receiver can authenticate at the token endpoint with a JWT signed with its private key,
+  `private_key_jwt` (OpenID Connect Core 1.0, section 9; RFC 7523). New API:
+  `ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt` for an RSA or EC key, with
+  `setClientAssertionAlgorithm` and `setClientAssertionAudience`. In the Spring Boot starter:
+  `easyssf.receiver.oauth2.client-authentication-method=private-key-jwt` and
+  `easyssf.receiver.oauth2.private-key-jwt.*` (`private-key`, `private-key-password`, `key-id`,
+  `algorithm`, `audience`). The Quarkus extension can mirror the method and the key.
+- The receiver can authenticate at the token endpoint with a JWT it is given instead of one it signs
+  (RFC 7523, section 2.2), for platforms that issue a token for the workload, such as the projected
+  service account token of a Kubernetes pod. New API: `SsfClientAssertionProvider`, the interface to
+  obtain the assertion, `FileSsfClientAssertionProvider`, which reads it from a file for every token
+  request, and `ClientCredentialsSsfTransmitterTokenProvider.withClientAssertion`, where the client
+  id is optional. In the Spring Boot starter:
+  `easyssf.receiver.oauth2.client-authentication-method=client-assertion` with
+  `easyssf.receiver.oauth2.client-assertion.file` or a `SsfClientAssertionProvider` bean, and the
+  overload `SsfTransmitterFactory.tokenProvider(name, properties, httpClient, clientAssertionProvider)`.
+  The Quarkus extension can mirror the method, the file and the interface.
 - Spring Boot starter: `easyssf.receiver.oauth2.client-authentication-method=tls-client-auth`, which
   needs no `client-secret`, and `easyssf.receiver.http.ssl.bundle`, the SSL bundle with the client
   certificate and trust material for calls to the transmitter and the token endpoint. It applies to

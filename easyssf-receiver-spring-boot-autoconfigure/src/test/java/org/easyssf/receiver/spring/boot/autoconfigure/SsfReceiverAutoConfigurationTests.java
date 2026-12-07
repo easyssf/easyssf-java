@@ -1,6 +1,14 @@
 package org.easyssf.receiver.spring.boot.autoconfigure;
 
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -40,11 +48,13 @@ import org.easyssf.receiver.spring.boot.web.SsfPushEndpoint;
 import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
+import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
 import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitters;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
 import org.springframework.boot.http.client.autoconfigure.HttpClientAutoConfiguration;
@@ -71,6 +81,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jwt.SignedJWT;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -617,6 +631,120 @@ class SsfReceiverAutoConfigurationTests {
                 assertThat(request.body()).isEqualTo("grant_type=client_credentials&client_id=receiver");
                 assertThat(request.headers()).doesNotContainKey("Authorization");
             });
+    }
+
+    @Test
+    void privateKeyJwtNeedsAPrivateKeyThatCanBeReadAndAnAlgorithmThatFitsIt(@TempDir Path directory) throws Exception {
+        WebApplicationContextRunner runner = this.webContextRunner.withPropertyValues(
+                "easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                "easyssf.receiver.oauth2.client-id=receiver",
+                "easyssf.receiver.oauth2.client-authentication-method=private-key-jwt");
+        runner.run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .hasMessageContaining("easyssf.receiver.oauth2.private-key-jwt.private-key");
+        });
+        runner
+            .withPropertyValues(
+                    "easyssf.receiver.oauth2.private-key-jwt.private-key=file:" + directory.resolve("missing.key"))
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("could not be read");
+            });
+        runner
+            .withPropertyValues("easyssf.receiver.oauth2.private-key-jwt.private-key=" + pem(rsaKeyPair()),
+                    "easyssf.receiver.oauth2.private-key-jwt.algorithm=ES256")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oauth2.private-key-jwt.algorithm")
+                    .hasMessageNotContaining("PRIVATE KEY");
+            });
+    }
+
+    @Test
+    void privateKeyJwtSignsTheClientAssertionWithTheConfiguredKey(@TempDir Path directory) throws Exception {
+        KeyPair keyPair = rsaKeyPair();
+        Path keyFile = Files.writeString(directory.resolve("receiver.key"), pem(keyPair));
+        // the key from a file and as the value of the property
+        for (String privateKey : List.of("file:" + keyFile, pem(keyPair))) {
+            this.webContextRunner.withUserConfiguration(TokenEndpointConfiguration.class)
+                .withPropertyValues("easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                        "easyssf.receiver.oauth2.client-id=receiver",
+                        "easyssf.receiver.oauth2.client-authentication-method=private-key-jwt",
+                        "easyssf.receiver.oauth2.private-key-jwt.private-key=" + privateKey,
+                        "easyssf.receiver.oauth2.private-key-jwt.key-id=key-1",
+                        "easyssf.receiver.oauth2.private-key-jwt.algorithm=PS256",
+                        "easyssf.receiver.oauth2.private-key-jwt.audience=https://idp.example")
+                .run((context) -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+                    SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
+                    assertThat(request.headers()).doesNotContainKey("Authorization");
+                    assertThat(request.body()).contains("client_id=receiver").doesNotContain("client_secret");
+                    String encoded = request.body().substring(request.body().indexOf("client_assertion=") + 17);
+                    SignedJWT assertion = SignedJWT.parse(URLDecoder.decode(encoded, StandardCharsets.UTF_8));
+                    assertThat(assertion.getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.PS256);
+                    assertThat(assertion.getHeader().getKeyID()).isEqualTo("key-1");
+                    assertThat(assertion.verify(new RSASSAVerifier((RSAPublicKey) keyPair.getPublic()))).isTrue();
+                    assertThat(assertion.getJWTClaimsSet().getIssuer()).isEqualTo("receiver");
+                    assertThat(assertion.getJWTClaimsSet().getAudience()).containsExactly("https://idp.example");
+                });
+        }
+    }
+
+    @Test
+    void clientAssertionNeedsAFileOrAProviderOfTheApplication() {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                    "easyssf.receiver.oauth2.client-authentication-method=client-assertion")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oauth2.client-assertion.file")
+                    .hasMessageContaining("SsfClientAssertionProvider");
+            });
+    }
+
+    @Test
+    void clientAssertionComesFromTheFileOrTheProviderOfTheApplication(@TempDir Path directory) throws Exception {
+        Path file = Files.writeString(directory.resolve("token"), "from.the.file\n");
+        WebApplicationContextRunner runner = this.webContextRunner
+            .withUserConfiguration(TokenEndpointConfiguration.class)
+            .withBean(SsfClientAssertionProvider.class, () -> () -> "from.the.bean")
+            .withPropertyValues("easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                    "easyssf.receiver.oauth2.client-authentication-method=client-assertion");
+        // no client id configured: the assertion tells the client
+        runner.run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+            SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
+            assertThat(request.headers()).doesNotContainKey("Authorization");
+            assertThat(request.body()).isEqualTo("grant_type=client_credentials&client_assertion_type="
+                    + "urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer"
+                    + "&client_assertion=from.the.bean");
+        });
+        runner
+            .withPropertyValues("easyssf.receiver.oauth2.client-id=receiver",
+                    "easyssf.receiver.oauth2.client-assertion.file=" + file)
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                context.getBean(SsfTransmitterTokenProvider.class).getAccessToken();
+                SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
+                assertThat(request.body()).contains("client_id=receiver").endsWith("&client_assertion=from.the.file");
+            });
+    }
+
+    private static KeyPair rsaKeyPair() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        return generator.generateKeyPair();
+    }
+
+    private static String pem(KeyPair keyPair) {
+        return "-----BEGIN PRIVATE KEY-----\n"
+                + Base64.getMimeEncoder(64, new byte[] { '\n' }).encodeToString(keyPair.getPrivate().getEncoded())
+                + "\n-----END PRIVATE KEY-----\n";
     }
 
     @Test

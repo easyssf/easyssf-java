@@ -1,19 +1,40 @@
 package org.easyssf.receiver.transmitter;
 
+import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.entry;
 
 class ClientCredentialsSsfTransmitterTokenProviderTests {
 
@@ -70,6 +91,159 @@ class ClientCredentialsSsfTransmitterTokenProviderTests {
         assertThat(this.http.requests().get(0).body())
             .isEqualTo("grant_type=client_credentials&scope=ssf.read&client_id=receiver");
         assertThat(this.http.requests().get(0).headers()).doesNotContainKey("Authorization");
+    }
+
+    @Test
+    void privateKeyJwtNeedsAKeyAndAnAlgorithmThatFitsIt() throws Exception {
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt(this.http, TOKEN_URI,
+                    "receiver", null, null))
+            .withMessageContaining("privateKey");
+        PrivateKey ed25519 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPrivate();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt(this.http, TOKEN_URI,
+                    "receiver", ed25519, null))
+            .withMessageContaining("RSA key or an EC key");
+        ClientCredentialsSsfTransmitterTokenProvider ec = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", keyPair("EC", 256).getPrivate(), null);
+        assertThatIllegalArgumentException().isThrownBy(() -> ec.setClientAssertionAlgorithm("RS256"))
+            .withMessageContaining("does not fit");
+        assertThatIllegalArgumentException().isThrownBy(() -> ec.setClientAssertionAlgorithm("ES384"))
+            .withMessageContaining("does not fit");
+        // only a client with a key signs
+        assertThatIllegalArgumentException().isThrownBy(() -> this.provider.setClientAssertionAlgorithm("RS256"))
+            .withMessageContaining("private_key_jwt");
+    }
+
+    @Test
+    void privateKeyJwtSendsANewSignedAssertionWithEveryTokenRequest() throws Exception {
+        KeyPair keyPair = keyPair("RSA", 2048);
+        ClientCredentialsSsfTransmitterTokenProvider privateKeyJwt = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", keyPair.getPrivate(), "key-1");
+        privateKeyJwt.setClock(this.clock);
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1)).respond(200, TOKEN_RESPONSE.formatted(2));
+        assertThat(privateKeyJwt.getAccessToken()).isEqualTo("t-1");
+        privateKeyJwt.invalidate();
+        assertThat(privateKeyJwt.getAccessToken()).isEqualTo("t-2");
+
+        Map<String, String> form = form(this.http.requests().get(0).body());
+        assertThat(this.http.requests().get(0).headers()).doesNotContainKey("Authorization");
+        assertThat(form).containsEntry("grant_type", "client_credentials")
+            .containsEntry("client_id", "receiver")
+            .containsEntry("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+            .doesNotContainKey("client_secret");
+        SignedJWT assertion = SignedJWT.parse(form.get("client_assertion"));
+        assertThat(assertion.getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.RS256);
+        assertThat(assertion.getHeader().getKeyID()).isEqualTo("key-1");
+        assertThat(assertion.verify(new RSASSAVerifier((RSAPublicKey) keyPair.getPublic()))).isTrue();
+        // RFC 7523, section 3
+        JWTClaimsSet claims = assertion.getJWTClaimsSet();
+        assertThat(claims.getIssuer()).isEqualTo("receiver");
+        assertThat(claims.getSubject()).isEqualTo("receiver");
+        assertThat(claims.getAudience()).containsExactly(TOKEN_URI.toString());
+        assertThat(claims.getIssueTime()).isEqualTo(Date.from(this.clock.instant()));
+        assertThat(claims.getExpirationTime()).isEqualTo(Date.from(this.clock.instant().plusSeconds(60)));
+        assertThat(claims.getJWTID()).isNotBlank()
+            .isNotEqualTo(SignedJWT.parse(form(this.http.requests().get(1).body()).get("client_assertion"))
+                .getJWTClaimsSet()
+                .getJWTID());
+    }
+
+    @Test
+    void privateKeyJwtAlgorithmFollowsTheKeyAndAudienceAndAlgorithmAreConfigurable() throws Exception {
+        KeyPair ec = keyPair("EC", 384);
+        ClientCredentialsSsfTransmitterTokenProvider withEcKey = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", ec.getPrivate(), null);
+        withEcKey.setClientAssertionAudience("https://idp.example");
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1));
+        withEcKey.getAccessToken();
+        SignedJWT assertion = SignedJWT.parse(form(this.http.requests().get(0).body()).get("client_assertion"));
+        assertThat(assertion.getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.ES384);
+        assertThat(assertion.getHeader().getKeyID()).isNull();
+        assertThat(assertion.verify(new ECDSAVerifier((ECPublicKey) ec.getPublic()))).isTrue();
+        assertThat(assertion.getJWTClaimsSet().getAudience()).containsExactly("https://idp.example");
+
+        KeyPair rsa = keyPair("RSA", 2048);
+        ClientCredentialsSsfTransmitterTokenProvider withPss = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", rsa.getPrivate(), null);
+        withPss.setClientAssertionAlgorithm("PS256");
+        this.http.respond(200, TOKEN_RESPONSE.formatted(2));
+        withPss.getAccessToken();
+        assertion = SignedJWT.parse(form(this.http.requests().get(1).body()).get("client_assertion"));
+        assertThat(assertion.getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.PS256);
+        assertThat(assertion.verify(new RSASSAVerifier((RSAPublicKey) rsa.getPublic()))).isTrue();
+    }
+
+    @Test
+    void failsWithoutClientAssertionAndAsksForItAgain(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("token");
+        ClientCredentialsSsfTransmitterTokenProvider federated = ClientCredentialsSsfTransmitterTokenProvider
+            .withClientAssertion(this.http, TOKEN_URI, "receiver", new FileSsfClientAssertionProvider(file));
+        // no file yet, an empty one, a provider without an assertion: no token request
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(federated::getAccessToken)
+            .withMessageContaining("client assertion")
+            .withRootCauseInstanceOf(IOException.class);
+        Files.writeString(file, " \n");
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(federated::getAccessToken)
+            .havingCause()
+            .withMessageContaining("is empty");
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class)
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider
+                .withClientAssertion(this.http, TOKEN_URI, "receiver", () -> null)
+                .getAccessToken());
+        assertThat(this.http.requests()).isEmpty();
+        assertThatIllegalArgumentException().isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider
+            .withClientAssertion(this.http, TOKEN_URI, "receiver", null));
+
+        Files.writeString(file, "header.claims.signature\n");
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1));
+        assertThat(federated.getAccessToken()).isEqualTo("t-1");
+    }
+
+    @Test
+    void clientAssertionIsReadFromTheFileForEveryTokenRequest(@TempDir Path directory) throws Exception {
+        Path file = Files.writeString(directory.resolve("token"), "first.jwt.assertion\n");
+        ClientCredentialsSsfTransmitterTokenProvider federated = ClientCredentialsSsfTransmitterTokenProvider
+            .withClientAssertion(this.http, TOKEN_URI, null, new FileSsfClientAssertionProvider(file));
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1)).respond(200, TOKEN_RESPONSE.formatted(2));
+        assertThat(federated.getAccessToken()).isEqualTo("t-1");
+        // the platform replaced the token
+        Files.writeString(file, "second.jwt.assertion");
+        federated.invalidate();
+        assertThat(federated.getAccessToken()).isEqualTo("t-2");
+
+        // RFC 7523, section 2.2; no client id was given, so none is sent
+        assertThat(this.http.requests().get(0).headers()).doesNotContainKey("Authorization");
+        assertThat(form(this.http.requests().get(0).body())).containsOnly(entry("grant_type", "client_credentials"),
+                entry("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"),
+                entry("client_assertion", "first.jwt.assertion"));
+        assertThat(form(this.http.requests().get(1).body())).containsEntry("client_assertion", "second.jwt.assertion");
+    }
+
+    @Test
+    void clientAssertionOfAProviderIsSentWithTheClientId() {
+        ClientCredentialsSsfTransmitterTokenProvider federated = ClientCredentialsSsfTransmitterTokenProvider
+            .withClientAssertion(this.http, TOKEN_URI, "receiver", () -> "a.b.c");
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1));
+        federated.getAccessToken();
+        assertThat(form(this.http.requests().get(0).body())).containsEntry("client_id", "receiver")
+            .containsEntry("client_assertion", "a.b.c")
+            .doesNotContainKey("client_secret");
+    }
+
+    private static KeyPair keyPair(String algorithm, int size) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(algorithm);
+        generator.initialize(size);
+        return generator.generateKeyPair();
+    }
+
+    private static Map<String, String> form(String body) {
+        Map<String, String> form = new LinkedHashMap<>();
+        for (String parameter : body.split("&")) {
+            String[] pair = parameter.split("=", 2);
+            form.put(pair[0], URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
+        }
+        return form;
     }
 
     @Test

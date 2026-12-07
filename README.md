@@ -348,6 +348,11 @@ Ready-made pieces for the common reactions:
 - `SsfStreamClient` and `SsfStreamRegistrar` for stream management,
   `ClientCredentialsSsfTransmitterTokenProvider` for the access token, `MicrometerSsfReceiverMetrics`
   for metrics.
+- `private_key_jwt` (RFC 7523): `ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt` for
+  an authorization server that authenticates the client by a JWT signed with its RSA or EC key.
+- A JWT of the platform as client assertion (workload identity, such as the service account token of
+  a Kubernetes pod): `ClientCredentialsSsfTransmitterTokenProvider.withClientAssertion` with a
+  `FileSsfClientAssertionProvider` or your own `SsfClientAssertionProvider`.
 - Mutual TLS (RFC 8705): `ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication`
   for an authorization server that authenticates the client by its certificate instead of a secret,
   with an HTTP client that presents it, such as
