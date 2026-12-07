@@ -23,6 +23,8 @@ import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
 import org.easyssf.receiver.http.SsfHttpResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -46,6 +48,8 @@ import com.nimbusds.jwt.SignedJWT;
  * platform it runs on, see {@link #withClientAssertion}.
  */
 public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmitterTokenProvider {
+
+    private static final Logger logger = LoggerFactory.getLogger(ClientCredentialsSsfTransmitterTokenProvider.class);
 
     private static final Duration DEFAULT_EXPIRY_SAFETY_WINDOW = Duration.ofSeconds(30);
 
@@ -168,7 +172,10 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
      * as {@code aud}, unless {@link #setClientAssertionAudience another audience} is set.
      * @param privateKey the RSA or EC key to sign with. The algorithm is {@code RS256}
      * for an RSA key and {@code ES256}, {@code ES384} or {@code ES512} by the curve of an
-     * EC key, unless {@link #setClientAssertionAlgorithm another one} is set.
+     * EC key, unless {@link #setClientAssertionAlgorithm another one} is set. A key of
+     * the curve P-256 is used with a warning, as {@code ES256} is being deprecated
+     * (draft-jones-jose-update-alg-recommendations); prefer an RSA key of 3072 bits or
+     * more or the curve P-384.
      * @param keyId the {@code kid} header of the assertion, by which an authorization
      * server picks the key from the JWK Set of the client; {@code null} to send none
      */
@@ -178,6 +185,12 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
                 httpClient, tokenUri, requireClientId(clientId), null, true);
         provider.assertionAlgorithm = defaultAlgorithm(privateKey);
+        if (JWSAlgorithm.ES256.equals(provider.assertionAlgorithm)) {
+            // draft-jones-jose-update-alg-recommendations-00, section 3.1: deprecated
+            logger.warn("The client assertions of " + clientId + " for " + tokenUri
+                    + " are signed with ES256: algorithms on 256-bit elliptic curves are being deprecated "
+                    + "for JOSE, use an RSA key of 3072 bits or more or an EC key of the curve P-384 or P-521");
+        }
         provider.assertionKey = privateKey;
         provider.assertionKeyId = (keyId != null && !keyId.isBlank()) ? keyId : null;
         return provider;

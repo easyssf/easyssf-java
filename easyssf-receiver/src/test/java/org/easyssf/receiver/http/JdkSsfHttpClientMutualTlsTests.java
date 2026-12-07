@@ -85,7 +85,7 @@ class JdkSsfHttpClientMutualTlsTests {
     private static KeyStore selfSignedKeyStore(Path file) throws Exception {
         Path keytool = Path.of(System.getProperty("java.home"), "bin", "keytool");
         Process process = new ProcessBuilder(keytool.toString(), "-genkeypair", "-alias", "receiver", "-keyalg", "EC",
-                "-groupname", "secp256r1", "-dname", "CN=receiver", "-ext", "san=ip:127.0.0.1", "-validity", "2",
+                "-groupname", "secp384r1", "-dname", "CN=receiver", "-ext", "san=ip:127.0.0.1", "-validity", "2",
                 "-storetype", "PKCS12", "-keystore", file.toString(), "-storepass", new String(PASSWORD))
             .redirectErrorStream(true)
             .start();

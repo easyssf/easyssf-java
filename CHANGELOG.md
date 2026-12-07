@@ -6,7 +6,25 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+### Changed
+
+- The default of the JWS algorithms accepted for SETs is `RS256`, `RS384`, `RS512`, `PS256`, `PS384`,
+  `PS512`, `ES384` and `ES512` (was `RS256` only): the CAEP Interoperability Profile no longer asks
+  for `RS256` and 2048-bit keys, so a transmitter may sign with another algorithm. The keys still
+  come from the JWK Set of the transmitter only. The default is the new constant
+  `NimbusSsfSetVerifier.DEFAULT_ACCEPTED_ALGORITHMS`, which the Quarkus extension can use for the
+  default of its property. Set `easyssf.receiver.set-validation.accepted-algorithms=RS256`
+  (`NimbusSsfSetVerifier.setAcceptedAlgorithms`) for the former behaviour. The minimum RSA key size
+  stays at 2048 bits.
+- Algorithms on 256-bit elliptic curves, which draft-jones-jose-update-alg-recommendations
+  deprecates for JOSE, are logged with a warning where they are used: `ES256`, `ES256K`, `EdDSA` or
+  `Ed25519` in the accepted algorithms for SETs, which still have to be configured, and a client
+  assertion (`private_key_jwt`) signed with a key of the curve P-256.
+
 ### Added
+
+- `TestTransmitter.publishJwks(List)` publishes keys of any type, for tests with a transmitter that
+  does not sign with RSA.
 
 - The receiver can authenticate at the token endpoint with its TLS client certificate instead of a
   secret, OAuth 2.0 Mutual-TLS Client Authentication (RFC 8705, `tls_client_auth` and
