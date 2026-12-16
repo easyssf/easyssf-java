@@ -1,6 +1,6 @@
 # easyssf Spring Boot starter
 
-The receiver of [easyssf](../README.md) for Spring Boot 4.1 (Spring Security 7.1, servlet stack):
+The receiver of [easyssf](../README.md) for Spring Boot 4.2 (Spring Security 7.2, servlet stack):
 configuration properties, auto-configuration, the push endpoint, and resource server and OIDC client
 integrations that need no code of yours. This README is the reference of the starter; the
 [root README](../README.md) describes what every integration shares: the events, the subjects, SCIM

@@ -20,6 +20,10 @@ The notable changes of every release. The section of a version is the text of it
   deprecates for JOSE, are logged with a warning where they are used: `ES256`, `ES256K`, `EdDSA` or
   `Ed25519` in the accepted algorithms for SETs, which still have to be configured, and a client
   assertion (`private_key_jwt`) signed with a key of the curve P-256.
+- The Spring Boot starter is built and tested against Spring Boot 4.2.0 (was 4.1.3), and with it
+  against Spring Security 7.2 (was 7.1) and Spring Framework 7.1. The code, the properties and the
+  auto-configuration of the starter are unchanged; an application on Spring Boot 4.1 is no longer
+  covered by the tests.
 
 ### Added
 
