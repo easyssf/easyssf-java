@@ -25,7 +25,7 @@ Maven multi-module build, Java 21, group id `org.easyssf`. Modules, in dependenc
 | `easyssf-receiver` | The receiver without a framework: verification, de-duplication, push and poll, stream management, handlers for revocation, session termination and SCIM | core, Nimbus JOSE + JWT, SLF4J; Micrometer optional |
 | `easyssf-receiver-jdbc` | The JDBC stores (processed SETs, revocations) in plain SQL | receiver |
 | `easyssf-test-conformance` | Testcontainers harness that runs the OpenID conformance suite's receiver plans against any receiver | receiver, Testcontainers, JUnit |
-| `easyssf-receiver-spring-boot-autoconfigure` | Properties, auto-configuration, push endpoint, resource server and OIDC client integration | receiver, Spring Boot 4.1, Spring Security 7.1 |
+| `easyssf-receiver-spring-boot-autoconfigure` | Properties, auto-configuration, push endpoint, resource server and OIDC client integration | receiver, Spring Boot 4.2, Spring Security 7.2 |
 | `easyssf-receiver-spring-boot-starter` | Only the dependency and a `package-info.java` | autoconfigure |
 | `easyssf-receiver-spring-boot-examples` | Resource server and OIDC client against Keycloak, SCIM provisioning against a demo transmitter; not published | starter |
 | `easyssf-receiver-spring-boot-conformance-tests` | The Spring Boot receiver under test and the four plan tests, not published | starter, test-conformance |
