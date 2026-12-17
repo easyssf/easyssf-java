@@ -35,6 +35,8 @@ class SsfStreamManagementTests {
 
     private static final URI PUSH_ENDPOINT = URI.create("https://receiver.example/ssf/push");
 
+    private static final SsfStreamConfiguration POLL = SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null);
+
     private static final TestTransmitter transmitter = new TestTransmitter();
 
     /**
@@ -739,8 +741,118 @@ class SsfStreamManagementTests {
         assertThat(transmitter.streams()).isEmpty();
     }
 
-    private SsfStreamRegistrar registrar(SsfStreamConfiguration desired) {
-        return SsfStreamRegistrar.forManagedStream(this.streamClient, this.receiverStream, desired);
+    @Test
+    void transmitterAnswersSigningAlgorithmItDoesNotSupportWith400() {
+        transmitter.setSetSigningAlgs("RS256");
+        assertThatExceptionOfType(SsfStreamException.class)
+            .isThrownBy(() -> this.streamClient.createStream(POLL.withSetSigningAlg("ES384")))
+            .satisfies((ex) -> assertThat(ex.getStatusCode()).isEqualTo(400));
+        assertThat(transmitter.streams()).isEmpty();
+    }
+
+    @Test
+    void registrarGivesUpOnTransmitterThatSupportsNoneOfThePreferredSigningAlgorithms() {
+        transmitter.setSetSigningAlgs("RS256");
+        SsfStreamRegistrar registrar = registrar(POLL, "PS384", "ES384");
+        registrar.setInitialRetryDelay(Duration.ofMillis(50));
+        registrar.start();
+        try {
+            await().atMost(Duration.ofSeconds(5)).until(() -> registrar.getState() == SsfStreamRegistrar.State.FAILED);
+        }
+        finally {
+            registrar.stop();
+        }
+        assertThat(registrar.getLastError()).contains("RS256").contains("PS384");
+        assertThat(transmitter.streams()).isEmpty();
+        assertThat(this.receiverStream.getStreamId()).isNull();
+    }
+
+    @Test
+    void registrarDeletesStreamCreatedWithAnotherSigningAlgorithmThanRequestedAndGivesUp() {
+        transmitter.setSetSigningAlgs("RS256", "PS256");
+        // a transmitter that signs with the algorithm of its own choice regardless
+        this.streamClient = new SsfStreamClient(http, () -> TestTransmitter.ACCESS_TOKEN,
+                new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http)) {
+            @Override
+            public SsfStreamConfiguration createStream(SsfStreamConfiguration stream) {
+                return super.createStream(stream.withSetSigningAlg(null));
+            }
+        };
+        SsfStreamRegistrar registrar = registrar(POLL, "PS256");
+        assertThatExceptionOfType(SsfStreamSigningAlgorithmException.class).isThrownBy(registrar::register)
+            .withMessageContaining("RS256 instead of the requested PS256");
+        assertThat(transmitter.streams()).isEmpty();
+        assertThat(this.receiverStream.getStreamId()).isNull();
+    }
+
+    @Test
+    void registrarRequestsTheFirstPreferredSigningAlgorithmTheTransmitterSupports() {
+        transmitter.setSetSigningAlgs("RS256", "PS256", "PS384");
+        SsfStreamConfiguration stream = registrar(POLL, "ES384", "PS384", "RS256").register();
+        assertThat(stream.setSigningAlg()).isEqualTo("PS384");
+        assertThat(transmitter.streams().get(0)).containsEntry("set_signing_alg", "PS384");
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).containsExactly("PS384");
+
+        // found again as it is: nothing changes, so there is no previous algorithm
+        assertThat(registrar(POLL, "ES384", "PS384", "RS256").register().streamId()).isEqualTo(stream.streamId());
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).containsExactly("PS384");
+    }
+
+    @Test
+    void registrarRequestsNoSigningAlgorithmOfTransmitterThatListsNone() {
+        SsfStreamConfiguration stream = registrar(POLL, "PS256").register();
+        assertThat(stream.setSigningAlg()).isNull();
+        assertThat(transmitter.streams().get(0)).doesNotContainKey("set_signing_alg");
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).isEmpty();
+    }
+
+    @Test
+    void streamIsSignedWithTheAlgorithmTheTransmitterSelectsIfTheReceiverRequestsNone() {
+        transmitter.setSetSigningAlgs("PS256", "RS256");
+        assertThat(registrar(POLL).register().setSigningAlg()).isEqualTo("PS256");
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).containsExactly("PS256");
+    }
+
+    @Test
+    void registrarChangesSigningAlgorithmOfExistingStreamAndAcceptsThePreviousOneForTheTransition() {
+        SsfReceiverStreamTests.MutableClock clock = new SsfReceiverStreamTests.MutableClock();
+        this.receiverStream.setClock(clock);
+        transmitter.setSetSigningAlgs("RS256", "PS256");
+        String streamId = registrar(POLL, "RS256").register().streamId();
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).containsExactly("RS256");
+
+        SsfStreamConfiguration stream = registrar(POLL, "PS256").register();
+        assertThat(stream.streamId()).isEqualTo(streamId);
+        assertThat(stream.setSigningAlg()).isEqualTo("PS256");
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).containsExactly("PS256", "RS256");
+        clock.advance(SsfReceiverStream.DEFAULT_SIGNING_ALGORITHM_TRANSITION);
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).containsExactly("PS256");
+    }
+
+    @Test
+    void streamThatGetsItsFirstSigningAlgorithmIsNotNarrowedDownBeforeTheTransitionIsOver() {
+        SsfReceiverStreamTests.MutableClock clock = new SsfReceiverStreamTests.MutableClock();
+        this.receiverStream.setClock(clock);
+        String streamId = registrar(POLL).register().streamId();
+        // the transmitter learns to let the receiver choose
+        transmitter.setSetSigningAlgs("RS256", "PS256");
+        SsfStreamConfiguration stream = registrar(POLL, "PS256").register();
+        assertThat(stream.streamId()).isEqualTo(streamId);
+        assertThat(stream.setSigningAlg()).isEqualTo("PS256");
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).isEmpty();
+        clock.advance(SsfReceiverStream.DEFAULT_SIGNING_ALGORITHM_TRANSITION);
+        assertThat(this.receiverStream.getSetSigningAlgorithms()).containsExactly("PS256");
+    }
+
+    private SsfStreamRegistrar registrar(SsfStreamConfiguration desired, String... signingAlgorithms) {
+        SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(this.streamClient, this.receiverStream,
+                desired);
+        if (signingAlgorithms.length > 0) {
+            // resolved anew: the tests change what the transmitter publishes
+            registrar.setPreferredSigningAlgorithms(List.of(signingAlgorithms),
+                    new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http)::resolve);
+        }
+        return registrar;
     }
 
 }

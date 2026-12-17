@@ -164,9 +164,9 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
     @Conditional(StreamRegistrationCondition.class)
     SsfStreamRegistrar ssfStreamRegistrar(SsfReceiverProperties properties, SsfStreamClient streamClient,
-            SsfReceiverStream receiverStream) {
+            SsfReceiverStream receiverStream, SsfTransmitterMetadataResolver metadataResolver) {
         return SsfTransmitterFactory.streamRegistrar(SsfTransmitter.DEFAULT_NAME, properties, streamClient,
-                receiverStream);
+                receiverStream, metadataResolver);
     }
 
     @Bean
