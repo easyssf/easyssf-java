@@ -27,6 +27,24 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- Experimental: the receiver can choose the algorithm the SETs of its stream are signed with, as
+  proposed for SSF 1.1 in [openid/sharedsignals#355](https://github.com/openid/sharedsignals/pull/355).
+  The proposal is not part of SSF 1.0 and may change or be dropped, and this API with it.
+  `easyssf.receiver.stream.set-signing-algorithms` (`SsfStreamRegistrar.setPreferredSigningAlgorithms`)
+  lists the algorithms in order of preference; the first one the transmitter publishes in
+  `set_signing_alg_values_supported` is requested as the `set_signing_alg` of a stream the receiver
+  manages. A SET signed with another algorithm than the `set_signing_alg` of the stream is rejected
+  (`NimbusSsfSetVerifier.setStreamSigningAlgorithms`, fed from
+  `SsfReceiverStream.getSetSigningAlgorithms()`), for looked-up streams as well; after a change the
+  previous algorithm is accepted for `easyssf.receiver.stream.set-signing-algorithm-transition`
+  (`SsfReceiverStream.setSigningAlgorithmTransition`, 5 minutes). New in the vocabulary:
+  `SsfTransmitterMetadata.setSigningAlgValuesSupported()`, `SsfStreamConfiguration.setSigningAlg()`
+  and `withSetSigningAlg(String)`. Nothing changes for a transmitter of SSF 1.0, which neither
+  publishes nor returns these members. The Quarkus extension would mirror the two properties and
+  pass `receiverStream::getSetSigningAlgorithms` to its verifier.
+- `TestTransmitter.setSetSigningAlgs(String...)` makes the test transmitter support the proposal,
+  `signSet(String, JWTClaimsSet)` signs a SET with a given algorithm.
+
 - `TestTransmitter.publishJwks(List)` publishes keys of any type, for tests with a transmitter that
   does not sign with RSA.
 

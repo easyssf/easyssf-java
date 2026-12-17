@@ -8,6 +8,7 @@ import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 
 /**
@@ -63,6 +64,26 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
         return new SsfStreamConfiguration(claims);
     }
 
+    /**
+     * This configuration with the JWS algorithm the receiver asks the transmitter to sign
+     * the SETs of the stream with ({@code set_signing_alg}). Proposed for SSF 1.1
+     * (openid/sharedsignals#355), not part of SSF 1.0.
+     * @param algorithm the JWS algorithm, {@code null} to ask for none and leave the
+     * choice to the transmitter
+     * @throws IllegalArgumentException for {@code none}, which the proposal forbids
+     */
+    public SsfStreamConfiguration withSetSigningAlg(String algorithm) {
+        SsfAssert.isTrue(!"none".equalsIgnoreCase(algorithm), "SETs must be signed, 'none' is not an algorithm");
+        Map<String, Object> claims = new LinkedHashMap<>(this.claims);
+        if (algorithm != null) {
+            claims.put("set_signing_alg", algorithm);
+        }
+        else {
+            claims.remove("set_signing_alg");
+        }
+        return new SsfStreamConfiguration(claims);
+    }
+
     public String streamId() {
         return (this.claims.get("stream_id") instanceof String value) ? value : null;
     }
@@ -93,6 +114,16 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
 
     public String description() {
         return (this.claims.get("description") instanceof String value) ? value : null;
+    }
+
+    /**
+     * The JWS algorithm the SETs of this stream are signed with
+     * ({@code set_signing_alg}), {@code null} if the transmitter does not say: any
+     * algorithm the receiver accepts may be used then. Proposed for SSF 1.1
+     * (openid/sharedsignals#355), not part of SSF 1.0.
+     */
+    public String setSigningAlg() {
+        return (this.claims.get("set_signing_alg") instanceof String value && !value.isBlank()) ? value : null;
     }
 
     /**

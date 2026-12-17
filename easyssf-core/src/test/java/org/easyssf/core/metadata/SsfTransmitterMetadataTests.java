@@ -44,6 +44,15 @@ class SsfTransmitterMetadataTests {
     }
 
     @Test
+    void signingAlgorithmsOfTheProposalForSsf11AreEmptyUnlessTheTransmitterListsThemAndNeverNone() {
+        assertThat(new SsfTransmitterMetadata("https://tr.example", null, Map.of()).setSigningAlgValuesSupported())
+            .isEmpty();
+        SsfTransmitterMetadata metadata = new SsfTransmitterMetadata("https://tr.example", null,
+                Map.of("set_signing_alg_values_supported", List.of("none", "PS256", "ES384")));
+        assertThat(metadata.setSigningAlgValuesSupported()).containsExactly("PS256", "ES384");
+    }
+
+    @Test
     void claimsAreCopiedAndUnmodifiable() {
         Map<String, Object> claims = new HashMap<>(Map.of("issuer", "https://tr.example"));
         SsfTransmitterMetadata metadata = new SsfTransmitterMetadata("https://tr.example", null, claims);

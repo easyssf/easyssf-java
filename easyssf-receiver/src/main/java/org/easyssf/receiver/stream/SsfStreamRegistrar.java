@@ -10,9 +10,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.support.SsfAssert;
 import org.slf4j.Logger;
@@ -48,6 +50,10 @@ public class SsfStreamRegistrar {
     private final SsfStreamConfiguration desiredStream;
 
     private boolean deleteOnShutdown;
+
+    private List<String> preferredSigningAlgorithms = List.of();
+
+    private Supplier<SsfTransmitterMetadata> transmitterMetadata;
 
     private Duration initialRetryDelay = Duration.ofSeconds(1);
 
@@ -177,6 +183,31 @@ public class SsfStreamRegistrar {
      */
     public void setDeleteOnShutdown(boolean deleteOnShutdown) {
         this.deleteOnShutdown = deleteOnShutdown;
+    }
+
+    /**
+     * Has a stream this receiver manages signed with an algorithm of its choice (proposed
+     * for SSF 1.1, openid/sharedsignals#355): the first of the given algorithms that the
+     * transmitter lists in {@code set_signing_alg_values_supported} is requested as the
+     * {@code set_signing_alg} of the stream, on creating it and by an update if the
+     * stream is signed with another one. A transmitter that does not list any algorithm
+     * does not support the choice and is asked for none; one that lists algorithms but
+     * none of the given ones cannot be used, the registration fails then. The algorithm
+     * the stream ends up with is what {@code SsfReceiverStream.getSetSigningAlgorithms()}
+     * tells the verifier to require.
+     * @param preferredSigningAlgorithms the JWS algorithms in order of preference, empty
+     * to request none, which is the default
+     * @param transmitterMetadata supplies the metadata of the transmitter, may throw if
+     * the transmitter cannot be reached: the registration is tried again then
+     */
+    public void setPreferredSigningAlgorithms(List<String> preferredSigningAlgorithms,
+            Supplier<SsfTransmitterMetadata> transmitterMetadata) {
+        SsfAssert.notNull(preferredSigningAlgorithms, "preferredSigningAlgorithms must not be null");
+        SsfAssert.notNull(transmitterMetadata, "transmitterMetadata must not be null");
+        SsfAssert.isTrue(preferredSigningAlgorithms.stream().noneMatch("none"::equalsIgnoreCase),
+                "SETs must be signed, 'none' is not an algorithm");
+        this.preferredSigningAlgorithms = List.copyOf(preferredSigningAlgorithms);
+        this.transmitterMetadata = transmitterMetadata;
     }
 
     /**
@@ -351,7 +382,7 @@ public class SsfStreamRegistrar {
                 deleteOrphans(orphans);
                 return;
             }
-            catch (SsfStreamIssuerMismatchException ex) {
+            catch (SsfStreamIssuerMismatchException | SsfStreamSigningAlgorithmException ex) {
                 // trying again would only find or create the same stream
                 this.publication.lock();
                 try {
@@ -400,6 +431,10 @@ public class SsfStreamRegistrar {
      * @throws SsfStreamException if the transmitter could not be called
      * @throws SsfStreamIssuerMismatchException if the stream has another issuer than the
      * transmitter; a stream created on the way is deleted again
+     * @throws SsfStreamSigningAlgorithmException if the transmitter supports none of the
+     * {@link #setPreferredSigningAlgorithms preferred signing algorithms}, or signs the
+     * stream with another algorithm than the one requested; a stream created on the way
+     * is deleted again
      */
     public SsfStreamConfiguration register() {
         Registration registration = lookUp();
@@ -408,15 +443,24 @@ public class SsfStreamRegistrar {
     }
 
     /**
-     * The outcome of a look-up: the stream, and whether it was created on the way.
+     * The outcome of a look-up: the stream, whether it was created on the way, and
+     * whether its signing algorithm was changed from the given one, {@code null} if it
+     * had none.
      */
-    private record Registration(SsfStreamConfiguration stream, String action, boolean created) {
+    private record Registration(SsfStreamConfiguration stream, String action, boolean created,
+            boolean signingAlgorithmChanged, String previousSigningAlgorithm) {
+
+        Registration(SsfStreamConfiguration stream, String action, boolean created) {
+            this(stream, action, created, false, null);
+        }
+
     }
 
     private Registration lookUp() {
         if (this.desiredStream == null) {
             return new Registration(this.streamClient.getStream(this.streamId), "Using", false);
         }
+        String signingAlgorithm = signingAlgorithmToRequest();
         List<SsfStreamConfiguration> streams = this.streamClient.getStreams();
         Set<String> deleting = deletingStreams();
         SsfStreamConfiguration existing = streams.stream()
@@ -424,14 +468,25 @@ public class SsfStreamRegistrar {
             .filter(this::hasDesiredDelivery)
             .findFirst()
             .orElse(null);
-        if (existing != null && hasDesiredEvents(existing)) {
+        if (existing != null && hasDesiredEvents(existing)
+                && (signingAlgorithm == null || signingAlgorithm.equals(existing.setSigningAlg()))) {
             return new Registration(existing, "Using existing", false);
         }
         if (existing != null) {
-            return new Registration(this.streamClient.updateStream(existing.streamId(), changes()), "Updated", false);
+            return update(existing, signingAlgorithm);
         }
         try {
-            return new Registration(this.streamClient.createStream(this.desiredStream), "Created", true);
+            SsfStreamConfiguration created = this.streamClient
+                .createStream(this.desiredStream.withSetSigningAlg(signingAlgorithm));
+            try {
+                checkSigningAlgorithm(created, signingAlgorithm);
+            }
+            catch (SsfStreamSigningAlgorithmException ex) {
+                // as with another issuer: the stream must not be used
+                deleteQuietly(created.streamId());
+                throw ex;
+            }
+            return new Registration(created, "Created", true);
         }
         catch (SsfStreamIssuerMismatchException ex) {
             // the stream was created but must not be used, and trying again would only
@@ -445,8 +500,64 @@ public class SsfStreamRegistrar {
             if (ex.getStatusCode() != 409 || streams.size() != 1 || deleting.contains(streams.get(0).streamId())) {
                 throw ex;
             }
-            return new Registration(this.streamClient.updateStream(streams.get(0).streamId(), changes()), "Updated",
-                    false);
+            return update(streams.get(0), signingAlgorithm);
+        }
+    }
+
+    private Registration update(SsfStreamConfiguration existing, String signingAlgorithm) {
+        SsfStreamConfiguration updated = this.streamClient.updateStream(existing.streamId(), changes(signingAlgorithm));
+        checkSigningAlgorithm(updated, signingAlgorithm);
+        // SETs issued before the change may be delivered after it, signed with what the
+        // stream had before (openid/sharedsignals#355, "Signing Algorithm")
+        boolean changed = !Objects.equals(existing.setSigningAlg(), updated.setSigningAlg());
+        return new Registration(updated, "Updated", false, changed, existing.setSigningAlg());
+    }
+
+    /**
+     * @return the first of the preferred signing algorithms the transmitter supports,
+     * {@code null} if the receiver has no preference or the transmitter does not let a
+     * receiver choose
+     * @throws SsfStreamSigningAlgorithmException if the transmitter supports none of them
+     */
+    private String signingAlgorithmToRequest() {
+        if (this.preferredSigningAlgorithms.isEmpty()) {
+            return null;
+        }
+        // "MUST be specified if the Transmitter supports the set_signing_alg Stream
+        // Configuration property" (openid/sharedsignals#355)
+        List<String> supported = this.transmitterMetadata.get().setSigningAlgValuesSupported();
+        if (supported.isEmpty()) {
+            logger
+                .debug("The transmitter lists no set_signing_alg_values_supported, no signing algorithm is requested");
+            return null;
+        }
+        return this.preferredSigningAlgorithms.stream()
+            .filter(supported::contains)
+            .findFirst()
+            .orElseThrow(() -> new SsfStreamSigningAlgorithmException("The transmitter signs SETs with " + supported
+                    + " (set_signing_alg_values_supported), none of "
+                    + "which is among the signing algorithms of this receiver " + this.preferredSigningAlgorithms));
+    }
+
+    /**
+     * "If the Receiver included this property in the request, it SHOULD verify that the
+     * Create Stream Response contains the same value. If the response does not contain
+     * this property, the Transmitter does not support it" (openid/sharedsignals#355); the
+     * same goes for an update.
+     */
+    private void checkSigningAlgorithm(SsfStreamConfiguration stream, String requested) {
+        if (requested == null) {
+            return;
+        }
+        String actual = stream.setSigningAlg();
+        if (actual == null) {
+            logger.warn("The transmitter lists " + requested + " in set_signing_alg_values_supported but returned SSF "
+                    + "stream " + stream.streamId() + " without set_signing_alg: the signing algorithm of the stream "
+                    + "is not known, any accepted algorithm is used");
+        }
+        else if (!actual.equals(requested)) {
+            throw new SsfStreamSigningAlgorithmException("The transmitter returned stream " + stream.streamId()
+                    + " with the signing algorithm " + actual + " instead of the requested " + requested);
         }
     }
 
@@ -467,6 +578,9 @@ public class SsfStreamRegistrar {
                 // found by the look-up before a delete marked it: looked up again
                 throw new SsfStreamException("SSF stream " + stream.streamId() + " is being deleted", 0, null);
             }
+            if (registration.signingAlgorithmChanged()) {
+                this.receiverStream.signingAlgorithmChanged(registration.previousSigningAlgorithm());
+            }
             this.receiverStream.setConfiguration(stream);
             this.publishedBy = Thread.currentThread();
             for (String unadopted : this.unadoptedStreams) {
@@ -483,7 +597,8 @@ public class SsfStreamRegistrar {
         logger.info(registration.action() + " SSF stream " + stream.streamId() + " (delivery " + stream.deliveryMethod()
                 + " " + Objects.toString(stream.deliveryEndpointUrl(), "") + ", events "
                 + stream.eventsDelivered().stream().map(SsfEventTypes::aliasOf).toList() + ", audience "
-                + stream.audience() + ")");
+                + stream.audience()
+                + ((stream.setSigningAlg() != null) ? ", signed with " + stream.setSigningAlg() : "") + ")");
         this.lastError = null;
         this.state = State.REGISTERED;
         for (Listener listener : this.listeners) {
@@ -555,12 +670,15 @@ public class SsfStreamRegistrar {
                 || Objects.equals(stream.deliveryEndpointUrl(), this.desiredStream.deliveryEndpointUrl());
     }
 
-    private Map<String, Object> changes() {
+    private Map<String, Object> changes(String signingAlgorithm) {
         Map<String, Object> changes = new LinkedHashMap<>();
         changes.put("delivery", this.desiredStream.claims().get("delivery"));
         changes.put("events_requested", this.desiredStream.eventsRequested());
         if (this.desiredStream.description() != null) {
             changes.put("description", this.desiredStream.description());
+        }
+        if (signingAlgorithm != null) {
+            changes.put("set_signing_alg", signingAlgorithm);
         }
         return changes;
     }

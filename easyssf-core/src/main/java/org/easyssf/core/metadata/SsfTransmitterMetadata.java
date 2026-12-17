@@ -52,6 +52,19 @@ public record SsfTransmitterMetadata(String issuer, URI jwksUri, Map<String, Obj
     }
 
     /**
+     * @return the JWS algorithms the transmitter can sign SETs with
+     * ({@code set_signing_alg_values_supported}), empty if the transmitter does not say
+     * and so does not support the {@code set_signing_alg} member of a stream
+     * configuration. Proposed for SSF 1.1 (openid/sharedsignals#355), not part of SSF
+     * 1.0. {@code none}, which the proposal forbids, is left out.
+     */
+    public List<String> setSigningAlgValuesSupported() {
+        return strings("set_signing_alg_values_supported").stream()
+            .filter((algorithm) -> !"none".equalsIgnoreCase(algorithm))
+            .toList();
+    }
+
+    /**
      * @return the members of a complex subject the transmitter requires to be understood
      * ({@code critical_subject_members}), empty if none
      */

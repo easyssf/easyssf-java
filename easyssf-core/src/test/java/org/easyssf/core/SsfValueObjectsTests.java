@@ -69,4 +69,15 @@ class SsfValueObjectsTests {
         assertThat(new SsfStreamConfiguration(null).claims()).isEmpty();
     }
 
+    @Test
+    void streamConfigurationWithASigningAlgorithmIsACopyAndNoneIsRefused() {
+        SsfStreamConfiguration stream = SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null);
+        assertThatThrownBy(() -> stream.withSetSigningAlg("none")).isInstanceOf(IllegalArgumentException.class);
+        SsfStreamConfiguration signed = stream.withSetSigningAlg("PS256");
+        assertThat(stream.setSigningAlg()).isNull();
+        assertThat(signed.setSigningAlg()).isEqualTo("PS256");
+        assertThat(signed.claims()).containsEntry("set_signing_alg", "PS256").containsKey("delivery");
+        assertThat(signed.withSetSigningAlg(null).claims()).doesNotContainKey("set_signing_alg");
+    }
+
 }

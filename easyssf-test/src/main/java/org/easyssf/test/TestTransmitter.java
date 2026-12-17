@@ -94,6 +94,10 @@ public final class TestTransmitter implements AutoCloseable {
 
     private volatile String lastUserAgent;
 
+    private volatile List<String> setSigningAlgs = List.of();
+
+    private volatile MetadataLocation metadataLocation;
+
     private final HttpServer server;
 
     private final RSAKey key;
@@ -210,6 +214,9 @@ public final class TestTransmitter implements AutoCloseable {
                 }
             }
             case "POST" -> {
+                if (rejectsSetSigningAlg(exchange, request)) {
+                    return;
+                }
                 if (!this.streams.isEmpty() && !this.severalStreamsAllowed) {
                     respond(exchange, 409, JSONObjectUtils.toJSONString(Map.of("error", "stream_error",
                             "error_description", "Only one stream per receiver is allowed")));
@@ -222,7 +229,16 @@ public final class TestTransmitter implements AutoCloseable {
                     respond(exchange, 404, null);
                     return;
                 }
+                if (rejectsSetSigningAlg(exchange, request)) {
+                    return;
+                }
+                // PATCH leaves what the request does not name as it is, PUT replaces the
+                // members the receiver supplies: without set_signing_alg the transmitter
+                // selects an algorithm again
                 Map<String, Object> updated = new LinkedHashMap<>(stream);
+                if (method.equals("PUT")) {
+                    updated.remove("set_signing_alg");
+                }
                 updated.putAll(request);
                 this.streams.remove(stream);
                 respond(exchange, 200, JSONObjectUtils.toJSONString(addStream(updated)));
@@ -233,6 +249,21 @@ public final class TestTransmitter implements AutoCloseable {
             }
             default -> respond(exchange, 405, null);
         }
+    }
+
+    /**
+     * A requested {@code set_signing_alg} the transmitter does not support is answered
+     * with 400 (proposed for SSF 1.1, openid/sharedsignals#355); a transmitter without
+     * {@link #setSetSigningAlgs signing algorithms to choose from} ignores the member.
+     */
+    private boolean rejectsSetSigningAlg(HttpExchange exchange, Map<String, Object> request) throws IOException {
+        Object requested = request.get("set_signing_alg");
+        if (requested == null || this.setSigningAlgs.isEmpty() || this.setSigningAlgs.contains(requested)) {
+            return false;
+        }
+        respond(exchange, 400, JSONObjectUtils.toJSONString(Map.of("error", "invalid_request", "error_description",
+                "set_signing_alg " + requested + " is not supported")));
+        return true;
     }
 
     @SuppressWarnings("unchecked")
@@ -299,6 +330,14 @@ public final class TestTransmitter implements AutoCloseable {
         stream.put("iss", (this.streamIssuer != null) ? this.streamIssuer : this.issuer);
         stream.put("aud", List.of(CLIENT_ID + "/" + streamId));
         stream.put("events_delivered", stream.getOrDefault("events_requested", List.of()));
+        List<String> setSigningAlgs = this.setSigningAlgs;
+        if (setSigningAlgs.isEmpty()) {
+            // not supported: the member is not returned
+            stream.remove("set_signing_alg");
+        }
+        else {
+            stream.putIfAbsent("set_signing_alg", setSigningAlgs.get(0));
+        }
         Map<String, Object> delivery = new LinkedHashMap<>((Map<String, Object>) stream.get("delivery"));
         delivery.remove("authorization_header");
         if ("urn:ietf:rfc:8936".equals(delivery.get("method"))) {
@@ -348,6 +387,22 @@ public final class TestTransmitter implements AutoCloseable {
      */
     public void setSeveralStreamsAllowed(boolean severalStreamsAllowed) {
         this.severalStreamsAllowed = severalStreamsAllowed;
+    }
+
+    /**
+     * Makes the transmitter let a receiver choose the algorithm the SETs of a stream are
+     * signed with, as proposed for SSF 1.1 (openid/sharedsignals#355): the algorithms are
+     * published as {@code set_signing_alg_values_supported}, a stream is returned with
+     * its {@code set_signing_alg}, the first of the algorithms if the receiver requested
+     * none, and a request for another algorithm is answered with 400. None by default:
+     * the transmitter then ignores {@code set_signing_alg} like one of SSF 1.0. SETs are
+     * signed by the test, see {@link #signSet(String, JWTClaimsSet)}.
+     * @param setSigningAlgs the JWS algorithms, the first one is the one the transmitter
+     * selects
+     */
+    public void setSetSigningAlgs(String... setSigningAlgs) {
+        this.setSigningAlgs = List.of(setSigningAlgs);
+        publishMetadata(this.metadataLocation);
     }
 
     /**
@@ -478,13 +533,21 @@ public final class TestTransmitter implements AutoCloseable {
         this.validAccessToken = ACCESS_TOKEN;
         this.streamIssuer = null;
         this.severalStreamsAllowed = false;
+        if (!this.setSigningAlgs.isEmpty()) {
+            setSetSigningAlgs();
+        }
     }
 
     public void publishMetadata(MetadataLocation metadataLocation) {
-        String metadata = JSONObjectUtils.toJSONString(Map.of("issuer", this.issuer, "jwks_uri", jwksUri(),
+        this.metadataLocation = metadataLocation;
+        Map<String, Object> members = new LinkedHashMap<>(Map.of("issuer", this.issuer, "jwks_uri", jwksUri(),
                 "configuration_endpoint", this.issuer + "/streams", "status_endpoint", this.issuer + "/streams/status",
                 "verification_endpoint", this.issuer + "/verify", "add_subject_endpoint", this.issuer + "/subjects/add",
                 "remove_subject_endpoint", this.issuer + "/subjects/remove"));
+        if (!this.setSigningAlgs.isEmpty()) {
+            members.put("set_signing_alg_values_supported", this.setSigningAlgs);
+        }
+        String metadata = JSONObjectUtils.toJSONString(members);
         switch (metadataLocation) {
             case SSF -> this.documents.put("/.well-known/ssf-configuration/realms/test", metadata);
             case OIDC_STYLE -> this.documents.put("/realms/test/.well-known/ssf-configuration", metadata);
@@ -559,6 +622,15 @@ public final class TestTransmitter implements AutoCloseable {
 
     public String signSet(JWTClaimsSet claims) {
         return sign(this.key, new JOSEObjectType("secevent+jwt"), claims);
+    }
+
+    /**
+     * Signs a SET with the given algorithm, which has to be one for an RSA key
+     * ({@code RS256}, {@code PS384}, ...), for example the {@code set_signing_alg} of a
+     * stream.
+     */
+    public String signSet(String algorithm, JWTClaimsSet claims) {
+        return sign(this.key, JWSAlgorithm.parse(algorithm), new JOSEObjectType("secevent+jwt"), claims);
     }
 
     public String accessToken(String subject, String sessionId, Instant issuedAt) {
