@@ -264,6 +264,33 @@ pushed SET is answered with `503` and a polled one left unacknowledged, so the t
 it again.
 `easyssf.receiver.stream.delete-on-shutdown=true` deletes the stream when the application stops.
 
+**Choosing the signing algorithm (experimental).** A proposal for SSF 1.1
+([openid/sharedsignals#355](https://github.com/openid/sharedsignals/pull/355)) lets the receiver
+choose the JWS algorithm the SETs of its stream are signed with. It is not part of SSF 1.0 and may
+change or be dropped, and so may these properties:
+
+```yaml
+easyssf:
+  receiver:
+    stream:
+      management: receiver
+      set-signing-algorithms: ES384, PS256   # in order of preference
+```
+
+The registrar requests the first of these algorithms that the transmitter lists in
+`set_signing_alg_values_supported` as the `set_signing_alg` of the stream, on creating it and with
+an update if the stream is signed with another one. A transmitter that lists no algorithms is asked
+for none, and everything stays as it is with SSF 1.0; one that lists algorithms but none of yours
+fails the registration, as does one that returns the stream with another algorithm than requested.
+Every algorithm has to be among `set-validation.accepted-algorithms` as well.
+
+Once the stream is known, a SET signed with another algorithm than the `set_signing_alg` of the
+stream is rejected (`invalid_key`), also when the receiver accepts that algorithm otherwise. That
+holds for every stream the receiver registers or looks up, whoever chose the algorithm. After a
+change of the algorithm, SETs signed with the previous one are accepted for
+`easyssf.receiver.stream.set-signing-algorithm-transition`, as SETs issued before the change may
+be delivered after it; the period is kept in memory and starts anew with the application.
+
 Things to know:
 
 - **Several instances** register under the same credentials and reuse the one stream, as the
@@ -634,6 +661,8 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.stream.events-requested` | `CaepSessionRevoked`, `CaepCredentialChange` | For a stream managed by the receiver. |
 | `easyssf.receiver.stream.description` | | For a stream managed by the receiver. |
 | `easyssf.receiver.stream.delete-on-shutdown` | `false` | For a stream managed by the receiver. Single instance only: the stream is shared, see [Stream management](#stream-management). |
+| `easyssf.receiver.stream.set-signing-algorithms` | | Experimental, proposed for SSF 1.1. For a stream managed by the receiver: JWS algorithms in order of preference, the first one the transmitter supports is requested as `set_signing_alg`. Each has to be among `set-validation.accepted-algorithms`. See [Stream management](#stream-management). |
+| `easyssf.receiver.stream.set-signing-algorithm-transition` | `5m` | Experimental. How long SETs signed with the previous algorithm are accepted after the `set_signing_alg` of the stream changed; `0` accepts the new one only. |
 | `easyssf.receiver.poll.endpoint-url` | from the stream | Held to the same `https` rule as the transmitter issuer. |
 | `easyssf.receiver.poll.auto-startup` | `true` | |
 | `easyssf.receiver.poll.interval` | `30s` | |
