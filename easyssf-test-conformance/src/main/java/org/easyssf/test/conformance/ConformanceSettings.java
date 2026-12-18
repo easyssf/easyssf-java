@@ -37,14 +37,14 @@ public final class ConformanceSettings {
     static final String RECEIVER_PUSH_URL = "cts.receiver.push-url";
 
     /**
-     * The suite release the default images are: release-v5.3.2 of 2026-10-09, the first
-     * release with the SSF receiver tests as they are on master (the poll race of
-     * release-v5.3.1 included), pinned by the digest of its multi-platform image. The
-     * single place to change the images.
+     * The suite release the default images are: release-v5.3.5 of 2026-11-24, pinned by
+     * the digest of its multi-platform image. Its SSF receiver tests are those of
+     * release-v5.3.2, the first release with the fix of the poll race of release-v5.3.1;
+     * not older than that. The single place to change the images.
      */
-    static final String DEFAULT_SUITE_IMAGE = "registry.gitlab.com/openid/conformance-suite@sha256:c795df1b151e0c2f2e40f17a2470991cc38bc91628449e9bb090e2372fe8b822";
+    static final String DEFAULT_SUITE_IMAGE = "registry.gitlab.com/openid/conformance-suite@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961";
 
-    static final String DEFAULT_SUITE_NGINX_IMAGE = "registry.gitlab.com/openid/conformance-suite/nginx@sha256:607458218abb58204201e4d283af90177d6b542535a99a21041d399a1505a6a0";
+    static final String DEFAULT_SUITE_NGINX_IMAGE = "registry.gitlab.com/openid/conformance-suite/nginx@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d";
 
     /**
      * The suite's own compose file runs MongoDB 6.0.13, as the suite does in production.
