@@ -29,6 +29,11 @@ public class IssuerRoutingSsfSetVerifier implements SsfSetVerifier {
     }
 
     @Override
+    public boolean knowsIssuer(String issuer) {
+        return issuer != null && this.verifiers.containsKey(issuer);
+    }
+
+    @Override
     public SsfEventToken verify(String encodedSet) {
         String issuer = SsfSetClaims.unverifiedIssuer(encodedSet);
         if (issuer == null) {

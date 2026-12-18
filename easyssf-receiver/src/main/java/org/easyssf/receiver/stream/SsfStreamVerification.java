@@ -23,8 +23,9 @@ import org.slf4j.LoggerFactory;
  * A verification event has to be about the stream of the receiver: its {@code sub_id} is
  * an {@code opaque} identifier with the identifier of the stream. If it echoes a
  * {@code state}, that has to be a state the receiver sent with a verification request
- * that was not answered yet. An event without {@code state} was initiated by the
- * transmitter and is accepted.
+ * that was not answered yet, or was answered a moment ago: the SET that answered it is
+ * delivered again when a handler failed on it. An event without {@code state} was
+ * initiated by the transmitter and is accepted.
  *
  * <p>
  * A verification request is waited for {@link #setPendingStateLifetime 5 minutes}. The
@@ -41,6 +42,13 @@ public class SsfStreamVerification {
 
     /** the states of the verification requests not answered yet, with when they expire */
     private final Map<String, Instant> pendingStates = new ConcurrentHashMap<>();
+
+    /**
+     * The states of the verification requests that were answered, with when they expire:
+     * the SET that answered a request is delivered again when a handler failed on it, or
+     * as a duplicate, and is not to be rejected for a state that was used up
+     */
+    private final Map<String, Instant> answeredStates = new ConcurrentHashMap<>();
 
     private Duration pendingStateLifetime = Duration.ofMinutes(5);
 
@@ -93,21 +101,26 @@ public class SsfStreamVerification {
      */
     public String newState() {
         forgetExpiredStates();
-        while (this.pendingStates.size() >= MAX_PENDING_STATES) {
-            // the request that was sent first is the least likely to be answered still
-            this.pendingStates.entrySet()
-                .stream()
-                .min(Map.Entry.comparingByValue())
-                .ifPresent((oldest) -> this.pendingStates.remove(oldest.getKey()));
-        }
+        // the request that was sent first is the least likely to be answered still
+        makeRoom(this.pendingStates);
         String state = UUID.randomUUID().toString();
         this.pendingStates.put(state, this.clock.instant().plus(this.pendingStateLifetime));
         return state;
     }
 
+    private static void makeRoom(Map<String, Instant> states) {
+        while (states.size() >= MAX_PENDING_STATES) {
+            states.entrySet()
+                .stream()
+                .min(Map.Entry.comparingByValue())
+                .ifPresent((oldest) -> states.remove(oldest.getKey()));
+        }
+    }
+
     private void forgetExpiredStates() {
         Instant now = this.clock.instant();
         this.pendingStates.values().removeIf((expiry) -> !expiry.isAfter(now));
+        this.answeredStates.values().removeIf((expiry) -> !expiry.isAfter(now));
     }
 
     /**
@@ -155,7 +168,16 @@ public class SsfStreamVerification {
         Map<String, Object> event = eventContext.eventFor(SsfEventTypes.SSF_STREAM_VERIFICATION);
         Object state = (event != null) ? event.get("state") : null;
         forgetExpiredStates();
-        if (state == null || this.pendingStates.remove(state) != null) {
+        if (state == null) {
+            return;
+        }
+        if (this.pendingStates.remove(state) != null) {
+            makeRoom(this.answeredStates);
+            this.answeredStates.put(state.toString(), this.clock.instant().plus(this.pendingStateLifetime));
+            return;
+        }
+        if (this.answeredStates.containsKey(state)) {
+            // the SET that answered the request, delivered again
             return;
         }
         if (!this.pendingStates.isEmpty() || this.rejectUnrequestedState) {

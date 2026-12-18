@@ -220,7 +220,9 @@ is rejected (`invalid_request`) unless the member is one the application underst
 these are the members `SsfSubject` gives access to: `user`, `session`, `device`, `application`,
 `tenant`, `org_unit` and `group`. If the application interprets others, or fewer, tell the processor
 (`SsfSetProcessor.setUnderstoodSubjectMembers`, in the starter the property
-`easyssf.receiver.understood-subject-members`).
+`easyssf.receiver.understood-subject-members`). The check needs the metadata of the transmitter: a
+receiver that is given the JWK Set URL and neither registers nor looks up a stream never retrieves
+it, and checks no critical members.
 
 ## SCIM Events
 

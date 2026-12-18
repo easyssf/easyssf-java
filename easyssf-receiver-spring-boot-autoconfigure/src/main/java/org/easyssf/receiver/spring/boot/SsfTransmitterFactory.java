@@ -198,6 +198,15 @@ public final class SsfTransmitterFactory {
         if (oauth2.getTokenUri() == null) {
             return () -> null;
         }
+        try {
+            // the client secret or assertion goes there, RFC 6749, section 3.2: the token
+            // endpoint is held to the policy of the endpoints the access token goes to
+            uriPolicy(properties).checkEndpoint(oauth2.getTokenUri(), "The token endpoint");
+        }
+        catch (IllegalArgumentException ex) {
+            throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.token-uri",
+                    oauth2.getTokenUri(), ex.getMessage());
+        }
         SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod method = oauth2.getClientAuthenticationMethod();
         // RFC 8705, section 2: the certificate of the HTTP client authenticates; RFC
         // 7523, section 2.2: a JWT does, which may tell the client as well. No secret

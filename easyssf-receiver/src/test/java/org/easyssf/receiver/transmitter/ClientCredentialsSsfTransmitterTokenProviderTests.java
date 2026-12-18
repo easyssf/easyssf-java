@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,6 +52,20 @@ class ClientCredentialsSsfTransmitterTokenProviderTests {
 
     ClientCredentialsSsfTransmitterTokenProviderTests() {
         this.provider.setClock(this.clock);
+    }
+
+    @Test
+    void basicCredentialsAreFormEncodedBeforeTheyAreJoined() {
+        // RFC 6749, section 2.3.1: a server that decodes them would otherwise read
+        // another secret
+        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
+                this.http, TOKEN_URI, "urn:receiver one", "a+b%2Fc:d");
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1));
+        provider.getAccessToken();
+        String authorization = this.http.requests().get(0).headers().get("Authorization");
+        assertThat(new String(Base64.getDecoder().decode(authorization.substring("Basic ".length())),
+                StandardCharsets.UTF_8))
+            .isEqualTo("urn%3Areceiver+one:a%2Bb%252Fc%3Ad");
     }
 
     @Test

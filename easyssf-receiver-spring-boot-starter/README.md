@@ -509,7 +509,7 @@ If the application has a Micrometer `MeterRegistry` (for example with
 
 | Meter | Type | Tags |
 |---|---|---|
-| `easyssf.receiver.sets` | counter | `transmitter` (the name of the transmitter, `default` for the one at `easyssf.receiver.*`), `delivery` (`push`, `poll`), `outcome` (`handled`, `duplicate`, `invalid`, `unauthenticated`, `unavailable`, `failed`, `in_progress`) |
+| `easyssf.receiver.sets` | counter | `transmitter` (the name of the transmitter, `default` for the one at `easyssf.receiver.*`, `unknown` for a rejected SET whose `iss` is none of the transmitters), `delivery` (`push`, `poll`), `outcome` (`handled`, `duplicate`, `invalid`, `unauthenticated`, `unavailable`, `failed`, `in_progress`) |
 | `easyssf.receiver.events` | counter | `transmitter`, `delivery`, `event` (for example `CaepSessionRevoked`) |
 | `easyssf.receiver.poll` | timer | `transmitter`, `outcome` (`success`, `failure`) |
 | `easyssf.receiver.poll.pending-acks` | gauge | `transmitter`; acknowledgements and error reports waiting for the next poll request, see [POLL delivery](#poll-delivery) |
@@ -540,7 +540,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.transmitter-issuer` | | Issuer of the transmitter, must match `iss` of every SET. An `https` URL without query or fragment; `http` only on loopback addresses or with `allow-insecure-http`. Required unless transmitters are configured by name. |
 | `easyssf.receiver.transmitters.<name>.*` | | Further transmitters, see [Several transmitters](#several-transmitters): every property of a transmitter, from `transmitter-issuer` to `set-validation.*`, under its name. |
 | `easyssf.receiver.transmitter-metadata-url` | derived | By default `<host>/.well-known/ssf-configuration<issuer-path>` (SSF 1.0, section 7.2), falling back to `<issuer>/.well-known/ssf-configuration`. |
-| `easyssf.receiver.transmitter-jwks-url` | from metadata | Skips metadata discovery when set. |
+| `easyssf.receiver.transmitter-jwks-url` | from metadata | Skips metadata discovery when set. Without stream management nothing else retrieves the metadata then, so the `critical_subject_members` of the transmitter are not known and not checked. |
 | `easyssf.receiver.allow-insecure-http` | `false` | Accepts `http` for the transmitter issuer, the endpoints it publishes and the poll endpoint on any host, with a warning on startup. For development only. |
 | `easyssf.receiver.expected-audience` | | Every SET must contain it in `aud`. Without it the audience of the stream the receiver registers or looks up (`stream.management=receiver`, `stream.id`) is required instead, once the stream is known. One of the two, or `set-validation.allow-any-audience`, is required: a receiver that cannot know the audience of its SETs does not start. |
 | `easyssf.receiver.delivery-method` | `push` | `push` or `poll`. |
@@ -552,7 +552,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.http.max-response-size` | `4MB` | Largest response body accepted from the transmitter (metadata, JWK Set, stream configuration, poll response); a larger one fails the call. |
 | `easyssf.receiver.http.ssl.bundle` | | Name of the SSL bundle (`spring.ssl.bundle.*`) for calls to the transmitter and the token endpoint: trust material and, for mutual TLS, the client certificate. Unset, `spring.http.clients.ssl.bundle` applies to the `RestClient` and the default of the JDK otherwise. |
 | `easyssf.receiver.transmitter-access-token` | | Static access token for stream management and polling. |
-| `easyssf.receiver.oauth2.token-uri` | | Token endpoint for the client credentials grant. |
+| `easyssf.receiver.oauth2.token-uri` | | Token endpoint for the client credentials grant. `https`, or `http` on the loopback interface, unless `allow-insecure-http` is set: the client secret or assertion is sent there. |
 | `easyssf.receiver.oauth2.client-id` / `client-secret` | | No secret with `private-key-jwt`, `client-assertion` and `tls-client-auth`; the client id is optional with `client-assertion`. |
 | `easyssf.receiver.oauth2.scopes` | | |
 | `easyssf.receiver.oauth2.client-authentication-method` | `basic` | `basic` (`client_secret_basic`), `post` (`client_secret_post`), `private-key-jwt` (a JWT signed with `private-key-jwt.private-key`), `client-assertion` (a JWT of the platform, from `client-assertion.file` or a `SsfClientAssertionProvider` bean) or `tls-client-auth` (RFC 8705, with the client certificate of `easyssf.receiver.http.ssl.bundle`). |
@@ -601,7 +601,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.jdbc.ack-retention` | `7d` | How long the JDBC store keeps a poll acknowledgement no request managed to deliver. |
 | `easyssf.receiver.jdbc.ack-delete-batch-size` | `100` | How many delivered acknowledgements one `DELETE` of the JDBC store removes at once. |
 | `easyssf.receiver.resource-server.enabled` | `true` | |
-| `easyssf.receiver.resource-server.event-types` | `CaepSessionRevoked` | Events that revoke access tokens. |
+| `easyssf.receiver.resource-server.event-types` | `CaepSessionRevoked` | Events that revoke access tokens. `CaepSessionRevoked` revokes the tokens of the session its subject names; every other event revokes all tokens of the user issued before it, even if its subject names a session as well. |
 | `easyssf.receiver.resource-server.revocation-ttl` | `24h` | At least the maximum lifetime of the tokens it guards. |
 | `easyssf.receiver.oidc-client.enabled` | `true` | |
 | `easyssf.receiver.oidc-client.session-event-types` | `CaepSessionRevoked` | Events that terminate the session (or user sessions) of their subject. |

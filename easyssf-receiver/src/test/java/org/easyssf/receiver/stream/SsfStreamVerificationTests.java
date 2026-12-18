@@ -12,6 +12,7 @@ import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.event.SsfEventHandler;
+import org.easyssf.receiver.event.SsfEventHandlingException;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetProcessor.Outcome;
@@ -123,6 +124,33 @@ class SsfStreamVerificationTests {
         String mostRecent = last;
         assertRejected(verificationEvent(STREAM_ID, first), SsfSetVerificationException.INVALID_STATE);
         assertThatNoException().isThrownBy(() -> this.verification.validate(verificationEvent(STREAM_ID, mostRecent)));
+    }
+
+    @Test
+    void verificationSetThatIsDeliveredAgainIsNotRejectedForItsUsedState() {
+        List<RuntimeException> failures = new ArrayList<>(List.of(new IllegalStateException("store is down")));
+        List<String> handled = new ArrayList<>();
+        SsfEventHandler handler = (eventContext) -> {
+            if (!failures.isEmpty()) {
+                throw failures.remove(0);
+            }
+            handled.add(eventContext.eventToken().jti());
+        };
+        Map<String, SsfEventToken> sets = new LinkedHashMap<>();
+        SsfSetProcessor processor = new SsfSetProcessor(sets::get, new InMemorySsfJtiDedupStore(10), List.of(handler));
+        processor.setStreamVerification(this.verification);
+        this.verification.setRejectUnrequestedState(true);
+        sets.put("answer", verificationEvent(STREAM_ID, this.verification.newState()).eventToken());
+
+        assertThatExceptionOfType(SsfEventHandlingException.class).isThrownBy(() -> processor.process("answer"));
+        // the transmitter delivers the SET again after the 500, and once more for good
+        // measure
+        assertThat(processor.process("answer")).isEqualTo(Outcome.HANDLED);
+        assertThat(processor.process("answer")).isEqualTo(Outcome.DUPLICATE);
+        assertThat(handled).hasSize(1);
+        assertThat(this.verification.isPending()).isFalse();
+        // a state that was never requested is still refused
+        assertRejected(verificationEvent(STREAM_ID, "made-up"), SsfSetVerificationException.INVALID_STATE);
     }
 
     @Test
