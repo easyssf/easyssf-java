@@ -379,7 +379,10 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
             form.put("client_secret", this.clientSecret);
         }
         else {
-            String credentials = this.clientId + ":" + this.clientSecret;
+            // RFC 6749, section 2.3.1: client identifier and secret are form-urlencoded
+            // before they are joined, the authorization server decodes them
+            String credentials = URLEncoder.encode(this.clientId, StandardCharsets.UTF_8) + ":"
+                    + URLEncoder.encode(this.clientSecret, StandardCharsets.UTF_8);
             request = request.withHeader("Authorization",
                     "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
         }

@@ -214,7 +214,9 @@ abstract class AbstractJdbcSharedReceiversTests {
         Receiver b = receiver(dedupStore());
         String jti = queue("session-1");
 
-        assertThatIllegalStateException().isThrownBy(a.poller::pollNow).withMessageContaining("died");
+        // the failure does not end the poll, the SETs that came with this one are
+        // processed all the same; it is not acknowledged
+        assertThat(a.poller.pollNow()).isEqualTo(1);
         assertThat(a.handled).containsExactly(jti);
         assertThat(this.transmitter.acknowledgedSets()).isEmpty();
         assertThat(state(jti)).isEqualTo("IN_PROGRESS");

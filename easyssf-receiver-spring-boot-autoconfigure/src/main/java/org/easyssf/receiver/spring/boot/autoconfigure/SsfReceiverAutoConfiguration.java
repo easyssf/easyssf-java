@@ -7,6 +7,7 @@ import java.util.Set;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
@@ -206,7 +207,21 @@ public final class SsfReceiverAutoConfiguration {
             ObjectProvider<SsfJtiDedupStore> dedupStore, ObjectProvider<SsfEventHandler> handlers,
             ObjectProvider<SsfReceiverMetrics> metrics) {
         SsfJtiDedupStore store = properties.getDedup().isEnabled() ? dedupStore.getIfAvailable() : null;
-        SsfSetVerifier verifier = (encodedSet) -> transmitters.getObject().verifier().verify(encodedSet);
+        // the transmitters are created after the processor, hence not a reference to
+        // their verifier
+        SsfSetVerifier verifier = new SsfSetVerifier() {
+
+            @Override
+            public SsfEventToken verify(String encodedSet) {
+                return transmitters.getObject().verifier().verify(encodedSet);
+            }
+
+            @Override
+            public boolean knowsIssuer(String issuer) {
+                return transmitters.getObject().verifier().knowsIssuer(issuer);
+            }
+
+        };
         SsfSetProcessor processor = new SsfSetProcessor(verifier, store, handlers.orderedStream().toList());
         if (store != null) {
             // a handler may run longer than the lease: the claim is renewed meanwhile

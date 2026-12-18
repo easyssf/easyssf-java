@@ -50,6 +50,28 @@ class SsfTokenRevocationTests {
     }
 
     @Test
+    void userEventRevokesAllTokensOfTheUserEvenIfItsSubjectNamesASession() {
+        SsfTokenRevocationEventHandler handler = new SsfTokenRevocationEventHandler(this.store,
+                List.of("CaepSessionRevoked", "CaepCredentialChange"));
+        handler.handle(event(SsfEventTypes.CAEP_CREDENTIAL_CHANGE,
+                complex(issSub("https://idp.example", "alice"), opaque("session-1"))));
+        // the tokens of the other sessions are those of the old credential as well
+        assertThat(isValid(token("alice", "session-2", NOW.minusSeconds(60)))).isFalse();
+        assertThat(isValid(token("alice", "session-1", NOW.minusSeconds(60)))).isFalse();
+        assertThat(isValid(token("alice", "session-3", NOW.plusSeconds(1)))).isTrue();
+        assertThat(isValid(token("bob", "session-4", NOW.minusSeconds(60)))).isTrue();
+    }
+
+    @Test
+    void userEventThatOnlyNamesASessionRevokesThatSession() {
+        SsfTokenRevocationEventHandler handler = new SsfTokenRevocationEventHandler(this.store, List.of(),
+                List.of("CaepCredentialChange"));
+        handler.handle(event(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, complex(null, opaque("session-1"))));
+        assertThat(isValid(token("alice", "session-1", NOW.minusSeconds(60)))).isFalse();
+        assertThat(isValid(token("alice", "session-2", NOW.minusSeconds(60)))).isTrue();
+    }
+
+    @Test
     void opaqueSubjectRevokesMatchingSessionAndSubject() {
         this.handler.handle(sessionRevoked(opaque("abc")));
         assertThat(isValid(token("alice", "abc", NOW.plusSeconds(60)))).isFalse();

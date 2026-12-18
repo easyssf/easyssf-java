@@ -98,7 +98,9 @@ public final class SsfTransmitters {
     /**
      * @return the {@code critical_subject_members} the transmitter with the given issuer
      * declares in its metadata, empty if none or the issuer is unknown. The metadata is
-     * the resolved one: a SET of the transmitter was verified with its keys before.
+     * the resolved one and is not retrieved for this: a transmitter that is given its JWK
+     * Set URL and manages no stream has none, as the URL is there to do without metadata
+     * discovery, and its critical members are not known then.
      */
     public List<String> criticalSubjectMembers(String issuer) {
         SsfTransmitter transmitter = this.byIssuer.get(issuer);

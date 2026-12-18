@@ -37,6 +37,33 @@ The notable changes of every release. The section of a version is the text of it
   `SsfTransmitterTokenProvider.getAccessToken()` returns another token after `invalidate()`. A
   configured access token was sent twice before, to be refused twice.
 
+- A SET whose `jti` is longer than 255 characters is rejected as `invalid_request`
+  (`NimbusSsfSetVerifier.MAX_JTI_LENGTH`). The JDBC stores keep the `jti` in a column of that
+  length, so such a SET could neither be remembered nor acknowledged and was delivered again for
+  good.
+- `client_secret_basic`: client id and secret are form-urlencoded before they are joined and
+  Base64-encoded, as RFC 6749, section 2.3.1 requires, see Fixed. Nothing changes for credentials of
+  letters, digits, `-`, `_`, `.` and `*`. An authorization server that does not decode the
+  credentials, against the RFC, no longer accepts others; use
+  `client-authentication-method=post` there.
+- `easyssf.receiver.oauth2.token-uri` has to pass the URI policy of the transmitter like the other
+  endpoints: `https`, or `http` on the loopback interface, unless `allow-insecure-http` is set. The
+  application does not start otherwise. The check is in `SsfTransmitterFactory` of the Spring Boot
+  starter; the Quarkus extension can do the same with `SsfTransmitterUriPolicy.checkEndpoint`.
+- `SsfTokenRevocationEventHandler` treats every event type but `CaepSessionRevoked` as a user event,
+  see Fixed. A new constructor takes the session and the user event types apart, as
+  `SsfSessionTerminationEventHandler` does.
+- A rejected SET counts in `easyssf.receiver.sets` with the `transmitter` tag `unknown` unless its
+  `iss` is a transmitter of the receiver, see Fixed. `SsfReceiverMetrics.setReceived` is called
+  with `null` for the transmitter then. `SsfSetVerifier` has a new default method
+  `knowsIssuer(String)`, which `NimbusSsfSetVerifier` and `IssuerRoutingSsfSetVerifier` implement;
+  a verifier of one's own that wraps one of them, as a lambda for instance, should pass it on or all
+  rejected SETs count as `unknown`.
+- A SET of a poll response that fails for another reason than the expected ones, a store that
+  throws for instance, no longer fails the poll: it is logged, left unacknowledged and shown by
+  `SsfPoller.getLastPollError()` (`pollError` in the health details), and the SETs that came with
+  it are processed. `SsfPoller.pollNow()` no longer throws in that case.
+
 ### Added
 
 - `SsfStreamVerification.setPendingStateLifetime(Duration)`, 5 minutes by default: how long the
@@ -100,6 +127,26 @@ The notable changes of every release. The section of a version is the text of it
 - A changed `easyssf.receiver.push.expected-auth-header` did not reach an existing stream: the
   registrar reused a stream with the desired delivery and events without sending the header, the
   transmitter went on sending the former one and every push was answered with `401`.
+- The `transmitter` tag of `easyssf.receiver.sets` took the `iss` of a rejected SET as it was, which
+  is not verified at that point: whoever could reach the push endpoint could create a meter per
+  request with made-up issuers.
+- A user event such as `CaepCredentialChange` or `RiscAccountDisabled` configured in
+  `easyssf.receiver.resource-server.event-types` only revoked the access tokens of one session when
+  its subject named a session next to the user. It now revokes all tokens of the user issued up to
+  the event, as the OIDC client integration ends all sessions of the user.
+- One SET a store failed on ended the poll without an acknowledgement, and as the transmitter
+  returned it with every poll, the SETs after it in the response were never handled.
+- With long polling, a SET that could not be handled (a failing handler, another instance at work
+  on it) made the poller send the next request at once, again and again, as the transmitter returns
+  such a SET immediately. The poller now waits the interval unless a SET was acknowledged or
+  reported.
+- A verification SET that was delivered again, after a handler failed on it or as a duplicate, was
+  rejected with `invalid_state` when another verification was pending or
+  `rejectUnrequestedState` was set: its state was used up by the first delivery. An answered state
+  is now accepted again for the lifetime of a verification request.
+- `client_secret_basic` failed with a client id or secret that contains characters form-urlencoding
+  changes (`+`, `%`, `/`, `:`, a space, ...) against servers that decode the credentials as RFC 6749
+  requires, Keycloak and Spring Authorization Server among them.
 - A verification request that was never answered made `SsfStreamVerification` reject every later
   verification event with another `state` as `invalid_state`, until the application was restarted.
   With several instances that is the rule rather than the exception, as the answer may be pushed to

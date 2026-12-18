@@ -407,7 +407,9 @@ public class SsfPoller {
     }
 
     /**
-     * @return why the last poll failed, {@code null} if it succeeded or none was made yet
+     * @return why the last poll failed or, if it succeeded, why a SET it fetched could
+     * not be processed for a reason nobody expected, a failing store for instance;
+     * {@code null} if neither or no poll was made yet
      */
     public String getLastPollError() {
         return this.lastPollError;
@@ -455,7 +457,11 @@ public class SsfPoller {
                     }
                     else if (isLongPolling()) {
                         Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
-                        boolean held = result.fetched() > 0 || elapsed.compareTo(MIN_HOLD) >= 0;
+                        // a SET that was neither acknowledged nor reported, as a handler
+                        // failed on it, is returned at once by the next request: without
+                        // a pause the transmitter and the handler would be called back to
+                        // back until the handler recovers
+                        boolean held = result.settled() > 0 || elapsed.compareTo(MIN_HOLD) >= 0;
                         pause = held ? Duration.ZERO : this.interval;
                     }
                 }
@@ -560,13 +566,15 @@ public class SsfPoller {
         String key = ackKey(endpoint);
         try {
             int fetched = 0;
+            int settled = 0;
+            List<String> failures = new ArrayList<>();
             boolean moreAvailable = true;
             for (int request = 0; moreAvailable && request < MAX_REQUESTS_PER_POLL; request++) {
                 // only the first request of a poll is held, a backlog is fetched right
                 // away
                 Map<String, Object> response = poll(endpoint, key, this.maxEvents, !(hold && request == 0));
                 Map<String, Object> sets = sets(response);
-                sets.forEach((jti, set) -> process(key, jti, set));
+                settled += process(key, sets, failures);
                 fetched += sets.size();
                 moreAvailable = Boolean.TRUE.equals(response.get("moreAvailable")) && !sets.isEmpty();
             }
@@ -574,12 +582,14 @@ public class SsfPoller {
                 // acknowledge right away instead of with the next poll; a long poll sends
                 // its next request at once anyway
                 Map<String, Object> sets = sets(poll(endpoint, key, 0, true));
-                sets.forEach((jti, set) -> process(key, jti, set));
+                settled += process(key, sets, failures);
                 fetched += sets.size();
             }
             this.lastSuccessfulPollAt = Instant.now();
-            this.lastPollError = null;
-            return new PollResult(fetched, false);
+            // the poll itself succeeded; a SET that could not be processed for a reason
+            // nobody expected still shows, in the health details for instance
+            this.lastPollError = failures.isEmpty() ? null : failures.get(0);
+            return new PollResult(fetched, settled, false, false);
         }
         catch (RuntimeException ex) {
             this.lastPollError = ex.getMessage();
@@ -602,7 +612,35 @@ public class SsfPoller {
         this.checkedEndpoint = endpoint;
     }
 
-    private void process(String key, String jti, Object encodedSet) {
+    /**
+     * @param failures collects what kept a SET from being processed that is not one of
+     * the expected reasons
+     * @return the number of SETs that were settled: acknowledged or reported as invalid,
+     * so that the transmitter does not deliver them again
+     */
+    private int process(String key, Map<String, Object> sets, List<String> failures) {
+        int settled = 0;
+        for (Map.Entry<String, Object> set : sets.entrySet()) {
+            try {
+                if (process(key, set.getKey(), set.getValue())) {
+                    settled++;
+                }
+            }
+            catch (RuntimeException ex) {
+                // a store that fails on this SET, for instance: not acknowledged, and the
+                // SETs that came with it are processed all the same
+                logger.warn("Could not process polled SET " + set.getKey() + ": " + ex);
+                logger.debug("Cause of the failed SET", ex);
+                failures.add("Could not process SET " + set.getKey() + ": " + ex.getMessage());
+            }
+        }
+        return settled;
+    }
+
+    /**
+     * @return whether the SET was settled, see {@link #process(String, Map, List)}
+     */
+    private boolean process(String key, String jti, Object encodedSet) {
         String set = String.valueOf(encodedSet);
         // the key of a SET in the response is its jti (RFC 8936, section 2.4). A SET
         // listed
@@ -615,15 +653,17 @@ public class SsfPoller {
             logger.warn("Rejecting polled SET " + jti + ": " + message);
             this.metrics.setReceived(this.transmitter, SsfDeliveryMethod.POLL, SsfReceiverMetrics.SetOutcome.INVALID);
             this.ackStore.record(key, SsfPendingAck.error(jti, SsfSetVerificationException.INVALID_REQUEST, message));
-            return;
+            return true;
         }
         try {
             this.processor.process(set, SsfDeliveryMethod.POLL);
             this.ackStore.record(key, SsfPendingAck.ack(jti));
+            return true;
         }
         catch (SsfSetVerificationException ex) {
             logger.warn("Rejecting polled SET " + jti + ": " + ex.getMessage());
             this.ackStore.record(key, SsfPendingAck.error(jti, ex.getErrorCode(), ex.getMessage()));
+            return true;
         }
         catch (SsfSetInProgressException ex) {
             // another instance is on it, the transmitter delivers the SET again
@@ -633,6 +673,7 @@ public class SsfPoller {
             // not acknowledged, the transmitter delivers the SET again
             logger.warn("Could not process polled SET " + jti + ": " + ex.getMessage());
         }
+        return false;
     }
 
     /**
@@ -771,15 +812,15 @@ public class SsfPoller {
         return (response.get("sets") instanceof Map<?, ?> sets) ? (Map<String, Object>) sets : Map.of();
     }
 
-    private record PollResult(int fetched, boolean skipped, boolean endpointUnknown) {
+    /**
+     * @param fetched the number of SETs the transmitter returned
+     * @param settled the number of them that were acknowledged or reported as invalid
+     */
+    private record PollResult(int fetched, int settled, boolean skipped, boolean endpointUnknown) {
 
-        PollResult(int fetched, boolean skipped) {
-            this(fetched, skipped, false);
-        }
+        static final PollResult SKIPPED = new PollResult(0, 0, true, false);
 
-        static final PollResult SKIPPED = new PollResult(0, true);
-
-        static final PollResult NO_ENDPOINT = new PollResult(0, true, true);
+        static final PollResult NO_ENDPOINT = new PollResult(0, 0, true, true);
 
     }
 

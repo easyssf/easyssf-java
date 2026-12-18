@@ -185,11 +185,11 @@ public class SsfSetProcessor implements AutoCloseable {
             checkCriticalSubjectMembers(eventContext);
         }
         catch (SsfSetVerificationException ex) {
-            this.metrics.setReceived(issuer, deliveryMethod, SetOutcome.INVALID);
+            this.metrics.setReceived(knownIssuer(issuer), deliveryMethod, SetOutcome.INVALID);
             throw ex;
         }
         catch (SsfTransmitterUnavailableException ex) {
-            this.metrics.setReceived(issuer, deliveryMethod, SetOutcome.UNAVAILABLE);
+            this.metrics.setReceived(knownIssuer(issuer), deliveryMethod, SetOutcome.UNAVAILABLE);
             throw ex;
         }
         issuer = eventToken.iss();
@@ -362,6 +362,15 @@ public class SsfSetProcessor implements AutoCloseable {
             }
         }
 
+    }
+
+    /**
+     * The issuer of a SET that was not verified, for the metrics: anyone who reaches the
+     * push endpoint chooses it, so only the issuer of a transmitter of this receiver is
+     * passed on, and every other SET counts as one of no known transmitter.
+     */
+    private String knownIssuer(String unverifiedIssuer) {
+        return this.verifier.knowsIssuer(unverifiedIssuer) ? unverifiedIssuer : null;
     }
 
     private void checkCriticalSubjectMembers(SsfEventContext eventContext) {

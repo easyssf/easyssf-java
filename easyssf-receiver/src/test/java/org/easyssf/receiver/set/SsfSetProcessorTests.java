@@ -9,13 +9,18 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.event.SsfEventHandlingException;
 import org.easyssf.receiver.event.SsfSetInProgressException;
+import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.set.SsfSetProcessor.Outcome;
 import org.junit.jupiter.api.Test;
+
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.PlainJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -193,6 +198,40 @@ class SsfSetProcessorTests {
         processor.setCriticalSubjectMembers((issuer) -> List.of("device"));
         assertThat(processor.process("jti-5")).isEqualTo(Outcome.HANDLED);
         assertThat(this.handled).containsExactly("jti-1", "jti-2", "jti-4", "jti-5");
+    }
+
+    @Test
+    void issuerOfARejectedSetIsOnlyReportedIfItIsATransmitterOfTheReceiver() {
+        // the iss of a SET that does not verify is whatever its sender put there
+        List<String> transmitters = new ArrayList<>();
+        SsfReceiverMetrics metrics = new SsfReceiverMetrics() {
+
+            @Override
+            public void setReceived(String transmitter, SsfDeliveryMethod deliveryMethod, SetOutcome outcome) {
+                transmitters.add(transmitter + " " + outcome);
+            }
+
+        };
+        SsfSetVerifier rejecting = new SsfSetVerifier() {
+
+            @Override
+            public SsfEventToken verify(String encodedSet) {
+                throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_KEY, "not signed");
+            }
+
+            @Override
+            public boolean knowsIssuer(String issuer) {
+                return "https://idp.example".equals(issuer);
+            }
+
+        };
+        SsfSetProcessor processor = new SsfSetProcessor(rejecting, null, List.of());
+        processor.setMetrics(metrics);
+        for (String issuer : List.of("https://idp.example", "https://made-up-1.example", "https://made-up-2.example")) {
+            String set = new PlainJWT(new JWTClaimsSet.Builder().issuer(issuer).build()).serialize();
+            assertThatExceptionOfType(SsfSetVerificationException.class).isThrownBy(() -> processor.process(set));
+        }
+        assertThat(transmitters).containsExactly("https://idp.example INVALID", "null INVALID", "null INVALID");
     }
 
     private SsfSetProcessor processor(SsfEventHandler... handlers) {

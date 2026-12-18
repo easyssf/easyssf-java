@@ -73,6 +73,14 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     public static final List<String> DEFAULT_ACCEPTED_ALGORITHMS = List.of("RS256", "RS384", "RS512", "PS256", "PS384",
             "PS512", "ES384", "ES512");
 
+    /**
+     * The longest {@code jti} a SET may have, in characters. RFC 7519 sets no limit, but
+     * the {@code jti} is what the receiver remembers a SET by, and the JDBC stores keep
+     * it in a column of this length: a SET with a longer one could neither be recorded as
+     * processed nor be acknowledged, and would be delivered again for good.
+     */
+    public static final int MAX_JTI_LENGTH = 255;
+
     // draft-jones-jose-update-alg-recommendations-00, section 3: deprecated; EdDSA
     // (RFC 8037) covers Ed25519 as well
     private static final Set<JWSAlgorithm> ALGORITHMS_ON_256_BIT_CURVES = Set.of(JWSAlgorithm.ES256,
@@ -222,6 +230,11 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     }
 
     @Override
+    public boolean knowsIssuer(String issuer) {
+        return this.issuer.equals(issuer);
+    }
+
+    @Override
     public SsfEventToken verify(String encodedSet) {
         ConfigurableJWTProcessor<SecurityContext> processor = getProcessor();
         SignedJWT jwt;
@@ -289,6 +302,10 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         }
         if (claims.getJWTID() == null || claims.getJWTID().isBlank()) {
             throw invalid(SsfSetVerificationException.INVALID_REQUEST, "The SET has no jti claim", null);
+        }
+        if (claims.getJWTID().length() > MAX_JTI_LENGTH) {
+            throw invalid(SsfSetVerificationException.INVALID_REQUEST,
+                    "The jti claim of the SET is longer than " + MAX_JTI_LENGTH + " characters", null);
         }
         Date issuedAt = claims.getIssueTime();
         if (issuedAt == null) {

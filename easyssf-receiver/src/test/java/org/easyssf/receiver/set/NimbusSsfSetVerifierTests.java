@@ -234,6 +234,21 @@ class NimbusSsfSetVerifierTests {
     }
 
     @Test
+    void rejectsSetWithAJtiTheStoresCannotKeep() {
+        assertRejected(transmitter.signSet(sessionRevoked().jwtID("j".repeat(256)).build()),
+                SsfSetVerificationException.INVALID_REQUEST);
+        assertThat(this.verifier.verify(transmitter.signSet(sessionRevoked().jwtID("j".repeat(255)).build())))
+            .isNotNull();
+    }
+
+    @Test
+    void knowsItsIssuerOnly() {
+        assertThat(this.verifier.knowsIssuer(transmitter.issuer())).isTrue();
+        assertThat(this.verifier.knowsIssuer("https://made-up.example")).isFalse();
+        assertThat(this.verifier.knowsIssuer(null)).isFalse();
+    }
+
+    @Test
     void setsAreNotRejectedWhileTheJwkSetCannotBeRetrieved() {
         // Nimbus fetches a JWK Set at most twice in 30 seconds and refuses further
         // fetches; during an outage that says nothing about the key of the SET

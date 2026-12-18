@@ -18,8 +18,11 @@ import org.slf4j.LoggerFactory;
  * {@code session-revoked}) in the {@link SsfTokenRevocationStore}.
  *
  * <p>
- * An event that names a session revokes the tokens of that session. An event that only
- * names a user revokes all tokens of that user issued up to the time of the event.
+ * A session event (CAEP {@code session-revoked}) that names a session revokes the tokens
+ * of that session; if it only names a user, all tokens of that user issued up to the time
+ * of the event. A user event (any other, CAEP {@code credential-change} or RISC
+ * {@code account-disabled} for instance) is about the user even if its subject names a
+ * session as well: it revokes all tokens of the user issued up to the time of the event.
  */
 public class SsfTokenRevocationEventHandler implements SsfEventHandler {
 
@@ -27,30 +30,63 @@ public class SsfTokenRevocationEventHandler implements SsfEventHandler {
 
     private final SsfTokenRevocationStore revocationStore;
 
-    private final List<String> eventTypes;
+    private final List<String> sessionEventTypes;
+
+    private final List<String> userEventTypes;
 
     /**
      * @param revocationStore records the revocations
-     * @param eventTypes the event types (alias or URI) that revoke tokens
+     * @param eventTypes the event types (alias or URI) that revoke tokens. CAEP
+     * {@code session-revoked} is taken as a session event, every other as a user event
      */
     public SsfTokenRevocationEventHandler(SsfTokenRevocationStore revocationStore, Collection<String> eventTypes) {
+        this(revocationStore, sessionEventTypes(eventTypes, true), sessionEventTypes(eventTypes, false));
+    }
+
+    /**
+     * @param revocationStore records the revocations
+     * @param sessionEventTypes the event types (alias or URI) that revoke the tokens of
+     * the session their subject names, or of the user if it names no session
+     * @param userEventTypes the event types (alias or URI) that revoke the tokens of the
+     * user of their subject, whether or not it names a session
+     */
+    public SsfTokenRevocationEventHandler(SsfTokenRevocationStore revocationStore, Collection<String> sessionEventTypes,
+            Collection<String> userEventTypes) {
         SsfAssert.notNull(revocationStore, "revocationStore must not be null");
-        SsfAssert.notNull(eventTypes, "eventTypes must not be null");
+        SsfAssert.notNull(sessionEventTypes, "sessionEventTypes must not be null");
+        SsfAssert.notNull(userEventTypes, "userEventTypes must not be null");
         this.revocationStore = revocationStore;
-        this.eventTypes = eventTypes.stream().map(SsfEventTypes::resolve).toList();
+        this.sessionEventTypes = sessionEventTypes.stream().map(SsfEventTypes::resolve).toList();
+        this.userEventTypes = userEventTypes.stream().map(SsfEventTypes::resolve).toList();
+    }
+
+    private static List<String> sessionEventTypes(Collection<String> eventTypes, boolean session) {
+        SsfAssert.notNull(eventTypes, "eventTypes must not be null");
+        return eventTypes.stream()
+            .map(SsfEventTypes::resolve)
+            .filter((eventType) -> SsfEventTypes.CAEP_SESSION_REVOKED.equals(eventType) == session)
+            .toList();
     }
 
     @Override
     public void handle(SsfEventContext eventContext) {
-        for (String eventType : this.eventTypes) {
+        for (String eventType : this.sessionEventTypes) {
             if (eventContext.hasEvent(eventType)) {
-                revoke(eventContext, eventType);
+                revoke(eventContext, eventType, eventContext.subjectFor(eventType));
+            }
+        }
+        for (String eventType : this.userEventTypes) {
+            if (eventContext.hasEvent(eventType)) {
+                SsfSubject subject = eventContext.subjectFor(eventType);
+                // widened to the user where the subject tells one; a subject that only
+                // names a session still revokes that
+                revoke(eventContext, eventType,
+                        (subject.withoutSession().subject() != null) ? subject.withoutSession() : subject);
             }
         }
     }
 
-    private void revoke(SsfEventContext eventContext, String eventType) {
-        SsfSubject subject = eventContext.subjectFor(eventType);
+    private void revoke(SsfEventContext eventContext, String eventType, SsfSubject subject) {
         Instant revokedAt = eventContext.eventTimestamp(eventType);
         String alias = SsfEventTypes.aliasOf(eventType);
         String transmitter = eventContext.eventToken().iss();

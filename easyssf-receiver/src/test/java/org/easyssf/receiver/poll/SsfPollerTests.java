@@ -457,6 +457,45 @@ class SsfPollerTests {
     }
 
     @Test
+    void longPollWaitsTheIntervalWhenNoSetCouldBeSettled() {
+        // the transmitter returns a SET that was not acknowledged at once: without a
+        // pause the failing handler and the transmitter are called back to back
+        queue("session-1");
+        for (int i = 0; i < 1000; i++) {
+            this.failures.add(new IllegalStateException("store is down"));
+        }
+        this.poller.setLongPolling(Duration.ofSeconds(5));
+        this.poller.setInterval(Duration.ofMinutes(5));
+        this.poller.start();
+        await().atMost(Duration.ofSeconds(5)).until(() -> transmitter.pollRequests() >= 1);
+        await().during(Duration.ofSeconds(1))
+            .atMost(Duration.ofSeconds(2))
+            .untilAsserted(() -> assertThat(transmitter.pollRequests()).isEqualTo(1));
+        this.poller.stop();
+        assertThat(this.handled).isEmpty();
+    }
+
+    @Test
+    void setTheAckStoreFailsOnDoesNotKeepTheOthersFromBeingHandled() {
+        String poison = queue("session-1");
+        String fine = queue("session-2");
+        this.poller.setAckStore(new InMemorySsfPollAckStore() {
+
+            @Override
+            public void record(String key, SsfPendingAck ack) {
+                if (ack.jti().equals(poison)) {
+                    throw new IllegalStateException("value too long for column JTI");
+                }
+                super.record(key, ack);
+            }
+
+        });
+        assertThat(this.poller.pollNow()).isGreaterThanOrEqualTo(2);
+        assertThat(this.handled).contains(fine);
+        assertThat(transmitter.acknowledgedSets()).containsExactly(fine);
+    }
+
+    @Test
     void stopInterruptsAHeldLongPoll() {
         transmitter.setLongPollHold(Duration.ofSeconds(30));
         this.poller.setLongPolling(Duration.ofSeconds(30));
