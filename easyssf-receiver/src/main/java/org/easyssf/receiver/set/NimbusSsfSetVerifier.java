@@ -105,6 +105,13 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     private final ReentrantLock lock = new ReentrantLock();
 
     /**
+     * Whether the last attempt to retrieve the JWK Set failed. Tells a fetch the rate
+     * limit refused during an outage from one it refused because the JWK Set was fetched
+     * a moment ago and does not contain the key.
+     */
+    private volatile boolean keysUnavailable;
+
+    /**
      * @param issuer the issuer every SET must be issued by
      * @param jwkSetUri supplies the location of the transmitter's JWK Set, may throw
      * {@link SsfTransmitterUnavailableException}
@@ -227,11 +234,14 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         JWTClaimsSet claims;
         try {
             claims = processor.process(jwt, null);
+            this.keysUnavailable = false;
         }
         catch (BadJWSException ex) {
+            this.keysUnavailable = false;
             throw invalid(SsfSetVerificationException.INVALID_KEY, "The signature of the SET is invalid", ex);
         }
         catch (BadJOSEException ex) {
+            this.keysUnavailable = false;
             // Nimbus reports a key that is unknown, too small or of another algorithm
             // this way
             boolean noAcceptableKey = String.valueOf(ex.getMessage()).contains("no matching key");
@@ -241,12 +251,18 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
                     "The SET was rejected: " + ex.getMessage(), ex);
         }
         catch (RateLimitReachedException ex) {
+            if (this.keysUnavailable) {
+                // the JWK Set could not be retrieved a moment ago and Nimbus does not
+                // try again that soon: the SET is as little to blame as the one before
+                throw new SsfTransmitterUnavailableException("Could not retrieve the keys to verify the SET", ex);
+            }
             // the JWK Set was fetched a moment ago and does not contain the key
             throw invalid(SsfSetVerificationException.INVALID_KEY, "The SET is signed with an unknown key", ex);
         }
         catch (KeySourceException ex) {
             // neither malformed nor invalid: the transmitter's keys could not be
             // retrieved
+            this.keysUnavailable = true;
             throw new SsfTransmitterUnavailableException("Could not retrieve the keys to verify the SET", ex);
         }
         catch (JOSEException ex) {

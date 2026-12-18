@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
@@ -31,6 +32,10 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  * accepted (section 8.1.1): the SETs of a stream with another issuer would not verify.
  */
 public class SsfStreamClient {
+
+    private static final List<String> ERROR_MEMBERS = List.of("err", "error", "description", "error_description");
+
+    private static final int MAX_ERROR_LENGTH = 300;
 
     private final SsfHttpClient httpClient;
 
@@ -224,11 +229,17 @@ public class SsfStreamClient {
     private String exchange(String method, URI uri, Map<String, Object> body) {
         SsfHttpResponse response;
         try {
-            response = send(method, uri, body);
+            String accessToken = this.tokenProvider.getAccessToken();
+            response = send(method, uri, body, accessToken);
             if (response.status() == 401) {
-                // the access token expired or was revoked: try once more with a new one
+                // the access token expired or was revoked: try once more with a new one.
+                // A provider that has no other token, a configured one for example, is
+                // not asked the same question twice
                 this.tokenProvider.invalidate();
-                response = send(method, uri, body);
+                String newAccessToken = this.tokenProvider.getAccessToken();
+                if (!Objects.equals(accessToken, newAccessToken)) {
+                    response = send(method, uri, body, newAccessToken);
+                }
             }
         }
         catch (IOException | SsfTransmitterUnavailableException ex) {
@@ -236,16 +247,53 @@ public class SsfStreamClient {
         }
         if (!response.isSuccessful()) {
             throw new SsfStreamException(
-                    method + " " + uri + " failed with status " + response.status() + ": " + response.body(),
+                    method + " " + uri + " failed with status " + response.status() + errorOf(response.body(), body),
                     response.status(), null);
         }
         return response.body();
     }
 
-    private SsfHttpResponse send(String method, URI uri, Map<String, Object> body) throws IOException {
+    /**
+     * What the transmitter says about a failed call, for the message of the exception,
+     * which is logged and shown by health checks. Only the error code and description of
+     * an error document are taken (SSF 1.0 leaves the body of an error response open,
+     * transmitters answer with {@code err} and {@code description} or with the
+     * {@code error} and {@code error_description} of OAuth 2.0), not the body as it is: a
+     * transmitter that echoes the rejected stream configuration would put the
+     * {@code authorization_header} of the push endpoint into the logs.
+     */
+    private static String errorOf(String responseBody, Map<String, Object> requestBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return "";
+        }
+        Map<String, Object> error;
+        try {
+            error = JSONObjectUtils.parse(responseBody);
+        }
+        catch (Exception ex) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder();
+        for (String member : ERROR_MEMBERS) {
+            if (error.get(member) instanceof String value && !value.isBlank()) {
+                text.append(text.isEmpty() ? ": " : ", ").append(value.strip());
+            }
+        }
+        String result = (text.length() > MAX_ERROR_LENGTH) ? text.substring(0, MAX_ERROR_LENGTH) + "..."
+                : text.toString();
+        // a description may quote the request all the same
+        if (requestBody != null && requestBody.get("delivery") instanceof Map<?, ?> delivery
+                && delivery.get("authorization_header") instanceof String secret && !secret.isEmpty()) {
+            result = result.replace(secret, "***");
+        }
+        return result;
+    }
+
+    private SsfHttpResponse send(String method, URI uri, Map<String, Object> body, String accessToken)
+            throws IOException {
         SsfHttpRequest request = SsfHttpRequest.of(method, uri)
             .withHeader("Accept", "application/json")
-            .withBearerToken(this.tokenProvider.getAccessToken());
+            .withBearerToken(accessToken);
         if (body != null) {
             request = request.withJsonBody(JSONObjectUtils.toJSONString(body));
         }

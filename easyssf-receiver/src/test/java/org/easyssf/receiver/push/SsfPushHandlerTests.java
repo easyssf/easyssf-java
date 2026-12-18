@@ -12,6 +12,7 @@ import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetProcessor;
+import org.easyssf.receiver.set.SsfSetVerificationException;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.test.TestTransmitter;
 import org.easyssf.test.TestTransmitter.MetadataLocation;
@@ -97,6 +98,26 @@ class SsfPushHandlerTests {
             assertThat(error(response)).containsEntry("err", "authentication_failed");
         }
         assertThat(this.revoked).isEmpty();
+    }
+
+    @Test
+    void rejectsTransmitterThatDoesNotAuthenticateBeforeTheBodyIsRead() throws Exception {
+        for (String authorization : new String[] { null, "Bearer wrong" }) {
+            SsfPushResponse response = this.pushHandler.authenticate(authorization);
+            assertThat(response.status()).isEqualTo(401);
+            assertThat(error(response)).containsEntry("err", "authentication_failed");
+        }
+        assertThat(this.pushHandler.authenticate(AUTHORIZATION)).isNull();
+    }
+
+    @Test
+    void leavesTheHeaderThatDependsOnTheIssuerToTheHandlingOfTheSet() {
+        SsfSetProcessor processor = new SsfSetProcessor((set) -> {
+            throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_REQUEST, "not read");
+        }, null, List.of());
+        SsfPushHandler perIssuer = new SsfPushHandler(processor, (issuer) -> AUTHORIZATION);
+        assertThat(perIssuer.authenticate("Bearer wrong")).isNull();
+        assertThat(perIssuer.handle("Bearer wrong", "x".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(401);
     }
 
     @Test

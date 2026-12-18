@@ -25,12 +25,16 @@ public class SsfPushEndpoint {
     }
 
     public ServerResponse handle(ServerRequest request) throws IOException {
-        byte[] body;
-        try (InputStream input = request.servletRequest().getInputStream()) {
-            body = input.readNBytes(SsfPushHandler.MAX_SET_SIZE + 1);
+        String authorization = request.headers().firstHeader(HttpHeaders.AUTHORIZATION);
+        // before the body is read: only the transmitter makes the endpoint read a SET
+        SsfPushResponse response = this.pushHandler.authenticate(authorization);
+        if (response == null) {
+            byte[] body;
+            try (InputStream input = request.servletRequest().getInputStream()) {
+                body = input.readNBytes(SsfPushHandler.MAX_SET_SIZE + 1);
+            }
+            response = this.pushHandler.handle(authorization, body);
         }
-        SsfPushResponse response = this.pushHandler.handle(request.headers().firstHeader(HttpHeaders.AUTHORIZATION),
-                body);
         if (response.body() == null) {
             return ServerResponse.status(response.status()).build();
         }

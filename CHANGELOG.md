@@ -25,8 +25,31 @@ The notable changes of every release. The section of a version is the text of it
   auto-configuration of the starter are unchanged; an application on Spring Boot 4.1 is no longer
   covered by the tests.
 
+- A stream the receiver manages with PUSH delivery and an `Authorization` header
+  (`easyssf.receiver.push.expected-auth-header`) is updated at the transmitter on every start, unless
+  the transmitter returns that very header in the stream configuration, see Fixed. Transmitters keep
+  the header to themselves as a rule, so expect one `PATCH` of the stream per start where the stream
+  was only looked up before.
+- The message of an `SsfStreamException` for a call the transmitter refused no longer ends with the
+  response body as it is, only with the error code and description of an error document (`err`,
+  `error`, `description`, `error_description`), see Fixed.
+- A `401` from the stream management or poll endpoint is answered with a second request only when
+  `SsfTransmitterTokenProvider.getAccessToken()` returns another token after `invalidate()`. A
+  configured access token was sent twice before, to be refused twice.
+
 ### Added
 
+- `SsfStreamVerification.setPendingStateLifetime(Duration)`, 5 minutes by default: how long the
+  answer to a verification request is waited for, see Fixed. No property of the Spring Boot starter;
+  the Quarkus extension needs none either unless it wants to expose the lifetime.
+- `SsfPushHandler.authenticate(String)` checks the `Authorization` header of a push request before
+  its body is read. The push endpoint of the Spring Boot starter calls it first, so a caller without
+  the expected header no longer makes it read a body of up to 256 KiB. The endpoint of the Quarkus
+  extension can do the same; `handle` checks the header as before, nothing changes for an endpoint
+  that does not call the new method. With several transmitters the expected header depends on the
+  issuer of the SET and the body is still read first.
+- `TestTransmitter.pushAuthorizationHeader(String)` returns the `Authorization` header the receiver
+  set for a stream, which the stream configurations the test transmitter returns do not contain.
 - `TestTransmitter.publishJwks(List)` publishes keys of any type, for tests with a transmitter that
   does not sign with RSA.
 
@@ -61,6 +84,27 @@ The notable changes of every release. The section of a version is the text of it
   the `RestClient`, the HTTP client of the JDK and the JDK client of a long poll
   (`SsfTransmitterFactory.sslBundle`, and overloads of `pollHttpClient` and `builder` that take the
   bundle).
+
+### Fixed
+
+- SETs are no longer rejected with `invalid_key` while the JWK Set of the transmitter cannot be
+  retrieved. Nimbus fetches a JWK Set at most twice in 30 seconds; the fetches it refused during an
+  outage were taken for a key missing from a JWK Set fetched a moment ago. From the third SET within
+  that time on a push was answered with `400` instead of `503`, and a polled SET was reported to the
+  transmitter as invalid and never delivered again. Such SETs are now left for a redelivery like the
+  first two.
+- The `Authorization` header of the push endpoint could end up in the log and in the health details
+  (`streamRegistrationError`): the message of an `SsfStreamException` carried the response body of
+  the transmitter, and a transmitter that echoes the rejected stream configuration returns the
+  `authorization_header` with it.
+- A changed `easyssf.receiver.push.expected-auth-header` did not reach an existing stream: the
+  registrar reused a stream with the desired delivery and events without sending the header, the
+  transmitter went on sending the former one and every push was answered with `401`.
+- A verification request that was never answered made `SsfStreamVerification` reject every later
+  verification event with another `state` as `invalid_state`, until the application was restarted.
+  With several instances that is the rule rather than the exception, as the answer may be pushed to
+  another instance than the one that asked. A request is now forgotten after 5 minutes, and at most
+  100 are waited for at a time.
 
 ## [0.8.0] - 2026-12-05
 

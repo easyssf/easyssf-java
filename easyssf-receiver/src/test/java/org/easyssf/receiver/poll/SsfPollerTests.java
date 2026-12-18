@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
+import org.easyssf.receiver.http.ScriptedSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.metrics.MicrometerSsfReceiverMetrics;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
@@ -331,6 +332,14 @@ class SsfPollerTests {
         assertThatIllegalStateException().isThrownBy(unauthenticated::pollNow).withMessageContaining("401");
         assertThat(this.meterRegistry.get("easyssf.receiver.poll").tag("outcome", "failure").timer().count())
             .isEqualTo(1);
+    }
+
+    @Test
+    void rejectedAccessTokenIsNotSentAgainWhenThereIsNoOther() {
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(401, null);
+        SsfPoller unauthenticated = poller(() -> URI.create(transmitter.pollUri()), () -> "configured-token", scripted);
+        assertThatIllegalStateException().isThrownBy(unauthenticated::pollNow).withMessageContaining("401");
+        assertThat(scripted.requests()).hasSize(1);
     }
 
     @Test

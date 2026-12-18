@@ -241,7 +241,9 @@ easyssf:
 On startup the `SsfStreamRegistrar`
 
 1. reuses the stream of the receiver that has the desired delivery (same method, for PUSH the same
-   endpoint), and updates its requested events if they differ,
+   endpoint), and updates its requested events if they differ. With an `expected-auth-header` the
+   delivery is sent again on every start, as transmitters do not return the header and a changed one
+   has to reach them,
 2. otherwise creates the stream,
 3. and if the transmitter refuses a second stream (`409`, Keycloak allows one per receiver), changes
    the existing one to the desired delivery.
@@ -280,6 +282,10 @@ and rejects a verification event that echoes another state, or names another str
 ```java
 streamVerification.requestVerification(streamClient, receiverStream.getStreamId());
 ```
+
+The answer is waited for 5 minutes (`SsfStreamVerification.setPendingStateLifetime`). The states are
+kept in memory: with several instances the verification event may be pushed to another instance than
+the one that asked, which accepts it unless it waits for an answer of its own.
 
 ## Several transmitters
 

@@ -56,6 +56,8 @@ public final class TestTransmitter implements AutoCloseable {
 
     private final List<Map<String, Object>> streams = new CopyOnWriteArrayList<>();
 
+    private final Map<String, String> pushAuthorizationHeaders = new ConcurrentHashMap<>();
+
     /**
      * guarded by queueLock; a lock rather than synchronized, which pins virtual threads
      * before JDK 24
@@ -300,7 +302,11 @@ public final class TestTransmitter implements AutoCloseable {
         stream.put("aud", List.of(CLIENT_ID + "/" + streamId));
         stream.put("events_delivered", stream.getOrDefault("events_requested", List.of()));
         Map<String, Object> delivery = new LinkedHashMap<>((Map<String, Object>) stream.get("delivery"));
-        delivery.remove("authorization_header");
+        // kept to itself, as transmitters do with the secret of the receiver
+        Object authorizationHeader = delivery.remove("authorization_header");
+        if (authorizationHeader instanceof String header) {
+            this.pushAuthorizationHeaders.put(streamId, header);
+        }
         if ("urn:ietf:rfc:8936".equals(delivery.get("method"))) {
             delivery.put("endpoint_url", pollUri());
         }
@@ -371,6 +377,16 @@ public final class TestTransmitter implements AutoCloseable {
 
     public List<Map<String, Object>> streams() {
         return this.streams;
+    }
+
+    /**
+     * The {@code Authorization} header the receiver last asked the transmitter to send
+     * with a push on the stream; the stream configurations the transmitter returns do not
+     * contain it.
+     * @return the header, {@code null} if none was set
+     */
+    public String pushAuthorizationHeader(String streamId) {
+        return this.pushAuthorizationHeaders.get(streamId);
     }
 
     /**
@@ -458,6 +474,7 @@ public final class TestTransmitter implements AutoCloseable {
      */
     public void reset() {
         this.streams.clear();
+        this.pushAuthorizationHeaders.clear();
         this.queueLock.lock();
         try {
             this.queuedSets.clear();

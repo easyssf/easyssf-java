@@ -1,10 +1,12 @@
 package org.easyssf.receiver.stream;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
@@ -85,6 +87,42 @@ class SsfStreamVerificationTests {
     void doesNotCheckTheStreamWhileItIsUnknown() {
         SsfStreamVerification unknownStream = new SsfStreamVerification();
         assertThatNoException().isThrownBy(() -> unknownStream.validate(verificationEvent("any-stream", null)));
+    }
+
+    @Test
+    void unansweredVerificationRequestIsForgottenAfterItsLifetime() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
+        this.verification.setClock(now::get);
+        this.verification.setPendingStateLifetime(Duration.ofMinutes(2));
+        String state = this.verification.newState();
+        // as long as the answer is waited for, another state is not accepted
+        assertRejected(verificationEvent(STREAM_ID, "made-up"), SsfSetVerificationException.INVALID_STATE);
+
+        now.set(now.get().plus(Duration.ofMinutes(2)));
+
+        // the answer arrived at another instance: the events that follow are not
+        // rejected for good
+        assertThat(this.verification.isPending()).isFalse();
+        assertThatNoException().isThrownBy(() -> this.verification.validate(verificationEvent(STREAM_ID, "made-up")));
+        // and the late answer is a state nobody waits for
+        this.verification.setRejectUnrequestedState(true);
+        assertRejected(verificationEvent(STREAM_ID, state), SsfSetVerificationException.INVALID_STATE);
+    }
+
+    @Test
+    void keepsTheMostRecentVerificationRequestsOnly() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
+        this.verification.setClock(now::get);
+        this.verification.setRejectUnrequestedState(true);
+        String first = this.verification.newState();
+        String last = null;
+        for (int i = 0; i < SsfStreamVerification.MAX_PENDING_STATES; i++) {
+            now.set(now.get().plusSeconds(1));
+            last = this.verification.newState();
+        }
+        String mostRecent = last;
+        assertRejected(verificationEvent(STREAM_ID, first), SsfSetVerificationException.INVALID_STATE);
+        assertThatNoException().isThrownBy(() -> this.verification.validate(verificationEvent(STREAM_ID, mostRecent)));
     }
 
     @Test

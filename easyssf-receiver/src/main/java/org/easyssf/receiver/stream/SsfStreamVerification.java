@@ -1,7 +1,9 @@
 package org.easyssf.receiver.stream;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -23,12 +25,26 @@ import org.slf4j.LoggerFactory;
  * {@code state}, that has to be a state the receiver sent with a verification request
  * that was not answered yet. An event without {@code state} was initiated by the
  * transmitter and is accepted.
+ *
+ * <p>
+ * A verification request is waited for {@link #setPendingStateLifetime 5 minutes}. The
+ * states are kept in memory, so with several instances the answer may arrive at another
+ * one than the instance that asked; that instance must not reject the verification events
+ * that follow for good.
  */
 public class SsfStreamVerification {
 
     private static final Logger logger = LoggerFactory.getLogger(SsfStreamVerification.class);
 
-    private final Set<String> pendingStates = ConcurrentHashMap.newKeySet();
+    /** more verification requests than that are not waited for at a time */
+    static final int MAX_PENDING_STATES = 100;
+
+    /** the states of the verification requests not answered yet, with when they expire */
+    private final Map<String, Instant> pendingStates = new ConcurrentHashMap<>();
+
+    private Duration pendingStateLifetime = Duration.ofMinutes(5);
+
+    private InstantSource clock = InstantSource.system();
 
     private Supplier<String> streamId = () -> null;
 
@@ -55,13 +71,43 @@ public class SsfStreamVerification {
     }
 
     /**
+     * Sets how long the answer to a verification request is waited for, 5 minutes by
+     * default. Afterwards its state is forgotten: a verification event that echoes it is
+     * treated like one with a state the receiver did not ask for, and the request no
+     * longer makes the receiver reject events with another state.
+     */
+    public void setPendingStateLifetime(Duration pendingStateLifetime) {
+        SsfAssert.isTrue(pendingStateLifetime != null && pendingStateLifetime.isPositive(),
+                "pendingStateLifetime must be positive");
+        this.pendingStateLifetime = pendingStateLifetime;
+    }
+
+    void setClock(InstantSource clock) {
+        this.clock = clock;
+    }
+
+    /**
      * Creates a state for a verification request and remembers it until the verification
-     * event that echoes it arrived.
+     * event that echoes it arrived, or until the {@link #setPendingStateLifetime
+     * lifetime} of the request is over.
      */
     public String newState() {
+        forgetExpiredStates();
+        while (this.pendingStates.size() >= MAX_PENDING_STATES) {
+            // the request that was sent first is the least likely to be answered still
+            this.pendingStates.entrySet()
+                .stream()
+                .min(Map.Entry.comparingByValue())
+                .ifPresent((oldest) -> this.pendingStates.remove(oldest.getKey()));
+        }
         String state = UUID.randomUUID().toString();
-        this.pendingStates.add(state);
+        this.pendingStates.put(state, this.clock.instant().plus(this.pendingStateLifetime));
         return state;
+    }
+
+    private void forgetExpiredStates() {
+        Instant now = this.clock.instant();
+        this.pendingStates.values().removeIf((expiry) -> !expiry.isAfter(now));
     }
 
     /**
@@ -84,6 +130,7 @@ public class SsfStreamVerification {
      * Whether a verification request was sent that has not been answered yet.
      */
     public boolean isPending() {
+        forgetExpiredStates();
         return !this.pendingStates.isEmpty();
     }
 
@@ -107,7 +154,8 @@ public class SsfStreamVerification {
         }
         Map<String, Object> event = eventContext.eventFor(SsfEventTypes.SSF_STREAM_VERIFICATION);
         Object state = (event != null) ? event.get("state") : null;
-        if (state == null || this.pendingStates.remove(state)) {
+        forgetExpiredStates();
+        if (state == null || this.pendingStates.remove(state) != null) {
             return;
         }
         if (!this.pendingStates.isEmpty() || this.rejectUnrequestedState) {

@@ -6,11 +6,13 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
+import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
@@ -229,6 +231,36 @@ class NimbusSsfSetVerifierTests {
         NimbusSsfSetVerifier verifier = verifier(transmitter.issuer() + "/missing-jwks");
         String set = transmitter.signSet(sessionRevoked().build());
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(() -> verifier.verify(set));
+    }
+
+    @Test
+    void setsAreNotRejectedWhileTheJwkSetCannotBeRetrieved() {
+        // Nimbus fetches a JWK Set at most twice in 30 seconds and refuses further
+        // fetches; during an outage that says nothing about the key of the SET
+        AtomicInteger fetches = new AtomicInteger();
+        NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri,
+                (request) -> {
+                    fetches.incrementAndGet();
+                    return new SsfHttpResponse(503, Map.of(), null);
+                });
+        verifier.setExpectedAudience(TestTransmitter.AUDIENCE);
+        String set = transmitter.signSet(sessionRevoked().build());
+        for (int i = 0; i < 5; i++) {
+            assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(() -> verifier.verify(set));
+        }
+        // the outage does not make the receiver flood the transmitter either
+        assertThat(fetches.get()).isLessThan(5);
+    }
+
+    @Test
+    void setSignedWithUnknownKeyIsStillRejectedOnceTheJwkSetWasRefetched() {
+        // the counterpart: here the rate limit means the key is not in a JWK Set that was
+        // fetched a moment ago
+        for (int i = 0; i < 5; i++) {
+            RSAKey otherKey = TestTransmitter.generateKey(2048, "unknown-" + i);
+            assertRejected(TestTransmitter.sign(otherKey, SECEVENT, sessionRevoked().build()),
+                    SsfSetVerificationException.INVALID_KEY);
+        }
     }
 
     private void assertRejected(String set, String errorCode) {
