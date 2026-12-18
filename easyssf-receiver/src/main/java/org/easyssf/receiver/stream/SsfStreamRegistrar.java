@@ -26,7 +26,10 @@ import org.slf4j.LoggerFactory;
  * <p>
  * Either looks up a stream that was created at the transmitter by its identifier, or
  * manages the stream itself: it reuses the stream the receiver already has at the
- * transmitter, brings it in line with the desired configuration, or creates it.
+ * transmitter, brings it in line with the desired configuration, or creates it. The
+ * delivery of a push stream with an {@code Authorization} header is sent to the
+ * transmitter on every registration unless the transmitter returns that very header, so
+ * that a changed header arrives.
  *
  * <p>
  * {@link #addListener Listeners} learn when the stream is registered;
@@ -424,7 +427,7 @@ public class SsfStreamRegistrar {
             .filter(this::hasDesiredDelivery)
             .findFirst()
             .orElse(null);
-        if (existing != null && hasDesiredEvents(existing)) {
+        if (existing != null && hasDesiredEvents(existing) && hasDesiredAuthorizationHeader(existing)) {
             return new Registration(existing, "Using existing", false);
         }
         if (existing != null) {
@@ -553,6 +556,24 @@ public class SsfStreamRegistrar {
         }
         return SsfDeliveryMethod.POLL.uri().equals(stream.deliveryMethod())
                 || Objects.equals(stream.deliveryEndpointUrl(), this.desiredStream.deliveryEndpointUrl());
+    }
+
+    /**
+     * Whether the transmitter is known to send the {@code Authorization} header the
+     * receiver expects with a push (SSF 1.0, section 8.1.1, {@code authorization_header}
+     * of the delivery). A transmitter that does not return the header, as it is a secret,
+     * leaves that open: the delivery is sent again then, a header that was changed since
+     * the stream was created would otherwise never reach the transmitter and every push
+     * would be answered with 401.
+     */
+    private boolean hasDesiredAuthorizationHeader(SsfStreamConfiguration stream) {
+        String desired = authorizationHeader(this.desiredStream);
+        return desired == null || desired.equals(authorizationHeader(stream));
+    }
+
+    private static String authorizationHeader(SsfStreamConfiguration stream) {
+        return (stream.claims().get("delivery") instanceof Map<?, ?> delivery
+                && delivery.get("authorization_header") instanceof String header) ? header : null;
     }
 
     private Map<String, Object> changes() {

@@ -85,6 +85,25 @@ public class SsfPushHandler {
     }
 
     /**
+     * Checks the {@code Authorization} header of a push request before its body is read,
+     * so that a caller that is not the transmitter cannot make the endpoint read a body
+     * of up to {@link #MAX_SET_SIZE}. Optional: {@link #handle} checks the header as
+     * well.
+     * @param authorizationHeader the {@code Authorization} header of the request, may be
+     * {@code null}
+     * @return the response to send without reading the body, or {@code null} if the body
+     * is to be read and passed to {@link #handle}: the header is the expected one, none
+     * is expected, or the expected one depends on the issuer of the SET
+     */
+    public SsfPushResponse authenticate(String authorizationHeader) {
+        if (!this.headerDependsOnIssuer && !isAuthenticated(authorizationHeader, null)) {
+            this.metrics.setReceived(SsfDeliveryMethod.PUSH, SsfReceiverMetrics.SetOutcome.UNAUTHENTICATED);
+            return error(401, AUTHENTICATION_FAILED, "The transmitter could not be authenticated");
+        }
+        return null;
+    }
+
+    /**
      * Handles a push request.
      * @param authorizationHeader the {@code Authorization} header of the request, may be
      * {@code null}
@@ -92,9 +111,9 @@ public class SsfPushHandler {
      * @return the response to send to the transmitter
      */
     public SsfPushResponse handle(String authorizationHeader, byte[] body) {
-        if (!this.headerDependsOnIssuer && !isAuthenticated(authorizationHeader, null)) {
-            this.metrics.setReceived(SsfDeliveryMethod.PUSH, SsfReceiverMetrics.SetOutcome.UNAUTHENTICATED);
-            return error(401, AUTHENTICATION_FAILED, "The transmitter could not be authenticated");
+        SsfPushResponse unauthenticated = authenticate(authorizationHeader);
+        if (unauthenticated != null) {
+            return unauthenticated;
         }
         if (body == null || body.length > MAX_SET_SIZE) {
             return error(413, SsfSetVerificationException.INVALID_REQUEST, "The SET is too large");

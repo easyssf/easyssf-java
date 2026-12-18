@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -670,11 +671,17 @@ public class SsfPoller {
         SsfHttpResponse httpResponse;
         Map<String, Object> response;
         try {
-            httpResponse = send(endpoint, request, returnImmediately);
+            String accessToken = this.tokenProvider.getAccessToken();
+            httpResponse = send(endpoint, request, returnImmediately, accessToken);
             if (httpResponse.status() == 401) {
-                // the access token expired or was revoked: try once more with a new one
+                // the access token expired or was revoked: try once more with a new one.
+                // A provider that has no other token, a configured one for example, is
+                // not asked the same question twice
                 this.tokenProvider.invalidate();
-                httpResponse = send(endpoint, request, returnImmediately);
+                String newAccessToken = this.tokenProvider.getAccessToken();
+                if (!Objects.equals(accessToken, newAccessToken)) {
+                    httpResponse = send(endpoint, request, returnImmediately, newAccessToken);
+                }
             }
             String body = httpResponse.body();
             response = (httpResponse.isSuccessful() && body != null && !body.isBlank()) ? JSONObjectUtils.parse(body)
@@ -697,11 +704,11 @@ public class SsfPoller {
         return response;
     }
 
-    private SsfHttpResponse send(URI endpoint, Map<String, Object> request, boolean returnImmediately)
-            throws java.io.IOException {
+    private SsfHttpResponse send(URI endpoint, Map<String, Object> request, boolean returnImmediately,
+            String accessToken) throws java.io.IOException {
         SsfHttpRequest httpRequest = SsfHttpRequest.of("POST", endpoint)
             .withHeader("Accept", "application/json")
-            .withBearerToken(this.tokenProvider.getAccessToken())
+            .withBearerToken(accessToken)
             .withJsonBody(JSONObjectUtils.toJSONString(request));
         if (!returnImmediately && this.longPollingHold != null) {
             httpRequest = httpRequest.withTimeout(this.longPollingHold.plus(LONG_POLL_MARGIN));

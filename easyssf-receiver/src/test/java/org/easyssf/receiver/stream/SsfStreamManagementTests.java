@@ -18,6 +18,7 @@ import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
+import org.easyssf.receiver.http.ScriptedSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
@@ -142,6 +143,37 @@ class SsfStreamManagementTests {
         assertThatExceptionOfType(SsfStreamException.class)
             .isThrownBy(() -> this.streamClient.updateStatus("unknown", SsfStreamStatus.PAUSED, null))
             .satisfies((ex) -> assertThat(ex.getStatusCode()).isEqualTo(404));
+    }
+
+    @Test
+    void failedCallDoesNotReportTheBodyOfTheTransmitterAsItIs() {
+        // a transmitter that echoes the rejected stream configuration: the message of the
+        // exception is logged and shown by the health check
+        String echo = "{\"err\":\"invalid_delivery\",\"description\":\"cannot push with 'Bearer top-secret'\","
+                + "\"request\":{\"delivery\":{\"authorization_header\":\"Bearer top-secret\"}}}";
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(400, echo)
+            .respond(500, "<html>Bearer top-secret</html>");
+        SsfStreamClient client = new SsfStreamClient(scripted, () -> "token",
+                new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
+        SsfStreamConfiguration stream = SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer top-secret",
+                List.of("CaepSessionRevoked"), null);
+
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
+            .satisfies((ex) -> assertThat(ex.getStatusCode()).isEqualTo(400))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("top-secret")
+                .contains("failed with status 400: invalid_delivery, cannot push with '***'"));
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("top-secret").endsWith("status 500"));
+    }
+
+    @Test
+    void rejectedAccessTokenIsNotSentAgainWhenThereIsNoOther() {
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(401, null);
+        SsfStreamClient client = new SsfStreamClient(scripted, () -> "configured-token",
+                new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(client::getStreams)
+            .satisfies((ex) -> assertThat(ex.getStatusCode()).isEqualTo(401));
+        assertThat(scripted.requests()).hasSize(1);
     }
 
     @Test
@@ -671,6 +703,25 @@ class SsfStreamManagementTests {
                 List.of("CaepSessionRevoked", "CaepCredentialChange"), null);
         String streamId = registrar(desired).register().streamId();
         assertThat(registrar(desired).register().streamId()).isEqualTo(streamId);
+        assertThat(transmitter.streams()).hasSize(1);
+    }
+
+    @Test
+    void registrarSendsAChangedAuthorizationHeaderToTheExistingStream() {
+        // the transmitter does not return the header, so the receiver cannot tell
+        // whether the one it expects now is the one the transmitter sends
+        String streamId = registrar(
+                SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer old", List.of("CaepSessionRevoked"), null))
+            .register()
+            .streamId();
+        assertThat(transmitter.pushAuthorizationHeader(streamId)).isEqualTo("Bearer old");
+
+        SsfStreamConfiguration stream = registrar(
+                SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer new", List.of("CaepSessionRevoked"), null))
+            .register();
+
+        assertThat(stream.streamId()).isEqualTo(streamId);
+        assertThat(transmitter.pushAuthorizationHeader(streamId)).isEqualTo("Bearer new");
         assertThat(transmitter.streams()).hasSize(1);
     }
 
