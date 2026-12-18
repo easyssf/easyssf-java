@@ -53,8 +53,8 @@ reaches the receiver on the Docker host as `host.testcontainers.internal`.
 
 | System property / environment variable | Default | |
 |---|---|---|
-| `cts.suite.image` / `CTS_SUITE_IMAGE` | `registry.gitlab.com/openid/conformance-suite@sha256:…` (`release-v5.3.2`, pinned by digest, see below) | the suite image |
-| `cts.suite.nginx-image` | `registry.gitlab.com/openid/conformance-suite/nginx@sha256:…` (`release-v5.3.2`, pinned by digest) | its nginx image |
+| `cts.suite.image` / `CTS_SUITE_IMAGE` | `registry.gitlab.com/openid/conformance-suite@sha256:…` (`release-v5.3.5`, pinned by digest, see below) | the suite image |
+| `cts.suite.nginx-image` | `registry.gitlab.com/openid/conformance-suite/nginx@sha256:…` (`release-v5.3.5`, pinned by digest) | its nginx image |
 | `cts.suite.mongodb-image` | `mongo@sha256:…` (`9.0.4`, pinned by digest; the suite itself runs 6.0.13 in production, older 8.x and 9.x releases do not start on current Ubuntu kernels) | its MongoDB image |
 | `cts.suite.port` | `18443` | host port of the Testcontainers-started suite |
 | `cts.receiver.port` | `9444` | port of the receiver under test |
@@ -62,10 +62,10 @@ reaches the receiver on the Docker host as `host.testcontainers.internal`.
 
 The properties can be given to Maven (`-Dcts.suite.image=...`), which passes them on to the tests.
 
-**Which suite.** The tests run the suite's last release, `release-v5.3.2`, which
+**Which suite.** The tests run the suite's last release, `release-v5.3.5`, which
 `ConformanceSettings` of `easyssf-test-conformance` pins by digest, the single place to change the
-images. (`release-v5.3.1` had fewer modules and a race in its emulated transmitter that failed most
-poll modules, so the tests ran the suite's master build until then.) To try the suite's master
+images. (Not older than `release-v5.3.2`: `release-v5.3.1` had fewer modules and a race in its
+emulated transmitter that failed most poll modules.) To try the suite's master
 ahead of a release, name the registry's `latest` tag, a moving build of master
 (`-Dcts.suite.image=registry.gitlab.com/openid/conformance-suite:latest`). To run a build of your
 own, build the image from a checkout like the suite's CI does (`.gitlab-ci.yml`, job

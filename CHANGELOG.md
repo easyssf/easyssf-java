@@ -60,6 +60,10 @@ The notable changes of every release. The section of a version is the text of it
   `SsfPoller.getLastPollError()` (`pollError` in the health details), and the SETs that came with
   it are processed. `SsfPoller.pollNow()` no longer throws in that case.
 
+- The conformance tests run `release-v5.3.5` of the OpenID conformance suite (was `release-v5.3.2`),
+  pinned by digest in `ConformanceSettings` of `easyssf-test-conformance`. The SSF receiver tests of
+  the suite did not change between the two releases.
+
 ### Added
 
 - `SsfStreamVerification.setPendingStateLifetime(Duration)`, 5 minutes by default: how long the
