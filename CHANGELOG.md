@@ -118,6 +118,19 @@ The notable changes of every release. The section of a version is the text of it
   set for a stream, which the stream configurations the test transmitter returns do not contain.
 - `TestTransmitter.publishJwks(List)` publishes keys of any type, for tests with a transmitter that
   does not sign with RSA.
+- `TestTransmitter` authenticates clients without a secret (#92): `requirePrivateKeyJwt(JWK...)`
+  makes the token endpoint verify the assertion of `private_key_jwt` (signature, `iss`, `sub`, `aud`,
+  `exp`, a `jti` it has not seen), `requireClientAssertion(issuer, subject, JWK...)` one the platform
+  issued for the client, such as the service account token of a Kubernetes pod, which
+  `signClientAssertion` makes, and a transmitter created with an `SSLContext` serves `https` and,
+  with `requireClientCertificate(X509Certificate)`, issues its token to the certificate of the TLS
+  handshake only and accepts it at the stream management and poll endpoints only with that
+  certificate (RFC 8705, sections 2 and 3). `clientAuthenticationFailures()` tells why a client was
+  refused, and the new `TestTlsIdentity` makes the self-signed certificates, key stores and trust
+  stores such a test needs. With them the receiver and the Spring Boot starter are tested from the
+  token request to an acknowledged SET with the three methods; the Quarkus extension can test its
+  `private-key-jwt`, `client-assertion` and mutual TLS configuration the same way. A token request with another grant
+  than `client_credentials` is answered with `400 unsupported_grant_type` now (was `401`).
 
 - The receiver can authenticate at the token endpoint with its TLS client certificate instead of a
   secret, OAuth 2.0 Mutual-TLS Client Authentication (RFC 8705, `tls_client_auth` and

@@ -436,6 +436,26 @@ void revokedSessionIsRejected() {
 `transmitter.reportedErrors()` show what a polling receiver acknowledged, `transmitter.streams()` the
 streams a receiver registered. The subject helpers are the static methods of `SsfSubjectIdentifiers`.
 
+The client authenticates with `TestTransmitter.CLIENT_SECRET` by default. For a receiver that
+authenticates without a secret, `transmitter.requirePrivateKeyJwt(publicKey)` makes the token
+endpoint verify a signed assertion (`private_key_jwt`), and
+`transmitter.requireClientAssertion(issuer, subject, issuerKey)` one that a platform issued, such as
+a Kubernetes service account token, which `transmitter.signClientAssertion` makes. For mutual TLS,
+start the transmitter with an `SSLContext` and name the certificate of the client:
+
+```java
+TestTlsIdentity server = TestTlsIdentity.create(temporaryDirectory, "transmitter");
+TestTlsIdentity client = TestTlsIdentity.create(temporaryDirectory, "receiver");
+TestTransmitter transmitter = new TestTransmitter(MetadataLocation.SSF, server.sslContext(client));
+transmitter.requireClientCertificate(client.certificate());
+// the receiver: client.sslContext(server), or client.keyStoreFile() and
+// TestTlsIdentity.writeTrustStore(file, server) for an SSL bundle
+```
+
+The transmitter then has an `https` issuer, issues its token to that certificate only and accepts the
+token at the stream management and poll endpoints only with it (RFC 8705, sections 2 and 3).
+`transmitter.clientAuthenticationFailures()` tells why a client was refused.
+
 ## Not included (yet)
 
 - A transmitter. `easyssf-core` is written to be shared with one.
