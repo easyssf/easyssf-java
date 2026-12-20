@@ -68,6 +68,12 @@
             <artifactId>spring-security-oauth2-jose</artifactId>
             <optional>true</optional>
         </dependency>
+        <dependency>
+            <!-- sessions in a store all instances share: SpringSessionSsfSessionTerminator -->
+            <groupId>org.springframework.session</groupId>
+            <artifactId>spring-session-core</artifactId>
+            <optional>true</optional>
+        </dependency>
 
         <!-- Calls to the transmitter with the RestClient of the application -->
         <dependency>
@@ -145,6 +151,12 @@
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- switched off for all tests but those of Spring Session, see the application.properties of the tests -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-session-jdbc</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

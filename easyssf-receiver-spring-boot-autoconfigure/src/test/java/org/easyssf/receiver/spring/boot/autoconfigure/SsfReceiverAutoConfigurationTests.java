@@ -11,6 +11,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
@@ -43,6 +44,10 @@ import org.easyssf.receiver.spring.boot.SsfTransmitterCustomizer;
 import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
 import org.easyssf.receiver.spring.boot.SsfTransmitterProperties;
 import org.easyssf.receiver.spring.boot.http.RestClientSsfHttpClient;
+import org.easyssf.receiver.spring.boot.oidcclient.DefaultSsfPrincipalNameResolver;
+import org.easyssf.receiver.spring.boot.oidcclient.HttpSessionSsfSessionTerminator;
+import org.easyssf.receiver.spring.boot.oidcclient.SpringSessionSsfSessionTerminator;
+import org.easyssf.receiver.spring.boot.oidcclient.SsfPrincipalNameResolver;
 import org.easyssf.receiver.spring.boot.resourceserver.SsfRevokedTokenValidator;
 import org.easyssf.receiver.spring.boot.web.SsfPushEndpoint;
 import org.easyssf.receiver.stream.SsfReceiverStream;
@@ -54,6 +59,7 @@ import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitters;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
@@ -74,6 +80,8 @@ import org.springframework.boot.ssl.SslOptions;
 import org.springframework.boot.ssl.SslStoreBundle;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -81,6 +89,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.session.FindByIndexNameSessionRepository;
+import org.springframework.session.MapSessionRepository;
+import org.springframework.session.SessionRepository;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
@@ -93,6 +104,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.mockito.Mockito.mock;
 
+@ExtendWith(OutputCaptureExtension.class)
 class SsfReceiverAutoConfigurationTests {
 
     private static final AutoConfigurations SSF_RECEIVER = AutoConfigurations.of(SsfReceiverAutoConfiguration.class,
@@ -427,6 +439,43 @@ class SsfReceiverAutoConfigurationTests {
             assertThat(context.getBean(SsfSessionTerminator.class))
                 .isSameAs(context.getBean("customSessionTerminator"));
         });
+    }
+
+    @Test
+    void sessionsOfSpringSessionAreTerminatedInItsStoreIfItFindsThemByPrincipalName() {
+        // sessions of the servlet container
+        this.webContextRunner.run((context) -> assertThat(context).hasSingleBean(SsfSessionTerminator.class)
+            .hasSingleBean(HttpSessionSsfSessionTerminator.class)
+            .doesNotHaveBean(SsfPrincipalNameResolver.class));
+        this.webContextRunner
+            .withBean(FindByIndexNameSessionRepository.class, () -> mock(FindByIndexNameSessionRepository.class))
+            .run((context) -> assertThat(context).hasNotFailed()
+                .hasSingleBean(SsfSessionTerminator.class)
+                .hasSingleBean(SpringSessionSsfSessionTerminator.class)
+                .hasSingleBean(DefaultSsfPrincipalNameResolver.class)
+                .doesNotHaveBean(HttpSessionSsfSessionTerminator.class));
+        // a resolver and a terminator of the application take precedence
+        SsfPrincipalNameResolver resolver = (subject) -> List.of();
+        this.webContextRunner
+            .withBean(FindByIndexNameSessionRepository.class, () -> mock(FindByIndexNameSessionRepository.class))
+            .withBean(SsfPrincipalNameResolver.class, () -> resolver)
+            .run((context) -> assertThat(context).hasSingleBean(SpringSessionSsfSessionTerminator.class)
+                .doesNotHaveBean(DefaultSsfPrincipalNameResolver.class));
+        this.webContextRunner.withUserConfiguration(CustomStoresConfiguration.class)
+            .withBean(FindByIndexNameSessionRepository.class, () -> mock(FindByIndexNameSessionRepository.class))
+            .run((context) -> assertThat(context).hasSingleBean(SsfSessionTerminator.class)
+                .doesNotHaveBean(SpringSessionSsfSessionTerminator.class)
+                .doesNotHaveBean(HttpSessionSsfSessionTerminator.class));
+    }
+
+    @Test
+    void storeOfSpringSessionThatDoesNotFindSessionsByPrincipalNameIsWarnedAbout(CapturedOutput output) {
+        this.webContextRunner
+            .withBean(SessionRepository.class, () -> new MapSessionRepository(new ConcurrentHashMap<>()))
+            .run((context) -> {
+                assertThat(context).hasNotFailed().hasSingleBean(HttpSessionSsfSessionTerminator.class);
+                assertThat(output).contains("does not find them by principal name");
+            });
     }
 
     @Test
