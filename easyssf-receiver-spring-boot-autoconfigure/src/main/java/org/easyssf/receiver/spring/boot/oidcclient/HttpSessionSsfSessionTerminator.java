@@ -131,17 +131,25 @@ public class HttpSessionSsfSessionTerminator
     @Override
     public void sessionDestroyed(HttpSessionEvent event) {
         String sessionId = event.getSession().getId();
-        this.sessions.remove(sessionId);
-        removeFromIndex(sessionId);
+        // under the lock of the index, so that a security context that is told at the
+        // same time does not index the session again
+        this.indexLock.lock();
+        try {
+            this.sessions.remove(sessionId);
+            removeFromIndex(sessionId);
+        }
+        finally {
+            this.indexLock.unlock();
+        }
     }
 
     @Override
     public void sessionIdChanged(HttpSessionEvent event, String oldSessionId) {
         String sessionId = event.getSession().getId();
-        this.sessions.remove(oldSessionId);
-        this.sessions.put(sessionId, event.getSession());
         this.indexLock.lock();
         try {
+            this.sessions.remove(oldSessionId);
+            this.sessions.put(sessionId, event.getSession());
             IndexEntry entry = removeFromIndex(oldSessionId);
             if (entry != null) {
                 addToIndex(sessionId, entry);
@@ -154,35 +162,37 @@ public class HttpSessionSsfSessionTerminator
 
     @Override
     public void attributeAdded(HttpSessionBindingEvent event) {
-        securityContextChanged(event);
+        securityContextChanged(event, true);
     }
 
     @Override
     public void attributeReplaced(HttpSessionBindingEvent event) {
-        securityContextChanged(event);
+        securityContextChanged(event, true);
     }
 
+    /**
+     * A logout, or the servlet container removing the attributes of a session it
+     * invalidates, which it does after it told that the session is destroyed. A session
+     * the terminator does not know is therefore not taken for one to keep track of. For
+     * one it knows, the removal may be told after another request stored a security
+     * context again: what counts is what the session has now, not that something was
+     * removed.
+     */
     @Override
     public void attributeRemoved(HttpSessionBindingEvent event) {
-        if (!this.securityContextAttributeName.equals(event.getName())) {
-            return;
-        }
-        this.securityContextSeen = true;
-        // a logout, or the servlet container removing the attributes of a session it
-        // invalidates, which it does after it told that the session is destroyed: the
-        // session is not taken for one to keep track of
-        removeFromIndex(event.getSession().getId());
+        securityContextChanged(event, false);
     }
 
-    private void securityContextChanged(HttpSessionBindingEvent event) {
+    /**
+     * @param track whether to keep track of a session the terminator does not know yet,
+     * one that was created before it was registered as a listener
+     */
+    private void securityContextChanged(HttpSessionBindingEvent event, boolean track) {
         if (!this.securityContextAttributeName.equals(event.getName())) {
             return;
         }
         this.securityContextSeen = true;
-        HttpSession session = event.getSession();
-        // a session that was created before this listener was registered
-        this.sessions.putIfAbsent(session.getId(), session);
-        index(session);
+        index(event.getSession(), track);
     }
 
     /**
@@ -258,25 +268,31 @@ public class HttpSessionSsfSessionTerminator
     }
 
     /**
-     * Brings the index in line with the authentication of the session.
+     * Brings the index in line with the authentication the session has now. The listener
+     * calls of two requests of one session may come in another order than the requests
+     * changed the session, so the authentication is read here, under the lock: whichever
+     * call comes last indexes what the session ends up with.
+     * @param track whether to keep track of a session the terminator does not know yet
      */
-    private void index(HttpSession session) {
+    private void index(HttpSession session, boolean track) {
         String sessionId = session.getId();
         this.indexLock.lock();
         try {
-            // read under the lock: of two requests that store a security context at the
-            // same time, the one that comes here last indexes what the session has then,
-            // whichever of them stored last
+            removeFromIndex(sessionId);
             Authentication authentication;
             try {
                 authentication = authentication(session);
             }
             catch (IllegalStateException ex) {
-                // the session is being invalidated
-                authentication = null;
+                // the session is invalidated: it is destroyed or about to be, and not one
+                // to keep track of
+                return;
             }
-            removeFromIndex(sessionId);
-            if (authentication != null) {
+            if (track) {
+                this.sessions.putIfAbsent(sessionId, session);
+            }
+            // a session that was destroyed meanwhile is not indexed again
+            if (authentication != null && this.sessions.containsKey(sessionId)) {
                 addToIndex(sessionId, new IndexEntry(OidcSsfSessionMatcher.sessionId(authentication),
                         OidcSsfSessionMatcher.subject(authentication), authentication));
             }
@@ -344,7 +360,7 @@ public class HttpSessionSsfSessionTerminator
                 IndexEntry entry = this.indexEntries.get(session.getId());
                 Authentication authentication = authentication(session);
                 if ((entry != null) ? entry.authentication() != authentication : authentication != null) {
-                    index(session);
+                    index(session, false);
                 }
             }
             catch (IllegalStateException ex) {
