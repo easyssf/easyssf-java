@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.KeyManagerFactory;
@@ -96,6 +97,20 @@ public final class TestTlsIdentity {
 
     public X509Certificate certificate() {
         return this.certificate;
+    }
+
+    /**
+     * @return the private key of the certificate, an EC key of the curve P-384: for a
+     * client that signs with it, a {@code private_key_jwt} assertion that names the
+     * certificate for instance
+     */
+    public PrivateKey privateKey() {
+        try {
+            return (PrivateKey) this.keyStore.getKey(ALIAS, PASSWORD.toCharArray());
+        }
+        catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("Could not read the key of " + this.keyStoreFile, ex);
+        }
     }
 
     /**

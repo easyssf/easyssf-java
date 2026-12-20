@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
 import java.security.interfaces.ECKey;
 import java.security.interfaces.ECPrivateKey;
 import java.time.Clock;
@@ -27,12 +28,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.JWSSigner;
+import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.crypto.factories.DefaultJWSVerifierFactory;
+import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jose.util.JSONObjectUtils;
+import com.nimbusds.jose.util.X509CertUtils;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
@@ -84,6 +91,8 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
     private PrivateKey assertionKey;
 
     private String assertionKeyId;
+
+    private Base64URL assertionCertificateThumbprint;
 
     private JWSAlgorithm assertionAlgorithm;
 
@@ -167,9 +176,12 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
      * key, the method {@code private_key_jwt} (OpenID Connect Core 1.0, section 9; RFC
      * 7523, sections 2.2 and 3). The authorization server verifies the JWT with the
      * public key registered for the client, as a certificate or in its JWK Set. Every
-     * token request carries a new assertion that is valid for a minute, with the client
-     * id as {@code iss} and {@code sub}, a {@code jti} of its own and the token endpoint
-     * as {@code aud}, unless {@link #setClientAssertionAudience another audience} is set.
+     * token request carries a new assertion that is valid for a minute from now
+     * ({@code iat}, {@code nbf}, {@code exp}), with the client id as {@code iss} and
+     * {@code sub}, a {@code jti} of its own and the token endpoint as {@code aud}, unless
+     * {@link #setClientAssertionAudience another audience} is set. For an authorization
+     * server that finds the key by its certificate, Microsoft Entra ID for instance, see
+     * {@link #setClientAssertionCertificate}.
      * @param privateKey the RSA or EC key to sign with. The algorithm is {@code RS256}
      * for an RSA key and {@code ES256}, {@code ES384} or {@code ES512} by the curve of an
      * EC key, unless {@link #setClientAssertionAlgorithm another one} is set. A key of
@@ -232,6 +244,48 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
                 "The algorithm " + algorithm + " does not fit the " + this.assertionKey.getAlgorithm()
                         + " key of the client");
         this.assertionAlgorithm = parsed;
+    }
+
+    /**
+     * Makes the client assertion name the certificate of its key, for an authorization
+     * server that has a certificate registered for the client and finds it by its
+     * thumbprint instead of a {@code kid}: the assertion carries the {@code x5t#S256}
+     * header, the SHA-256 thumbprint of the DER encoding of the certificate (RFC 7515,
+     * section 4.1.8). Microsoft Entra ID requires it ("Microsoft identity platform
+     * certificate credentials", which also asks for the algorithm {@code PS256}, see
+     * {@link #setClientAssertionAlgorithm}). The {@code kid} is sent as well if one was
+     * given.
+     * @param certificate the certificate of the private key the assertion is signed with;
+     * {@code null} to name none
+     * @throws IllegalArgumentException if the certificate is not the one of the key
+     */
+    public void setClientAssertionCertificate(X509Certificate certificate) {
+        SsfAssert.isTrue(this.assertionKey != null, "The client does not authenticate with private_key_jwt");
+        if (certificate == null) {
+            this.assertionCertificateThumbprint = null;
+            return;
+        }
+        // signed and verified rather than compared: a key in a key store or a hardware
+        // module does not show its material
+        boolean keyOfCertificate;
+        try {
+            JWSObject probe = new JWSObject(new JWSHeader(this.assertionAlgorithm), new Payload("easyssf"));
+            probe.sign(signer());
+            keyOfCertificate = probe.verify(
+                    new DefaultJWSVerifierFactory().createJWSVerifier(probe.getHeader(), certificate.getPublicKey()));
+        }
+        catch (JOSEException ex) {
+            // a certificate for a key of another type
+            keyOfCertificate = false;
+        }
+        SsfAssert.isTrue(keyOfCertificate, "The certificate " + certificate.getSubjectX500Principal().getName()
+                + " is not the one of the private key of the client");
+        this.assertionCertificateThumbprint = X509CertUtils.computeSHA256Thumbprint(certificate);
+    }
+
+    private JWSSigner signer() throws JOSEException {
+        return (this.assertionKey instanceof ECPrivateKey ecKey) ? new ECDSASigner(ecKey)
+                : new RSASSASigner(this.assertionKey);
     }
 
     /**
@@ -312,7 +366,9 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
 
     /**
      * The JWT the client authenticates with: RFC 7523, section 3 for the claims, a new
-     * {@code jti} each time, as the authorization server may refuse a second use.
+     * {@code jti} each time, as the authorization server may refuse a second use. The
+     * {@code typ} header and {@code nbf} are optional there; Microsoft Entra ID lists
+     * both for its certificate credentials.
      */
     private String clientAssertion() {
         Instant now = this.clock.instant();
@@ -321,14 +377,16 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
             .audience((this.assertionAudience != null) ? this.assertionAudience : this.tokenUri.toString())
             .jwtID(UUID.randomUUID().toString())
             .issueTime(Date.from(now))
+            .notBeforeTime(Date.from(now))
             .expirationTime(Date.from(now.plus(CLIENT_ASSERTION_LIFETIME)))
             .build();
-        SignedJWT assertion = new SignedJWT(
-                new JWSHeader.Builder(this.assertionAlgorithm).keyID(this.assertionKeyId).build(), claims);
+        JWSHeader header = new JWSHeader.Builder(this.assertionAlgorithm).type(JOSEObjectType.JWT)
+            .keyID(this.assertionKeyId)
+            .x509CertSHA256Thumbprint(this.assertionCertificateThumbprint)
+            .build();
+        SignedJWT assertion = new SignedJWT(header, claims);
         try {
-            JWSSigner signer = (this.assertionKey instanceof ECPrivateKey ecKey) ? new ECDSASigner(ecKey)
-                    : new RSASSASigner(this.assertionKey);
-            assertion.sign(signer);
+            assertion.sign(signer());
         }
         catch (JOSEException ex) {
             throw new SsfTransmitterUnavailableException(

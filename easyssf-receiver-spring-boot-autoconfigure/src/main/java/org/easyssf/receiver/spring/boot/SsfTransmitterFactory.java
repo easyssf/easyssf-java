@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
@@ -290,6 +291,23 @@ public final class SsfTransmitterFactory {
             catch (IllegalArgumentException ex) {
                 throw new InvalidConfigurationPropertyValueException(property + "algorithm", jwt.getAlgorithm(),
                         ex.getMessage());
+            }
+        }
+        if (StringUtils.hasText(jwt.getCertificate())) {
+            // after the algorithm, with which the certificate is checked against the key
+            try {
+                String pem = PemContent.isPresentInText(jwt.getCertificate()) ? jwt.getCertificate()
+                        : new DefaultResourceLoader().getResource(jwt.getCertificate())
+                            .getContentAsString(StandardCharsets.UTF_8);
+                List<X509Certificate> certificates = PemContent.of(pem).getCertificates();
+                if (certificates.isEmpty()) {
+                    throw new IllegalArgumentException("It holds no certificate");
+                }
+                tokenProvider.setClientAssertionCertificate(certificates.get(0));
+            }
+            catch (IOException | RuntimeException ex) {
+                throw new InvalidConfigurationPropertyValueException(property + "certificate", null,
+                        "The certificate could not be used: " + ex.getMessage());
             }
         }
         tokenProvider.setClientAssertionAudience(jwt.getAudience());

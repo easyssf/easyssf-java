@@ -7,8 +7,11 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -34,12 +37,16 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.crypto.factories.DefaultJWSVerifierFactory;
 import com.nimbusds.jose.jwk.AsymmetricJWK;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jose.util.JSONArrayUtils;
 import com.nimbusds.jose.util.JSONObjectUtils;
+import com.nimbusds.jose.util.X509CertUtils;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpExchange;
@@ -337,9 +344,21 @@ public final class TestTransmitter implements AutoCloseable {
         try {
             SignedJWT assertion = SignedJWT.parse(form.get("client_assertion"));
             boolean signed = false;
+            boolean certificateNamed = false;
+            boolean certificateRegistered = false;
             for (JWK clientKey : this.clientKeys) {
                 String keyId = assertion.getHeader().getKeyID();
-                if (keyId != null && clientKey.getKeyID() != null && !keyId.equals(clientKey.getKeyID())) {
+                if (clientKey.getX509CertSHA256Thumbprint() != null) {
+                    // a certificate is found by its thumbprint alone, as Microsoft Entra
+                    // ID does with the x5t#S256 header (RFC 7515, section 4.1.8)
+                    certificateRegistered = true;
+                    if (!clientKey.getX509CertSHA256Thumbprint()
+                        .equals(assertion.getHeader().getX509CertSHA256Thumbprint())) {
+                        continue;
+                    }
+                    certificateNamed = true;
+                }
+                else if (keyId != null && clientKey.getKeyID() != null && !keyId.equals(clientKey.getKeyID())) {
                     continue;
                 }
                 try {
@@ -352,6 +371,9 @@ public final class TestTransmitter implements AutoCloseable {
                 if (signed) {
                     break;
                 }
+            }
+            if (!signed && certificateRegistered && !certificateNamed) {
+                return "The client assertion does not name a certificate of the client in its x5t#S256 header";
             }
             if (!signed) {
                 return "The client assertion is not signed with a key of " + (once ? "the client" : issuer);
@@ -551,6 +573,36 @@ public final class TestTransmitter implements AutoCloseable {
      */
     public void requirePrivateKeyJwt(JWK... clientKeys) {
         this.clientKeys = List.of(clientKeys);
+        this.clientAuthentication = ClientAuthentication.PRIVATE_KEY_JWT;
+    }
+
+    /**
+     * Makes the token endpoint authenticate the client with {@code private_key_jwt} like
+     * an authorization server that has certificates registered for the client and finds
+     * the one of an assertion by its thumbprint, as Microsoft Entra ID does: next to what
+     * {@link #requirePrivateKeyJwt(JWK...)} asks for, the assertion has to name one of
+     * the certificates in its {@code x5t#S256} header (RFC 7515, section 4.1.8) and to be
+     * signed with its key. A {@code kid} does not find a certificate.
+     * @param clientCertificates the certificates of the client
+     */
+    public void requirePrivateKeyJwt(X509Certificate... clientCertificates) {
+        List<JWK> keys = new ArrayList<>();
+        for (X509Certificate certificate : clientCertificates) {
+            // not JWK.parse(certificate), which needs Bouncy Castle
+            Base64URL thumbprint = X509CertUtils.computeSHA256Thumbprint(certificate);
+            if (certificate.getPublicKey() instanceof RSAPublicKey rsaKey) {
+                keys.add(new RSAKey.Builder(rsaKey).x509CertSHA256Thumbprint(thumbprint).build());
+            }
+            else if (certificate.getPublicKey() instanceof ECPublicKey ecKey) {
+                keys.add(new ECKey.Builder(Curve.forECParameterSpec(ecKey.getParams()), ecKey)
+                    .x509CertSHA256Thumbprint(thumbprint)
+                    .build());
+            }
+            else {
+                throw new IllegalArgumentException("Not a certificate of an RSA or EC key: " + certificate);
+            }
+        }
+        this.clientKeys = List.copyOf(keys);
         this.clientAuthentication = ClientAuthentication.PRIVATE_KEY_JWT;
     }
 

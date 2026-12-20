@@ -327,6 +327,15 @@ public class SsfTransmitterProperties {
             private String keyId;
 
             /**
+             * Certificate of the private key, in PEM format: its location or the PEM
+             * content itself. For an authorization server that finds the key of the
+             * client by its certificate, Microsoft Entra ID for instance: the JWT names
+             * the certificate with its SHA-256 thumbprint ('x5t#S256'). Of a certificate
+             * chain the first certificate is taken. None is named when not set.
+             */
+            private String certificate;
+
+            /**
              * JWS algorithm of the JWT. When not set: RS256 for an RSA key, ES256, ES384
              * or ES512 by the curve of an EC key.
              */
@@ -360,6 +369,14 @@ public class SsfTransmitterProperties {
 
             public void setKeyId(String keyId) {
                 this.keyId = keyId;
+            }
+
+            public String getCertificate() {
+                return this.certificate;
+            }
+
+            public void setCertificate(String certificate) {
+                this.certificate = certificate;
             }
 
             public String getAlgorithm() {
