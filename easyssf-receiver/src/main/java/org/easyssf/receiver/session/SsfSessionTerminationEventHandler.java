@@ -2,6 +2,7 @@ package org.easyssf.receiver.session;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfSubject;
@@ -19,6 +20,12 @@ import org.slf4j.LoggerFactory;
  * Session events (by default CAEP {@code session-revoked}) terminate the session named by
  * the event, or all sessions of its user if it names no session. User events (by default
  * CAEP {@code credential-change}) always terminate all sessions of the user.
+ *
+ * <p>
+ * Only sessions of users of the issuers the transmitter is responsible for are terminated
+ * ({@link SsfEventContext#subjectIssuers()}): an event whose subject names another issuer
+ * is ignored, and the {@link SsfSessionTerminator} is given the issuers for the subjects
+ * that name none.
  */
 public class SsfSessionTerminationEventHandler implements SsfEventHandler {
 
@@ -68,8 +75,30 @@ public class SsfSessionTerminationEventHandler implements SsfEventHandler {
                     + " has no subject that identifies a session or user, no sessions were terminated");
             return;
         }
-        int terminated = this.sessionTerminator.terminateSessions(subject);
+        Set<String> issuers = eventContext.subjectIssuers();
+        String issuer = issuerOf(subject);
+        if (issuer != null && !issuers.contains(issuer)) {
+            // the signature of the SET proves who sent it, not that the sender is
+            // responsible for the subject
+            logger.warn(alias + " event of SET " + eventContext.eventToken().jti() + " names a subject of " + issuer
+                    + ", which the transmitter " + eventContext.eventToken().iss()
+                    + " is not responsible for, no sessions were terminated");
+            return;
+        }
+        int terminated = this.sessionTerminator.terminateSessions(subject, issuers);
         logger.info(alias + ": terminated " + terminated + " session(s) of " + describe(subject));
+    }
+
+    /**
+     * The issuer the subject names: the one of its session or, as a session belongs to
+     * its user, of the user.
+     */
+    private static String issuerOf(SsfSubject subject) {
+        SsfSubjectIdentifier session = subject.session();
+        if (session != null && session.issuer() != null) {
+            return session.issuer();
+        }
+        return subject.issuer();
     }
 
     private static String describe(SsfSubject subject) {

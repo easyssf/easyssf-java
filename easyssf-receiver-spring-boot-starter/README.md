@@ -84,8 +84,10 @@ Things to know:
   whose revocation was forgotten before it expired is valid again.
 - **Issuers**: a revocation applies to the tokens of one issuer: the `iss` of the event's `iss_sub`
   identifier, for a session the issuer of the user it belongs to, else the transmitter. It is matched
-  against the `iss` claim of the access token, so the transmitter must be the issuer of the tokens, or
-  name it in its events.
+  against the `iss` claim of the access token. A transmitter only revokes tokens of the issuers it is
+  responsible for, by default its own: if the transmitter is not the issuer of the tokens, list that
+  issuer in `easyssf.receiver.subject-issuers` and have the transmitter name it in its events. An event
+  that names another issuer is ignored with a warning.
 - Opaque tokens are not covered, introspection already asks the authorization server.
 
 ## Use case: OIDC client
@@ -108,12 +110,19 @@ Things to know:
 - **Spring Session / multiple instances**: the default only sees the container sessions of the
   instance that received the SET. Provide your own `SsfSessionTerminator` bean for an external session
   store.
+- **Issuers**: only sessions of users of the issuers the transmitter is responsible for are terminated,
+  by the `iss` claim of the ID token: by default the issuer of the transmitter, plus those of
+  `easyssf.receiver.subject-issuers` if the identity provider the users log in at is not the
+  transmitter. An event that names another issuer is ignored with a warning, and an identifier that
+  names no issuer (an email address, a session identifier) does not reach the users of another identity
+  provider that log in to the same application.
 - **Matching**: a session by its `sid`, and by the issuer of its user if the event names one; a user by
   `iss` and `sub` of an `iss_sub` identifier (both have to match), by `email` (case-insensitive) or by
   `phone_number`; `aliases` match if any of their identifiers does; a `scim` resource by the attributes
   and claims of `easyssf.receiver.oidc-client.scim-attribute-claims`, by default `externalId` and `id`
   against `sub` and `userName` against `preferred_username`. Matching can be customized with a
-  `SsfSessionMatcher` bean.
+  `SsfSessionMatcher` bean; its `matches(subject, authentication, issuers)` decides which issuer a
+  session belongs to, for logins without an `iss` claim for instance.
 - `credential-change` terminates sessions for every kind of change (including a newly added
   credential). To be more selective, set `easyssf.receiver.oidc-client.user-event-types` to an empty list
   and call `SsfSessionTerminator` from your own handler.
@@ -321,11 +330,66 @@ easyssf:
   by name and by issuer, with its stream client, stream, registrar and poller; `SsfTransmitterCustomizer`
   beans customize transmitters before they are built. Only named transmitters, without a default one,
   are fine as well.
-- Handlers see the issuer in `eventContext.eventToken().iss()`. Revocations and sessions are scoped
-  to the issuer anyway. The metrics carry a `transmitter` tag with the name of the transmitter, and
-  the health indicator lists every transmitter under its name.
+- Each transmitter is responsible for its own issuer only, see [Tenants](#tenants). Handlers see the
+  issuer in `eventContext.eventToken().iss()` and the issuers the transmitter is responsible for in
+  `eventContext.subjectIssuers()`. The metrics carry a `transmitter` tag with the name of the
+  transmitter, and the health indicator lists every transmitter under its name.
 - Dedup, the database, metrics, HTTP timeouts, the push endpoint path and the resource server and
   OIDC client integrations are shared by all transmitters.
+
+### Tenants
+
+An application whose tenants log in with an identity provider each configures one transmitter per
+tenant. A SET is verified with the keys, the audience and the push header of the transmitter its
+`iss` names, and it only takes effect on the sessions and access tokens of that issuer: the
+identity provider of a tenant cannot end the sessions or revoke the tokens of the users of
+another, whatever subject its event names. That holds for the identifiers that name an issuer
+(`iss_sub`), where an event that names another one is ignored with a warning, and for those that
+name none (`email`, `phone_number`, `opaque`, `scim`, a session identifier), which are only
+compared with the sessions whose ID token has the `iss` of the transmitter.
+
+If the transmitter of a tenant is not the issuer of its tokens, name the issuers it is responsible for
+besides its own:
+
+```yaml
+easyssf:
+  receiver:
+    transmitters:
+      acme:
+        transmitter-issuer: https://ssf.acme.example
+        subject-issuers: https://login.acme.example
+```
+
+The same property serves tenants that have an identity provider each but share one transmitter:
+configure that transmitter once and list the issuers of the tenants.
+
+```yaml
+easyssf:
+  receiver:
+    transmitter-issuer: https://ssf.example
+    subject-issuers:
+      - https://login.acme.example
+      - https://login.globex.example
+```
+
+Such a transmitter has to say which tenant it means, by naming the issuer in the subject: an
+`iss_sub` identifier, or a session together with its user.
+
+- An identifier that names no issuer (an email address, a session identifier alone) is compared
+  with the sessions of all the listed issuers, so the same email address in two tenants ends the
+  sessions of both users.
+- Access tokens are not revoked by such an identifier at all: the revocation is recorded at the
+  issuer of the transmitter, which none of the tokens carries.
+- The `tenant` member of a complex subject is not interpreted.
+
+Not covered are tenants that share an identity provider and have a transmitter or a stream each.
+Two transmitters cannot have the same issuer, and where they have issuers of their own and list the
+shared one in `subject-issuers`, each of them reaches the users of every tenant: the `iss` of a
+session or token does not tell the tenant.
+
+Your own handlers get no such protection for free: compare what the subject names with
+`eventContext.subjectIssuers()` before acting on it. The transmitters are those of the
+configuration; adding one for a new tenant needs a restart.
 
 ## Keeping state in the database
 
@@ -543,6 +607,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.transmitter-jwks-url` | from metadata | Skips metadata discovery when set. Without stream management nothing else retrieves the metadata then, so the `critical_subject_members` of the transmitter are not known and not checked. |
 | `easyssf.receiver.allow-insecure-http` | `false` | Accepts `http` for the transmitter issuer, the endpoints it publishes and the poll endpoint on any host, with a warning on startup. For development only. |
 | `easyssf.receiver.expected-audience` | | Every SET must contain it in `aud`. Without it the audience of the stream the receiver registers or looks up (`stream.management=receiver`, `stream.id`) is required instead, once the stream is known. One of the two, or `set-validation.allow-any-audience`, is required: a receiver that cannot know the audience of its SETs does not start. |
+| `easyssf.receiver.subject-issuers` | | Issuers the transmitter is responsible for besides its own: its events only take effect on the sessions and access tokens of users of these issuers, see [Tenants](#tenants). To set when the transmitter is not the identity provider that issues the tokens. |
 | `easyssf.receiver.delivery-method` | `push` | `push` or `poll`. |
 | `easyssf.receiver.understood-subject-members` | `user, session, device, application, tenant, org_unit, group` | The members of a complex subject the application interprets; a SET with a member the transmitter declared critical that is not listed is rejected. |
 | `easyssf.receiver.event-aliases.*` | | Aliases for event type URIs, e.g. `AcmeLogin: https://events.acme.example/login`, usable wherever an event type is named. |

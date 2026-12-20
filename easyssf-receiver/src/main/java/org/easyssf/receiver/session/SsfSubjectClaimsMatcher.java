@@ -3,6 +3,7 @@ package org.easyssf.receiver.session;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.event.SsfSubjectIdentifier;
@@ -30,6 +31,13 @@ import org.easyssf.core.support.SsfAssert;
  * {@code userName}. A SCIM attribute that is multi-valued, such as {@code emails},
  * matches if any of its values (the {@code value} of each entry) does. Values compared
  * with the {@code email} claim match ignoring case, all others exactly.
+ *
+ * <p>
+ * Most identifiers name no issuer: an email address, a phone number, a session or opaque
+ * identifier and a SCIM resource match a user of any issuer. Where users of several
+ * issuers log in, pass the issuers the transmitter of the event is responsible for
+ * ({@link org.easyssf.receiver.event.SsfEventContext#subjectIssuers()}): only claims with
+ * an {@code iss} among them match then.
  */
 public final class SsfSubjectClaimsMatcher {
 
@@ -68,7 +76,31 @@ public final class SsfSubjectClaimsMatcher {
      */
     public static boolean matches(SsfSubject subject, Map<String, ?> claims, String name,
             Map<String, String> scimAttributeClaims) {
+        return matches(subject, claims, name, scimAttributeClaims, null);
+    }
+
+    /**
+     * @param subject the subject of the event
+     * @param claims the claims of the user or session
+     * @param name the name of the user, compared with the subject of the event if the
+     * claims have no {@code sub}, may be {@code null}
+     * @param scimAttributeClaims the attributes of a {@code scim} subject (RFC 9967) and
+     * the claim each is compared with, for example {@code externalId} with {@code sub};
+     * the subject matches if any pair does
+     * @param issuers the issuers the transmitter of the event is responsible for: the
+     * subject only matches claims whose {@code iss} is one of them, so claims without an
+     * {@code iss} never match; {@code null} to match whatever the issuer
+     * @return whether the subject refers to the user or session
+     */
+    public static boolean matches(SsfSubject subject, Map<String, ?> claims, String name,
+            Map<String, String> scimAttributeClaims, Set<String> issuers) {
         SsfAssert.notNull(scimAttributeClaims, "scimAttributeClaims must not be null");
+        if (issuers != null) {
+            String issuer = string(claims, "iss");
+            if (issuer == null || !issuers.contains(issuer)) {
+                return false;
+            }
+        }
         String sessionId = string(claims, "sid");
         String userSubject = string(claims, "sub");
         if (userSubject == null) {

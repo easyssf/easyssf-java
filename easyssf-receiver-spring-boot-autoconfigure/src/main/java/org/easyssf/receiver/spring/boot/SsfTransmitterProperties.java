@@ -50,6 +50,13 @@ public class SsfTransmitterProperties {
     private String expectedAudience;
 
     /**
+     * Issuers the transmitter is responsible for besides its own: its events only take
+     * effect on the sessions and access tokens of users of these issuers. To set when the
+     * transmitter is not the identity provider that issues the tokens.
+     */
+    private List<String> subjectIssuers = new ArrayList<>();
+
+    /**
      * How the transmitter delivers SETs: 'push' to the endpoint of this application or
      * 'poll' from an endpoint of the transmitter.
      */
@@ -109,6 +116,14 @@ public class SsfTransmitterProperties {
 
     public void setExpectedAudience(String expectedAudience) {
         this.expectedAudience = expectedAudience;
+    }
+
+    public List<String> getSubjectIssuers() {
+        return this.subjectIssuers;
+    }
+
+    public void setSubjectIssuers(List<String> subjectIssuers) {
+        this.subjectIssuers = subjectIssuers;
     }
 
     public SsfDeliveryMethod getDeliveryMethod() {

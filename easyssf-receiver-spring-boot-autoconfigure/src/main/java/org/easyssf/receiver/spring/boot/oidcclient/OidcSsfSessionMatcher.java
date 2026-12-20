@@ -1,6 +1,7 @@
 package org.easyssf.receiver.spring.boot.oidcclient;
 
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
@@ -37,6 +38,12 @@ public class OidcSsfSessionMatcher implements SsfSessionMatcher {
     public boolean matches(SsfSubject subject, Authentication authentication) {
         return SsfSubjectClaimsMatcher.matches(subject, claims(authentication), authentication.getName(),
                 this.scimAttributeClaims);
+    }
+
+    @Override
+    public boolean matches(SsfSubject subject, Authentication authentication, Set<String> issuers) {
+        return SsfSubjectClaimsMatcher.matches(subject, claims(authentication), authentication.getName(),
+                this.scimAttributeClaims, issuers);
     }
 
     private static Map<String, Object> claims(Authentication authentication) {

@@ -143,6 +143,26 @@ class OidcClientIntegrationTests {
         assertThat(get("/me", session).body()).isEqualTo("dave");
     }
 
+    /**
+     * Users of another identity provider, another tenant for instance, log in to the same
+     * application: an identifier that names no issuer does not reach their sessions.
+     */
+    @Test
+    void subjectWithoutIssuerDoesNotTerminateSessionsOfUsersOfAnotherIssuer() throws Exception {
+        String session = login("niaj", "sid-16", "https://other.example");
+
+        assertThat(push(transmitter.set("CaepSessionRevoked", email("niaj@example.com"))).statusCode()).isEqualTo(202);
+        assertThat(push(transmitter.set("CaepSessionRevoked", opaque("sid-16"))).statusCode()).isEqualTo(202);
+        assertThat(push(transmitter.set("CaepSessionRevoked", opaque("niaj"))).statusCode()).isEqualTo(202);
+        assertThat(push(transmitter.set("CaepSessionRevoked", Map.of("session", opaque("sid-16")))).statusCode())
+            .isEqualTo(202);
+        assertThat(push(transmitter.set("CaepSessionRevoked",
+                complex(issSub("https://other.example", "niaj"), opaque("sid-16"))))
+            .statusCode()).isEqualTo(202);
+
+        assertThat(get("/me", session).body()).isEqualTo("niaj");
+    }
+
     @Test
     void credentialChangeEventTerminatesAllSessionsOfThatUser() throws Exception {
         String first = login("erin", "sid-7");
@@ -192,8 +212,12 @@ class OidcClientIntegrationTests {
      * and returns its cookie.
      */
     private String login(String subject, String sessionId) throws Exception {
+        return login(subject, sessionId, transmitter.issuer());
+    }
+
+    private String login(String subject, String sessionId, String issuer) throws Exception {
         String query = "sub=" + subject + "&sid=" + sessionId + "&iss="
-                + URLEncoder.encode(transmitter.issuer(), StandardCharsets.UTF_8);
+                + URLEncoder.encode(issuer, StandardCharsets.UTF_8);
         HttpResponse<String> response = get("/test-login?" + query, null);
         assertThat(response.statusCode()).isEqualTo(200);
         String cookie = response.headers().firstValue("Set-Cookie").orElseThrow();
