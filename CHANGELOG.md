@@ -127,6 +127,22 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- An OIDC client that keeps its sessions with Spring Session has them terminated in the session
+  store, for all its instances (#100). When the application has a session repository that finds
+  sessions by principal name (`FindByIndexNameSessionRepository`: the JDBC repository, the Redis one
+  with `spring.session.data.redis.repository-type=indexed`), the Spring Boot starter configures a
+  `SpringSessionSsfSessionTerminator` in place of the `HttpSessionSsfSessionTerminator`, which only
+  knows the sessions of the servlet container of the instance that received the event. The stores
+  of Spring Session have no other index than the principal name, so the sessions are looked up by
+  the user of the event, the `sub` by default, and the `SsfSessionMatcher` decides about each as
+  before: a subject with a user and a session ends that session, an `iss_sub`, an opaque `sub`, a
+  `scim` resource or `aliases` the sessions of the user. A subject without the `sub` of its user, an
+  email address or a session alone, ends no session there and is logged with a warning; a
+  `SsfPrincipalNameResolver` bean tells the principal names for such subjects, and for an
+  application whose principal name is not the `sub`. A session repository of Spring Session that
+  does not find sessions by principal name is warned about on startup, as events cannot terminate
+  its sessions. Spring Session is an optional dependency of the starter; nothing changes for an
+  application without it.
 - A push endpoint per transmitter, next to the one for all of them (#97).
   `easyssf.receiver.push.endpoints=per-transmitter` gives every transmitter that delivers by push an
   endpoint at the endpoint path followed by its name, `/ssf/push/default` and `/ssf/push/<name>`,

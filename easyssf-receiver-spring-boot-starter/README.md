@@ -107,9 +107,11 @@ and invalidates those whose authenticated `OidcUser` matches the subject of the 
 
 Things to know:
 
-- **Spring Session / multiple instances**: the default only sees the container sessions of the
-  instance that received the SET. Provide your own `SsfSessionTerminator` bean for an external session
-  store.
+- **Several instances**: the default only sees the container sessions of the instance that received
+  the SET. If the application keeps its sessions with Spring Session, the starter terminates them in
+  the store instead, for all instances, see [Sessions in Spring
+  Session](#sessions-in-spring-session). For any other session store provide your own
+  `SsfSessionTerminator` bean.
 - **Many sessions**: an event that names a session, or a user by `iss_sub` or an opaque identifier,
   only looks at the sessions with that `sid` or `sub`, so it takes the same time however many
   sessions there are. An event that names the user by `email`, `phone_number`, a `scim` resource or
@@ -131,6 +133,51 @@ Things to know:
 - `credential-change` terminates sessions for every kind of change (including a newly added
   credential). To be more selective, set `easyssf.receiver.oidc-client.user-event-types` to an empty list
   and call `SsfSessionTerminator` from your own handler.
+
+### Sessions in Spring Session
+
+An application on several instances usually keeps its sessions in a store they share, with Spring
+Session. The starter notices: when the application has a session repository that finds sessions by
+principal name (`FindByIndexNameSessionRepository`), a `SpringSessionSsfSessionTerminator` deletes the
+sessions of an event there, whichever instance they were created on. Nothing is to configure, apart
+from Spring Session itself:
+
+| Store | Finds sessions by principal name |
+|---|---|
+| JDBC (`spring-boot-starter-session-jdbc`) | yes |
+| Redis or Valkey (`spring-boot-starter-session-data-redis`) | with `spring.session.data.redis.repository-type=indexed`; the default repository does not, and the starter logs a warning on startup |
+| another store | if its repository implements `FindByIndexNameSessionRepository` |
+
+The stores of Spring Session index their sessions by principal name and by nothing else. The
+terminator therefore looks the sessions up by the user of an event and lets the `SsfSessionMatcher`
+decide about each, with the same rules as for the sessions of the servlet container. What that means
+for the subject of an event:
+
+| Subject of the event | Effect |
+|---|---|
+| a user by `iss_sub`, alone or with a session (`complex`, as Keycloak sends it) | the session named, or all sessions of the user |
+| an `opaque` identifier that is the `sub` of a user | all sessions of the user |
+| a `scim` resource | the sessions of the user whose `sub` is its `externalId` or `id` (the attributes compared with `sub` in `oidc-client.scim-attribute-claims`) |
+| `aliases` | by the identifiers among them that name a `sub` |
+| an email address, a phone number, a session without its user | none, with a warning in the log: the store cannot be asked for them |
+
+The principal name of an OpenID Connect login is the claim named by `user-name-attribute` of the
+client registration, the `sub` by default. If yours is another claim, or to find the sessions for an
+email address, provide a `SsfPrincipalNameResolver` bean that returns the principal names for the
+subject of an event:
+
+```java
+@Bean
+SsfPrincipalNameResolver principalNames(UserDirectory users) {
+    // the principal name is the email address; iss_sub subjects are looked up in the user directory
+    return (subject) -> (subject.email() != null) ? List.of(subject.email())
+            : users.emailsOf(subject.issuer(), subject.subject());
+}
+```
+
+The sessions found under these names are still compared with the subject, so a name too many does no
+harm. Sessions of users of another issuer than the ones the transmitter is responsible for are left
+alone, as in the servlet container.
 
 **SCIM Events** (RFC 9967, see the [root README](../README.md#scim-events)): the deactivation and
 the deletion of a SCIM user usually mean the user may no longer be logged in. To end their local
@@ -548,8 +595,10 @@ it is one, so the database sets the pace.
 A pushed SET reaches one instance, and a polled SET reaches the instance that polled. The
 revocations and processed SETs an instance keeps in memory are known to that instance only, and so
 are the sessions of its servlet container. If you run more than one instance, keep the state in the
-database. For an OIDC client, also keep the sessions in a store all instances share and provide a
-`SsfSessionTerminator` for it.
+database. For an OIDC client, also keep the sessions in a store all instances share: with Spring
+Session the starter terminates them there, see
+[Sessions in Spring Session](#sessions-in-spring-session); for another store provide a
+`SsfSessionTerminator`.
 
 ## Calling the transmitter
 
@@ -783,6 +832,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 
 Beans you can replace: `SsfSetVerifier`, `SsfTransmitterMetadataResolver`, `SsfJtiDedupStore`,
 `SsfTokenRevocationStore`, `SsfRevokedTokenValidator`, `SsfSessionTerminator`, `SsfSessionMatcher`,
+`SsfPrincipalNameResolver`,
 `SsfTransmitterTokenProvider`, `SsfClientAssertionProvider`, `SsfStreamClient`, `SsfStreamRegistrar`, `SsfPoller`, `SsfReceiverMetrics`,
 `SsfHttpClient`, `SsfPushHandler`.
 

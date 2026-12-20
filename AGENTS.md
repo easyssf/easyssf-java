@@ -106,6 +106,9 @@ pins a released version. Consequences for a change here:
   tests (Maven can, see CONTRIBUTING.md). Micrometer stays `requires static`.
 - **Logging** is SLF4J with string concatenation in the receiver (the messages are built once per
   event) and named by the event alias, e.g. `CaepSessionRevoked: terminated 2 session(s) of ...`.
+  The Spring Boot autoconfigure module logs with `org.apache.commons.logging.Log` instead, as
+  Spring Boot's own auto-configuration classes do; Spring bridges it to the logging of the
+  application.
 - No Lombok, no reflection-based mapping, no new runtime dependencies in `core` and `receiver`
   without discussion in the issue.
 
