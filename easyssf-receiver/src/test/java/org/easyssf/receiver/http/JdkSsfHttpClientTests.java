@@ -7,9 +7,14 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
 
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
@@ -68,6 +73,67 @@ class JdkSsfHttpClientTests {
             // a body that comes in time is read
             assertThat(client.execute(SsfHttpRequest.get(slow.uri()).withTimeout(Duration.ofSeconds(3))).body())
                 .isEqualTo("{}");
+        }
+    }
+
+    /**
+     * The timeout holds when the common pool is busy: applications share it with parallel
+     * streams and blocking work, and a timer that waits for one of its threads lets the
+     * late body through.
+     */
+    @Test
+    void timeoutOfTheBodyDoesNotWaitForTheCommonPool() throws Exception {
+        byte[] body = "{}".getBytes(StandardCharsets.US_ASCII);
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n";
+        int workers = Math.max(1, ForkJoinPool.getCommonPoolParallelism());
+        CountDownLatch occupied = new CountDownLatch(workers);
+        CountDownLatch release = new CountDownLatch(1);
+        try (OneResponseServer late = new OneResponseServer(head, body, Duration.ofSeconds(3))) {
+            for (int i = 0; i < workers; i++) {
+                ForkJoinPool.commonPool().execute(() -> {
+                    occupied.countDown();
+                    try {
+                        release.await();
+                    }
+                    catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            }
+            assertThat(occupied.await(10, TimeUnit.SECONDS)).isTrue();
+            long started = System.nanoTime();
+            assertThatIOException().isThrownBy(
+                    () -> this.httpClient.execute(SsfHttpRequest.get(late.uri()).withTimeout(Duration.ofMillis(500))))
+                .isInstanceOf(HttpTimeoutException.class);
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(2));
+        }
+        finally {
+            release.countDown();
+        }
+    }
+
+    /**
+     * A failure that is not a timeout is not reported as one, however short the timeout:
+     * monitoring and the logs are to name the response that is too large.
+     */
+    @Test
+    void failureCloseToTheEndOfTheTimeoutIsNotTakenForATimeout() throws Exception {
+        byte[] body = new byte[1000];
+        Arrays.fill(body, (byte) 'x');
+        try (OneResponseServer declared = new OneResponseServer(
+                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n", body);
+                OneResponseServer chunked = new OneResponseServer(
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n", chunk(body))) {
+            this.httpClient.setMaxResponseSize(999);
+            // the first request of the JVM takes longer than the ones after it
+            this.httpClient.execute(SsfHttpRequest.get(URI.create(transmitter.jwksUri())));
+            for (OneResponseServer server : List.of(declared, chunked)) {
+                assertThatIOException()
+                    .isThrownBy(() -> this.httpClient
+                        .execute(SsfHttpRequest.get(server.uri()).withTimeout(Duration.ofMillis(100))))
+                    .isNotInstanceOf(HttpTimeoutException.class)
+                    .withMessageContaining("larger than the 999 bytes accepted");
+            }
         }
     }
 

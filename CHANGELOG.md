@@ -232,7 +232,10 @@ The notable changes of every release. The section of a version is the text of it
   response: a server that sent the head and then the body late, or never, held the caller up for as
   long as it liked, the polling thread or the shutdown for instance. A response whose body is not
   complete within the timeout of the request, or else the read timeout of the client, now fails
-  like one that did not come at all.
+  like one that did not come at all, with an `HttpTimeoutException`. The time is kept by a thread of
+  the client (`easyssf-http-timeout`, a daemon that ends when idle) and so holds when the common
+  pool of the application is busy. A failure that is not a timeout, a response larger than
+  `setMaxResponseSize` for instance, is reported as what it is, however short the timeout.
 - A poll endpoint that answers with something else than a poll response no longer looks healthy. A
   `200` with `{"sets": []}`, with `{}` or without a body counted as a poll that found no SETs: the
   time of the last successful poll moved on, the health indicator stayed `UP` and the metrics
