@@ -127,6 +127,18 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- A push endpoint per transmitter, next to the one for all of them (#97).
+  `easyssf.receiver.push.endpoints=per-transmitter` gives every transmitter that delivers by push an
+  endpoint at the endpoint path followed by its name, `/ssf/push/default` and `/ssf/push/<name>`,
+  as Spring Security's OAuth 2.0 client has a callback per registration; `both` keeps the shared
+  endpoint as well, and `shared`, the default, changes nothing. The endpoint of a transmitter checks
+  the `expected-auth-header` of that transmitter before it reads the body, which the shared endpoint
+  of a receiver with several transmitters cannot, and rejects a valid SET of another transmitter of
+  the receiver with `invalid_issuer`. A name that is not the one of a transmitter that pushes is
+  answered with `404`. In `easyssf-receiver` this is `SsfPushHandler.authenticate(transmitterIssuer,
+  authorizationHeader)` and `handle(transmitterIssuer, authorizationHeader, body)`, which the
+  Quarkus extension can call from a route with the name of the transmitter to offer the same
+  endpoints; `SsfPushEndpoint.handleForTransmitter` is the route of the Spring Boot starter.
 - `SsfStreamVerification.setPendingStateLifetime(Duration)`, 5 minutes by default: how long the
   answer to a verification request is waited for, see Fixed. No property of the Spring Boot starter;
   the Quarkus extension needs none either unless it wants to expose the lifetime.

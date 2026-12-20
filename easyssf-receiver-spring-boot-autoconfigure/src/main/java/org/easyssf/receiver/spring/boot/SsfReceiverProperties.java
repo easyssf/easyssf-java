@@ -394,6 +394,14 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
          */
         private String endpointPath = "/ssf/push";
 
+        /**
+         * Which push endpoints to expose: 'shared', one for all transmitters at the
+         * endpoint path, which the issuer of a SET tells apart; 'per-transmitter', one
+         * for each transmitter at the endpoint path followed by its name, that only
+         * accepts the SETs and the Authorization header of that transmitter; or 'both'.
+         */
+        private Endpoints endpoints = Endpoints.SHARED;
+
         private final Security security = new Security();
 
         public boolean isEnabled() {
@@ -412,8 +420,46 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
             this.endpointPath = endpointPath;
         }
 
+        public Endpoints getEndpoints() {
+            return this.endpoints;
+        }
+
+        public void setEndpoints(Endpoints endpoints) {
+            this.endpoints = endpoints;
+        }
+
         public Security getSecurity() {
             return this.security;
+        }
+
+        /**
+         * The push endpoints of a receiver.
+         */
+        public enum Endpoints {
+
+            /**
+             * One endpoint for all transmitters.
+             */
+            SHARED,
+
+            /**
+             * An endpoint for each transmitter, at a path with its name.
+             */
+            PER_TRANSMITTER,
+
+            /**
+             * The shared endpoint and the ones per transmitter.
+             */
+            BOTH;
+
+            public boolean isShared() {
+                return this != PER_TRANSMITTER;
+            }
+
+            public boolean isPerTransmitter() {
+                return this != SHARED;
+            }
+
         }
 
         public static class Security {

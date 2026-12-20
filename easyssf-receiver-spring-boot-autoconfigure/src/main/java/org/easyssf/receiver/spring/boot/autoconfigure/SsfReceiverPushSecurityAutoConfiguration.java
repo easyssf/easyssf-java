@@ -1,5 +1,8 @@
 package org.easyssf.receiver.spring.boot.autoconfigure;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
 import org.easyssf.receiver.spring.boot.web.SsfPushEndpoint;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -49,7 +52,16 @@ public final class SsfReceiverPushSecurityAutoConfiguration {
     @Bean
     @Order(FILTER_CHAIN_ORDER)
     SecurityFilterChain ssfPushSecurityFilterChain(HttpSecurity http, SsfReceiverProperties properties) {
-        http.securityMatcher(SsfReceiverPushAutoConfiguration.pushEndpointPath(properties));
+        String path = SsfReceiverPushAutoConfiguration.pushEndpointPath(properties);
+        List<String> paths = new ArrayList<>();
+        if (properties.getPush().getEndpoints().isShared()) {
+            paths.add(path);
+        }
+        if (properties.getPush().getEndpoints().isPerTransmitter()) {
+            // one path segment, the name of the transmitter
+            paths.add(("/".equals(path) ? "" : path) + "/*");
+        }
+        http.securityMatcher(paths.toArray(String[]::new));
         http.authorizeHttpRequests((requests) -> requests.anyRequest().permitAll());
         http.csrf(AbstractHttpConfigurer::disable);
         http.logout(AbstractHttpConfigurer::disable);
