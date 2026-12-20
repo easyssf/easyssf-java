@@ -6,6 +6,24 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
+A release for receivers with several transmitters, and for authorization servers that
+take no client secret. The events of a transmitter only take effect on the sessions and
+access tokens of the issuers it is responsible for: **a transmitter that is not the
+issuer of the tokens and sessions has to be given that issuer with `subject-issuers`,
+its events are ignored otherwise.** Every transmitter can have a push endpoint of its
+own, and an OIDC client with Spring Session has its sessions terminated in the session
+store, for all its instances. The receiver authenticates at the token endpoint with
+`private_key_jwt`, with a client assertion of its platform or with its TLS client
+certificate. SETs may be signed with more algorithms than `RS256` by default, a poll
+response has to be one (RFC 8936, section 2.3), and the starter is built against Spring
+Boot 4.2. Five code reviews of the receiver are behind most of Fixed: stopping, timeouts
+and acknowledgements of the poller, verification requests that were never answered, and
+an `Authorization` header that could reach the log. The Quarkus extension mirrors
+`subject-issuers`, the three client authentication methods, the push endpoint per
+transmitter and `poll.allow-empty-response` when it adopts this release.
+
 ### Security
 
 - The events of a transmitter only take effect on the sessions and access tokens of the issuers it
@@ -566,7 +584,8 @@ Java library and as a Spring Boot 4.1 starter.
 - The framework-free modules are Java modules; every artifact is signed, carries a CycloneDX
   SBOM and a self-contained POM.
 
-[Unreleased]: https://github.com/easyssf/easyssf/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/easyssf/easyssf/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/easyssf/easyssf/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/easyssf/easyssf/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/easyssf/easyssf/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/easyssf/easyssf/compare/v0.5.0...v0.6.0
