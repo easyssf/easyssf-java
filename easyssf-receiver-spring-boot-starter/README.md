@@ -145,7 +145,7 @@ from Spring Session itself:
 | Store | Finds sessions by principal name |
 |---|---|
 | JDBC (`spring-boot-starter-session-jdbc`) | yes |
-| Redis or Valkey (`spring-boot-starter-session-data-redis`) | with `spring.session.data.redis.repository-type=indexed`; the default repository does not, and the starter logs a warning on startup |
+| Redis or Valkey (`spring-boot-starter-session-data-redis`) | with `spring.session.data.redis.repository-type=indexed`; the default repository does not, and the starter logs a warning on startup. Tested with Redis 8.4 |
 | another store | if its repository implements `FindByIndexNameSessionRepository` |
 
 The stores of Spring Session index their sessions by principal name and by nothing else. The

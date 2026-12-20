@@ -6,6 +6,7 @@
 #                 ├─ spring     the Spring Boot modules on Java 21
 #                 ├─ jdk        every module on Java 25, and on the newest JDK without failing the build
 #                 ├─ database   the JDBC stores on PostgreSQL
+#                 ├─ redis      the sessions of Spring Session in Redis
 #                 └─ publish-snapshot (main only)
 #   status     the one check to require in branch protection
 #
@@ -233,8 +234,39 @@ jobs:
 
   # Publishes the snapshots of main to the Central snapshot repository once the tests pass. Off until
   # the repository variable PUBLISH_SNAPSHOTS is "true" (Settings > Secrets and variables > Actions).
+  # Spring Session on Redis in Docker, see the redis-tests profile of the autoconfigure module.
+  redis:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: easyssf-jars
+          path: ~/.m2/repository/org/easyssf/
+
+      - name: Test the termination of sessions of Spring Session in Redis
+        run: ./mvnw -pl easyssf-receiver-spring-boot-autoconfigure -Predis-tests verify
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-redis
+          path: easyssf-receiver-spring-boot-autoconfigure/target/surefire-reports/*.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
   publish-snapshot:
-    needs: [build, spring, jdk, database]
+    needs: [build, spring, jdk, database, redis]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PUBLISH_SNAPSHOTS == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -278,7 +310,7 @@ jobs:
   # change did not need are skipped and count as green; publish-snapshot is not a check.
   status:
     if: always()
-    needs: [changes, sign-off, docs, build, spring, jdk, database]
+    needs: [changes, sign-off, docs, build, spring, jdk, database, redis]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

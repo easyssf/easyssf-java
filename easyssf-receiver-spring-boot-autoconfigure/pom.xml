@@ -13,6 +13,9 @@
 
     <properties>
         <automatic.module.name>org.easyssf.receiver.spring.boot.autoconfigure</automatic.module.name>
+        <!-- the tests tagged "redis" start a Redis in Docker; the normal build skips them -->
+        <redis.groups/>
+        <redis.excludedGroups>redis</redis.excludedGroups>
     </properties>
 
 
@@ -160,6 +163,17 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- switched off like the JDBC store; the tests tagged "redis" run it against a Redis in Docker -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-session-data-redis</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
@@ -190,6 +204,8 @@
                     <!-- -Xshare:off: the agent appends to the bootstrap class path, which the JDK
                          would otherwise report as making class data sharing unavailable -->
                     <argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off -Dnet.bytebuddy.experimental=${bytebuddy.experimental}</argLine>
+                    <groups>${redis.groups}</groups>
+                    <excludedGroups>${redis.excludedGroups}</excludedGroups>
                 </configuration>
             </plugin>
             <plugin>
@@ -210,5 +226,17 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <!-- runs only the tests of Spring Session on Redis:
+                 ./mvnw -pl easyssf-receiver-spring-boot-autoconfigure -am -Predis-tests verify -->
+            <id>redis-tests</id>
+            <properties>
+                <redis.groups>redis</redis.groups>
+                <redis.excludedGroups/>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

@@ -162,6 +162,29 @@ class SsfTokenRevocationTests {
         assertThat(this.store.isSessionRevoked(ISSUER, "session-2")).isTrue();
     }
 
+    /**
+     * An expired revocation stays in memory until the next removal. It must not count for
+     * a revocation that follows: the store would answer with a time of revocation that
+     * had expired.
+     */
+    @Test
+    void expiredRevocationThatWasNotRemovedYetDoesNotCountForARevocationThatFollows() {
+        this.store.revokeSubject(ISSUER, "alice", NOW);
+        this.clock.advance(Duration.ofMinutes(9).plusSeconds(30));
+        // removes what is expired, nothing yet, and will not again for a minute
+        this.store.revokeSession(ISSUER, "session-1");
+        this.clock.advance(Duration.ofSeconds(31));
+        assertThat(this.store.getSubjectRevokedAt(ISSUER, "alice")).isNull();
+        assertThat(this.store.size()).isEqualTo(2);
+
+        // an event of an earlier revocation, delivered late
+        Instant earlier = NOW.minusSeconds(60);
+        this.store.revokeSubject(ISSUER, "alice", earlier);
+        assertThat(this.store.getSubjectRevokedAt(ISSUER, "alice")).isEqualTo(earlier);
+        assertThat(this.store.isRevoked(ISSUER, null, "alice", NOW.minusSeconds(30))).isFalse();
+        assertThat(this.store.isRevoked(ISSUER, null, "alice", earlier)).isTrue();
+    }
+
     @Test
     void manyRevocationsAtOnceDoNotGoThroughAllRevocationsEachTime() {
         InMemorySsfTokenRevocationStore store = new InMemorySsfTokenRevocationStore(Duration.ofHours(1));

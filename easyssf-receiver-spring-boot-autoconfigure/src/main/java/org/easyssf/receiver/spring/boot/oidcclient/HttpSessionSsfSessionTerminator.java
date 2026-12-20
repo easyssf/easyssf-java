@@ -115,6 +115,14 @@ public class HttpSessionSsfSessionTerminator
         return this.indexEntries.size();
     }
 
+    /**
+     * @return the number of sessions the terminator knows, with and without
+     * authentication
+     */
+    int trackedSessions() {
+        return this.sessions.size();
+    }
+
     @Override
     public void sessionCreated(HttpSessionEvent event) {
         this.sessions.put(event.getSession().getId(), event.getSession());
@@ -156,7 +164,14 @@ public class HttpSessionSsfSessionTerminator
 
     @Override
     public void attributeRemoved(HttpSessionBindingEvent event) {
-        securityContextChanged(event);
+        if (!this.securityContextAttributeName.equals(event.getName())) {
+            return;
+        }
+        this.securityContextSeen = true;
+        // a logout, or the servlet container removing the attributes of a session it
+        // invalidates, which it does after it told that the session is destroyed: the
+        // session is not taken for one to keep track of
+        removeFromIndex(event.getSession().getId());
     }
 
     private void securityContextChanged(HttpSessionBindingEvent event) {
@@ -247,16 +262,19 @@ public class HttpSessionSsfSessionTerminator
      */
     private void index(HttpSession session) {
         String sessionId = session.getId();
-        Authentication authentication;
-        try {
-            authentication = authentication(session);
-        }
-        catch (IllegalStateException ex) {
-            // the session is being invalidated
-            authentication = null;
-        }
         this.indexLock.lock();
         try {
+            // read under the lock: of two requests that store a security context at the
+            // same time, the one that comes here last indexes what the session has then,
+            // whichever of them stored last
+            Authentication authentication;
+            try {
+                authentication = authentication(session);
+            }
+            catch (IllegalStateException ex) {
+                // the session is being invalidated
+                authentication = null;
+            }
             removeFromIndex(sessionId);
             if (authentication != null) {
                 addToIndex(sessionId, new IndexEntry(OidcSsfSessionMatcher.sessionId(authentication),

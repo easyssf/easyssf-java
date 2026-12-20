@@ -142,7 +142,8 @@ The notable changes of every release. The section of a version is the text of it
   application whose principal name is not the `sub`. A session repository of Spring Session that
   does not find sessions by principal name is warned about on startup, as events cannot terminate
   its sessions. Spring Session is an optional dependency of the starter; nothing changes for an
-  application without it.
+  application without it. Tested with the JDBC repository on H2 and with both Redis repositories on
+  Redis 8.4.
 - A push endpoint per transmitter, next to the one for all of them (#97).
   `easyssf.receiver.push.endpoints=per-transmitter` gives every transmitter that delivers by push an
   endpoint at the endpoint path followed by its name, `/ssf/push/default` and `/ssf/push/<name>`,
@@ -216,6 +217,17 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Fixed
 
+- `SsfPoller.stop()` no longer fails when the acknowledgement store does, a database that is
+  shutting down for instance: the flush of the pending acknowledgements is best effort, and the
+  first look at the store was outside of what catches its failures. `SsfTransmitter.stop()` and
+  `SsfTransmitters.stop()` stop every part and every transmitter whatever the one before did, with
+  a warning for one that failed; a poller that failed to stop kept its stream registration and the
+  transmitters after it running.
+- The requests `SsfPoller.stop()` sends for the pending acknowledgements are given the rest of its
+  5 seconds as their timeout, where the HTTP client takes a timeout per request (`JdkSsfHttpClient`
+  does, the `RestClient` of the Spring Boot starter waits as long as it is configured to). The time
+  was only checked between two requests before, so one request a transmitter did not answer held
+  the shutdown up for the read timeout of the client.
 - A poll endpoint that answers with something else than a poll response no longer looks healthy. A
   `200` with `{"sets": []}`, with `{}` or without a body counted as a poll that found no SETs: the
   time of the last successful poll moved on, the health indicator stayed `UP` and the metrics
@@ -231,7 +243,9 @@ The notable changes of every release. The section of a version is the text of it
 - `InMemorySsfTokenRevocationStore` no longer goes through all revocations with every new one,
   which made a burst of revocations take quadratic time, seconds for some ten thousand. Expired
   revocations are removed at most once a minute, or once per `ttl` if that is shorter; they are no
-  longer answered from the moment they expire, as before.
+  longer answered from the moment they expire, as before, and do not count for a revocation of the
+  same subject that follows. What the store keeps for a subject that is revoked again is decided by
+  the new protected method `merge`, for a subclass with another rule.
 - SETs are no longer rejected with `invalid_key` while the JWK Set of the transmitter cannot be
   retrieved. Nimbus fetches a JWK Set at most twice in 30 seconds; the fetches it refused during an
   outage were taken for a key missing from a JWK Set fetched a moment ago. From the third SET within

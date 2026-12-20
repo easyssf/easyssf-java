@@ -57,8 +57,10 @@ import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
  * event ends are found in the store, not in the servlet container.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
-        // Spring Session is switched off for the other tests of the module
-        "spring.autoconfigure.exclude=", "spring.session.jdbc.initialize-schema=always",
+        // Spring Session is switched off for the other tests of the module; here its JDBC
+        // store is on
+        "spring.autoconfigure.exclude=" + SpringSessionIntegrationTests.REDIS_AUTO_CONFIGURATIONS,
+        "spring.session.jdbc.initialize-schema=always",
         "spring.datasource.url=jdbc:h2:mem:spring-session;DB_CLOSE_DELAY=-1",
         "spring.security.oauth2.client.registration.idp.client-id=test-client",
         "spring.security.oauth2.client.registration.idp.client-secret=secret",
@@ -70,6 +72,15 @@ import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
         "spring.security.oauth2.client.provider.idp.jwk-set-uri=http://127.0.0.1:1/jwks",
         "spring.security.oauth2.client.provider.idp.user-name-attribute=sub" })
 class SpringSessionIntegrationTests {
+
+    /**
+     * The auto-configurations of Redis and of the Redis store of Spring Session, which
+     * are on the test classpath for the tests with Redis.
+     */
+    static final String REDIS_AUTO_CONFIGURATIONS = "org.springframework.boot.session.data.redis.autoconfigure.SessionDataRedisAutoConfiguration,"
+            + "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration,"
+            + "org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration,"
+            + "org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration";
 
     private static final TestTransmitter transmitter = new TestTransmitter();
 

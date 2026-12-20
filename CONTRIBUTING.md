@@ -67,6 +67,14 @@ to submit the change under the project's license. The CI checks it for every com
   MySQL in Testcontainers containers by the tests tagged `database`, which the normal build excludes:
   `./mvnw -pl easyssf-receiver-jdbc -Pdatabase-tests verify` runs them (Docker required). CI runs
   them in the `database` job.
+- **Redis tests**: the termination of sessions that Spring Session keeps is tested with its JDBC
+  store on H2 by the normal build and with its Redis store in a Testcontainers container by the
+  tests tagged `redis`, which the normal build excludes:
+  `./mvnw -pl easyssf-receiver-spring-boot-autoconfigure -am -Predis-tests verify` runs them (Docker
+  required). CI runs them in the `redis` job. Spring Session and Redis are on the test classpath of
+  the autoconfigure module for these tests only: `src/test/resources/application.properties`
+  excludes their auto-configurations for every other test, and a test that wants one of the stores
+  sets `spring.autoconfigure.exclude` itself.
 - **Test logging**: `easyssf-receiver/src/test/resources/logback-test.xml` keeps the tests of the plain
   receiver at INFO; the expected failures of the negative tests are logged with their stack traces at
   DEBUG. The Spring Boot modules use Spring Boot's defaults.

@@ -64,10 +64,11 @@ pins a released version. Consequences for a change here:
   not exist.
 - `-o` (offline) is fine for everything but dependency updates; `-q` keeps the output short, then
   check `target/surefire-reports/*.xml` for `failures="0"` and `errors="0"`.
-- Two test groups are excluded from the normal build and need Docker: the `database` tag of
-  `easyssf-receiver-jdbc` (PostgreSQL and MySQL, `-Pdatabase-tests`) and the `conformance` tag of the
-  conformance tests (`-Pconformance`, minutes per plan). Run them only when a change touches the
-  stores or the conformance harness, and say so.
+- Three test groups are excluded from the normal build and need Docker: the `database` tag of
+  `easyssf-receiver-jdbc` (PostgreSQL and MySQL, `-Pdatabase-tests`), the `redis` tag of
+  `easyssf-receiver-spring-boot-autoconfigure` (Spring Session on Redis, `-Predis-tests`) and the
+  `conformance` tag of the conformance tests (`-Pconformance`, minutes per plan). Run them only when
+  a change touches the stores, the termination of sessions or the conformance harness, and say so.
 - Spotless applies the Spring Java Format conventions (`etc/eclipse-formatter.prefs`): 4 spaces,
   120 columns of code and 90 of javadoc, `this.` for fields, import order `java|javax|jakarta, org, com, others, static`.
   Run `spotless:apply` rather than formatting by hand.

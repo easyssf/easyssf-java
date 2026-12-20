@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
+import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.push.SsfPushHandler;
 import org.easyssf.receiver.push.SsfPushResponse;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
@@ -14,6 +16,9 @@ import org.easyssf.receiver.set.IssuerRoutingSsfSetVerifier;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
+import org.easyssf.receiver.stream.SsfReceiverStream;
+import org.easyssf.receiver.stream.SsfStreamClient;
+import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -21,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import com.nimbusds.jwt.JWTClaimsSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
@@ -145,6 +151,59 @@ class SsfTransmittersTests {
         processor.process(set(okta));
         assertThat(issuers).containsExactly(Set.of(keycloak.issuer()), Set.of(okta.issuer()),
                 Set.of(okta.issuer(), "https://tokens.example"));
+    }
+
+    /**
+     * Stopping is for every part and every transmitter: a poller that fails to stop does
+     * not keep its registrar or the other transmitters running.
+     */
+    @Test
+    void pollerThatFailsToStopDoesNotKeepTheOthersFromStopping() {
+        List<String> stopped = new ArrayList<>();
+        SsfTransmitter failing = stoppable("keycloak", keycloak, stopped, true);
+        SsfTransmitter fine = stoppable("okta", okta, stopped, false);
+        SsfTransmitters transmitters = new SsfTransmitters(List.of(failing, fine));
+        transmitters.start();
+        assertThat(failing.getStreamRegistrar().isRunning()).isTrue();
+        assertThat(fine.getStreamRegistrar().isRunning()).isTrue();
+
+        assertThatCode(transmitters::stop).doesNotThrowAnyException();
+
+        assertThat(stopped).containsExactly("poller of keycloak", "poller of okta");
+        assertThat(failing.getStreamRegistrar().isRunning()).isFalse();
+        assertThat(fine.getStreamRegistrar().isRunning()).isFalse();
+    }
+
+    private SsfTransmitter stoppable(String name, TestTransmitter transmitter, List<String> stopped, boolean failing) {
+        SsfTransmitterMetadataResolver metadataResolver = new SsfTransmitterMetadataResolver(transmitter.issuer(), null,
+                this.httpClient);
+        NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri,
+                this.httpClient);
+        SsfReceiverStream receiverStream = new SsfReceiverStream();
+        // no token the transmitter takes: the registrar keeps trying until it is stopped
+        SsfStreamClient streamClient = new SsfStreamClient(this.httpClient, () -> "no-token", metadataResolver);
+        SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(streamClient, receiverStream,
+                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+        SsfPoller poller = new SsfPoller(this.httpClient, () -> "no-token", () -> null,
+                new SsfSetProcessor(verifier, null, List.of())) {
+
+            @Override
+            public void stop() {
+                stopped.add("poller of " + name);
+                if (failing) {
+                    throw new IllegalStateException("the poller of " + name + " does not stop");
+                }
+            }
+
+        };
+        return SsfTransmitter.builder(name, transmitter.issuer())
+            .metadataResolver(metadataResolver)
+            .verifier(verifier)
+            .streamClient(streamClient)
+            .receiverStream(receiverStream)
+            .streamRegistrar(registrar)
+            .poller(poller, false)
+            .build();
     }
 
     @Test
