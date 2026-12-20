@@ -1,5 +1,7 @@
 package org.easyssf.receiver.spring.boot.autoconfigure;
 
+import java.net.URI;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +40,7 @@ import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.function.RequestPredicates;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
 /**
@@ -69,19 +72,74 @@ public final class SsfReceiverPushAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    SsfPushEndpoint ssfPushEndpoint(SsfPushHandler pushHandler) {
-        return new SsfPushEndpoint(pushHandler);
+    SsfPushEndpoint ssfPushEndpoint(SsfPushHandler pushHandler, SsfTransmitters transmitters,
+            SsfReceiverProperties properties) {
+        Map<String, String> issuersByName = new LinkedHashMap<>();
+        if (properties.getPush().getEndpoints().isPerTransmitter()) {
+            String path = pushEndpointPath(properties);
+            pushingTransmitters(properties).forEach((name, transmitter) -> {
+                transmitters.get(name).ifPresent((pushing) -> issuersByName.put(name, pushing.getIssuer()));
+                warnIfStreamNamesAnotherEndpoint(name, transmitter, path, properties.getPush().getEndpoints());
+            });
+        }
+        return new SsfPushEndpoint(pushHandler, issuersByName);
     }
 
     @Bean
     RouterFunction<ServerResponse> ssfPushRouterFunction(SsfPushEndpoint endpoint, SsfReceiverProperties properties) {
         String path = pushEndpointPath(properties);
-        logger.info("Receiving SSF security events at " + path);
-        return RouterFunctions.route()
-            .POST(path, endpoint::handle)
-            .route(RequestPredicates.path(path),
-                    (request) -> ServerResponse.status(HttpStatus.METHOD_NOT_ALLOWED).allow(HttpMethod.POST).build())
-            .build();
+        SsfReceiverProperties.Push.Endpoints endpoints = properties.getPush().getEndpoints();
+        RouterFunctions.Builder routes = RouterFunctions.route();
+        if (endpoints.isShared()) {
+            logger.info("Receiving SSF security events at " + path);
+            routes.POST(path, endpoint::handle)
+                .route(RequestPredicates.path(path), SsfReceiverPushAutoConfiguration::methodNotAllowed);
+        }
+        if (endpoints.isPerTransmitter()) {
+            String transmitterPath = transmitterEndpointPath(path);
+            logger.info("Receiving SSF security events at " + transmitterPath + " for the transmitters "
+                    + pushingTransmitters(properties).keySet());
+            routes.POST(transmitterPath, endpoint::handleForTransmitter)
+                .route(RequestPredicates.path(transmitterPath), SsfReceiverPushAutoConfiguration::methodNotAllowed);
+        }
+        return routes.build();
+    }
+
+    private static ServerResponse methodNotAllowed(ServerRequest request) {
+        return ServerResponse.status(HttpStatus.METHOD_NOT_ALLOWED).allow(HttpMethod.POST).build();
+    }
+
+    /**
+     * The transmitters that deliver by PUSH, by their names.
+     */
+    private static Map<String, SsfTransmitterProperties> pushingTransmitters(SsfReceiverProperties properties) {
+        Map<String, SsfTransmitterProperties> pushing = new LinkedHashMap<>();
+        properties.getConfiguredTransmitters().forEach((name, transmitter) -> {
+            if (transmitter.getDeliveryMethod() == SsfDeliveryMethod.PUSH) {
+                pushing.put(name, transmitter);
+            }
+        });
+        return pushing;
+    }
+
+    /**
+     * A stream the receiver manages tells the transmitter where to push. Where only the
+     * endpoints per transmitter exist, a URL that does not end with the path of the
+     * transmitter is most likely the one of the shared endpoint, which answers with 404.
+     * A warning and no error: a reverse proxy may map another path to this one.
+     */
+    private static void warnIfStreamNamesAnotherEndpoint(String name, SsfTransmitterProperties transmitter, String path,
+            SsfReceiverProperties.Push.Endpoints endpoints) {
+        URI deliveryEndpointUrl = transmitter.getPush().getDeliveryEndpointUrl();
+        if (endpoints.isShared() || deliveryEndpointUrl == null || deliveryEndpointUrl.getPath() == null) {
+            return;
+        }
+        String expected = path + "/" + name;
+        if (!deliveryEndpointUrl.getPath().endsWith(expected)) {
+            logger.warn("The push delivery endpoint URL of the SSF transmitter '" + name + "', " + deliveryEndpointUrl
+                    + ", does not end with " + expected + ", the path of the push endpoint of that transmitter. "
+                    + "The shared endpoint at " + path + " is switched off (easyssf.receiver.push.endpoints).");
+        }
     }
 
     /**
@@ -122,7 +180,16 @@ public final class SsfReceiverPushAutoConfiguration {
             throw new InvalidConfigurationPropertyValueException("easyssf.receiver.push.endpoint-path", path,
                     "The path of the push endpoint must start with '/'");
         }
-        return path;
+        // the paths of the endpoints per transmitter are derived from it
+        return (path.length() > 1 && path.endsWith("/")) ? path.substring(0, path.length() - 1) : path;
+    }
+
+    /**
+     * @return the path pattern of the push endpoints per transmitter: the path of the
+     * shared endpoint followed by the name of the transmitter
+     */
+    static String transmitterEndpointPath(String pushEndpointPath) {
+        return ("/".equals(pushEndpointPath) ? "" : pushEndpointPath) + "/{" + SsfPushEndpoint.TRANSMITTER_NAME + "}";
     }
 
 }

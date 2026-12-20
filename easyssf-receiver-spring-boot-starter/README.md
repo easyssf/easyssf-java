@@ -172,10 +172,47 @@ A SET is verified and handled *before* it is acknowledged:
 | an `SsfEventHandler` failed | `500`, the transmitter should retry |
 | not a `POST` | `405` |
 
+### An endpoint per transmitter
+
+By default all transmitters push to the one endpoint, and the `iss` claim of a SET tells which of them
+sent it. With `easyssf.receiver.push.endpoints=per-transmitter` every transmitter that delivers by push
+gets an endpoint of its own instead, at the endpoint path followed by its name, the way Spring
+Security's OAuth 2.0 client has a callback per registration. `both` keeps the shared endpoint next to
+them.
+
+```yaml
+easyssf:
+  receiver:
+    transmitter-issuer: https://idp.example/realms/employees     # pushes to /ssf/push/default
+    push:
+      endpoints: per-transmitter
+      expected-auth-header: Bearer ${EMPLOYEES_PUSH_SECRET}
+    transmitters:
+      customers:                                                 # pushes to /ssf/push/customers
+        transmitter-issuer: https://idp.example/realms/customers
+        push:
+          expected-auth-header: Bearer ${CUSTOMERS_PUSH_SECRET}
+```
+
+The endpoint of a transmitter differs from the shared one in three ways:
+
+- It checks the `expected-auth-header` of its transmitter before it reads the body. The shared
+  endpoint of a receiver with several transmitters has to read the SET first to know whose header to
+  expect.
+- It only accepts the SETs of its transmitter. A valid SET of another transmitter of the receiver is
+  rejected with `400` and `{"err":"invalid_issuer"}`.
+- Its path names the transmitter, so a reverse proxy or your own `SecurityFilterChain` can treat the
+  transmitters differently: rate limits, IP ranges, access logs.
+
+A name that is not the one of a transmitter that delivers by push is answered with `404`. If the
+receiver manages the stream, point `push.delivery-endpoint-url` of each transmitter at its endpoint;
+with `per-transmitter` the starter logs a warning on startup for a URL that does not end with that
+path. The unnamed transmitter configured at `easyssf.receiver.*` is called `default`.
+
 ### Spring Security
 
 The transmitter has no session, CSRF token or access token for your application. The starter
-therefore registers a dedicated `SecurityFilterChain` for the push endpoint path only (stateless, no
+therefore registers a dedicated `SecurityFilterChain` for the paths of the push endpoints only (stateless, no
 CSRF, `permitAll`); it takes precedence over your own filter chains and does not replace Spring Boot's
 default security. The SET itself is authenticated by its signature and, if configured, the
 `Authorization` header.
@@ -329,7 +366,8 @@ easyssf:
 
 - The `iss` claim of a SET selects the transmitter that verifies it, so one push endpoint serves all
   of them; each transmitter authenticates with its own `expected-auth-header`. Polled transmitters
-  are polled independently.
+  are polled independently. To give every transmitter a push endpoint of its own, see
+  [An endpoint per transmitter](#an-endpoint-per-transmitter).
 - The beans (`SsfStreamClient`, `SsfReceiverStream`, `SsfPoller`, ...) belong to the default
   transmitter, so replacing them works as before. The `SsfTransmitters` bean holds every transmitter
   by name and by issuer, with its stream client, stream, registrar and poller; `SsfTransmitterCustomizer`
@@ -391,6 +429,10 @@ Not covered are tenants that share an identity provider and have a transmitter o
 Two transmitters cannot have the same issuer, and where they have issuers of their own and list the
 shared one in `subject-issuers`, each of them reaches the users of every tenant: the `iss` of a
 session or token does not tell the tenant.
+
+With `easyssf.receiver.push.endpoints=per-transmitter` every tenant also pushes to an endpoint of its
+own, which takes the header and the SETs of that tenant only, see
+[An endpoint per transmitter](#an-endpoint-per-transmitter).
 
 Your own handlers get no such protection for free: compare what the subject names with
 `eventContext.subjectIssuers()` before acting on it. The transmitters are those of the
@@ -717,6 +759,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.set-validation.allow-any-audience` | `false` | Accepts SETs whatever their `aud` when neither `expected-audience` nor a registered or looked-up stream tells the audience, with a warning on startup. SETs the transmitter issued for other receivers are then accepted as well; only for a transmitter that sends no `aud`. |
 | `easyssf.receiver.push.enabled` | `true` | |
 | `easyssf.receiver.push.endpoint-path` | `/ssf/push` | |
+| `easyssf.receiver.push.endpoints` | `shared` | `shared`: one push endpoint for all transmitters at `endpoint-path`. `per-transmitter`: one for each transmitter that delivers by push, at `endpoint-path` followed by its name (`/ssf/push/default`, `/ssf/push/<name>`), which checks the header of that transmitter before it reads the body and only accepts its SETs. `both`: all of them. See [An endpoint per transmitter](#an-endpoint-per-transmitter). |
 | `easyssf.receiver.push.expected-auth-header` | | Exact `Authorization` header value the transmitter must send. |
 | `easyssf.receiver.push.delivery-endpoint-url` | | How the transmitter reaches the push endpoint, for a stream managed by the receiver. |
 | `easyssf.receiver.push.security.enabled` | `true` | Dedicated `SecurityFilterChain` for the push endpoint. |

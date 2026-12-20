@@ -30,6 +30,13 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  * SET could not be processed for a reason the transmitter is not responsible for (its
  * keys are temporarily not retrievable, an event handler failed) a {@code 5xx} status
  * asks it to deliver the SET again.
+ *
+ * <p>
+ * One endpoint can serve all transmitters of a receiver, as the {@code iss} of a SET
+ * tells its transmitter: {@link #handle(String, byte[])}. A receiver may as well give
+ * every transmitter an endpoint of its own, a path with the name of the transmitter for
+ * instance, and call {@link #handle(String, String, byte[])} with the issuer of the
+ * transmitter the endpoint belongs to.
  */
 public class SsfPushHandler {
 
@@ -126,6 +133,10 @@ public class SsfPushHandler {
                 return error(401, AUTHENTICATION_FAILED, "The transmitter could not be authenticated");
             }
         }
+        return process(encodedSet);
+    }
+
+    private SsfPushResponse process(String encodedSet) {
         try {
             this.processor.process(encodedSet, SsfDeliveryMethod.PUSH);
         }
@@ -143,6 +154,63 @@ public class SsfPushHandler {
             return new SsfPushResponse(500, null);
         }
         return new SsfPushResponse(202, null);
+    }
+
+    /**
+     * Checks the {@code Authorization} header of a push request to the endpoint of one
+     * transmitter, before its body is read. An endpoint per transmitter, at a path of its
+     * own for instance, knows the transmitter without reading the SET, so the header is
+     * checked first also where the receiver has several transmitters.
+     * @param transmitterIssuer the issuer of the transmitter the endpoint belongs to
+     * @param authorizationHeader the {@code Authorization} header of the request, may be
+     * {@code null}
+     * @return the response to send without reading the body, or {@code null} if the body
+     * is to be read and passed to {@link #handle(String, String, byte[])}
+     */
+    public SsfPushResponse authenticate(String transmitterIssuer, String authorizationHeader) {
+        SsfAssert.hasText(transmitterIssuer, "transmitterIssuer must not be empty");
+        if (!isAuthenticated(authorizationHeader, transmitterIssuer)) {
+            this.metrics.setReceived(transmitterIssuer, SsfDeliveryMethod.PUSH,
+                    SsfReceiverMetrics.SetOutcome.UNAUTHENTICATED);
+            return error(401, AUTHENTICATION_FAILED, "The transmitter could not be authenticated");
+        }
+        return null;
+    }
+
+    /**
+     * Handles a push request to the endpoint of one transmitter: the header is the one of
+     * that transmitter, and the SET has to be one of that transmitter. A SET with the
+     * {@code iss} of another transmitter of the receiver is rejected as
+     * {@code invalid_issuer} although the receiver could verify it: it came to the wrong
+     * endpoint, with the header of another transmitter.
+     * @param transmitterIssuer the issuer of the transmitter the endpoint belongs to
+     * @param authorizationHeader the {@code Authorization} header of the request, may be
+     * {@code null}
+     * @param body the body of the request, the SET in JWS compact serialization
+     * @return the response to send to the transmitter
+     */
+    public SsfPushResponse handle(String transmitterIssuer, String authorizationHeader, byte[] body) {
+        SsfPushResponse unauthenticated = authenticate(transmitterIssuer, authorizationHeader);
+        if (unauthenticated != null) {
+            return unauthenticated;
+        }
+        if (body == null || body.length > MAX_SET_SIZE) {
+            return error(413, SsfSetVerificationException.INVALID_REQUEST, "The SET is too large");
+        }
+        String encodedSet = new String(body, StandardCharsets.UTF_8).strip();
+        String issuer = SsfSetClaims.unverifiedIssuer(encodedSet);
+        if (issuer == null) {
+            // RFC 8417 requires iss: not a SET
+            this.metrics.setReceived(transmitterIssuer, SsfDeliveryMethod.PUSH, SsfReceiverMetrics.SetOutcome.INVALID);
+            return error(400, SsfSetVerificationException.INVALID_REQUEST, "The SET cannot be parsed or has no issuer");
+        }
+        if (!transmitterIssuer.equals(issuer)) {
+            logger.debug("Rejecting SET of '" + issuer + "' at the endpoint of " + transmitterIssuer);
+            this.metrics.setReceived(transmitterIssuer, SsfDeliveryMethod.PUSH, SsfReceiverMetrics.SetOutcome.INVALID);
+            return error(400, SsfSetVerificationException.INVALID_ISSUER,
+                    "The SET was not issued by the transmitter of this endpoint");
+        }
+        return process(encodedSet);
     }
 
     private boolean isAuthenticated(String authorizationHeader, String issuer) {
