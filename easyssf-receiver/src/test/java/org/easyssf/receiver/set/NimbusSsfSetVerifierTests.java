@@ -106,6 +106,34 @@ class NimbusSsfSetVerifierTests {
     }
 
     @Test
+    void rejectsAcceptedAlgorithmThatIsNotTheOneTheStreamIsSignedWith() {
+        // openid/sharedsignals#355, "Signing Algorithm": only the set_signing_alg of the
+        // stream, not whatever the receiver can verify
+        String rs256 = TestTransmitter.sign(transmitter.key(), JWSAlgorithm.RS256, SECEVENT, sessionRevoked().build());
+        String ps256 = TestTransmitter.sign(transmitter.key(), JWSAlgorithm.PS256, SECEVENT, sessionRevoked().build());
+        this.verifier.setStreamSigningAlgorithms(() -> List.of("PS256"));
+        assertThatExceptionOfType(SsfSetVerificationException.class).isThrownBy(() -> this.verifier.verify(rs256))
+            .satisfies((ex) -> assertThat(ex.getErrorCode()).isEqualTo(SsfSetVerificationException.INVALID_KEY))
+            .withMessageContaining("RS256")
+            .withMessageContaining("PS256");
+        assertThat(this.verifier.verify(ps256)).isNotNull();
+        // during a change the previous algorithm as well
+        this.verifier.setStreamSigningAlgorithms(() -> List.of("PS256", "RS256"));
+        assertThat(this.verifier.verify(rs256)).isNotNull();
+        // a stream without set_signing_alg narrows nothing down
+        this.verifier.setStreamSigningAlgorithms(List::of);
+        assertThat(this.verifier.verify(rs256)).isNotNull();
+    }
+
+    @Test
+    void algorithmOfTheStreamStillHasToBeAccepted() {
+        String set = TestTransmitter.sign(transmitter.key(), JWSAlgorithm.PS256, SECEVENT, sessionRevoked().build());
+        this.verifier.setAcceptedAlgorithms(Set.of("RS256"));
+        this.verifier.setStreamSigningAlgorithms(() -> List.of("PS256"));
+        assertRejected(set, SsfSetVerificationException.INVALID_KEY);
+    }
+
+    @Test
     void rejectsAlgorithmOn256BitCurveUnlessItIsAskedFor() throws Exception {
         // draft-jones-jose-update-alg-recommendations-00, section 3.1: ES256 is
         // deprecated

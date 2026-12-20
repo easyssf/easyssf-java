@@ -11,6 +11,7 @@ import java.util.Map;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
+import org.easyssf.receiver.stream.SsfReceiverStream;
 
 /**
  * The settings of one SSF transmitter. {@link SsfReceiverProperties} binds them at
@@ -450,6 +451,20 @@ public class SsfTransmitterProperties {
          */
         private boolean deleteOnShutdown = false;
 
+        /**
+         * JWS algorithms the SETs of a stream managed by the receiver are to be signed
+         * with, in order of preference: the first one the transmitter supports
+         * (set_signing_alg_values_supported) is requested as the set_signing_alg of the
+         * stream. Experimental, proposed for SSF 1.1. Empty: no algorithm is requested.
+         */
+        private List<String> setSigningAlgorithms = new ArrayList<>();
+
+        /**
+         * How long SETs signed with the previous algorithm are accepted after the signing
+         * algorithm of the stream was changed.
+         */
+        private Duration setSigningAlgorithmTransition = SsfReceiverStream.DEFAULT_SIGNING_ALGORITHM_TRANSITION;
+
         public Management getManagement() {
             return this.management;
         }
@@ -488,6 +503,22 @@ public class SsfTransmitterProperties {
 
         public void setDeleteOnShutdown(boolean deleteOnShutdown) {
             this.deleteOnShutdown = deleteOnShutdown;
+        }
+
+        public List<String> getSetSigningAlgorithms() {
+            return this.setSigningAlgorithms;
+        }
+
+        public void setSetSigningAlgorithms(List<String> setSigningAlgorithms) {
+            this.setSigningAlgorithms = setSigningAlgorithms;
+        }
+
+        public Duration getSetSigningAlgorithmTransition() {
+            return this.setSigningAlgorithmTransition;
+        }
+
+        public void setSetSigningAlgorithmTransition(Duration setSigningAlgorithmTransition) {
+            this.setSigningAlgorithmTransition = setSigningAlgorithmTransition;
         }
 
         public enum Management {

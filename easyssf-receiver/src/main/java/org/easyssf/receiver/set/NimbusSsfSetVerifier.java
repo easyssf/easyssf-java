@@ -98,6 +98,8 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
 
     private Set<JWSAlgorithm> acceptedAlgorithms = parse(DEFAULT_ACCEPTED_ALGORITHMS);
 
+    private Supplier<? extends Collection<String>> streamSigningAlgorithms = List::of;
+
     private int minRsaKeySize = 2048;
 
     private boolean requireTypeHeader = true;
@@ -177,6 +179,23 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         this.acceptedAlgorithms = algorithms;
     }
 
+    /**
+     * Sets a supplier of the JWS algorithms the stream of the receiver is signed with,
+     * consulted for every SET: the {@code set_signing_alg} of the stream configuration
+     * the receiver and the transmitter agreed on, and during a change the one before it,
+     * see {@code SsfReceiverStream.getSetSigningAlgorithms()}. A SET signed with another
+     * algorithm is rejected, even with one of the {@link #setAcceptedAlgorithms accepted
+     * algorithms}: accepting whatever the library can verify instead of the algorithm of
+     * the stream is what exposes a receiver to algorithm substitution (proposed for SSF
+     * 1.1, openid/sharedsignals#355, "Signing Algorithm"). The accepted algorithms still
+     * apply, they are the policy of the receiver. Nothing is narrowed down while the
+     * supplier returns none, which is the default.
+     */
+    public void setStreamSigningAlgorithms(Supplier<? extends Collection<String>> streamSigningAlgorithms) {
+        SsfAssert.notNull(streamSigningAlgorithms, "streamSigningAlgorithms must not be null");
+        this.streamSigningAlgorithms = streamSigningAlgorithms;
+    }
+
     private static Set<JWSAlgorithm> parse(Collection<String> acceptedAlgorithms) {
         Set<JWSAlgorithm> algorithms = new HashSet<>();
         for (String name : acceptedAlgorithms) {
@@ -244,6 +263,7 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         catch (ParseException ex) {
             throw invalid(SsfSetVerificationException.INVALID_REQUEST, "The SET is not a signed JWT", ex);
         }
+        checkStreamSigningAlgorithm(jwt);
         JWTClaimsSet claims;
         try {
             claims = processor.process(jwt, null);
@@ -283,6 +303,19 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         }
         validate(jwt, claims);
         return toEventToken(claims);
+    }
+
+    private void checkStreamSigningAlgorithm(SignedJWT jwt) {
+        Collection<String> algorithms = this.streamSigningAlgorithms.get();
+        String algorithm = jwt.getHeader().getAlgorithm().getName();
+        if (!algorithms.isEmpty() && !algorithms.contains(algorithm)) {
+            // RFC 8935 has no error code for an algorithm; invalid_key is what an
+            // algorithm that is not accepted is answered with as well
+            throw invalid(
+                    SsfSetVerificationException.INVALID_KEY, "The SET is signed with " + algorithm
+                            + ", the stream is signed with " + String.join(" or ", algorithms) + " (set_signing_alg)",
+                    null);
+        }
     }
 
     private void validate(SignedJWT jwt, JWTClaimsSet claims) {

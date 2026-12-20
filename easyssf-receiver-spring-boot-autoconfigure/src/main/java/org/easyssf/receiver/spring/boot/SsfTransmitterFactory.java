@@ -145,6 +145,9 @@ public final class SsfTransmitterFactory {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "set-validation.accepted-algorithms",
                     validation.getAcceptedAlgorithms(), ex.getMessage());
         }
+        if (registersStream(properties)) {
+            verifier.setStreamSigningAlgorithms(streamSigningAlgorithms(name, properties, receiverStream));
+        }
         verifier.setMinRsaKeySize(validation.getMinRsaKeySize());
         verifier.setRequireTypeHeader(validation.isRequireTypeHeader());
         verifier.setSubjectCompatibilityMode(validation.getSubjectCompatibility());
@@ -309,19 +312,54 @@ public final class SsfTransmitterFactory {
 
     /**
      * @return the registrar, {@code null} if the stream is neither looked up nor managed
+     * @throws InvalidConfigurationPropertyValueException if
+     * {@code stream.set-signing-algorithms} is set, which needs the metadata of the
+     * transmitter:
+     * {@link #streamRegistrar(String, SsfTransmitterProperties, SsfStreamClient, SsfReceiverStream, SsfTransmitterMetadataResolver)}
      */
     public static SsfStreamRegistrar streamRegistrar(String name, SsfTransmitterProperties properties,
             SsfStreamClient streamClient, SsfReceiverStream receiverStream) {
+        return streamRegistrar(name, properties, streamClient, receiverStream, null);
+    }
+
+    /**
+     * @param metadataResolver tells which signing algorithms the transmitter supports,
+     * for {@code stream.set-signing-algorithms}
+     * @return the registrar, {@code null} if the stream is neither looked up nor managed
+     * @throws InvalidConfigurationPropertyValueException if a signing algorithm asked for
+     * is not among the accepted algorithms
+     */
+    public static SsfStreamRegistrar streamRegistrar(String name, SsfTransmitterProperties properties,
+            SsfStreamClient streamClient, SsfReceiverStream receiverStream,
+            SsfTransmitterMetadataResolver metadataResolver) {
         if (!registersStream(properties)) {
             return null;
         }
         SsfTransmitterProperties.Stream stream = properties.getStream();
+        receiverStream.setSigningAlgorithmTransition(stream.getSetSigningAlgorithmTransition());
         if (stream.getManagement() != SsfTransmitterProperties.Stream.Management.RECEIVER) {
             return SsfStreamRegistrar.forExistingStream(streamClient, receiverStream, stream.getId());
         }
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(streamClient, receiverStream,
                 desiredStream(name, properties));
         registrar.setDeleteOnShutdown(stream.isDeleteOnShutdown());
+        List<String> signingAlgorithms = stream.getSetSigningAlgorithms();
+        if (!signingAlgorithms.isEmpty()) {
+            String property = prefix(name) + "stream.set-signing-algorithms";
+            // a SET has to pass both: an algorithm that is not accepted would never
+            // verify
+            List<String> accepted = properties.getSetValidation().getAcceptedAlgorithms();
+            if (!accepted.containsAll(signingAlgorithms)) {
+                throw new InvalidConfigurationPropertyValueException(property, signingAlgorithms,
+                        "Every signing algorithm asked for has to be among " + prefix(name)
+                                + "set-validation.accepted-algorithms " + accepted);
+            }
+            if (metadataResolver == null) {
+                throw new InvalidConfigurationPropertyValueException(property, signingAlgorithms,
+                        "Choosing the signing algorithm needs the metadata of the transmitter");
+            }
+            registrar.setPreferredSigningAlgorithms(signingAlgorithms, metadataResolver::resolve);
+        }
         return registrar;
     }
 
@@ -472,7 +510,7 @@ public final class SsfTransmitterFactory {
             .streamClient(streamClient)
             .receiverStream(receiverStream)
             .streamVerification(streamVerification(receiverStream))
-            .streamRegistrar(streamRegistrar(name, properties, streamClient, receiverStream))
+            .streamRegistrar(streamRegistrar(name, properties, streamClient, receiverStream, metadataResolver))
             .poller(poller(name, properties, pollHttpClient(name, properties, httpClient, http, sslBundle),
                     tokenProvider, processor, receiverStream, metrics, ackStore), properties.getPoll().isAutoStartup())
             .pushAuthorizationHeader(properties.getPush().getExpectedAuthHeader())
@@ -502,6 +540,29 @@ public final class SsfTransmitterFactory {
                                 + "expected-audience or " + prefix(name) + "set-validation.allow-any-audience");
             }
             return audience;
+        };
+    }
+
+    /**
+     * The algorithms the SETs of a registered or looked-up stream are signed with: the
+     * transmitter tells it with the stream configuration ({@code set_signing_alg},
+     * proposed for SSF 1.1, openid/sharedsignals#355), none if it does not. A receiver
+     * that asks for an algorithm ({@code stream.set-signing-algorithms}) leaves SETs to
+     * the redelivery until the stream is known, as with the audience, instead of
+     * accepting any accepted algorithm meanwhile.
+     */
+    private static Supplier<List<String>> streamSigningAlgorithms(String name, SsfTransmitterProperties properties,
+            SsfReceiverStream receiverStream) {
+        SsfTransmitterProperties.Stream stream = properties.getStream();
+        boolean negotiated = stream.getManagement() == SsfTransmitterProperties.Stream.Management.RECEIVER
+                && !stream.getSetSigningAlgorithms().isEmpty();
+        String transmitter = describe(name, properties.getTransmitterIssuer());
+        return () -> {
+            if (negotiated && receiverStream.getConfiguration().isEmpty()) {
+                throw new SsfTransmitterUnavailableException("The stream at " + transmitter
+                        + " is not registered yet, so the signing algorithm of SETs cannot be checked", null);
+            }
+            return receiverStream.getSetSigningAlgorithms();
         };
     }
 
