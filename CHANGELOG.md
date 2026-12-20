@@ -228,6 +228,11 @@ The notable changes of every release. The section of a version is the text of it
   does, the `RestClient` of the Spring Boot starter waits as long as it is configured to). The time
   was only checked between two requests before, so one request a transmitter did not answer held
   the shutdown up for the read timeout of the client.
+- The timeout of `JdkSsfHttpClient` is for the response as a whole. It ended with the head of the
+  response: a server that sent the head and then the body late, or never, held the caller up for as
+  long as it liked, the polling thread or the shutdown for instance. A response whose body is not
+  complete within the timeout of the request, or else the read timeout of the client, now fails
+  like one that did not come at all.
 - A poll endpoint that answers with something else than a poll response no longer looks healthy. A
   `200` with `{"sets": []}`, with `{}` or without a body counted as a poll that found no SETs: the
   time of the last successful poll moved on, the health indicator stayed `UP` and the metrics

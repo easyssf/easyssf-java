@@ -93,7 +93,8 @@ public class SsfPoller {
     /**
      * How long {@link #stop()} goes on sending pending acknowledgements, batch after
      * batch. Every request is given the time that is left as its timeout
-     * ({@link SsfHttpRequest#timeout()}); an HTTP client that does not take a timeout per
+     * ({@link SsfHttpRequest#timeout()}), which the {@code JdkSsfHttpClient} holds the
+     * whole response to, head and body; an HTTP client that does not take a timeout per
      * request waits for the response as long as it is configured to, and the request for
      * a new access token, if one is needed, is not bounded by it either.
      */

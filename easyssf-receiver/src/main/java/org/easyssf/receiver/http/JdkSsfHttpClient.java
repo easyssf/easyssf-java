@@ -6,7 +6,11 @@ import java.io.InterruptedIOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.support.SsfAssert;
@@ -19,6 +23,11 @@ import org.easyssf.core.support.SsfAssert;
 public class JdkSsfHttpClient implements SsfHttpClient {
 
     private static final String USER_AGENT = "User-Agent";
+
+    /**
+     * How close to the end of the timeout a failed read of the body counts as timed out.
+     */
+    private static final Duration TIMEOUT_SLACK = Duration.ofMillis(100);
 
     private final HttpClient httpClient;
 
@@ -51,7 +60,7 @@ public class JdkSsfHttpClient implements SsfHttpClient {
 
     /**
      * @param httpClient the client to send the requests with
-     * @param readTimeout how long to wait for the response to a request
+     * @param readTimeout how long to wait for the response to a request, head and body
      */
     public JdkSsfHttpClient(HttpClient httpClient, Duration readTimeout) {
         SsfAssert.notNull(httpClient, "httpClient must not be null");
@@ -102,12 +111,30 @@ public class JdkSsfHttpClient implements SsfHttpClient {
         return this.maxResponseSize;
     }
 
+    private static void closeQuietly(InputStream input) {
+        try {
+            input.close();
+        }
+        catch (IOException ex) {
+            // the response is given up anyway
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>
+     * The timeout, the one of the request or else the read timeout of the client, is for
+     * the response as a whole, its head and its body.
+     */
     @Override
     public SsfHttpResponse execute(SsfHttpRequest request) throws IOException {
         HttpRequest.BodyPublisher body = (request.body() != null) ? HttpRequest.BodyPublishers.ofString(request.body())
                 : HttpRequest.BodyPublishers.noBody();
+        Duration timeout = (request.timeout() != null) ? request.timeout() : this.readTimeout;
+        long deadline = System.nanoTime() + timeout.toNanos();
         HttpRequest.Builder builder = HttpRequest.newBuilder(request.uri())
-            .timeout((request.timeout() != null) ? request.timeout() : this.readTimeout)
+            .timeout(timeout)
             .method(request.method(), body);
         request.headers().forEach(builder::header);
         if (this.userAgent != null && request.headers().keySet().stream().noneMatch(USER_AGENT::equalsIgnoreCase)) {
@@ -117,11 +144,38 @@ public class JdkSsfHttpClient implements SsfHttpClient {
             HttpResponse<InputStream> response = this.httpClient.send(builder.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             byte[] bytes;
+            InputStream input = response.body();
+            // the timeout of the JDK is over once the head of the response is there. The
+            // body is read from a stream that waits as long as the server takes: closing
+            // it when the time is up ends the read
+            AtomicBoolean timedOut = new AtomicBoolean();
+            CompletableFuture<Void> timer = CompletableFuture.runAsync(() -> {
+                timedOut.set(true);
+                closeQuietly(input);
+            }, CompletableFuture.delayedExecutor(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS));
             // closing the stream ends the response early if the body is cut off
-            try (InputStream input = response.body()) {
+            try (input) {
                 bytes = SsfHttpResponse.readBody(input,
                         response.headers().firstValueAsLong("Content-Length").orElse(-1), this.maxResponseSize,
                         request.uri());
+            }
+            catch (IOException ex) {
+                // newer JDKs hold the body to the timeout of the request themselves and
+                // end the read with an exception that does not say so, at about the time
+                // the timer here would have
+                if (!timedOut.get() && deadline - System.nanoTime() > TIMEOUT_SLACK.toNanos()) {
+                    throw ex;
+                }
+                timedOut.set(true);
+                bytes = null;
+            }
+            finally {
+                timer.cancel(false);
+            }
+            if (timedOut.get()) {
+                // a body the timer cut short reads like one that ended
+                throw new HttpTimeoutException(
+                        "The response of " + request.uri() + " was not complete within " + timeout.toMillis() + " ms");
             }
             String contentType = response.headers().firstValue("Content-Type").orElse(null);
             return new SsfHttpResponse(response.statusCode(), response.headers().map(),

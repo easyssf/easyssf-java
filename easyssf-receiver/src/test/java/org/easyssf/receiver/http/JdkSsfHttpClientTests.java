@@ -8,6 +8,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 
 import org.easyssf.test.TestTransmitter;
@@ -40,6 +41,34 @@ class JdkSsfHttpClientTests {
         SsfHttpResponse missing = this.httpClient.execute(SsfHttpRequest.get(URI.create(transmitter.issuer() + "/x")));
         assertThat(missing.status()).isEqualTo(401);
         assertThat(missing.isSuccessful()).isFalse();
+    }
+
+    /**
+     * The timeout is for the response as a whole: a server that sends the head of its
+     * response at once and the body late, or never, does not hold the caller up.
+     */
+    @Test
+    void timeoutBoundsTheBodyOfTheResponseAsWellAsItsHead() throws Exception {
+        byte[] body = "{}".getBytes(StandardCharsets.US_ASCII);
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n";
+        try (OneResponseServer late = new OneResponseServer(head, body, Duration.ofSeconds(5));
+                OneResponseServer slow = new OneResponseServer(head, body, Duration.ofMillis(200))) {
+            JdkSsfHttpClient client = new JdkSsfHttpClient(Duration.ofSeconds(5), Duration.ofSeconds(5));
+            long started = System.nanoTime();
+            // the timeout of the request
+            assertThatIOException()
+                .isThrownBy(() -> client.execute(SsfHttpRequest.get(late.uri()).withTimeout(Duration.ofMillis(500))))
+                .withMessageContaining("500 ms");
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+            // the timeout of the client
+            JdkSsfHttpClient impatient = new JdkSsfHttpClient(Duration.ofSeconds(5), Duration.ofMillis(500));
+            started = System.nanoTime();
+            assertThatIOException().isThrownBy(() -> impatient.execute(SsfHttpRequest.get(late.uri())));
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+            // a body that comes in time is read
+            assertThat(client.execute(SsfHttpRequest.get(slow.uri()).withTimeout(Duration.ofSeconds(3))).body())
+                .isEqualTo("{}");
+        }
     }
 
     @Test
@@ -86,6 +115,14 @@ class JdkSsfHttpClientTests {
         private final Thread thread;
 
         OneResponseServer(String head, byte[] body) throws IOException {
+            this(head, body, Duration.ZERO);
+        }
+
+        /**
+         * @param bodyDelay how long the server waits between the head of the response and
+         * its body
+         */
+        OneResponseServer(String head, byte[] body, Duration bodyDelay) throws IOException {
             this.socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
             this.thread = Thread.ofVirtual().start(() -> {
                 while (!this.socket.isClosed()) {
@@ -103,11 +140,18 @@ class JdkSsfHttpClientTests {
                         }
                         OutputStream out = connection.getOutputStream();
                         out.write(head.getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                        if (bodyDelay.isPositive()) {
+                            Thread.sleep(bodyDelay);
+                        }
                         out.write(body);
                         out.flush();
                     }
                     catch (IOException ex) {
                         // closed, or the client went away
+                    }
+                    catch (InterruptedException ex) {
+                        return;
                     }
                 }
             });

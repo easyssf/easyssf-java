@@ -146,6 +146,40 @@ class HttpSessionSsfSessionTerminatorTests {
     }
 
     /**
+     * Two requests of one session: one logs out, the other logs a user in, and the
+     * listener is told about the logout last. What counts is what the session has then.
+     */
+    @Test
+    void removalOfASecurityContextThatIsToldAfterANewOneWasStoredKeepsTheNewOneIndexed() {
+        MockHttpSession session = session(this.terminator);
+        login(this.terminator, session, oidc(IDP, "alice", "sid-1"));
+        session.removeAttribute(KEY);
+        // the other request, before the listener hears of the removal
+        session.setAttribute(KEY, new SecurityContextImpl(oidc(IDP, "bob", "sid-2")));
+        this.terminator.attributeAdded(new HttpSessionBindingEvent(session, KEY));
+        this.terminator.attributeRemoved(new HttpSessionBindingEvent(session, KEY));
+
+        assertThat(this.terminator.indexedSessions()).isEqualTo(1);
+        assertThat(this.terminator.terminateSessions(SsfSubject.from(issSub(IDP, "alice")), Set.of(IDP))).isZero();
+        assertThat(this.terminator.terminateSessions(SsfSubject.from(issSub(IDP, "bob")), Set.of(IDP))).isEqualTo(1);
+        assertThat(session.isInvalid()).isTrue();
+    }
+
+    @Test
+    void securityContextThatIsToldAfterTheSessionWasDestroyedIsNotTakenForANewSession() {
+        MockHttpSession session = session(this.terminator);
+        login(this.terminator, session, oidc(IDP, "alice", "sid-1"));
+        this.terminator.sessionDestroyed(new HttpSessionEvent(session));
+        session.invalidate();
+        // a request that stored a security context while the session was invalidated
+        this.terminator.attributeReplaced(new HttpSessionBindingEvent(session, KEY));
+        this.terminator.attributeAdded(new HttpSessionBindingEvent(session, KEY));
+
+        assertThat(this.terminator.trackedSessions()).isZero();
+        assertThat(this.terminator.indexedSessions()).isZero();
+    }
+
+    /**
      * Requests of one session that store a security context at the same time: the index
      * ends up with the authentication the session ends up with, whichever listener call
      * comes last.
