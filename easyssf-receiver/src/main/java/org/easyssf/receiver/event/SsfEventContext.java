@@ -1,7 +1,10 @@
 package org.easyssf.receiver.event;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -18,8 +21,30 @@ public final class SsfEventContext {
 
     private final SsfEventToken eventToken;
 
+    private final Set<String> subjectIssuers;
+
+    /**
+     * A SET of a transmitter that is responsible for its own issuer only.
+     */
     public SsfEventContext(SsfEventToken eventToken) {
+        this(eventToken, List.of());
+    }
+
+    /**
+     * @param eventToken the verified SET
+     * @param subjectIssuers the issuers the transmitter of the SET is responsible for
+     * besides its own, see {@link #subjectIssuers()}
+     */
+    public SsfEventContext(SsfEventToken eventToken, Collection<String> subjectIssuers) {
         this.eventToken = eventToken;
+        Set<String> issuers = new LinkedHashSet<>();
+        if (eventToken != null && eventToken.iss() != null) {
+            issuers.add(eventToken.iss());
+        }
+        if (subjectIssuers != null) {
+            subjectIssuers.stream().filter((issuer) -> issuer != null && !issuer.isBlank()).forEach(issuers::add);
+        }
+        this.subjectIssuers = Collections.unmodifiableSet(issuers);
     }
 
     public SsfEventToken eventToken() {
@@ -33,6 +58,20 @@ public final class SsfEventContext {
      */
     public String idempotencyKey() {
         return this.eventToken.idempotencyKey();
+    }
+
+    /**
+     * The issuers the transmitter of the SET is responsible for: its own, the {@code iss}
+     * of the SET, and those the receiver was told it may name subjects of. A handler acts
+     * on the users, sessions and tokens of these issuers only, whatever the subject of
+     * the event names: the signature of a SET proves who sent it, not that the sender is
+     * responsible for the subject. With several transmitters, the identity providers of
+     * the tenants of an application for instance, this keeps one from ending the sessions
+     * of the users of another.
+     * @return the issuers, the one of the SET first
+     */
+    public Set<String> subjectIssuers() {
+        return this.subjectIssuers;
     }
 
     /**

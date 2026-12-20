@@ -1,5 +1,10 @@
 package org.easyssf.receiver.transmitter;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.SsfSetVerifier;
@@ -44,6 +49,8 @@ public final class SsfTransmitter {
 
     private final String pushAuthorizationHeader;
 
+    private final Set<String> subjectIssuers;
+
     private SsfTransmitter(Builder builder) {
         this.name = builder.name;
         this.issuer = builder.issuer;
@@ -57,6 +64,10 @@ public final class SsfTransmitter {
         this.poller = builder.poller;
         this.autoStartPolling = builder.autoStartPolling;
         this.pushAuthorizationHeader = builder.pushAuthorizationHeader;
+        Set<String> subjectIssuers = new LinkedHashSet<>();
+        subjectIssuers.add(this.issuer);
+        subjectIssuers.addAll(builder.subjectIssuers);
+        this.subjectIssuers = Collections.unmodifiableSet(subjectIssuers);
         if (this.streamRegistrar != null && this.poller != null) {
             // the first poll right after the stream is registered, not an interval later
             this.streamRegistrar.addListener((stream) -> this.poller.wakeUp());
@@ -132,6 +143,18 @@ public final class SsfTransmitter {
     }
 
     /**
+     * The issuers the transmitter is responsible for: its own and those it was given
+     * besides. Its events take effect on the users, sessions and tokens of these issuers
+     * only. An identity provider is responsible for its own users; a transmitter that is
+     * a service of its own, next to the identity provider that issues the tokens, is
+     * given the issuer of that.
+     * @return the issuers, the one of the transmitter first
+     */
+    public Set<String> getSubjectIssuers() {
+        return this.subjectIssuers;
+    }
+
+    /**
      * Starts the background work: looking up or registering the stream, and polling.
      */
     public void start() {
@@ -182,6 +205,8 @@ public final class SsfTransmitter {
         private boolean autoStartPolling = true;
 
         private String pushAuthorizationHeader;
+
+        private Set<String> subjectIssuers = Set.of();
 
         private Builder(String name, String issuer) {
             SsfAssert.hasText(name, "name must not be empty");
@@ -284,6 +309,26 @@ public final class SsfTransmitter {
 
         public String pushAuthorizationHeader() {
             return this.pushAuthorizationHeader;
+        }
+
+        /**
+         * @param subjectIssuers the issuers the transmitter is responsible for besides
+         * its own, see {@link SsfTransmitter#getSubjectIssuers()}; {@code null} for none
+         */
+        public Builder subjectIssuers(Collection<String> subjectIssuers) {
+            Set<String> issuers = new LinkedHashSet<>();
+            if (subjectIssuers != null) {
+                subjectIssuers.stream().filter((issuer) -> issuer != null && !issuer.isBlank()).forEach(issuers::add);
+            }
+            this.subjectIssuers = Collections.unmodifiableSet(issuers);
+            return this;
+        }
+
+        /**
+         * @return the issuers the transmitter is responsible for besides its own
+         */
+        public Set<String> subjectIssuers() {
+            return this.subjectIssuers;
         }
 
         public SsfTransmitter build() {

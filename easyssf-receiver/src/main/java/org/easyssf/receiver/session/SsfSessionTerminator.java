@@ -1,5 +1,7 @@
 package org.easyssf.receiver.session;
 
+import java.util.Set;
+
 import org.easyssf.core.event.SsfSubject;
 
 /**
@@ -15,5 +17,27 @@ public interface SsfSessionTerminator {
      * @return the number of terminated sessions
      */
     int terminateSessions(SsfSubject subject);
+
+    /**
+     * Terminates the sessions that belong to the given subject among those of users of
+     * the given issuers, the issuers the transmitter of the event is responsible for
+     * ({@link org.easyssf.receiver.event.SsfEventContext#subjectIssuers()}). This is what
+     * {@link SsfSessionTerminationEventHandler} calls.
+     *
+     * <p>
+     * The default does not know the issuer of a session and terminates the sessions of
+     * the subject whatever their issuer. Override it where sessions of users of several
+     * issuers exist, of several identity providers or tenants: a subject that names no
+     * issuer, an email address or a session identifier for instance, otherwise ends the
+     * sessions of a user of another issuer as well.
+     * {@link SsfSubjectClaimsMatcher#matches(SsfSubject, java.util.Map, String, java.util.Map, Set)}
+     * matches within issuers.
+     * @param subject the subject of the event
+     * @param issuers the issuers whose sessions may be terminated
+     * @return the number of terminated sessions
+     */
+    default int terminateSessions(SsfSubject subject, Set<String> issuers) {
+        return terminateSessions(subject);
+    }
 
 }

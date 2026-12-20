@@ -1,6 +1,7 @@
 package org.easyssf.receiver.spring.boot.oidcclient;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.HttpSessionEvent;
@@ -61,12 +62,21 @@ public class HttpSessionSsfSessionTerminator
         this.sessions.put(event.getSession().getId(), event.getSession());
     }
 
+    /**
+     * Terminates the sessions of the subject whatever the issuer of their user. Events
+     * terminate sessions through {@link #terminateSessions(SsfSubject, Set)}.
+     */
     @Override
     public int terminateSessions(SsfSubject subject) {
+        return terminateSessions(subject, null);
+    }
+
+    @Override
+    public int terminateSessions(SsfSubject subject, Set<String> issuers) {
         int terminated = 0;
         for (HttpSession session : this.sessions.values()) {
             try {
-                if (belongsTo(subject, session)) {
+                if (belongsTo(subject, session, issuers)) {
                     session.invalidate();
                     terminated++;
                 }
@@ -78,10 +88,14 @@ public class HttpSessionSsfSessionTerminator
         return terminated;
     }
 
-    private boolean belongsTo(SsfSubject subject, HttpSession session) {
+    private boolean belongsTo(SsfSubject subject, HttpSession session, Set<String> issuers) {
         if (session.getAttribute(this.securityContextAttributeName) instanceof SecurityContext securityContext) {
             Authentication authentication = securityContext.getAuthentication();
-            return authentication != null && this.sessionMatcher.matches(subject, authentication);
+            if (authentication == null) {
+                return false;
+            }
+            return (issuers != null) ? this.sessionMatcher.matches(subject, authentication, issuers)
+                    : this.sessionMatcher.matches(subject, authentication);
         }
         return false;
     }

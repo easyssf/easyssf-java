@@ -63,6 +63,16 @@ class SsfEventContextTests {
         assertThat(timestamp(Map.of())).isEqualTo(ISSUED_AT);
     }
 
+    @Test
+    void transmitterIsResponsibleForItsOwnIssuerAndThoseItWasGiven() {
+        SsfEventToken token = new SsfEventToken("jti-1", "https://idp.example", ISSUED_AT, List.of(), Map.of(), null,
+                null, Map.of());
+        assertThat(new SsfEventContext(token).subjectIssuers()).containsExactly("https://idp.example");
+        assertThat(new SsfEventContext(token, null).subjectIssuers()).containsExactly("https://idp.example");
+        assertThat(new SsfEventContext(token, List.of("https://tokens.example", " ", "https://idp.example"))
+            .subjectIssuers()).containsExactly("https://idp.example", "https://tokens.example");
+    }
+
     private static Instant timestamp(Map<String, Object> event) {
         return context(Map.of(SsfEventTypes.CAEP_SESSION_REVOKED, event), null).eventTimestamp("CaepSessionRevoked");
     }

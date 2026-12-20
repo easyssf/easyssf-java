@@ -231,6 +231,7 @@ public final class SsfReceiverAutoConfiguration {
         processor.setStreamVerifications((issuer) -> transmitters.getObject().streamVerification(issuer));
         processor.setUnderstoodSubjectMembers(Set.copyOf(properties.getUnderstoodSubjectMembers()));
         processor.setCriticalSubjectMembers((issuer) -> transmitters.getObject().criticalSubjectMembers(issuer));
+        processor.setSubjectIssuers((issuer) -> transmitters.getObject().subjectIssuers(issuer));
         return processor;
     }
 
@@ -276,7 +277,8 @@ public final class SsfReceiverAutoConfiguration {
                     .streamVerification(streamVerification.getObject())
                     .streamRegistrar(streamRegistrar.getIfAvailable())
                     .poller(poller.getIfAvailable(), properties.getPoll().isAutoStartup())
-                    .pushAuthorizationHeader(properties.getPush().getExpectedAuthHeader());
+                    .pushAuthorizationHeader(properties.getPush().getExpectedAuthHeader())
+                    .subjectIssuers(properties.getSubjectIssuers());
             }
             else {
                 builder = SsfTransmitterFactory.builder(name, transmitterProperties, httpClient, processor,

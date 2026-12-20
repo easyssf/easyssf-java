@@ -6,6 +6,41 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+### Security
+
+- The events of a transmitter only take effect on the sessions and access tokens of the issuers it
+  is responsible for: its own, the `iss` of its SETs, and the ones the receiver is told besides
+  (#89). The signature of a SET proves who sent it, not that the sender is responsible for the
+  subject, and before a transmitter was trusted for every subject it named. Where an application has
+  several transmitters, the identity providers of its tenants for instance, the one of a tenant
+  could end the sessions and revoke the tokens of the users of another: with an `iss_sub` identifier
+  that names the other issuer, or with an identifier that names none (`email`, `phone_number`,
+  `opaque`, `scim`, a session without issuer), which matched the sessions of the users of every
+  issuer.
+  - `SsfSessionTerminationEventHandler` and `SsfTokenRevocationEventHandler` ignore an event whose
+    subject names an issuer the transmitter is not responsible for, with a warning.
+  - Subjects that name no issuer are matched within the issuers of the transmitter: only sessions
+    whose `iss` claim is one of them are terminated.
+  - **Changed behaviour:** a transmitter that is not the issuer of the tokens and sessions, an SSF
+    service next to the identity provider for instance, has to be given that issuer:
+    `easyssf.receiver.subject-issuers` (`easyssf.receiver.transmitters.<name>.subject-issuers`),
+    `SsfTransmitter.Builder.subjectIssuers` or `SsfSetProcessor.setSubjectIssuers`. Its events
+    were applied without before and are ignored otherwise. A session of a login that does not tell
+    its issuer, without an `iss` claim, is no longer matched by the `SsfSessionMatcher` of the
+    Spring Boot starter.
+  - New API, all additions: `SsfEventContext.subjectIssuers()` and a constructor that takes the
+    further issuers, `SsfSetProcessor.setSubjectIssuers`, `SsfTransmitter.getSubjectIssuers()`,
+    `SsfTransmitters.subjectIssuers(issuer)`, the default method
+    `SsfSessionTerminator.terminateSessions(SsfSubject, Set<String>)`, which
+    `SsfSessionTerminationEventHandler` calls now, `SsfSubjectClaimsMatcher.matches` with the
+    issuers, and in the Spring Boot starter the default method
+    `SsfSessionMatcher.matches(subject, authentication, issuers)`.
+  - For the Quarkus extension: a `SsfSessionTerminator` of one's own that implements only
+    `terminateSessions(SsfSubject)` keeps working and is protected against subjects that name
+    another issuer, but still matches subjects without issuer across issuers; it should implement
+    the new method and pass the issuers to `SsfSubjectClaimsMatcher.matches`. The property
+    `subject-issuers` has a counterpart to mirror, wired to `SsfSetProcessor.setSubjectIssuers`.
+
 ### Changed
 
 - The default of the JWS algorithms accepted for SETs is `RS256`, `RS384`, `RS512`, `PS256`, `PS384`,

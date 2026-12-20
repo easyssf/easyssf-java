@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.support.SsfAssert;
@@ -111,6 +112,15 @@ public final class SsfTransmitters {
             .getResolvedMetadata()
             .map(SsfTransmitterMetadata::criticalSubjectMembers)
             .orElse(List.of());
+    }
+
+    /**
+     * @return the issuers the transmitter with the given issuer is responsible for
+     * ({@link SsfTransmitter#getSubjectIssuers()}), empty for an unknown issuer
+     */
+    public Set<String> subjectIssuers(String issuer) {
+        SsfTransmitter transmitter = (issuer != null) ? this.byIssuer.get(issuer) : null;
+        return (transmitter != null) ? transmitter.getSubjectIssuers() : Set.of();
     }
 
     /**

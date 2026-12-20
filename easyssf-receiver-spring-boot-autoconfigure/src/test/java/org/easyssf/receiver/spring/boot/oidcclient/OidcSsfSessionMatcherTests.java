@@ -3,9 +3,11 @@ package org.easyssf.receiver.spring.boot.oidcclient;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfSubject;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
@@ -14,6 +16,7 @@ import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
@@ -30,6 +33,30 @@ class OidcSsfSessionMatcherTests {
             .matches(SsfSubject.from(complex(issSub("https://idp.example", "alice-id"), opaque("session-1"))), ALICE))
             .isTrue();
         assertThat(matcher.matches(SsfSubject.from(issSub("https://idp.example", "bob-id")), ALICE)).isFalse();
+    }
+
+    @Test
+    void doesNotMatchUserOfAnIssuerTheTransmitterIsNotResponsibleFor() {
+        OidcSsfSessionMatcher matcher = new OidcSsfSessionMatcher();
+        Set<String> other = Set.of("https://other.example");
+        assertThat(matcher.matches(SsfSubject.from(email("alice@example.com")), ALICE, other)).isFalse();
+        assertThat(matcher.matches(SsfSubject.from(opaque("session-1")), ALICE, other)).isFalse();
+        assertThat(matcher.matches(SsfSubject.from(scim("/Users/alice-id")), ALICE, other)).isFalse();
+        assertThat(matcher.matches(SsfSubject.from(issSub("https://idp.example", "alice-id")), ALICE, other)).isFalse();
+        Set<String> own = Set.of("https://idp.example");
+        assertThat(matcher.matches(SsfSubject.from(email("alice@example.com")), ALICE, own)).isTrue();
+        assertThat(matcher.matches(SsfSubject.from(opaque("session-1")), ALICE, own)).isTrue();
+    }
+
+    @Test
+    void matcherOfTheApplicationMatchesWithinTheIssuersOfTheTransmitterByDefault() {
+        SsfSessionMatcher byEmail = (subject, authentication) -> true;
+        SsfSubject subject = SsfSubject.from(email("alice@example.com"));
+        assertThat(byEmail.matches(subject, ALICE, Set.of("https://other.example"))).isFalse();
+        assertThat(byEmail.matches(subject, ALICE, Set.of("https://idp.example"))).isTrue();
+        // a login that does not tell its issuer belongs to none
+        Authentication plain = new TestingAuthenticationToken("alice", "password");
+        assertThat(byEmail.matches(subject, plain, Set.of("https://idp.example"))).isFalse();
     }
 
     @Test

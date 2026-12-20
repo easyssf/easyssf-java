@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.easyssf.receiver.event.SsfEventHandler;
+import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
 import org.easyssf.receiver.spring.boot.health.SsfReceiverHealthIndicator;
 import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
@@ -38,6 +39,8 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 /**
@@ -83,6 +86,9 @@ class MultipleTransmittersIntegrationTests {
 
     @Autowired
     private List<String> handledSets;
+
+    @Autowired
+    private SsfTokenRevocationStore revocationStore;
 
     @DynamicPropertySource
     static void transmitterProperties(DynamicPropertyRegistry registry) {
@@ -132,6 +138,28 @@ class MultipleTransmittersIntegrationTests {
         }
     }
 
+    /**
+     * The transmitters as the identity providers of two tenants: the one of a tenant does
+     * not revoke the tokens of the users of the other, whatever its event names.
+     */
+    @Test
+    void transmitterDoesNotRevokeTokensOfTheIssuerOfAnotherTransmitter() throws Exception {
+        assertThat(push("Bearer keycloak-secret", set(keycloak, issSub(okta.issuer(), "alice"))).statusCode())
+            .isEqualTo(202);
+        assertThat(push("Bearer keycloak-secret",
+                set(keycloak, complex(issSub(okta.issuer(), "alice"), opaque("session-alice"))))
+            .statusCode()).isEqualTo(202);
+        assertThat(this.revocationStore.getSubjectRevokedAt(okta.issuer(), "alice")).isNull();
+        assertThat(this.revocationStore.isSessionRevoked(okta.issuer(), "session-alice")).isFalse();
+        assertThat(this.revocationStore.getSubjectRevokedAt(keycloak.issuer(), "alice")).isNull();
+
+        assertThat(push("Bearer keycloak-secret", set(keycloak, issSub(keycloak.issuer(), "alice"))).statusCode())
+            .isEqualTo(202);
+        assertThat(this.revocationStore.getSubjectRevokedAt(keycloak.issuer(), "alice")).isNotNull();
+        assertThat(this.revocationStore.getSubjectRevokedAt(okta.issuer(), "alice")).isNull();
+        assertThat(this.transmitters.subjectIssuers(keycloak.issuer())).containsExactly(keycloak.issuer());
+    }
+
     @Test
     void polledTransmitterDeliversItsEvents() {
         JWTClaimsSet set = okta.setClaims("CaepSessionRevoked", opaque("session-okta"))
@@ -176,6 +204,11 @@ class MultipleTransmittersIntegrationTests {
             request.header("Authorization", authorization);
         }
         return this.http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String set(TestTransmitter transmitter, Map<String, Object> subjectId) {
+        return transmitter
+            .signSet(transmitter.setClaims("CaepSessionRevoked", subjectId).audience(TestTransmitter.AUDIENCE).build());
     }
 
     private static String set(TestTransmitter transmitter) {

@@ -343,6 +343,8 @@ Ready-made pieces for the common reactions:
   access tokens of revoked sessions and users.
 - `SsfSessionTerminationEventHandler` + your `SsfSessionTerminator` to end local sessions;
   `SsfSubjectClaimsMatcher` tells whether the subject of an event matches the claims of a user.
+  Implement `terminateSessions(subject, issuers)` and pass the issuers to the matcher: they are the
+  ones the transmitter of the event is responsible for, see below.
 - `SsfCaepEventHandler` and `SsfRiscEventHandler` to react to CAEP and RISC events by kind, with
   `SsfCaepEvent` and `SsfRiscEvent` from `easyssf-core` for the typed payload.
 - `SsfScimEventHandler` to react to SCIM Events (RFC 9967) by operation, with `SsfScimEvent` and
@@ -360,6 +362,16 @@ Ready-made pieces for the common reactions:
   with an HTTP client that presents it, such as
   `new JdkSsfHttpClient(connectTimeout, readTimeout, sslContext)`. Use the same client for stream
   management and polling, as the access token is usually bound to the certificate.
+
+A transmitter is responsible for its own issuer, the `iss` of its SETs: the two ready-made handlers
+only act on the sessions and tokens of that issuer, ignore an event whose subject names another, and
+hand the issuers to the `SsfSessionTerminator` for the subjects that name none (an email address, a
+session identifier). The signature of a SET proves who sent it, not that the sender is responsible
+for the subject, which matters as soon as a receiver has more than one transmitter, the identity
+providers of the tenants of an application for instance (`SsfTransmitters`). If a transmitter is not
+the issuer of the tokens, tell the processor which issuers it is responsible for besides its own,
+with `SsfSetProcessor.setSubjectIssuers` or `SsfTransmitter.Builder.subjectIssuers`; your own
+handlers find them in `eventContext.subjectIssuers()`.
 
 The Spring Boot starter (`easyssf-receiver-spring-boot-autoconfigure`) and the Quarkus extension are
 such integrations; read either to see the parts assembled.

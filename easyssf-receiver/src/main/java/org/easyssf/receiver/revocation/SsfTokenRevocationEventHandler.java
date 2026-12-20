@@ -23,6 +23,12 @@ import org.slf4j.LoggerFactory;
  * of the event. A user event (any other, CAEP {@code credential-change} or RISC
  * {@code account-disabled} for instance) is about the user even if its subject names a
  * session as well: it revokes all tokens of the user issued up to the time of the event.
+ *
+ * <p>
+ * Tokens are revoked at the issuer the subject names, else at the transmitter, and only
+ * at an issuer the transmitter is responsible for
+ * ({@link SsfEventContext#subjectIssuers()}): an event whose subject names another issuer
+ * is ignored.
  */
 public class SsfTokenRevocationEventHandler implements SsfEventHandler {
 
@@ -93,11 +99,17 @@ public class SsfTokenRevocationEventHandler implements SsfEventHandler {
         if (subject.sessionId() != null) {
             String issuer = (subject.session().issuer() != null) ? subject.session().issuer()
                     : issuerOf(subject.user(), transmitter);
+            if (!isSubjectIssuer(eventContext, alias, issuer)) {
+                return;
+            }
             this.revocationStore.revokeSession(issuer, subject.sessionId());
             logger.info(alias + ": revoked access tokens of session " + subject.sessionId() + " at " + issuer);
         }
         else if (subject.subject() != null) {
             String issuer = issuerOf(subject.userIdentifier(), transmitter);
+            if (!isSubjectIssuer(eventContext, alias, issuer)) {
+                return;
+            }
             this.revocationStore.revokeSubject(issuer, subject.subject(), revokedAt);
             logger.info(alias + ": revoked access tokens of subject " + subject.subject() + " at " + issuer);
         }
@@ -112,6 +124,22 @@ public class SsfTokenRevocationEventHandler implements SsfEventHandler {
             logger.warn(alias + " event of SET " + eventContext.eventToken().jti()
                     + " has no subject that identifies a session or user by sid or sub, no tokens were revoked");
         }
+    }
+
+    /**
+     * Whether the transmitter of the event may revoke tokens of the given issuer: its
+     * own, or one it was given besides ({@link SsfEventContext#subjectIssuers()}). The
+     * signature of a SET proves who sent it, not that the sender is responsible for the
+     * subject.
+     */
+    private static boolean isSubjectIssuer(SsfEventContext eventContext, String alias, String issuer) {
+        if (eventContext.subjectIssuers().contains(issuer)) {
+            return true;
+        }
+        logger.warn(alias + " event of SET " + eventContext.eventToken().jti() + " names a subject of " + issuer
+                + ", which the transmitter " + eventContext.eventToken().iss()
+                + " is not responsible for, no tokens were revoked");
+        return false;
     }
 
     /**

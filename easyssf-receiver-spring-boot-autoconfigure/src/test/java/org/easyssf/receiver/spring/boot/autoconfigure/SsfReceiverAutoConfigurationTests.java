@@ -202,6 +202,23 @@ class SsfReceiverAutoConfigurationTests {
     }
 
     @Test
+    void transmitterIsResponsibleForItsOwnIssuerAndTheConfiguredSubjectIssuers() {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=https://idp.example/realms/test",
+                    "easyssf.receiver.subject-issuers=https://tokens.example",
+                    "easyssf.receiver.transmitters.b.transmitter-issuer=https://b.example/realms/test",
+                    "easyssf.receiver.transmitters.b.expected-audience=https://receiver.example")
+            .run((context) -> {
+                SsfTransmitters transmitters = context.getBean(SsfTransmitters.class);
+                assertThat(transmitters.subjectIssuers("https://idp.example/realms/test"))
+                    .containsExactly("https://idp.example/realms/test", "https://tokens.example");
+                // nothing is inherited from the default transmitter
+                assertThat(transmitters.subjectIssuers("https://b.example/realms/test"))
+                    .containsExactly("https://b.example/realms/test");
+            });
+    }
+
+    @Test
     void rejectsNamedTransmitterCalledDefaultNextToTheDefaultOne() {
         this.webContextRunner
             .withPropertyValues("easyssf.receiver.transmitter-issuer=https://idp.example/realms/test",

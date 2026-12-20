@@ -72,6 +72,8 @@ public class SsfSetProcessor implements AutoCloseable {
 
     private Function<String, Collection<String>> criticalSubjectMembers = (issuer) -> List.of();
 
+    private Function<String, Collection<String>> subjectIssuers = (issuer) -> List.of();
+
     private Duration claimRenewal;
 
     /** created with the first renewal, a daemon thread shared by all SETs in progress */
@@ -144,6 +146,18 @@ public class SsfSetProcessor implements AutoCloseable {
     }
 
     /**
+     * By default a transmitter is responsible for its own issuer only: handlers act on
+     * the users, sessions and tokens of the issuer of a SET, see
+     * {@link SsfEventContext#subjectIssuers()}.
+     * @param subjectIssuers the issuers a transmitter is responsible for besides its own,
+     * by its issuer; empty for none
+     */
+    public void setSubjectIssuers(Function<String, Collection<String>> subjectIssuers) {
+        SsfAssert.notNull(subjectIssuers, "subjectIssuers must not be null");
+        this.subjectIssuers = subjectIssuers;
+    }
+
+    /**
      * For a receiver with several transmitters.
      * @param streamVerifications the stream verification of a transmitter by its issuer,
      * {@code null} for none
@@ -177,7 +191,7 @@ public class SsfSetProcessor implements AutoCloseable {
         String issuer = SsfSetClaims.unverifiedIssuer(encodedSet);
         try {
             eventToken = this.verifier.verify(encodedSet);
-            eventContext = new SsfEventContext(eventToken);
+            eventContext = new SsfEventContext(eventToken, this.subjectIssuers.apply(eventToken.iss()));
             SsfStreamVerification streamVerification = this.streamVerifications.apply(eventToken.iss());
             if (streamVerification != null) {
                 streamVerification.validate(eventContext);

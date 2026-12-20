@@ -475,7 +475,8 @@ public final class SsfTransmitterFactory {
             .streamRegistrar(streamRegistrar(name, properties, streamClient, receiverStream))
             .poller(poller(name, properties, pollHttpClient(name, properties, httpClient, http, sslBundle),
                     tokenProvider, processor, receiverStream, metrics, ackStore), properties.getPoll().isAutoStartup())
-            .pushAuthorizationHeader(properties.getPush().getExpectedAuthHeader());
+            .pushAuthorizationHeader(properties.getPush().getExpectedAuthHeader())
+            .subjectIssuers(properties.getSubjectIssuers());
     }
 
     /**

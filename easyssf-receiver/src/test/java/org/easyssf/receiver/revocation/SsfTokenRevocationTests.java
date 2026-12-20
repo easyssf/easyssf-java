@@ -90,16 +90,32 @@ class SsfTokenRevocationTests {
     }
 
     @Test
-    void sessionIsRevokedAtTheIssuerOfItsUser() {
+    void subjectOfAnIssuerTheTransmitterIsNotResponsibleForRevokesNothing() {
+        this.handler.handle(sessionRevoked(issSub("https://other.example", "alice")));
         this.handler.handle(sessionRevoked(complex(issSub("https://other.example", "alice"), opaque("session-1"))));
+        this.handler.handle(sessionRevoked(complex(issSub(ISSUER, "alice"),
+                Map.of("format", "iss_sub", "iss", "https://other.example", "sub", "session-2"))));
+        assertThat(this.store.getSubjectRevokedAt("https://other.example", "alice")).isNull();
+        assertThat(this.store.isSessionRevoked("https://other.example", "session-1")).isFalse();
+        assertThat(this.store.isSessionRevoked("https://other.example", "session-2")).isFalse();
+        // and not at the transmitter instead
+        assertThat(this.store.getSubjectRevokedAt(ISSUER, "alice")).isNull();
+        assertThat(this.store.isSessionRevoked(ISSUER, "session-1")).isFalse();
+        assertThat(this.store.isSessionRevoked(ISSUER, "session-2")).isFalse();
+    }
+
+    @Test
+    void sessionIsRevokedAtTheIssuerOfItsUser() {
+        this.handler.handle(sessionRevoked(complex(issSub("https://other.example", "alice"), opaque("session-1")),
+                "https://other.example"));
         assertThat(this.store.isSessionRevoked("https://other.example", "session-1")).isTrue();
         assertThat(this.store.isSessionRevoked(ISSUER, "session-1")).isFalse();
         assertThat(isValid(token("alice", "session-1", NOW))).isTrue();
     }
 
     @Test
-    void identifierOfAnotherIssuerIsRevokedAtThatIssuer() {
-        this.handler.handle(sessionRevoked(issSub("https://other.example", "alice")));
+    void identifierOfAFurtherIssuerOfTheTransmitterIsRevokedAtThatIssuer() {
+        this.handler.handle(sessionRevoked(issSub("https://other.example", "alice"), "https://other.example"));
         assertThat(this.store.getSubjectRevokedAt("https://other.example", "alice")).isEqualTo(NOW);
         assertThat(this.store.getSubjectRevokedAt(ISSUER, "alice")).isNull();
     }
@@ -141,14 +157,15 @@ class SsfTokenRevocationTests {
     private record Token(String issuer, String subject, String sessionId, Instant issuedAt) {
     }
 
-    private static SsfEventContext sessionRevoked(Map<String, Object> subjectId) {
-        return event(SsfEventTypes.CAEP_SESSION_REVOKED, subjectId);
+    private static SsfEventContext sessionRevoked(Map<String, Object> subjectId, String... subjectIssuers) {
+        return event(SsfEventTypes.CAEP_SESSION_REVOKED, subjectId, subjectIssuers);
     }
 
-    private static SsfEventContext event(String eventType, Map<String, Object> subjectId) {
+    private static SsfEventContext event(String eventType, Map<String, Object> subjectId, String... subjectIssuers) {
         Map<String, Object> events = Map.of(eventType, Map.of("event_timestamp", NOW.getEpochSecond()));
         return new SsfEventContext(
-                new SsfEventToken("jti-1", "https://idp.example", NOW, List.of(), events, subjectId, null, Map.of()));
+                new SsfEventToken("jti-1", "https://idp.example", NOW, List.of(), events, subjectId, null, Map.of()),
+                List.of(subjectIssuers));
     }
 
     private static final class MutableClock extends Clock {

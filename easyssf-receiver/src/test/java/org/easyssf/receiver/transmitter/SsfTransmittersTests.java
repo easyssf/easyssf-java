@@ -1,6 +1,8 @@
 package org.easyssf.receiver.transmitter;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
@@ -107,6 +109,42 @@ class SsfTransmittersTests {
         assertThat(transmitters.primary()).isEmpty();
         assertThat(transmitters.streamVerification(okta.issuer())).isNotNull();
         assertThat(transmitters.streamVerification("https://other.example")).isNull();
+    }
+
+    @Test
+    void transmitterIsResponsibleForItsOwnIssuerUnlessGivenOthers() {
+        SsfTransmitters transmitters = transmitters();
+        assertThat(transmitters.subjectIssuers(keycloak.issuer())).containsExactly(keycloak.issuer());
+        assertThat(transmitters.subjectIssuers("https://other.example")).isEmpty();
+        assertThat(transmitters.subjectIssuers(null)).isEmpty();
+        SsfTransmitterMetadataResolver metadataResolver = new SsfTransmitterMetadataResolver(okta.issuer(), null,
+                this.httpClient);
+        SsfTransmitter service = SsfTransmitter.builder("okta", okta.issuer())
+            .metadataResolver(metadataResolver)
+            .verifier(new NimbusSsfSetVerifier(okta.issuer(), () -> metadataResolver.resolve().jwksUri().toString(),
+                    this.httpClient))
+            .subjectIssuers(List.of("https://tokens.example", ""))
+            .build();
+        assertThat(service.getSubjectIssuers()).containsExactly(okta.issuer(), "https://tokens.example");
+    }
+
+    /**
+     * Two tenants with an identity provider each: the one of a tenant is not responsible
+     * for the users of the other, whatever it writes into the subject of an event.
+     */
+    @Test
+    void handlersAreToldTheIssuersTheTransmitterOfASetIsResponsibleFor() {
+        SsfTransmitters transmitters = transmitters();
+        List<Set<String>> issuers = new ArrayList<>();
+        SsfSetProcessor processor = new SsfSetProcessor(transmitters.verifier(), null,
+                List.of((SsfEventHandler) (eventContext) -> issuers.add(eventContext.subjectIssuers())));
+        processor.process(set(keycloak));
+        processor.setSubjectIssuers(transmitters::subjectIssuers);
+        processor.process(set(okta));
+        processor.setSubjectIssuers((issuer) -> List.of("https://tokens.example"));
+        processor.process(set(okta));
+        assertThat(issuers).containsExactly(Set.of(keycloak.issuer()), Set.of(okta.issuer()),
+                Set.of(okta.issuer(), "https://tokens.example"));
     }
 
     @Test

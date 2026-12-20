@@ -3,6 +3,7 @@ package org.easyssf.receiver.session;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfSubject;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,33 @@ class SsfSubjectClaimsMatcherTests {
 
     private static final Map<String, Object> CLAIMS = Map.of("iss", "https://idp.example", "sub", "alice", "sid",
             "session-1", "email", "alice@example.com");
+
+    @Test
+    void subjectMatchesOnlyUsersAndSessionsOfTheGivenIssuers() {
+        Set<String> other = Set.of("https://other.example");
+        assertThat(matches(email("alice@example.com"), other)).isFalse();
+        assertThat(matches(opaque("alice"), other)).isFalse();
+        assertThat(matches(Map.of("session", opaque("session-1")), other)).isFalse();
+        assertThat(matches(issSub("https://idp.example", "alice"), other)).isFalse();
+        assertThat(matches(scim("/Users/alice"), other)).isFalse();
+        assertThat(matches(aliases(List.of(email("alice@example.com"), issSub("https://idp.example", "alice"))), other))
+            .isFalse();
+        // claims that do not tell their issuer belong to none
+        assertThat(SsfSubjectClaimsMatcher.matches(SsfSubject.from(email("alice@example.com")),
+                Map.of("email", "alice@example.com"), null, SsfSubjectClaimsMatcher.DEFAULT_SCIM_ATTRIBUTE_CLAIMS,
+                Set.of("https://idp.example")))
+            .isFalse();
+    }
+
+    @Test
+    void subjectMatchesWithinTheGivenIssuers() {
+        Set<String> issuers = Set.of("https://idp.example", "https://other.example");
+        assertThat(matches(email("alice@example.com"), issuers)).isTrue();
+        assertThat(matches(Map.of("session", opaque("session-1")), issuers)).isTrue();
+        assertThat(matches(issSub("https://idp.example", "alice"), issuers)).isTrue();
+        // the issuer an identifier names still has to be the one of the claims
+        assertThat(matches(issSub("https://other.example", "alice"), issuers)).isFalse();
+    }
 
     @Test
     void sessionSubjectMatchesThatSessionOnly() {
@@ -176,6 +204,11 @@ class SsfSubjectClaimsMatcherTests {
 
     private static boolean matches(Map<String, Object> subjectId) {
         return SsfSubjectClaimsMatcher.matches(SsfSubject.from(subjectId), CLAIMS, null);
+    }
+
+    private static boolean matches(Map<String, Object> subjectId, Set<String> issuers) {
+        return SsfSubjectClaimsMatcher.matches(SsfSubject.from(subjectId), CLAIMS, null,
+                SsfSubjectClaimsMatcher.DEFAULT_SCIM_ATTRIBUTE_CLAIMS, issuers);
     }
 
 }

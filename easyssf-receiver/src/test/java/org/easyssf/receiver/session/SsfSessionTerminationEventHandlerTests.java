@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
@@ -21,10 +23,62 @@ class SsfSessionTerminationEventHandlerTests {
 
     private final List<SsfSubject> terminated = new ArrayList<>();
 
-    private final SsfSessionTerminationEventHandler handler = new SsfSessionTerminationEventHandler((subject) -> {
-        this.terminated.add(subject);
-        return 1;
-    }, List.of("CaepSessionRevoked"), List.of("CaepCredentialChange", "ScimProvDeactivate", "ScimProvDelete"));
+    private final List<Set<String>> issuers = new ArrayList<>();
+
+    private final SsfSessionTerminationEventHandler handler = new SsfSessionTerminationEventHandler(
+            new SsfSessionTerminator() {
+
+                @Override
+                public int terminateSessions(SsfSubject subject) {
+                    throw new AssertionError("sessions are terminated within the issuers of the transmitter");
+                }
+
+                @Override
+                public int terminateSessions(SsfSubject subject, Set<String> issuers) {
+                    SsfSessionTerminationEventHandlerTests.this.terminated.add(subject);
+                    SsfSessionTerminationEventHandlerTests.this.issuers.add(issuers);
+                    return 1;
+                }
+
+            }, List.of("CaepSessionRevoked"), List.of("CaepCredentialChange", "ScimProvDeactivate", "ScimProvDelete"));
+
+    @Test
+    void subjectOfAnIssuerTheTransmitterIsNotResponsibleForTerminatesNothing() {
+        this.handler.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED, issSub("https://other.example", "alice")));
+        this.handler.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED,
+                complex(issSub("https://other.example", "alice"), opaque("session-1"))));
+        this.handler.handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE,
+                complex(issSub("https://other.example", "alice"), opaque("session-1"))));
+        assertThat(this.terminated).isEmpty();
+    }
+
+    @Test
+    void sessionsAreTerminatedWithinTheIssuersOfTheTransmitter() {
+        this.handler.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED, email("alice@example.com")));
+        assertThat(this.issuers).containsExactly(Set.of("https://idp.example"));
+    }
+
+    @Test
+    void subjectOfAFurtherIssuerOfTheTransmitterTerminatesItsSessions() {
+        this.handler.handle(
+                new SsfEventContext(token(SsfEventTypes.CAEP_SESSION_REVOKED, issSub("https://other.example", "alice")),
+                        List.of("https://other.example")));
+        assertThat(this.terminated).hasSize(1);
+        assertThat(this.issuers).containsExactly(Set.of("https://idp.example", "https://other.example"));
+    }
+
+    @Test
+    void terminatorThatDoesNotKnowIssuersIsStillCalled() {
+        List<SsfSubject> terminated = new ArrayList<>();
+        SsfSessionTerminationEventHandler handler = new SsfSessionTerminationEventHandler((subject) -> {
+            terminated.add(subject);
+            return 1;
+        }, List.of("CaepSessionRevoked"), List.of());
+        handler.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED, issSub("https://other.example", "alice")));
+        assertThat(terminated).isEmpty();
+        handler.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED, issSub("https://idp.example", "alice")));
+        assertThat(terminated).hasSize(1);
+    }
 
     @Test
     void sessionEventTerminatesTheSessionNamed() {
@@ -59,9 +113,12 @@ class SsfSessionTerminationEventHandlerTests {
     }
 
     private static SsfEventContext context(String eventType, Map<String, Object> subjectId) {
-        return new SsfEventContext(
-                new SsfEventToken("jti-1", "https://idp.example", Instant.parse("2026-10-04T10:00:00Z"), List.of(),
-                        Map.of(eventType, Map.of()), subjectId, null, Map.of()));
+        return new SsfEventContext(token(eventType, subjectId));
+    }
+
+    private static SsfEventToken token(String eventType, Map<String, Object> subjectId) {
+        return new SsfEventToken("jti-1", "https://idp.example", Instant.parse("2026-10-04T10:00:00Z"), List.of(),
+                Map.of(eventType, Map.of()), subjectId, null, Map.of());
     }
 
 }
