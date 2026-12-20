@@ -110,6 +110,11 @@ Things to know:
 - **Spring Session / multiple instances**: the default only sees the container sessions of the
   instance that received the SET. Provide your own `SsfSessionTerminator` bean for an external session
   store.
+- **Many sessions**: an event that names a session, or a user by `iss_sub` or an opaque identifier,
+  only looks at the sessions with that `sid` or `sub`, so it takes the same time however many
+  sessions there are. An event that names the user by `email`, `phone_number`, a `scim` resource or
+  `aliases` is compared with every session, and so is every event if you provide a
+  `SsfSessionMatcher` bean. That takes about 30 ms per event with 100,000 sessions.
 - **Issuers**: only sessions of users of the issuers the transmitter is responsible for are terminated,
   by the `iss` claim of the ID token: by default the issuer of the transmitter, plus those of
   `easyssf.receiver.subject-issuers` if the identity provider the users log in at is not the

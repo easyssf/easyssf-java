@@ -43,6 +43,20 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Changed
 
+- `HttpSessionSsfSessionTerminator` of the Spring Boot starter no longer goes through all sessions
+  for every event (#94). It indexes the sessions by the `sid` and the `sub` of their user, so an event
+  whose subject names a session or a user by `iss_sub` or an opaque identifier looks at the sessions
+  with that identifier only: about a microsecond per event whatever the number of sessions, where
+  100,000 sessions took 28 ms per event, and a burst of events that long for each of them. Which
+  sessions an event terminates is unchanged, the `SsfSessionMatcher` decides as before. Subjects
+  that name the user in another way (`email`, `phone_number`, `scim`, `aliases`) are compared with
+  every session as before, and so is every subject when the application provides a
+  `SsfSessionMatcher` of its own. The terminator is a `HttpSessionAttributeListener` now, by which
+  it follows the security context of a session; Spring Boot registers it as before. An application
+  that changes the authentication inside the stored security context without storing the context
+  again, which Spring Security does not do, has that session terminated for the new user only after
+  the terminator looked at all sessions again, at most a minute later.
+
 - The default of the JWS algorithms accepted for SETs is `RS256`, `RS384`, `RS512`, `PS256`, `PS384`,
   `PS512`, `ES384` and `ES512` (was `RS256` only): the CAEP Interoperability Profile no longer asks
   for `RS256` and 2048-bit keys, so a transmitter may sign with another algorithm. The keys still
