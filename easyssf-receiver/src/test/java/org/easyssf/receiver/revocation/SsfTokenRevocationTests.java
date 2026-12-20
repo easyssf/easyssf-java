@@ -140,6 +140,41 @@ class SsfTokenRevocationTests {
     }
 
     @Test
+    void expiredRevocationsAreRemovedNowAndThenNotWithEveryRevocation() {
+        this.store.revokeSession(ISSUER, "session-1");
+        this.store.revokeSubject(ISSUER, "alice", NOW);
+        this.clock.advance(Duration.ofMinutes(10).minusSeconds(1));
+        // goes through the revocations, none of which is expired yet
+        this.store.revokeSession(ISSUER, "session-2");
+        assertThat(this.store.size()).isEqualTo(3);
+
+        // expired, and no longer answered, but a revocation right after another one does
+        // not go through all of them again
+        this.clock.advance(Duration.ofSeconds(2));
+        this.store.revokeSession(ISSUER, "session-3");
+        assertThat(this.store.isSessionRevoked(ISSUER, "session-1")).isFalse();
+        assertThat(this.store.getSubjectRevokedAt(ISSUER, "alice")).isNull();
+        assertThat(this.store.size()).isEqualTo(4);
+
+        this.clock.advance(Duration.ofMinutes(1));
+        this.store.revokeSession(ISSUER, "session-4");
+        assertThat(this.store.size()).isEqualTo(3);
+        assertThat(this.store.isSessionRevoked(ISSUER, "session-2")).isTrue();
+    }
+
+    @Test
+    void manyRevocationsAtOnceDoNotGoThroughAllRevocationsEachTime() {
+        InMemorySsfTokenRevocationStore store = new InMemorySsfTokenRevocationStore(Duration.ofHours(1));
+        long started = System.nanoTime();
+        for (int i = 0; i < 200_000; i++) {
+            store.revokeSession(ISSUER, "session-" + i);
+        }
+        // seconds to minutes when every revocation scans the ones before it
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+        assertThat(store.size()).isEqualTo(200_000);
+    }
+
+    @Test
     void eventDeliveredLateDoesNotShortenMoreRecentRevocation() {
         this.store.revokeSubject(ISSUER, "alice", NOW);
         this.store.revokeSubject(ISSUER, "alice", NOW.minusSeconds(120));

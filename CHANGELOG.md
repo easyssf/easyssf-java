@@ -98,6 +98,14 @@ The notable changes of every release. The section of a version is the text of it
   throws for instance, no longer fails the poll: it is logged, left unacknowledged and shown by
   `SsfPoller.getLastPollError()` (`pollError` in the health details), and the SETs that came with
   it are processed. `SsfPoller.pollNow()` no longer throws in that case.
+- A poll response has to be one: a JSON object with a `sets` member that is a JSON object, empty if
+  there are no SETs (RFC 8936, section 2.3), see Fixed. An answer with status `200` and an empty
+  body, another document, no `sets` or a `sets` that is an array or a string fails the poll like a
+  failed request, where it was taken for "no SETs" before. For a transmitter that answers a poll
+  without SETs with an empty body or without `sets`, against the RFC, set
+  `easyssf.receiver.poll.allow-empty-response=true` (`SsfPoller.setAllowEmptyResponse`), which the
+  Quarkus extension can mirror; the first such answer is logged with a warning. A `sets` that is
+  not a JSON object fails the poll in any case.
 
 - The conformance tests run `release-v5.3.5` of the OpenID conformance suite (was `release-v5.3.2`),
   pinned by digest in `ConformanceSettings` of `easyssf-test-conformance`. The SSF receiver tests of
@@ -166,6 +174,22 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Fixed
 
+- A poll endpoint that answers with something else than a poll response no longer looks healthy. A
+  `200` with `{"sets": []}`, with `{}` or without a body counted as a poll that found no SETs: the
+  time of the last successful poll moved on, the health indicator stayed `UP` and the metrics
+  counted a success, while the transmitter delivered nothing. Such an answer now fails the poll with
+  a message that names RFC 8936, shows in `SsfPoller.getLastPollError()` and counts as a failure.
+  The acknowledgements the request carried stay pending and are sent again, as nothing tells that
+  the transmitter took them. See Changed for the setting that accepts an answer without `sets`.
+- `SsfPoller.stop()` sends all pending acknowledgements, not only the first batch. A request carries
+  at most `setMaxAckBatch` of them, 1000 by default, and the flush on stop made one request, so with
+  more pending the rest was lost with an in-memory store and the transmitter delivered those SETs
+  again. The poller now sends batch after batch, for 5 seconds at most, and stops when a request
+  fails or leaves as many pending as before.
+- `InMemorySsfTokenRevocationStore` no longer goes through all revocations with every new one,
+  which made a burst of revocations take quadratic time, seconds for some ten thousand. Expired
+  revocations are removed at most once a minute, or once per `ttl` if that is shorter; they are no
+  longer answered from the moment they expire, as before.
 - SETs are no longer rejected with `invalid_key` while the JWK Set of the transmitter cannot be
   retrieved. Nimbus fetches a JWK Set at most twice in 30 seconds; the fetches it refused during an
   outage were taken for a key missing from a JWK Set fetched a moment ago. From the third SET within

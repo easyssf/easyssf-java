@@ -402,6 +402,7 @@ public final class SsfTransmitterFactory {
         if (ackStore != null) {
             poller.setAckStore(ackStore);
         }
+        poller.setAllowEmptyResponse(poll.isAllowEmptyResponse());
         if (poll.isLongPolling()) {
             poller.setLongPolling(poll.getLongPollingHold());
         }

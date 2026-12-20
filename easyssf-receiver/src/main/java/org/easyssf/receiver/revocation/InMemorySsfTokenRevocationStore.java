@@ -11,6 +11,11 @@ import org.easyssf.core.support.SsfAssert;
 /**
  * {@link SsfTokenRevocationStore} that keeps revocations in memory for a fixed time. Its
  * content is lost on restart and not shared between instances.
+ *
+ * <p>
+ * An expired revocation is no longer answered from the moment it expires. It is removed
+ * from memory with a revocation that follows, at most once a minute: going through all
+ * revocations with every new one would make a burst of them slow.
  */
 public class InMemorySsfTokenRevocationStore implements SsfTokenRevocationStore {
 
@@ -18,9 +23,16 @@ public class InMemorySsfTokenRevocationStore implements SsfTokenRevocationStore 
 
     private final Map<Key, SubjectRevocation> subjectRevocations = new ConcurrentHashMap<>();
 
+    private static final Duration MAX_CLEANUP_INTERVAL = Duration.ofMinutes(1);
+
     private final Duration ttl;
 
+    private final Duration cleanupInterval;
+
     private final Clock clock;
+
+    /** racy on purpose: two threads that both clean up do no harm */
+    private volatile Instant nextCleanup;
 
     /**
      * @param ttl how long a revocation is remembered, at least the maximum access token
@@ -34,7 +46,9 @@ public class InMemorySsfTokenRevocationStore implements SsfTokenRevocationStore 
         SsfAssert.isTrue(ttl != null && ttl.isPositive(), "ttl must be positive");
         SsfAssert.notNull(clock, "clock must not be null");
         this.ttl = ttl;
+        this.cleanupInterval = (ttl.compareTo(MAX_CLEANUP_INTERVAL) < 0) ? ttl : MAX_CLEANUP_INTERVAL;
         this.clock = clock;
+        this.nextCleanup = clock.instant().plus(this.cleanupInterval);
     }
 
     @Override
@@ -68,7 +82,19 @@ public class InMemorySsfTokenRevocationStore implements SsfTokenRevocationStore 
                 : null;
     }
 
+    /**
+     * @return the number of revocations in memory, the expired ones that were not removed
+     * yet included
+     */
+    int size() {
+        return this.sessionExpirations.size() + this.subjectRevocations.size();
+    }
+
     private void removeExpired(Instant now) {
+        if (now.isBefore(this.nextCleanup)) {
+            return;
+        }
+        this.nextCleanup = now.plus(this.cleanupInterval);
         this.sessionExpirations.values().removeIf((expiresAt) -> !expiresAt.isAfter(now));
         this.subjectRevocations.values().removeIf((revocation) -> !revocation.expiresAt().isAfter(now));
     }
