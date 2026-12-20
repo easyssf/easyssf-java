@@ -642,6 +642,30 @@ easyssf:
 - Register the public key, as a certificate or a JWK Set, with the client at the authorization server.
 - Prefer an RSA key of 3072 bits or more or an EC key of the curve P-384. A key of the curve P-256
   works, with a warning in the log: `ES256` is being deprecated for JOSE.
+- The JWT has the `typ` header `JWT` and the claims `iat`, `nbf` and `exp`. An authorization server
+  whose clock is behind the receiver's by more than it tolerates refuses it as not yet valid.
+
+An authorization server that has a certificate registered for the client and finds it by its
+thumbprint, not by a `kid`, needs the certificate next to the key: the JWT then names it in the
+`x5t#S256` header (RFC 7515, section 4.1.8). Microsoft Entra ID is one, see its
+[certificate credentials](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials),
+which also ask for `PS256`:
+
+```yaml
+easyssf:
+  receiver:
+    oauth2:
+      token-uri: https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token
+      client-id: <application-id>
+      scopes: <application-id-uri-of-the-transmitter>/.default
+      client-authentication-method: private-key-jwt
+      private-key-jwt:
+        private-key: file:/etc/ssf/receiver.key   # RSA
+        certificate: file:/etc/ssf/receiver.crt   # the one uploaded to the app registration, PEM
+        algorithm: PS256
+```
+
+The application does not start with a certificate that is not the one of the private key.
 
 Where the platform issues a JWT for the workload, such as the projected service account token of a
 Kubernetes pod, and the authorization server federates with the issuer of the platform, the receiver
@@ -779,6 +803,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.oauth2.private-key-jwt.private-key` | | RSA or EC private key in PEM format to sign the client assertion with: a location (`file:`, `classpath:`) or the PEM content. |
 | `easyssf.receiver.oauth2.private-key-jwt.private-key-password` | | Password of an encrypted private key. |
 | `easyssf.receiver.oauth2.private-key-jwt.key-id` | | `kid` header of the client assertion. |
+| `easyssf.receiver.oauth2.private-key-jwt.certificate` | | Certificate of the private key in PEM format, a location or the PEM content: the client assertion names it in its `x5t#S256` header, for an authorization server that finds the key by its certificate, such as Microsoft Entra ID. |
 | `easyssf.receiver.oauth2.private-key-jwt.algorithm` | by the key | `RS256` for an RSA key, `ES256`, `ES384` or `ES512` for an EC key; `RS384`, `RS512`, `PS256`, `PS384` or `PS512` can be set for an RSA key. |
 | `easyssf.receiver.oauth2.private-key-jwt.audience` | the token endpoint | `aud` of the client assertion. |
 | `easyssf.receiver.oauth2.client-assertion.file` | | File with the JWT to authenticate with, read for every token request, such as a projected Kubernetes service account token. |

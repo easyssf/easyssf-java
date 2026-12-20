@@ -173,6 +173,43 @@ class ClientAuthenticationEndToEndTests {
         assertThat(transmitter.clientAuthenticationFailures()).isEmpty();
     }
 
+    // ---- private_key_jwt for a server that finds the key by its certificate (Entra ID)
+
+    @Test
+    void assertionThatDoesNotNameTheCertificateOfTheClientIsRefused() {
+        transmitter.requirePrivateKeyJwt(receiverIdentity.certificate());
+        // signed with the right key, but only a kid tells which
+        ClientCredentialsSsfTransmitterTokenProvider withKeyId = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
+                    receiverIdentity.privateKey(), "receiver");
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(withKeyId::getAccessToken);
+
+        // a certificate the client has not registered, with its key
+        ClientCredentialsSsfTransmitterTokenProvider stranger = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
+                    strangerIdentity.privateKey(), null);
+        stranger.setClientAssertionCertificate(strangerIdentity.certificate());
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(stranger::getAccessToken);
+
+        assertThat(transmitter.clientAuthenticationFailures()).containsExactly(
+                "The client assertion does not name a certificate of the client in its x5t#S256 header",
+                "The client assertion does not name a certificate of the client in its x5t#S256 header");
+        assertThat(tokenRequests(transmitter)).isZero();
+    }
+
+    @Test
+    void receiverThatNamesItsCertificateRegistersItsStreamAndPolls() throws Exception {
+        transmitter.requirePrivateKeyJwt(strangerIdentity.certificate(), receiverIdentity.certificate());
+        SsfHttpClient http = new JdkSsfHttpClient();
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(http, tokenUri(transmitter), TestTransmitter.CLIENT_ID, receiverIdentity.privateKey(),
+                    null);
+        tokenProvider.setClientAssertionCertificate(receiverIdentity.certificate());
+
+        registersItsStreamAndPolls(transmitter, http, tokenProvider);
+        assertThat(transmitter.clientAuthenticationFailures()).isEmpty();
+    }
+
     // ---- an assertion of the platform, such as a Kubernetes service account token
 
     @Test

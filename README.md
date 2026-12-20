@@ -353,7 +353,9 @@ Ready-made pieces for the common reactions:
   `ClientCredentialsSsfTransmitterTokenProvider` for the access token, `MicrometerSsfReceiverMetrics`
   for metrics.
 - `private_key_jwt` (RFC 7523): `ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt` for
-  an authorization server that authenticates the client by a JWT signed with its RSA or EC key.
+  an authorization server that authenticates the client by a JWT signed with its RSA or EC key. With
+  `setClientAssertionCertificate` the JWT names the certificate of the key (`x5t#S256`), which
+  Microsoft Entra ID requires.
 - A JWT of the platform as client assertion (workload identity, such as the service account token of
   a Kubernetes pod): `ClientCredentialsSsfTransmitterTokenProvider.withClientAssertion` with a
   `FileSsfClientAssertionProvider` or your own `SsfClientAssertionProvider`.

@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Base64;
 import java.util.List;
@@ -57,6 +58,7 @@ import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
 import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitters;
+import org.easyssf.test.TestTlsIdentity;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -779,6 +781,71 @@ class SsfReceiverAutoConfigurationTests {
                     assertThat(assertion.getJWTClaimsSet().getAudience()).containsExactly("https://idp.example");
                 });
         }
+    }
+
+    @Test
+    void privateKeyJwtCertificateHasToBeReadableAndTheOneOfTheKey(@TempDir Path directory) throws Exception {
+        TestTlsIdentity receiver = TestTlsIdentity.create(directory, "receiver");
+        TestTlsIdentity other = TestTlsIdentity.create(directory, "other");
+        WebApplicationContextRunner runner = this.webContextRunner.withPropertyValues(
+                "easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                "easyssf.receiver.oauth2.client-id=receiver",
+                "easyssf.receiver.oauth2.client-authentication-method=private-key-jwt",
+                "easyssf.receiver.oauth2.private-key-jwt.private-key="
+                        + pem("PRIVATE KEY", receiver.privateKey().getEncoded()));
+        runner
+            .withPropertyValues(
+                    "easyssf.receiver.oauth2.private-key-jwt.certificate=file:" + directory.resolve("missing.crt"))
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oauth2.private-key-jwt.certificate")
+                    .hasMessageContaining("could not be used");
+            });
+        runner
+            .withPropertyValues("easyssf.receiver.oauth2.private-key-jwt.certificate="
+                    + pem("CERTIFICATE", other.certificate().getEncoded()))
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oauth2.private-key-jwt.certificate")
+                    .hasMessageContaining("not the one of the private key");
+            });
+    }
+
+    @Test
+    void privateKeyJwtNamesTheConfiguredCertificateInTheClientAssertion(@TempDir Path directory) throws Exception {
+        TestTlsIdentity receiver = TestTlsIdentity.create(directory, "receiver");
+        String certificatePem = pem("CERTIFICATE", receiver.certificate().getEncoded());
+        Path certificateFile = Files.writeString(directory.resolve("receiver.crt"), certificatePem);
+        String thumbprint = Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(receiver.certificate().getEncoded()));
+        // the certificate from a file and as the value of the property
+        for (String certificate : List.of("file:" + certificateFile, certificatePem)) {
+            this.webContextRunner.withUserConfiguration(TokenEndpointConfiguration.class)
+                .withPropertyValues("easyssf.receiver.oauth2.token-uri=https://idp.example/token",
+                        "easyssf.receiver.oauth2.client-id=receiver",
+                        "easyssf.receiver.oauth2.client-authentication-method=private-key-jwt",
+                        "easyssf.receiver.oauth2.private-key-jwt.private-key="
+                                + pem("PRIVATE KEY", receiver.privateKey().getEncoded()),
+                        "easyssf.receiver.oauth2.private-key-jwt.certificate=" + certificate)
+                .run((context) -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+                    SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
+                    String encoded = request.body().substring(request.body().indexOf("client_assertion=") + 17);
+                    SignedJWT assertion = SignedJWT.parse(URLDecoder.decode(encoded, StandardCharsets.UTF_8));
+                    assertThat(assertion.getHeader().toJSONObject()).containsEntry("x5t#S256", thumbprint)
+                        .containsEntry("typ", "JWT")
+                        .doesNotContainKey("kid");
+                });
+        }
+    }
+
+    private static String pem(String type, byte[] der) {
+        return "-----BEGIN " + type + "-----\n" + Base64.getMimeEncoder(64, new byte[] { '\n' }).encodeToString(der)
+                + "\n-----END " + type + "-----\n";
     }
 
     @Test

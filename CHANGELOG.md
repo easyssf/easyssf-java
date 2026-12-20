@@ -6,6 +6,30 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+### Added
+
+- `private_key_jwt` for an authorization server that finds the key of the client by its certificate,
+  Microsoft Entra ID for instance: with
+  `ClientCredentialsSsfTransmitterTokenProvider.setClientAssertionCertificate(X509Certificate)` the
+  client assertion names the certificate in its `x5t#S256` header, the SHA-256 thumbprint of its DER
+  encoding (RFC 7515, section 4.1.8), next to the `kid` if one is set. A certificate that is not the
+  one of the private key is refused. In the Spring Boot starter:
+  `easyssf.receiver.oauth2.private-key-jwt.certificate`, the certificate in PEM format as a location
+  or as content; with `algorithm=PS256` that is what Entra documents for its certificate credentials.
+  Entra looks for the thumbprint and not for a `kid`, so `private-key-jwt` could not work there
+  before. Not yet tried against an Entra tenant. The Quarkus extension can mirror the property.
+- `TestTransmitter.requirePrivateKeyJwt(X509Certificate...)` authenticates a client like such a
+  server: the assertion has to name one of the certificates in `x5t#S256` and to be signed with its
+  key, a `kid` does not find a certificate. `TestTlsIdentity.privateKey()` returns the key of the
+  certificate of a test identity to sign with.
+
+### Changed
+
+- The client assertion of `private_key_jwt` has the `typ` header `JWT` and the claim `nbf`, the time
+  it was issued at. Both are optional in RFC 7523 and listed by Microsoft Entra ID. An authorization
+  server that validates `nbf` and whose clock is behind the receiver's by more than it tolerates
+  refuses the assertion as not yet valid, where it took it before.
+
 ## [0.9.0] - 2026-12-20
 
 A release for receivers with several transmitters, and for authorization servers that

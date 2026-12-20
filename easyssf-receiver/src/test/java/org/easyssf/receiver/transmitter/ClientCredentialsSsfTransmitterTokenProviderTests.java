@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
@@ -23,9 +24,11 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
+import org.easyssf.test.TestTlsIdentity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
@@ -150,6 +153,8 @@ class ClientCredentialsSsfTransmitterTokenProviderTests {
         SignedJWT assertion = SignedJWT.parse(form.get("client_assertion"));
         assertThat(assertion.getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.RS256);
         assertThat(assertion.getHeader().getKeyID()).isEqualTo("key-1");
+        assertThat(assertion.getHeader().getType()).isEqualTo(JOSEObjectType.JWT);
+        assertThat(assertion.getHeader().getX509CertSHA256Thumbprint()).isNull();
         assertThat(assertion.verify(new RSASSAVerifier((RSAPublicKey) keyPair.getPublic()))).isTrue();
         // RFC 7523, section 3
         JWTClaimsSet claims = assertion.getJWTClaimsSet();
@@ -157,11 +162,62 @@ class ClientCredentialsSsfTransmitterTokenProviderTests {
         assertThat(claims.getSubject()).isEqualTo("receiver");
         assertThat(claims.getAudience()).containsExactly(TOKEN_URI.toString());
         assertThat(claims.getIssueTime()).isEqualTo(Date.from(this.clock.instant()));
+        assertThat(claims.getNotBeforeTime()).isEqualTo(Date.from(this.clock.instant()));
         assertThat(claims.getExpirationTime()).isEqualTo(Date.from(this.clock.instant().plusSeconds(60)));
         assertThat(claims.getJWTID()).isNotBlank()
             .isNotEqualTo(SignedJWT.parse(form(this.http.requests().get(1).body()).get("client_assertion"))
                 .getJWTClaimsSet()
                 .getJWTID());
+    }
+
+    @Test
+    void certificateOfTheClientAssertionHasToBeTheOneOfTheKey(@TempDir Path directory) throws Exception {
+        TestTlsIdentity receiver = TestTlsIdentity.create(directory, "receiver");
+        TestTlsIdentity other = TestTlsIdentity.create(directory, "other");
+        ClientCredentialsSsfTransmitterTokenProvider ec = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", receiver.privateKey(), null);
+        assertThatIllegalArgumentException().isThrownBy(() -> ec.setClientAssertionCertificate(other.certificate()))
+            .withMessageContaining("CN=other")
+            .withMessageContaining("not the one of the private key");
+        // a certificate for a key of another type
+        ClientCredentialsSsfTransmitterTokenProvider rsa = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", keyPair("RSA", 2048).getPrivate(), null);
+        assertThatIllegalArgumentException().isThrownBy(() -> rsa.setClientAssertionCertificate(receiver.certificate()))
+            .withMessageContaining("not the one of the private key");
+        assertThatIllegalArgumentException()
+            .isThrownBy(
+                    () -> new ClientCredentialsSsfTransmitterTokenProvider(this.http, TOKEN_URI, "receiver", "secret")
+                        .setClientAssertionCertificate(receiver.certificate()))
+            .withMessageContaining("private_key_jwt");
+    }
+
+    @Test
+    void privateKeyJwtNamesTheCertificateOfItsKeyByItsThumbprint(@TempDir Path directory) throws Exception {
+        TestTlsIdentity receiver = TestTlsIdentity.create(directory, "receiver");
+        ClientCredentialsSsfTransmitterTokenProvider privateKeyJwt = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", receiver.privateKey(), "key-1");
+        privateKeyJwt.setClientAssertionCertificate(receiver.certificate());
+        this.http.respond(200, TOKEN_RESPONSE.formatted(1)).respond(200, TOKEN_RESPONSE.formatted(2));
+        assertThat(privateKeyJwt.getAccessToken()).isEqualTo("t-1");
+
+        SignedJWT assertion = SignedJWT.parse(form(this.http.requests().get(0).body()).get("client_assertion"));
+        // RFC 7515, section 4.1.8: the SHA-256 digest of the DER encoding, base64url
+        String thumbprint = Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(receiver.certificate().getEncoded()));
+        assertThat(assertion.getHeader().toJSONObject()).containsEntry("x5t#S256", thumbprint)
+            .containsEntry("typ", "JWT")
+            .containsEntry("kid", "key-1")
+            .containsEntry("alg", "ES384");
+        assertThat(assertion.verify(new ECDSAVerifier((ECPublicKey) receiver.certificate().getPublicKey()))).isTrue();
+
+        // and no longer, once it is taken back
+        privateKeyJwt.setClientAssertionCertificate(null);
+        privateKeyJwt.invalidate();
+        assertThat(privateKeyJwt.getAccessToken()).isEqualTo("t-2");
+        assertThat(SignedJWT.parse(form(this.http.requests().get(1).body()).get("client_assertion"))
+            .getHeader()
+            .toJSONObject()).doesNotContainKey("x5t#S256");
     }
 
     @Test
