@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
@@ -89,6 +90,12 @@ public class SsfPoller {
      */
     private static final Duration MIN_HOLD = Duration.ofSeconds(1);
 
+    /**
+     * How long {@link #stop()} goes on sending pending acknowledgements, batch after
+     * batch. A request that is under way when the time is over is not interrupted.
+     */
+    private static final Duration FLUSH_TIME = Duration.ofSeconds(5);
+
     private final SsfHttpClient httpClient;
 
     private final SsfTransmitterTokenProvider tokenProvider;
@@ -112,6 +119,10 @@ public class SsfPoller {
     private Duration longPollingHold;
 
     private boolean flushOnStop = true;
+
+    private boolean allowEmptyResponse;
+
+    private final AtomicBoolean emptyResponseSeen = new AtomicBoolean();
 
     private ThreadFactory threadFactory = Thread.ofPlatform().name("ssf-poller").daemon().factory();
 
@@ -245,8 +256,22 @@ public class SsfPoller {
     }
 
     /**
+     * A poll response is a JSON object with a {@code sets} member, which is an empty JSON
+     * object if there are no SETs (RFC 8936, section 2.3); any other answer fails the
+     * poll. For a transmitter that answers a poll without SETs with an empty body or with
+     * a JSON object without {@code sets}, against the RFC, such an answer can be taken
+     * for a response without SETs. A {@code sets} member that is not a JSON object fails
+     * the poll all the same.
+     * @param allowEmptyResponse whether an empty body and a JSON object without
+     * {@code sets} count as a response without SETs; {@code false} by default
+     */
+    public void setAllowEmptyResponse(boolean allowEmptyResponse) {
+        this.allowEmptyResponse = allowEmptyResponse;
+    }
+
+    /**
      * @param flushOnStop whether {@link #stop()} sends the pending acknowledgements with
-     * a last request, so that the transmitter does not deliver the SETs again after a
+     * last requests, so that the transmitter does not deliver the SETs again after a
      * restart; {@code true} by default
      */
     public void setFlushOnStop(boolean flushOnStop) {
@@ -340,8 +365,8 @@ public class SsfPoller {
 
     /**
      * Stops polling: ends the polling thread, interrupting an outstanding long poll, and
-     * sends the pending acknowledgements with a last request unless
-     * {@link #setFlushOnStop(boolean)} says otherwise.
+     * sends the pending acknowledgements, in as many requests as their number takes and
+     * for a few seconds at most, unless {@link #setFlushOnStop(boolean)} says otherwise.
      */
     public void stop() {
         this.lifecycle.lock();
@@ -724,9 +749,7 @@ public class SsfPoller {
                     httpResponse = send(endpoint, request, returnImmediately, newAccessToken);
                 }
             }
-            String body = httpResponse.body();
-            response = (httpResponse.isSuccessful() && body != null && !body.isBlank()) ? JSONObjectUtils.parse(body)
-                    : Map.of();
+            response = httpResponse.isSuccessful() ? pollResponse(httpResponse.body()) : Map.of();
         }
         catch (Exception ex) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
@@ -738,10 +761,56 @@ public class SsfPoller {
             throw new IllegalStateException(
                     "Poll request to " + endpoint + " failed with status " + httpResponse.status());
         }
+        // only a poll response tells that the transmitter took the acknowledgements:
+        // after
+        // any other answer they stay pending and are sent again, which does no harm
         if (!pending.isEmpty()) {
             this.ackStore.remove(key, pending.stream().map(SsfPendingAck::jti).toList());
         }
         this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), true);
+        return response;
+    }
+
+    /**
+     * RFC 8936, section 2.3: the response to a poll request is a JSON document with the
+     * member {@code sets}, a JSON object that is empty if there are no SETs. Anything
+     * else is not the answer of a poll endpoint: taken for "no SETs" it would let a
+     * transmitter that does not deliver look like one that has nothing to deliver. An
+     * empty body and a JSON object without {@code sets} are taken for that only where
+     * {@link #setAllowEmptyResponse(boolean) the receiver was told to}.
+     * @throws IllegalStateException if the body is not a poll response
+     */
+    private Map<String, Object> pollResponse(String body) {
+        boolean empty = body == null || body.isBlank();
+        Map<String, Object> response = null;
+        if (!empty) {
+            try {
+                // the parser takes some documents that are no object for an empty one
+                response = body.strip().startsWith("{") ? JSONObjectUtils.parse(body) : null;
+            }
+            catch (java.text.ParseException ex) {
+                // not JSON
+            }
+            if (response == null) {
+                throw new IllegalStateException("the response is not a JSON object (RFC 8936, section 2.3)");
+            }
+        }
+        if (empty || !response.containsKey("sets")) {
+            if (!this.allowEmptyResponse) {
+                throw new IllegalStateException(empty ? "the response has no body (RFC 8936, section 2.3)"
+                        : "the response has no 'sets' member (RFC 8936, section 2.3)");
+            }
+            if (this.emptyResponseSeen.compareAndSet(false, true)) {
+                logger.warn("The poll endpoint answered " + (empty ? "without a body" : "without a 'sets' member")
+                        + ", which is taken for a response without SETs as configured. RFC 8936, section 2.3 "
+                        + "requires an empty 'sets' object; this is logged once.");
+            }
+            return empty ? Map.of() : response;
+        }
+        if (!(response.get("sets") instanceof Map<?, ?>)) {
+            throw new IllegalStateException(
+                    "the 'sets' member of the response is not a JSON object (RFC 8936, " + "section 2.3)");
+        }
         return response;
     }
 
@@ -758,8 +827,11 @@ public class SsfPoller {
     }
 
     /**
-     * Sends the pending acknowledgements with a request that asks for no SETs, best
-     * effort.
+     * Sends the pending acknowledgements with requests that ask for no SETs, best effort:
+     * a request carries {@link #setMaxAckBatch(int) a batch}, so there are as many as it
+     * takes, until one fails, one leaves as many pending as there were or
+     * {@link #FLUSH_TIME} is over. What is left is sent with the next poll, by a store
+     * that outlives the process, or delivered again by the transmitter.
      */
     private void flushAcks() {
         URI endpoint = this.endpoint.get();
@@ -768,8 +840,23 @@ public class SsfPoller {
             return;
         }
         try {
-            poll(endpoint, key, 0, true);
-            logger.debug("Acknowledged the pending SETs before stopping");
+            long deadline = System.nanoTime() + FLUSH_TIME.toNanos();
+            int pending = this.ackStore.size(key);
+            while (pending > 0 && System.nanoTime() - deadline < 0) {
+                poll(endpoint, key, 0, true);
+                int left = this.ackStore.size(key);
+                if (left >= pending) {
+                    break;
+                }
+                pending = left;
+            }
+            if (pending > 0) {
+                logger.debug(
+                        "Stopping with " + pending + " pending acknowledgement(s), they are sent with the next poll");
+            }
+            else {
+                logger.debug("Acknowledged the pending SETs before stopping");
+            }
         }
         catch (RuntimeException ex) {
             logger.debug("Could not acknowledge the pending SETs before stopping, they are sent with the next poll: "

@@ -90,6 +90,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.mockito.Mockito.mock;
 
 class SsfReceiverAutoConfigurationTests {
@@ -122,6 +123,27 @@ class SsfReceiverAutoConfigurationTests {
         .withConfiguration(
                 AutoConfigurations.of(DispatcherServletAutoConfiguration.class, WebMvcAutoConfiguration.class,
                         SecurityAutoConfiguration.class, ServletWebSecurityAutoConfiguration.class));
+
+    @Test
+    void emptyPollResponsesFailThePollUnlessAllowed() {
+        for (boolean allowed : List.of(false, true)) {
+            this.webContextRunner.withUserConfiguration(EmptyPollResponseConfiguration.class)
+                .withPropertyValues("easyssf.receiver.delivery-method=poll",
+                        "easyssf.receiver.poll.endpoint-url=https://idp.example/realms/test/poll",
+                        "easyssf.receiver.poll.auto-startup=false", "easyssf.receiver.transmitter-access-token=token",
+                        "easyssf.receiver.poll.allow-empty-response=" + allowed)
+                .run((context) -> {
+                    assertThat(context).hasNotFailed();
+                    SsfPoller poller = context.getBean(SsfPoller.class);
+                    if (allowed) {
+                        assertThat(poller.pollNow()).isZero();
+                    }
+                    else {
+                        assertThatIllegalStateException().isThrownBy(poller::pollNow).withMessageContaining("RFC 8936");
+                    }
+                });
+        }
+    }
 
     @Test
     void longPollingIsConfiguredOnThePoller() {
@@ -858,6 +880,19 @@ class SsfReceiverAutoConfigurationTests {
                 tokenRequests.add(request);
                 return new SsfHttpResponse(200, Map.of(), "{\"access_token\":\"t-1\",\"expires_in\":300}");
             };
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class EmptyPollResponseConfiguration {
+
+        /**
+         * A transmitter that answers every request with 200 and no body.
+         */
+        @Bean
+        SsfHttpClient emptyResponses() {
+            return (request) -> new SsfHttpResponse(200, Map.of(), "");
         }
 
     }

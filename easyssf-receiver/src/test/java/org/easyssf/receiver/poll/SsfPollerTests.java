@@ -5,6 +5,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.receiver.event.SsfEventHandler;
@@ -22,6 +23,8 @@ import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import com.nimbusds.jose.util.JSONObjectUtils;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
@@ -70,6 +73,11 @@ class SsfPollerTests {
 
     private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfTransmitterTokenProvider tokenProvider,
             SsfHttpClient http) {
+        return poller(endpoint, tokenProvider, http, http);
+    }
+
+    private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfTransmitterTokenProvider tokenProvider,
+            SsfHttpClient http, SsfHttpClient verifierHttp) {
         SsfEventHandler handler = (eventContext) -> {
             if (!this.failures.isEmpty()) {
                 throw this.failures.remove(0);
@@ -77,7 +85,8 @@ class SsfPollerTests {
             this.handled.add(eventContext.eventToken().jti());
             this.afterHandling.run();
         };
-        NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri, http);
+        NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri,
+                verifierHttp);
         MicrometerSsfReceiverMetrics metrics = new MicrometerSsfReceiverMetrics(this.meterRegistry);
         SsfSetProcessor processor = new SsfSetProcessor(verifier, new InMemorySsfJtiDedupStore(100), List.of(handler));
         processor.setMetrics(metrics);
@@ -340,6 +349,111 @@ class SsfPollerTests {
         SsfPoller unauthenticated = poller(() -> URI.create(transmitter.pollUri()), () -> "configured-token", scripted);
         assertThatIllegalStateException().isThrownBy(unauthenticated::pollNow).withMessageContaining("401");
         assertThat(scripted.requests()).hasSize(1);
+    }
+
+    /**
+     * RFC 8936, section 2.3: the response is a JSON document with the member
+     * {@code sets}, a JSON object that is empty if there are no SETs.
+     */
+    @Test
+    void responseThatIsNotAPollResponseFailsThePoll() {
+        for (String body : List.of("{\"sets\": []}", "{\"sets\": \"none\"}", "{\"sets\": null}", "{}",
+                "{\"moreAvailable\": false}", "[]", "\"ok\"", "", "<html>Welcome</html>")) {
+            ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(200, body);
+            SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), () -> "token", scripted);
+            assertThatIllegalStateException().as(body).isThrownBy(poller::pollNow).withMessageContaining("RFC 8936");
+            assertThat(poller.getLastSuccessfulPollAt()).as(body).isNull();
+            assertThat(poller.getLastPollError()).as(body).contains("RFC 8936");
+        }
+        assertThat(this.meterRegistry.get("easyssf.receiver.poll").tag("outcome", "failure").timer().count())
+            .isEqualTo(9);
+        assertThat(this.meterRegistry.find("easyssf.receiver.poll").tag("outcome", "success").timer()).isNull();
+    }
+
+    @Test
+    void emptyResponseCountsAsNoSetsOnlyWhereTheReceiverWasToldSo() {
+        for (String body : List.of("", "  ", "{}", "{\"moreAvailable\": false}")) {
+            ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(200, body);
+            SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), () -> "token", scripted);
+            poller.setAllowEmptyResponse(true);
+            assertThat(poller.pollNow()).as(body).isZero();
+            assertThat(poller.getLastSuccessfulPollAt()).as(body).isNotNull();
+            assertThat(poller.getLastPollError()).as(body).isNull();
+        }
+        // what is there has to be right all the same
+        for (String body : List.of("{\"sets\": []}", "{\"sets\": \"none\"}", "{\"sets\": null}", "[]", "\"ok\"",
+                "<html>Welcome</html>")) {
+            ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(200, body);
+            SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), () -> "token", scripted);
+            poller.setAllowEmptyResponse(true);
+            assertThatIllegalStateException().as(body).isThrownBy(poller::pollNow).withMessageContaining("RFC 8936");
+        }
+    }
+
+    @Test
+    void acknowledgementsStayPendingWhenTheResponseIsNotAPollResponse() {
+        var claims = transmitter.setClaims("CaepSessionRevoked", opaque("session-1")).build();
+        String jti = claims.getJWTID();
+        String set = transmitter.signSet(claims);
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient()
+            .respond(200, JSONObjectUtils.toJSONString(Map.of("sets", Map.of(jti, set))))
+            // the answer to the request that carries the acknowledgement
+            .respond(200, "{\"sets\": []}")
+            .respond(200, "{\"sets\": {}}");
+        // the keys of the transmitter come from the transmitter, the poll responses from
+        // the script
+        SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), () -> "token", scripted,
+                new JdkSsfHttpClient());
+
+        assertThatIllegalStateException().isThrownBy(poller::pollNow).withMessageContaining("RFC 8936");
+        assertThat(this.handled).containsExactly(jti);
+        // whether the transmitter took the acknowledgement is not known: it is sent again
+        assertThat(poller.getPendingAckCount()).isEqualTo(1);
+
+        assertThat(poller.pollNow()).isZero();
+        assertThat(poller.getPendingAckCount()).isZero();
+        assertThat(scripted.requests().get(2).body()).contains(jti);
+        assertThat(poller.getLastPollError()).isNull();
+    }
+
+    @Test
+    void stopFlushesThePendingAcknowledgementsOfSeveralBatches() {
+        this.poller.setInitialDelay(Duration.ofHours(1));
+        this.poller.setMaxAckBatch(2);
+        List<String> queued = List.of(queue("session-1"), queue("session-2"), queue("session-3"), queue("session-4"),
+                queue("session-5"));
+        this.afterHandling = () -> transmitter.setAvailable(false);
+        assertThatIllegalStateException().isThrownBy(this.poller::pollNow);
+        assertThat(this.poller.getPendingAckCount()).isEqualTo(5);
+        transmitter.setAvailable(true);
+
+        this.poller.start();
+        this.poller.stop();
+
+        assertThat(transmitter.acknowledgedSets()).containsExactlyElementsOf(queued);
+        assertThat(this.poller.getPendingAckCount()).isZero();
+    }
+
+    @Test
+    void stopGivesUpFlushingWhenTheTransmitterDoesNotTakeTheAcknowledgements() {
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient();
+        SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), () -> "token", scripted);
+        poller.setInitialDelay(Duration.ofHours(1));
+        poller.setMaxAckBatch(1);
+        InMemorySsfPollAckStore store = new InMemorySsfPollAckStore();
+        poller.setAckStore(store);
+        poller.setTransmitter(transmitter.issuer());
+        store.record(transmitter.issuer(), SsfPendingAck.ack("jti-1"));
+        store.record(transmitter.issuer(), SsfPendingAck.ack("jti-2"));
+        store.record(transmitter.issuer(), SsfPendingAck.ack("jti-3"));
+        // takes the first batch and fails on the second
+        scripted.respond(200, "{\"sets\": {}}").respond(503, "");
+
+        poller.start();
+        poller.stop();
+
+        assertThat(scripted.requests()).hasSize(2);
+        assertThat(poller.getPendingAckCount()).isEqualTo(2);
     }
 
     @Test

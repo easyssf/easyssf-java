@@ -545,6 +545,14 @@ public class SsfTransmitterProperties {
          */
         private Duration longPollingHold = Duration.ofSeconds(30);
 
+        /**
+         * Whether a poll response with an empty body or without the 'sets' member counts
+         * as a response without SETs. RFC 8936 requires an empty 'sets' object, so such
+         * an answer fails the poll by default. For a transmitter that does not follow the
+         * RFC there.
+         */
+        private boolean allowEmptyResponse = false;
+
         private final RateLimit rateLimit = new RateLimit();
 
         public URI getEndpointUrl() {
@@ -593,6 +601,14 @@ public class SsfTransmitterProperties {
 
         public void setLongPolling(boolean longPolling) {
             this.longPolling = longPolling;
+        }
+
+        public boolean isAllowEmptyResponse() {
+            return this.allowEmptyResponse;
+        }
+
+        public void setAllowEmptyResponse(boolean allowEmptyResponse) {
+            this.allowEmptyResponse = allowEmptyResponse;
         }
 
         public Duration getLongPollingHold() {

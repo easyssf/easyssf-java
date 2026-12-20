@@ -639,6 +639,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.poll.interval` | `30s` | |
 | `easyssf.receiver.poll.initial-delay` | `1s` | |
 | `easyssf.receiver.poll.max-events` | `100` | SETs per request. |
+| `easyssf.receiver.poll.allow-empty-response` | `false` | Takes a poll response with an empty body or without the `sets` member for a response without SETs. RFC 8936, section 2.3 requires an empty `sets` object, so such an answer fails the poll by default; only for a transmitter that does not follow the RFC there, with a warning when it first happens. A `sets` member that is not a JSON object fails the poll in any case. |
 | `easyssf.receiver.poll.long-polling` | `false` | Keep one request outstanding that the transmitter holds until SETs are available, instead of polling every `interval`. |
 | `easyssf.receiver.poll.long-polling-hold` | `30s` | How long the transmitter holds a long poll request, agreed with it; the request waits that long plus a margin. |
 | `easyssf.receiver.poll.rate-limit.fallback-backoff` | | Pause after a `429` without `Retry-After`; unset, the next poll comes at the regular interval. |
