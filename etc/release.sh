@@ -123,7 +123,7 @@ propose() {
     [ "$pom_version" = "$version" ] || fail "the POMs are at $pom_version, the branch says $version"
     next=${next:-$(next_minor "$version")}
     semver "$next"
-    echo "$notes" | head -3 | grep -q '[a-z]' || echo "warning: the section of $version has no lead paragraph before its first heading"
+    head -3 <<< "$notes" | grep -q '[a-z]' || echo "warning: the section of $version has no lead paragraph before its first heading"
     git commit -q -s -am "Release $version"
     ./mvnw -q versions:set -DnewVersion="$next-SNAPSHOT" -DgenerateBackupPoms=false
     git commit -q -s -am "Start $next"
@@ -173,7 +173,9 @@ release() {
   [ -n "$commit" ] || fail "no commit 'Release $version' on main. Was the pull request squashed? Then main has no commit with the version $version to tag; restore the two commits of the release branch with a new pull request (git cherry-pick) and merge it without squashing"
   local pom_version; pom_version=$(git show "$commit:pom.xml" | awk '/<version>[0-9.]+<\/version>/ && !found { sub(/.*<version>/, ""); sub(/<\/version>.*/, ""); print; found = 1 }')
   [ "$pom_version" = "$version" ] || fail "the commit $commit carries the version $pom_version in pom.xml, not $version"
-  git show "$commit:CHANGELOG.md" | grep -q "^## \[$version\] - " || fail "CHANGELOG.md at $commit has no section for $version"
+  # read to the end here as well: grep -q leaves at the first match, and a changelog larger than the pipe buffer
+  # then has git killed by SIGPIPE, which pipefail turns into "no section" (0.9.0, 44 KB)
+  git show "$commit:CHANGELOG.md" | awk -v h="## [$version] - " 'index($0, h) == 1 { found = 1 } END { exit !found }' || fail "CHANGELOG.md at $commit has no section for $version"
 
   echo "tagging $(git log --oneline -1 "$commit") as v$version (signed) and pushing the tag"
   git tag -s "v$version" -m "$version" "$commit"
