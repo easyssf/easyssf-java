@@ -119,13 +119,23 @@ class OidcClientIntegrationTests {
     @Test
     void sessionsAreIndexedWhenTheirUserLogsIn() throws Exception {
         int before = indexedSessions();
+        int trackedBefore = trackedSessions();
         String session = login("olivia", "sid-17");
         assertThat(indexedSessions()).isEqualTo(before + 1);
+        assertThat(trackedSessions()).isEqualTo(trackedBefore + 1);
 
         assertThat(push(transmitter.set("CaepSessionRevoked", issSub(transmitter.issuer(), "olivia"))).statusCode())
             .isEqualTo(202);
-        assertThat(get("/me", session).statusCode()).isEqualTo(302);
+        // the servlet container removes the attributes of a session after it told that
+        // the session is destroyed: the terminator must not take it for a new one
+        assertThat(trackedSessions()).isEqualTo(trackedBefore);
         assertThat(indexedSessions()).isEqualTo(before);
+        assertThat(get("/me", session).statusCode()).isEqualTo(302);
+    }
+
+    private int trackedSessions() {
+        Integer tracked = ReflectionTestUtils.invokeMethod(this.sessionTerminator, "trackedSessions");
+        return (tracked != null) ? tracked : -1;
     }
 
     private int indexedSessions() {

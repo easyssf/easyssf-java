@@ -63,10 +63,8 @@ public class InMemorySsfTokenRevocationStore implements SsfTokenRevocationStore 
         Instant now = this.clock.instant();
         removeExpired(now);
         SubjectRevocation revocation = new SubjectRevocation(revokedAt, now.plus(this.ttl));
-        // an event delivered late must not shorten a more recent revocation
         this.subjectRevocations.merge(new Key(issuer, subject), revocation,
-                (existing, added) -> existing.revokedAt().isAfter(added.revokedAt())
-                        ? new SubjectRevocation(existing.revokedAt(), added.expiresAt()) : added);
+                (existing, added) -> merge(existing, added, now));
     }
 
     @Override
@@ -99,7 +97,30 @@ public class InMemorySsfTokenRevocationStore implements SsfTokenRevocationStore 
         this.subjectRevocations.values().removeIf((revocation) -> !revocation.expiresAt().isAfter(now));
     }
 
-    private record SubjectRevocation(Instant revokedAt, Instant expiresAt) {
+    /**
+     * Decides what the store keeps for a subject that has a revocation and is revoked
+     * again. By default the later time of revocation with the expiry of the new one: an
+     * event delivered late must not shorten a more recent revocation. A revocation that
+     * is expired does not count; it is only still there because expired ones are not
+     * removed with every revocation.
+     * @param existing the revocation of the subject in the store, which may be expired
+     * @param added the new revocation
+     * @param now the time of the new revocation, to tell whether the existing one is
+     * expired
+     * @return the revocation to keep
+     */
+    protected SubjectRevocation merge(SubjectRevocation existing, SubjectRevocation added, Instant now) {
+        boolean existingCounts = existing.expiresAt().isAfter(now) && existing.revokedAt().isAfter(added.revokedAt());
+        return existingCounts ? new SubjectRevocation(existing.revokedAt(), added.expiresAt()) : added;
+    }
+
+    /**
+     * The revocation of a subject.
+     *
+     * @param revokedAt the time up to which the tokens of the subject are revoked
+     * @param expiresAt when the store forgets the revocation
+     */
+    protected record SubjectRevocation(Instant revokedAt, Instant expiresAt) {
     }
 
     private record Key(String issuer, String id) {

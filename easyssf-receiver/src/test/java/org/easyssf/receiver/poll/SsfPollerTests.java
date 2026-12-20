@@ -29,6 +29,7 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
@@ -432,6 +433,74 @@ class SsfPollerTests {
 
         assertThat(transmitter.acknowledgedSets()).containsExactlyElementsOf(queued);
         assertThat(this.poller.getPendingAckCount()).isZero();
+    }
+
+    /**
+     * The flush on stop is best effort: a store that cannot be asked, a database that is
+     * gone during shutdown, must not keep the poller, and what is stopped after it, from
+     * stopping.
+     */
+    @Test
+    void stopDoesNotFailWhenTheAckStoreDoes() {
+        this.poller.setInitialDelay(Duration.ofHours(1));
+        this.poller.setAckStore(new InMemorySsfPollAckStore() {
+
+            @Override
+            public int size(String key) {
+                throw new IllegalStateException("database is shutting down");
+            }
+
+        });
+        this.poller.start();
+        assertThatCode(this.poller::stop).doesNotThrowAnyException();
+        assertThat(pollerThreads()).isEmpty();
+
+        this.poller.setAckStore(new InMemorySsfPollAckStore() {
+
+            @Override
+            public List<SsfPendingAck> pending(String key, int limit) {
+                throw new IllegalStateException("database is shutting down");
+            }
+
+            @Override
+            public int size(String key) {
+                return 1;
+            }
+
+        });
+        this.poller.start();
+        assertThatCode(this.poller::stop).doesNotThrowAnyException();
+    }
+
+    /**
+     * A request of the flush on stop does not wait longer for its response than the time
+     * the flush has left, where the HTTP client takes a timeout per request.
+     */
+    @Test
+    void requestsOfTheFlushOnStopAreGivenTheTimeTheFlushHasLeft() {
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient();
+        SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), () -> "token", scripted);
+        poller.setInitialDelay(Duration.ofHours(1));
+        poller.setMaxAckBatch(1);
+        InMemorySsfPollAckStore store = new InMemorySsfPollAckStore();
+        poller.setAckStore(store);
+        poller.setTransmitter(transmitter.issuer());
+        store.record(transmitter.issuer(), SsfPendingAck.ack("jti-1"));
+        store.record(transmitter.issuer(), SsfPendingAck.ack("jti-2"));
+        scripted.respond(200, "{\"sets\": {}}").respond(200, "{\"sets\": {}}");
+
+        poller.start();
+        poller.stop();
+
+        assertThat(scripted.requests()).hasSize(2);
+        assertThat(scripted.requests()).allSatisfy((request) -> assertThat(request.timeout()).isNotNull()
+            .isPositive()
+            .isLessThanOrEqualTo(Duration.ofSeconds(5)));
+        assertThat(scripted.requests().get(1).timeout()).isLessThanOrEqualTo(scripted.requests().get(0).timeout());
+        // a poll is not given one: the timeout of the client applies
+        scripted.respond(200, "{\"sets\": {}}");
+        poller.pollNow();
+        assertThat(scripted.requests().get(2).timeout()).isNull();
     }
 
     @Test

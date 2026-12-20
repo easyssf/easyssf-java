@@ -92,7 +92,10 @@ public class SsfPoller {
 
     /**
      * How long {@link #stop()} goes on sending pending acknowledgements, batch after
-     * batch. A request that is under way when the time is over is not interrupted.
+     * batch. Every request is given the time that is left as its timeout
+     * ({@link SsfHttpRequest#timeout()}); an HTTP client that does not take a timeout per
+     * request waits for the response as long as it is configured to, and the request for
+     * a new access token, if one is needed, is not bounded by it either.
      */
     private static final Duration FLUSH_TIME = Duration.ofSeconds(5);
 
@@ -707,6 +710,16 @@ public class SsfPoller {
      * no path sends the access token around the policy.
      */
     private Map<String, Object> poll(URI endpoint, String key, int maxEvents, boolean returnImmediately) {
+        return poll(endpoint, key, maxEvents, returnImmediately, null);
+    }
+
+    /**
+     * @param deadline the {@link System#nanoTime()} by which the request has to be
+     * answered, for the flush on {@link #stop()}; {@code null} for the timeout of the
+     * client or of a long poll
+     */
+    private Map<String, Object> poll(URI endpoint, String key, int maxEvents, boolean returnImmediately,
+            Long deadline) {
         checkEndpoint(endpoint);
         List<SsfPendingAck> pending = this.ackStore.pending(key, this.maxAckBatch);
         List<String> acks = new ArrayList<>();
@@ -738,7 +751,7 @@ public class SsfPoller {
         Map<String, Object> response;
         try {
             String accessToken = this.tokenProvider.getAccessToken();
-            httpResponse = send(endpoint, request, returnImmediately, accessToken);
+            httpResponse = send(endpoint, request, returnImmediately, accessToken, deadline);
             if (httpResponse.status() == 401) {
                 // the access token expired or was revoked: try once more with a new one.
                 // A provider that has no other token, a configured one for example, is
@@ -746,7 +759,7 @@ public class SsfPoller {
                 this.tokenProvider.invalidate();
                 String newAccessToken = this.tokenProvider.getAccessToken();
                 if (!Objects.equals(accessToken, newAccessToken)) {
-                    httpResponse = send(endpoint, request, returnImmediately, newAccessToken);
+                    httpResponse = send(endpoint, request, returnImmediately, newAccessToken, deadline);
                 }
             }
             response = httpResponse.isSuccessful() ? pollResponse(httpResponse.body()) : Map.of();
@@ -815,12 +828,21 @@ public class SsfPoller {
     }
 
     private SsfHttpResponse send(URI endpoint, Map<String, Object> request, boolean returnImmediately,
-            String accessToken) throws java.io.IOException {
+            String accessToken, Long deadline) throws java.io.IOException {
         SsfHttpRequest httpRequest = SsfHttpRequest.of("POST", endpoint)
             .withHeader("Accept", "application/json")
             .withBearerToken(accessToken)
             .withJsonBody(JSONObjectUtils.toJSONString(request));
-        if (!returnImmediately && this.longPollingHold != null) {
+        if (deadline != null) {
+            // the time the flush on stop has left, so that a transmitter that does not
+            // answer holds the shutdown up no longer than that
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                throw new java.io.IOException("no time left for the request");
+            }
+            httpRequest = httpRequest.withTimeout(Duration.ofNanos(remaining));
+        }
+        else if (!returnImmediately && this.longPollingHold != null) {
             httpRequest = httpRequest.withTimeout(this.longPollingHold.plus(LONG_POLL_MARGIN));
         }
         return this.httpClient.execute(httpRequest);
@@ -830,20 +852,26 @@ public class SsfPoller {
      * Sends the pending acknowledgements with requests that ask for no SETs, best effort:
      * a request carries {@link #setMaxAckBatch(int) a batch}, so there are as many as it
      * takes, until one fails, one leaves as many pending as there were or
-     * {@link #FLUSH_TIME} is over. What is left is sent with the next poll, by a store
-     * that outlives the process, or delivered again by the transmitter.
+     * {@link #FLUSH_TIME} is over, which is also the most a request waits for its
+     * response. What is left is sent with the next poll, by a store that outlives the
+     * process, or delivered again by the transmitter.
      */
     private void flushAcks() {
-        URI endpoint = this.endpoint.get();
-        String key = ackKey(endpoint);
-        if (key == null || this.ackStore.size(key) == 0 || !this.polling.tryLock()) {
-            return;
-        }
+        boolean locked = false;
         try {
+            URI endpoint = this.endpoint.get();
+            String key = ackKey(endpoint);
+            if (key == null || this.ackStore.size(key) == 0) {
+                return;
+            }
+            locked = this.polling.tryLock();
+            if (!locked) {
+                return;
+            }
             long deadline = System.nanoTime() + FLUSH_TIME.toNanos();
             int pending = this.ackStore.size(key);
             while (pending > 0 && System.nanoTime() - deadline < 0) {
-                poll(endpoint, key, 0, true);
+                poll(endpoint, key, 0, true, deadline);
                 int left = this.ackStore.size(key);
                 if (left >= pending) {
                     break;
@@ -859,11 +887,16 @@ public class SsfPoller {
             }
         }
         catch (RuntimeException ex) {
+            // best effort: neither the transmitter nor a store that fails, a database
+            // that
+            // is shutting down for instance, keeps the poller from stopping
             logger.debug("Could not acknowledge the pending SETs before stopping, they are sent with the next poll: "
                     + ex.getMessage());
         }
         finally {
-            this.polling.unlock();
+            if (locked) {
+                this.polling.unlock();
+            }
         }
     }
 

@@ -13,12 +13,16 @@ import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.set.IssuerRoutingSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.stream.SsfStreamVerification;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The transmitters of a receiver, by name and by issuer. Most applications have one, the
  * {@link SsfTransmitter#DEFAULT_NAME default} one.
  */
 public final class SsfTransmitters {
+
+    private static final Logger logger = LoggerFactory.getLogger(SsfTransmitters.class);
 
     private final Map<String, SsfTransmitter> byName;
 
@@ -140,8 +144,19 @@ public final class SsfTransmitters {
         this.byName.values().forEach(SsfTransmitter::start);
     }
 
+    /**
+     * Stops the background work of every transmitter. A transmitter that fails to stop
+     * does not keep the others from stopping.
+     */
     public void stop() {
-        this.byName.values().forEach(SsfTransmitter::stop);
+        for (SsfTransmitter transmitter : this.byName.values()) {
+            try {
+                transmitter.stop();
+            }
+            catch (RuntimeException ex) {
+                logger.warn("Could not stop the SSF transmitter " + transmitter + ": " + ex);
+            }
+        }
     }
 
 }

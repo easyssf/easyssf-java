@@ -12,6 +12,8 @@ import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.stream.SsfStreamVerification;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Everything the receiver holds for one transmitter: how its SETs are verified, how it is
@@ -19,6 +21,8 @@ import org.easyssf.receiver.stream.SsfStreamVerification;
  * {@link #builder(String, String)}.
  */
 public final class SsfTransmitter {
+
+    private static final Logger logger = LoggerFactory.getLogger(SsfTransmitter.class);
 
     /**
      * The name of the transmitter an application configures without naming it.
@@ -167,11 +171,22 @@ public final class SsfTransmitter {
     }
 
     public void stop() {
+        // each part gets to stop, whatever the one before it did
         if (this.poller != null) {
-            this.poller.stop();
+            try {
+                this.poller.stop();
+            }
+            catch (RuntimeException ex) {
+                logger.warn("Could not stop the poller of the SSF transmitter " + this + ": " + ex);
+            }
         }
         if (this.streamRegistrar != null) {
-            this.streamRegistrar.stop();
+            try {
+                this.streamRegistrar.stop();
+            }
+            catch (RuntimeException ex) {
+                logger.warn("Could not stop the stream registration of the SSF transmitter " + this + ": " + ex);
+            }
         }
     }
 

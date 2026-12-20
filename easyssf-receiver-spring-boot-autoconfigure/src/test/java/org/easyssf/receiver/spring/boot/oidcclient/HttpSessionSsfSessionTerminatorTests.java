@@ -8,6 +8,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import jakarta.servlet.http.HttpSessionBindingEvent;
 import jakarta.servlet.http.HttpSessionEvent;
 
@@ -125,6 +130,58 @@ class HttpSessionSsfSessionTerminatorTests {
 
         assertThat(this.terminator.indexedSessions()).isZero();
         assertThat(this.terminator.terminateSessions(SsfSubject.from(issSub(IDP, "alice")), Set.of(IDP))).isZero();
+    }
+
+    @Test
+    void sessionWhoseAttributesAreRemovedAfterItWasDestroyedIsNotTakenForANewOne() {
+        MockHttpSession session = session(this.terminator);
+        login(this.terminator, session, oidc(IDP, "alice", "sid-1"));
+        // the order of a servlet container that invalidates a session
+        this.terminator.sessionDestroyed(new HttpSessionEvent(session));
+        session.invalidate();
+        this.terminator.attributeRemoved(new HttpSessionBindingEvent(session, KEY));
+
+        assertThat(this.terminator.trackedSessions()).isZero();
+        assertThat(this.terminator.indexedSessions()).isZero();
+    }
+
+    /**
+     * Requests of one session that store a security context at the same time: the index
+     * ends up with the authentication the session ends up with, whichever listener call
+     * comes last.
+     */
+    @Test
+    void indexFollowsTheSecurityContextOfASessionThatIsStoredConcurrently() throws Exception {
+        Authentication alice = oidc(IDP, "alice", "sid-1");
+        Authentication bob = oidc(IDP, "bob", "sid-2");
+        ExecutorService requests = Executors.newFixedThreadPool(4);
+        try {
+            for (int round = 0; round < 300; round++) {
+                MockHttpSession session = session(this.terminator);
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<?>> stored = new ArrayList<>();
+                for (Authentication authentication : List.of(alice, bob, alice, bob)) {
+                    stored.add(requests.submit(() -> {
+                        start.await();
+                        session.setAttribute(KEY, new SecurityContextImpl(authentication));
+                        this.terminator.attributeReplaced(new HttpSessionBindingEvent(session, KEY));
+                        return null;
+                    }));
+                }
+                start.countDown();
+                for (Future<?> each : stored) {
+                    each.get(10, TimeUnit.SECONDS);
+                }
+                String user = ((SecurityContext) session.getAttribute(KEY)).getAuthentication().getName();
+                assertThat(this.terminator.terminateSessions(SsfSubject.from(issSub(IDP, user)), Set.of(IDP)))
+                    .as("round " + round + ", the session of " + user)
+                    .isEqualTo(1);
+                this.terminator.sessionDestroyed(new HttpSessionEvent(session));
+            }
+        }
+        finally {
+            requests.shutdownNow();
+        }
     }
 
     @Test
