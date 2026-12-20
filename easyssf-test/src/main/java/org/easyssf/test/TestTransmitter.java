@@ -3,7 +3,10 @@ package org.easyssf.test;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -11,6 +14,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -18,6 +22,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
 
 import org.easyssf.core.event.SsfEventTypes;
 
@@ -25,6 +32,8 @@ import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.crypto.factories.DefaultJWSVerifierFactory;
+import com.nimbusds.jose.jwk.AsymmetricJWK;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -35,12 +44,24 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsExchange;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
 
 /**
  * A minimal SSF transmitter / identity provider for tests: publishes transmitter metadata
  * and a JWK Set over HTTP, signs SETs and access tokens, issues access tokens for the
  * client credentials grant and offers stream management and a poll endpoint that behave
  * like the ones of Keycloak.
+ *
+ * <p>
+ * The client authenticates at the token endpoint with {@link #CLIENT_SECRET its secret}
+ * ({@code client_secret_basic} or {@code client_secret_post}) unless the transmitter is
+ * told to require a signed assertion ({@link #requirePrivateKeyJwt(JWK...)}), an
+ * assertion of the platform ({@link #requireClientAssertion}) or, when it serves over TLS
+ * ({@link #TestTransmitter(MetadataLocation, SSLContext)}), a client certificate
+ * ({@link #requireClientCertificate(X509Certificate)}).
  */
 public final class TestTransmitter implements AutoCloseable {
 
@@ -51,6 +72,8 @@ public final class TestTransmitter implements AutoCloseable {
     public static final String CLIENT_SECRET = "receiver-secret";
 
     public static final String ACCESS_TOKEN = "transmitter-access-token";
+
+    private static final String JWT_BEARER = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
     private final Map<String, String> documents = new ConcurrentHashMap<>();
 
@@ -96,6 +119,23 @@ public final class TestTransmitter implements AutoCloseable {
 
     private volatile String lastUserAgent;
 
+    private volatile ClientAuthentication clientAuthentication = ClientAuthentication.CLIENT_SECRET;
+
+    private volatile List<JWK> clientKeys = List.of();
+
+    private volatile String assertionIssuer;
+
+    private volatile String assertionSubject;
+
+    private volatile X509Certificate clientCertificate;
+
+    /** the certificate the access token was issued to (RFC 8705, section 3) */
+    private volatile X509Certificate boundCertificate;
+
+    private final Set<String> usedAssertionIds = ConcurrentHashMap.newKeySet();
+
+    private final List<String> clientAuthenticationFailures = new CopyOnWriteArrayList<>();
+
     private final HttpServer server;
 
     private final RSAKey key;
@@ -107,9 +147,41 @@ public final class TestTransmitter implements AutoCloseable {
     }
 
     public TestTransmitter(MetadataLocation metadataLocation) {
+        this(metadataLocation, null);
+    }
+
+    /**
+     * A transmitter that serves over TLS, at an {@code https} issuer on {@code 127.0.0.1}
+     * the certificate has to be valid for. It asks every client for a certificate without
+     * requiring one: a client without certificate is refused where one is needed, at the
+     * token endpoint once {@link #requireClientCertificate(X509Certificate)} was called,
+     * and a client with a certificate the context does not trust fails the handshake.
+     * @param metadataLocation where the metadata is published
+     * @param sslContext the key and certificate of the transmitter and the certificates
+     * of the clients it trusts, {@code null} to serve plain {@code http}
+     * @see TestTlsIdentity
+     */
+    public TestTransmitter(MetadataLocation metadataLocation, SSLContext sslContext) {
         try {
             this.key = generateKey(2048, "test-key");
-            this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            InetSocketAddress address = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
+            if (sslContext != null) {
+                HttpsServer httpsServer = HttpsServer.create(address, 0);
+                httpsServer.setHttpsConfigurator(new HttpsConfigurator(sslContext) {
+
+                    @Override
+                    public void configure(HttpsParameters params) {
+                        SSLParameters sslParameters = getSSLContext().getDefaultSSLParameters();
+                        sslParameters.setWantClientAuth(true);
+                        params.setSSLParameters(sslParameters);
+                    }
+
+                });
+                this.server = httpsServer;
+            }
+            else {
+                this.server = HttpServer.create(address, 0);
+            }
             // one thread per request, so that a held poll request does not block the
             // others
             this.server.setExecutor(
@@ -127,7 +199,7 @@ public final class TestTransmitter implements AutoCloseable {
         catch (IOException ex) {
             throw new IllegalStateException(ex);
         }
-        String base = "http://127.0.0.1:" + this.server.getAddress().getPort();
+        String base = ((sslContext != null) ? "https" : "http") + "://127.0.0.1:" + this.server.getAddress().getPort();
         this.issuer = base + "/realms/test";
         publishJwks(this.key);
         publishMetadata(metadataLocation);
@@ -152,22 +224,38 @@ public final class TestTransmitter implements AutoCloseable {
         }
         String endpoint = path.substring("/realms/test/".length());
         if (endpoint.equals("token")) {
-            String credentials = Base64.getEncoder()
-                .encodeToString((CLIENT_ID + ":" + CLIENT_SECRET).getBytes(StandardCharsets.UTF_8));
-            String form = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            boolean authenticated = ("Basic " + credentials)
-                .equals(exchange.getRequestHeaders().getFirst("Authorization"))
-                    || (form.contains("client_id=" + CLIENT_ID) && form.contains("client_secret=" + CLIENT_SECRET));
-            if (!authenticated || !form.contains("grant_type=client_credentials")) {
-                respond(exchange, 401, JSONObjectUtils.toJSONString(Map.of("error", "invalid_client")));
+            Map<String, String> form = form(
+                    new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            String failure = authenticateClient(exchange, form);
+            if (failure != null) {
+                this.clientAuthenticationFailures.add(failure);
+                respond(exchange, 401,
+                        JSONObjectUtils.toJSONString(Map.of("error", "invalid_client", "error_description", failure)));
                 return;
             }
+            if (!"client_credentials".equals(form.get("grant_type"))) {
+                respond(exchange, 400, JSONObjectUtils.toJSONString(Map.of("error", "unsupported_grant_type")));
+                return;
+            }
+            // RFC 8705, section 3: the token is bound to the certificate it was issued to
+            this.boundCertificate = (this.clientAuthentication == ClientAuthentication.TLS_CLIENT_AUTH)
+                    ? peerCertificate(exchange) : null;
             this.tokenRequests.incrementAndGet();
             respond(exchange, 200, JSONObjectUtils.toJSONString(
                     Map.of("access_token", this.validAccessToken, "token_type", "Bearer", "expires_in", 300)));
             return;
         }
         if (!("Bearer " + this.validAccessToken).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+            respond(exchange, 401, null);
+            return;
+        }
+        X509Certificate boundCertificate = this.boundCertificate;
+        if (boundCertificate != null && !boundCertificate.equals(peerCertificate(exchange))) {
+            // RFC 8705, section 3: the token is of no use without the certificate it is
+            // bound to
+            this.clientAuthenticationFailures
+                .add("The access token is bound to a certificate the client did not present at " + endpoint);
+            exchange.getResponseHeaders().add("WWW-Authenticate", "Bearer error=\"invalid_token\"");
             respond(exchange, 401, null);
             return;
         }
@@ -196,6 +284,127 @@ public final class TestTransmitter implements AutoCloseable {
             }
             default -> respond(exchange, 404, null);
         }
+    }
+
+    /**
+     * Authenticates the client of a token request.
+     * @return why the client is refused, {@code null} if it is authenticated
+     */
+    private String authenticateClient(HttpExchange exchange, Map<String, String> form) {
+        return switch (this.clientAuthentication) {
+            case CLIENT_SECRET -> {
+                String credentials = Base64.getEncoder()
+                    .encodeToString((CLIENT_ID + ":" + CLIENT_SECRET).getBytes(StandardCharsets.UTF_8));
+                boolean authenticated = ("Basic " + credentials)
+                    .equals(exchange.getRequestHeaders().getFirst("Authorization"))
+                        || (CLIENT_ID.equals(form.get("client_id")) && CLIENT_SECRET.equals(form.get("client_secret")));
+                yield authenticated ? null : "The client secret is missing or wrong";
+            }
+            case PRIVATE_KEY_JWT -> verifyClientAssertion(form, CLIENT_ID, CLIENT_ID, true);
+            case CLIENT_ASSERTION -> verifyClientAssertion(form, this.assertionIssuer, this.assertionSubject, false);
+            case TLS_CLIENT_AUTH -> {
+                // RFC 8705, section 2: the certificate in the handshake, client_id in the
+                // request
+                X509Certificate presented = peerCertificate(exchange);
+                if (presented == null) {
+                    yield "The client presented no certificate";
+                }
+                if (!presented.equals(this.clientCertificate)) {
+                    yield "The certificate " + presented.getSubjectX500Principal().getName()
+                            + " is not the one of the client";
+                }
+                yield CLIENT_ID.equals(form.get("client_id")) ? null : "client_id is missing or wrong";
+            }
+        };
+    }
+
+    /**
+     * Verifies the assertion of a client that authenticates with a JWT (RFC 7523, section
+     * 3): one it signed itself, {@code private_key_jwt} (OpenID Connect Core, section 9),
+     * or one the platform it runs on issued for it.
+     * @param issuer the expected {@code iss}: the client, or the platform
+     * @param subject the expected {@code sub}: the client, or its name at the platform
+     * @param once whether an assertion is taken only once, by its {@code jti}; the token
+     * of a platform is presented until the platform replaces it
+     */
+    private String verifyClientAssertion(Map<String, String> form, String issuer, String subject, boolean once) {
+        if (!JWT_BEARER.equals(form.get("client_assertion_type")) || form.get("client_assertion") == null) {
+            return "client_assertion_type and client_assertion are required";
+        }
+        if (form.get("client_id") != null && !CLIENT_ID.equals(form.get("client_id"))) {
+            return "client_id is wrong";
+        }
+        try {
+            SignedJWT assertion = SignedJWT.parse(form.get("client_assertion"));
+            boolean signed = false;
+            for (JWK clientKey : this.clientKeys) {
+                String keyId = assertion.getHeader().getKeyID();
+                if (keyId != null && clientKey.getKeyID() != null && !keyId.equals(clientKey.getKeyID())) {
+                    continue;
+                }
+                try {
+                    signed = assertion.verify(new DefaultJWSVerifierFactory().createJWSVerifier(assertion.getHeader(),
+                            ((AsymmetricJWK) clientKey).toPublicKey()));
+                }
+                catch (Exception ex) {
+                    // a key of another type than the algorithm of the assertion
+                }
+                if (signed) {
+                    break;
+                }
+            }
+            if (!signed) {
+                return "The client assertion is not signed with a key of " + (once ? "the client" : issuer);
+            }
+            JWTClaimsSet claims = assertion.getJWTClaimsSet();
+            if (!issuer.equals(claims.getIssuer()) || !subject.equals(claims.getSubject())) {
+                return once ? "iss and sub of the client assertion must be the client id"
+                        : "iss and sub of the client assertion must be " + issuer + " and " + subject;
+            }
+            if (!claims.getAudience().contains(tokenUri()) && !claims.getAudience().contains(this.issuer)) {
+                return "aud of the client assertion must be the token endpoint or the issuer";
+            }
+            if (claims.getExpirationTime() == null || !claims.getExpirationTime().after(new Date())) {
+                return "The client assertion is expired";
+            }
+            if (once && (claims.getJWTID() == null || !this.usedAssertionIds.add(claims.getJWTID()))) {
+                return "The client assertion has no jti or was used before";
+            }
+            return null;
+        }
+        catch (Exception ex) {
+            return "The client assertion cannot be read: " + ex.getMessage();
+        }
+    }
+
+    /**
+     * @return the certificate the client presented in the TLS handshake, {@code null} if
+     * none or if the transmitter serves plain {@code http}
+     */
+    private static X509Certificate peerCertificate(HttpExchange exchange) {
+        if (!(exchange instanceof HttpsExchange httpsExchange)) {
+            return null;
+        }
+        try {
+            Certificate[] certificates = httpsExchange.getSSLSession().getPeerCertificates();
+            return (certificates.length > 0 && certificates[0] instanceof X509Certificate certificate) ? certificate
+                    : null;
+        }
+        catch (SSLPeerUnverifiedException ex) {
+            return null;
+        }
+    }
+
+    private static Map<String, String> form(String body) {
+        Map<String, String> form = new LinkedHashMap<>();
+        for (String parameter : body.split("&")) {
+            int separator = parameter.indexOf('=');
+            if (separator > 0) {
+                form.put(URLDecoder.decode(parameter.substring(0, separator), StandardCharsets.UTF_8),
+                        URLDecoder.decode(parameter.substring(separator + 1), StandardCharsets.UTF_8));
+            }
+        }
+        return form;
     }
 
     private void handleStreams(HttpExchange exchange, String method, String streamId, Map<String, Object> request)
@@ -330,6 +539,91 @@ public final class TestTransmitter implements AutoCloseable {
      */
     public void setAvailable(boolean available) {
         this.available = available;
+    }
+
+    /**
+     * Makes the token endpoint authenticate the client with {@code private_key_jwt} (RFC
+     * 7523) instead of its secret: the token request has to carry a JWT signed with one
+     * of the given keys, with the client id as {@code iss} and {@code sub}, the token
+     * endpoint or the issuer as {@code aud}, an {@code exp} in the future and a
+     * {@code jti} that was not used before.
+     * @param clientKeys the public keys of the client
+     */
+    public void requirePrivateKeyJwt(JWK... clientKeys) {
+        this.clientKeys = List.of(clientKeys);
+        this.clientAuthentication = ClientAuthentication.PRIVATE_KEY_JWT;
+    }
+
+    /**
+     * Makes the token endpoint authenticate the client by a JWT the platform it runs on
+     * issued for it (RFC 7523, section 2.2), such as the projected service account token
+     * of a Kubernetes pod, instead of its secret: the transmitter federates with the
+     * issuer of the platform. The token request has to carry a JWT signed with one of the
+     * given keys, with the given {@code iss} and {@code sub}, the token endpoint or the
+     * issuer of the transmitter as {@code aud} and an {@code exp} in the future. The same
+     * JWT is accepted again until it expires, as the platform replaces it only then.
+     * @param issuer the issuer of the platform, for Kubernetes the one of the cluster
+     * @param subject the name of the client at the platform, for Kubernetes
+     * {@code system:serviceaccount:<namespace>:<name>}
+     * @param issuerKeys the public keys of the platform
+     * @see #signClientAssertion
+     */
+    public void requireClientAssertion(String issuer, String subject, JWK... issuerKeys) {
+        this.assertionIssuer = issuer;
+        this.assertionSubject = subject;
+        this.clientKeys = List.of(issuerKeys);
+        this.clientAuthentication = ClientAuthentication.CLIENT_ASSERTION;
+    }
+
+    /**
+     * Signs a JWT as a platform does for a workload, to authenticate with where
+     * {@link #requireClientAssertion a client assertion is required}: with the token
+     * endpoint as {@code aud}, a {@code jti} and an {@code iat} of its own.
+     * @param issuerKey the key of the platform
+     * @param issuer the issuer of the platform
+     * @param subject the name of the client at the platform
+     * @param expiresAt when the JWT expires
+     */
+    public String signClientAssertion(RSAKey issuerKey, String issuer, String subject, Instant expiresAt) {
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(issuer)
+            .subject(subject)
+            .audience(tokenUri())
+            .jwtID(UUID.randomUUID().toString())
+            .issueTime(new Date())
+            .expirationTime(Date.from(expiresAt))
+            .build();
+        return sign(issuerKey, JOSEObjectType.JWT, claims);
+    }
+
+    /**
+     * Makes the token endpoint authenticate the client by the certificate of its TLS
+     * handshake (RFC 8705, section 2) instead of its secret, and binds the access token
+     * to it: stream management and poll requests with the token are answered with 401
+     * unless the client presents the certificate there as well (RFC 8705, section 3). For
+     * a transmitter that {@link #TestTransmitter(MetadataLocation, SSLContext) serves
+     * over TLS}.
+     * @param clientCertificate the certificate of the client
+     */
+    public void requireClientCertificate(X509Certificate clientCertificate) {
+        this.clientCertificate = clientCertificate;
+        this.clientAuthentication = ClientAuthentication.TLS_CLIENT_AUTH;
+    }
+
+    /**
+     * Makes the token endpoint authenticate the client by its secret again, the default.
+     */
+    public void requireClientSecret() {
+        this.clientAuthentication = ClientAuthentication.CLIENT_SECRET;
+        this.boundCertificate = null;
+    }
+
+    /**
+     * @return why the transmitter refused clients, in the order of the requests: at the
+     * token endpoint, and at the other endpoints for an access token without the
+     * certificate it is bound to
+     */
+    public List<String> clientAuthenticationFailures() {
+        return this.clientAuthenticationFailures;
     }
 
     /**
@@ -470,7 +764,8 @@ public final class TestTransmitter implements AutoCloseable {
     }
 
     /**
-     * Forgets streams, queued SETs and what the receiver reported.
+     * Forgets streams, queued SETs and what the receiver reported. How the client
+     * authenticates stays as it was set.
      */
     public void reset() {
         this.streams.clear();
@@ -487,6 +782,7 @@ public final class TestTransmitter implements AutoCloseable {
         this.lastPollRequest = Map.of();
         this.longPollHold = Duration.ZERO;
         this.acknowledgedSets.clear();
+        this.clientAuthenticationFailures.clear();
         this.reportedErrors.clear();
         this.verificationRequests.clear();
         this.addedSubjects.clear();
@@ -508,6 +804,12 @@ public final class TestTransmitter implements AutoCloseable {
             case NONE -> {
             }
         }
+    }
+
+    private enum ClientAuthentication {
+
+        CLIENT_SECRET, PRIVATE_KEY_JWT, CLIENT_ASSERTION, TLS_CLIENT_AUTH
+
     }
 
     public enum MetadataLocation {
