@@ -16,9 +16,11 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.easyssf.receiver.session.SsfSessionTerminator;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -39,6 +41,7 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -73,6 +76,9 @@ class OidcClientIntegrationTests {
     @Value("${local.server.port}")
     private int port;
 
+    @Autowired
+    private SsfSessionTerminator sessionTerminator;
+
     @DynamicPropertySource
     static void transmitterProperties(DynamicPropertyRegistry registry) {
         registry.add("easyssf.receiver.transmitter-issuer", transmitter::issuer);
@@ -104,6 +110,27 @@ class OidcClientIntegrationTests {
         assertThat(pushed.statusCode()).isEqualTo(202);
         assertThat(get("/me", revoked).statusCode()).isEqualTo(302);
         assertThat(get("/me", otherSession).body()).isEqualTo("alice");
+    }
+
+    /**
+     * The servlet container tells the terminator about the security context of a session,
+     * so that an event does not have to go through all sessions.
+     */
+    @Test
+    void sessionsAreIndexedWhenTheirUserLogsIn() throws Exception {
+        int before = indexedSessions();
+        String session = login("olivia", "sid-17");
+        assertThat(indexedSessions()).isEqualTo(before + 1);
+
+        assertThat(push(transmitter.set("CaepSessionRevoked", issSub(transmitter.issuer(), "olivia"))).statusCode())
+            .isEqualTo(202);
+        assertThat(get("/me", session).statusCode()).isEqualTo(302);
+        assertThat(indexedSessions()).isEqualTo(before);
+    }
+
+    private int indexedSessions() {
+        Integer indexed = ReflectionTestUtils.invokeMethod(this.sessionTerminator, "indexedSessions");
+        return (indexed != null) ? indexed : -1;
     }
 
     @Test

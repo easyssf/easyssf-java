@@ -46,6 +46,25 @@ public class OidcSsfSessionMatcher implements SsfSessionMatcher {
                 this.scimAttributeClaims, issuers);
     }
 
+    /**
+     * @return what a session subject is compared with, the {@code sid} claim; for the
+     * index of the {@link HttpSessionSsfSessionTerminator}
+     */
+    static String sessionId(Authentication authentication) {
+        Object sessionId = claims(authentication).get("sid");
+        return (sessionId != null) ? sessionId.toString() : null;
+    }
+
+    /**
+     * @return what the {@code sub} of an {@code iss_sub} identifier and an opaque user
+     * are compared with: the {@code sub} claim, or the name of the authentication if
+     * there is none; for the index of the {@link HttpSessionSsfSessionTerminator}
+     */
+    static String subject(Authentication authentication) {
+        Object subject = claims(authentication).get("sub");
+        return (subject != null) ? subject.toString() : authentication.getName();
+    }
+
     private static Map<String, Object> claims(Authentication authentication) {
         Object principal = authentication.getPrincipal();
         if (principal instanceof OidcUser oidcUser) {
