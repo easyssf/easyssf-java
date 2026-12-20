@@ -23,6 +23,20 @@ The tests are tagged `conformance` and skipped by the normal build. The `conform
 only them; a plan takes a few minutes, as each module waits for the receiver to deliver, verify and
 fall idle.
 
+[`run-conformance-tests.sh`](run-conformance-tests.sh) runs them: it checks that Docker runs and the
+ports are free, builds the modules the tests depend on from the sources, so that the receiver under
+test is the one of the working tree, and lists the result of every plan at the end.
+
+```sh
+./run-conformance-tests.sh                    # all four plans, about 20 minutes
+./run-conformance-tests.sh caep               # both plans of a profile (ssf, caep) or a delivery method (push, poll)
+./run-conformance-tests.sh ssf-push caep-poll # single plans: ssf-push, ssf-poll, caep-push, caep-poll
+./run-conformance-tests.sh --latest poll      # against the latest build of the suite, or --suite-image <image>
+./run-conformance-tests.sh --dry-run caep     # only print the Maven command
+```
+
+The output of Maven is kept in `target/conformance-tests.log`. The script runs Maven like this:
+
 ```sh
 # all four plans (default and CAEP interop profile, push and poll delivery)
 ./mvnw -pl easyssf-receiver-spring-boot-conformance-tests -Pconformance verify
