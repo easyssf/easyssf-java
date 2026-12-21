@@ -507,26 +507,22 @@ the state is kept in its database instead, without further configuration:
   named for Flyway, plain SQL for Liquibase and others) keep an installation current from release to
   release, [`schema.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema.sql)
   is the current schema for a fresh one. Or set `easyssf.receiver.jdbc.initialize-schema=always` to have
-  the receiver create and upgrade the tables itself. If a table or a column is missing the application
-  fails on startup with the statements to run, rather than on the first event. The stores use plain SQL (`VARCHAR`,
+  the receiver create missing tables and apply column upgrades. If a table or a column is missing
+  the application fails on startup with the statements to run, rather than on the first event. The
+  stores use plain SQL (`VARCHAR`,
   `BIGINT`, no vendor syntax; a result limit is applied by the JDBC driver) and are tested on H2,
   PostgreSQL, MySQL and MariaDB.
-- **MySQL and MariaDB**: the tables keep identifiers, the issuer and the `jti` of a SET, the id of a
-  session, a subject, which are compared exactly: a `jti` is case-sensitive (RFC 7519, section 4.1.7).
-  The default collations of MySQL and MariaDB compare without regard to case or accents, so after
-  `schema.sql` run
+- **MySQL and MariaDB** need exact identifier comparisons. For example, `order-A` and `order-a`
+  are distinct event IDs (RFC 7519, section 4.1.7). The receiver configures new tables automatically.
+  For existing tables, even with `initialize-schema=always`, or after running `schema.sql` manually,
+  run
   [`schema-mysql.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)
   or
-  [`schema-mariadb.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql),
-  which give the identifier columns a collation that compares by code point. They rebuild the
-  tables, and an installation of 0.9.0 or earlier needs them too. With `initialize-schema=always`
-  the receiver runs them on startup. The stores check on startup how their table compares, on any
-  database, by inserting a row, looking for it under identifiers that differ in case, an accent,
-  a trailing space or the way an accent is written, and deleting it; the application fails with the
-  statements to run if the table would take two identifiers for one. `utf8mb4_bin` does, as it
-  ignores trailing spaces, and so does a case-sensitive and accent-sensitive collation such as
-  `utf8mb4_0900_as_cs`, and a table in a character set that does not keep all of Unicode, such as `latin1` or `utf8mb3`. With MariaDB use the JDBC driver of MariaDB: the one of MySQL reports a MariaDB server as
-  MySQL, whose collation it does not know.
+  [`schema-mariadb.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql)
+  once with your table prefix. Schedule the rebuild before restarting the receiver. Use the MariaDB
+  driver for MariaDB. The stores check Unicode storage and exact comparisons at startup and fail if
+  the table is incompatible. The scripts use `utf8mb4_0900_bin` on MySQL and `utf8mb4_nopad_bin` on
+  MariaDB to preserve case, accents, trailing spaces and distinct Unicode sequences.
 - **Several instances**: a SET is claimed before its handlers run and marked processed afterwards. An
   instance that receives a SET another one is handling leaves it for the transmitter's redelivery,
   neither handling nor acknowledging it, so a handler failure on the first instance is not masked by

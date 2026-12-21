@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 /**
@@ -145,6 +146,7 @@ abstract class AbstractJdbcSsfStoresTests {
         // repeatable
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.processedSetTable(PREFIX),
                 JdbcSsfSchema.createProcessedSetTable(PREFIX), upgrades, true, null);
+        migrateIdentifiers("EASYSSF_PROCESSED_SET");
         assertThat(dedupStore().claim(set("jti-1")).isNew()).isTrue();
         // the index moved with the column: the retention purge still uses it
         assertThat(this.jdbc.query("SELECT STATE_CHANGED_AT FROM EASYSSF_PROCESSED_SET", (row) -> row.getLong(1)))
@@ -173,6 +175,7 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(this.jdbc.query("SELECT STATE_CHANGED_AT FROM EASYSSF_PROCESSED_SET WHERE JTI = ?",
                 (row) -> row.getLong(1), "old"))
             .containsExactly(processedAt);
+        migrateIdentifiers("EASYSSF_PROCESSED_SET");
         assertThat(dedupStore().claim(set("old"))).isEqualTo(SsfJtiDedupStore.Claim.processed());
     }
 
@@ -232,8 +235,12 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(store.getSubjectRevokedAt(ISSUER, "Alice")).isEqualTo(NOW);
     }
 
+    private void migrateIdentifiers(String table) {
+        JdbcSsfSchema.exactIdentifierStatements(table, this.jdbc.databaseProductName()).forEach(this.jdbc::execute);
+    }
+
     @Test
-    void tableThatDoesNotCompareIdentifiersExactlyIsChangedOnMySqlAndMariaDbAndReportedOtherwise() {
+    void existingTablesRequireExplicitCollationChanges() {
         record Table(String name, List<String> create, Runnable store) {
         }
         List<Table> tables = List.of(
@@ -257,29 +264,19 @@ abstract class AbstractJdbcSsfStoresTests {
                     .map((statement) -> statement.replaceAll("(ISSUER|JTI|ID) VARCHAR\\(255\\) NOT NULL",
                             "$1 " + type + " NOT NULL"))
                     .forEach(this.jdbc::execute);
-                assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(name).isFalse();
-                // the probe leaves no row behind
+                // Even with creation enabled, startup must not rebuild an existing table.
+                JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null);
+                assertThatThrownBy(table.store()::run).as(name)
+                    .isInstanceOfAny(IllegalStateException.class, SsfJdbcException.class)
+                    .hasMessageContaining(table.name())
+                    .hasMessageContaining("MariaDB".equals(database) ? "schema-mariadb.sql" : "schema-mysql.sql");
                 assertThat(count(table.name())).isZero();
-
-                assertThatIllegalStateException().as(name)
-                    .isThrownBy(table.store()::run)
-                    .withMessageContaining(table.name())
-                    .withMessageContaining("does not compare the columns ISSUER and")
-                    .withMessageContaining(
-                            "MariaDB".equals(database) ? "COLLATE utf8mb4_nopad_bin" : "COLLATE utf8mb4_0900_bin")
-                    .withMessageContaining("MariaDB".equals(database) ? "schema-mariadb.sql" : "schema-mysql.sql");
-                // where tables may not be changed, the store is the one that reports it
-                JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), false, null);
                 if (changeable) {
-                    JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null);
+                    migrateIdentifiers(table.name());
                     assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(name).isTrue();
                     table.store().run();
                 }
                 else {
-                    assertThatIllegalStateException().as(name)
-                        .isThrownBy(
-                                () -> JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null))
-                        .withMessageContaining("does not compare the columns ISSUER and");
                     this.jdbc.execute("DROP TABLE " + table.name());
                     JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null);
                 }
@@ -328,12 +325,11 @@ abstract class AbstractJdbcSsfStoresTests {
                 }
 
             };
+            JdbcSsfSchema.prepareTable(timingOut, table, JdbcSsfSchema.createPollAckTable(PREFIX), true, null);
             assertThatExceptionOfType(SsfJdbcException.class).as(failing)
-                .isThrownBy(() -> JdbcSsfSchema.prepareTable(timingOut, table, JdbcSsfSchema.createPollAckTable(PREFIX),
-                        true, null))
-                .withMessageContaining("Could not run");
-            assertThatExceptionOfType(SsfJdbcException.class).as(failing)
-                .isThrownBy(() -> JdbcSsfSchema.requireExactIdentifiers(timingOut, table));
+                .isThrownBy(() -> JdbcSsfSchema.requireExactIdentifiers(timingOut, table))
+                .withCauseInstanceOf(SsfJdbcException.class)
+                .withRootCauseInstanceOf(java.sql.SQLTimeoutException.class);
             // the probe leaves no row behind
             assertThat(count(table)).isZero();
         }
@@ -396,7 +392,7 @@ abstract class AbstractJdbcSsfStoresTests {
     }
 
     @Test
-    void tableOfAnInstallationWhoseCharacterSetIsNotUnicodeKeepsEveryErrorDescription() {
+    void legacyErrorDescriptionRequiresExplicitMigration() {
         String database = this.jdbc.databaseProductName();
         Assumptions.assumeTrue("MySQL".equals(database) || "MariaDB".equals(database));
         String table = JdbcSsfSchema.pollAckTable(PREFIX);
@@ -404,18 +400,9 @@ abstract class AbstractJdbcSsfStoresTests {
         // the identifiers were made exact by the statements of an earlier snapshot, the
         // description is as the installation created it
         this.jdbc.execute("ALTER TABLE " + table + " MODIFY ERROR_DESCRIPTION VARCHAR(1024) CHARACTER SET latin1");
+        assertThatExceptionOfType(SsfJdbcException.class).isThrownBy(this::ackStore).withMessageContaining(table);
+        migrateIdentifiers(table);
         JdbcSsfPollAckStore store = ackStore();
-        store.record(ISSUER, SsfPendingAck.error("jti-1", "invalid_request", description));
-        store.record(ISSUER, SsfPendingAck.error("jti-2", "invalid_request", "plain"));
-        assertThat(store.pending(ISSUER, 10)).extracting(SsfPendingAck::jti, SsfPendingAck::errorDescription)
-            .containsExactlyInAnyOrder(tuple("jti-1", "The SET has the jti 'a?b ? ?'"), tuple("jti-2", "plain"));
-        store.remove(ISSUER, List.of("jti-1", "jti-2"));
-
-        // the whole table as such an installation created it: changed where it may be
-        this.jdbc.execute("ALTER TABLE " + table + " CONVERT TO CHARACTER SET latin1");
-        assertThatIllegalStateException().isThrownBy(this::ackStore).withMessageContaining("ERROR_DESCRIPTION");
-        JdbcSsfSchema.prepareTable(this.jdbc, table, JdbcSsfSchema.createPollAckTable(PREFIX), true, null);
-        store = ackStore();
         store.record(ISSUER, SsfPendingAck.error("jti-\u0436", "invalid_request", description));
         assertThat(store.pending(ISSUER, 10)).extracting(SsfPendingAck::jti, SsfPendingAck::errorDescription)
             .containsExactly(tuple("jti-\u0436", description));
