@@ -259,8 +259,10 @@ public final class JdbcSsfSchema {
      * {@link #revocationTable} and {@link #pollAckTable}
      * @param databaseProductName the name of the database as its JDBC driver reports it,
      * see {@link SsfJdbcOperations#databaseProductName()}
-     * @return the statement that gives the identifier columns a collation that compares
-     * by code point and does not ignore trailing spaces, which rebuilds the table: for
+     * @return the statement that gives the identifier columns the character set
+     * {@code utf8mb4}, which keeps all of Unicode, and a collation that compares by code
+     * point and does not ignore trailing spaces, and the description of an error in the
+     * table of the acknowledgements the same character set; it rebuilds the table: for
      * {@code MySQL} {@code utf8mb4_0900_bin} (MySQL 8.0 or newer), for {@code MariaDB}
      * {@code utf8mb4_nopad_bin} (MariaDB 10.2 or newer); none for any other database. The
      * driver of MySQL reports {@code MySQL} for a MariaDB server as well, which does not
@@ -271,8 +273,13 @@ public final class JdbcSsfSchema {
         if (collation == null) {
             return List.of();
         }
-        String type = "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE " + collation + " NOT NULL";
-        return List.of("ALTER TABLE %s MODIFY ISSUER %s, MODIFY %s %s".formatted(table, type, idColumn(table), type));
+        String characters = " CHARACTER SET utf8mb4 COLLATE " + collation;
+        String type = "VARCHAR(255)" + characters + " NOT NULL";
+        // a table of an installation whose default character set is not Unicode keeps
+        // neither a jti outside of it nor a description that quotes one
+        String description = table.endsWith(POLL_ACK) ? ", MODIFY ERROR_DESCRIPTION VARCHAR(1024)" + characters : "";
+        return List.of("ALTER TABLE %s MODIFY ISSUER %s, MODIFY %s %s%s".formatted(table, type, idColumn(table), type,
+                description));
     }
 
     private static String identifierCollation(String databaseProductName) {
@@ -297,7 +304,7 @@ public final class JdbcSsfSchema {
         String problem = "The table " + table + " of the easyssf receiver does not compare the columns ISSUER and "
                 + idColumn(table) + " exactly: their collation ignores case, accents, trailing spaces or the "
                 + "difference between two ways to write one character, as the default collations of MySQL and "
-                + "MariaDB and their utf8mb4_bin do. Two identifiers that differ only in that would count as one, "
+                + "MariaDB and their utf8mb4_bin do, or their character set is not Unicode. Two identifiers that differ only in that would count as one, "
                 + "and a SET would be taken for one that was processed already (RFC 7519, section 4.1.7: a jti is "
                 + "case-sensitive). ";
         List<String> statements = exactIdentifierStatements(table, databaseProductName);
@@ -339,7 +346,10 @@ public final class JdbcSsfSchema {
      * <li>a character such a collation may give no weight, U+200B.</li>
      * </ul>
      * A collation that compares by code point and does not pad passes, and it is hard to
-     * think of another one that does.
+     * think of another one that does. Columns whose character set does not keep the
+     * identifiers of the probe or cannot compare with them, {@code latin1} or
+     * {@code ascii} of an old MySQL installation, do not compare exactly either: a
+     * {@code jti} is any Unicode text.
      * @param table the name of a table of the stores, which exists and has the columns of
      * this release
      * @throws SsfJdbcException if a statement fails
@@ -351,19 +361,16 @@ public final class JdbcSsfSchema {
         String probe = "easyssf-prob\u00e9-" + unique;
         List<String> others = List.of(probe.toUpperCase(Locale.ROOT), "easyssf-probe-" + unique,
                 "easyssf-probe\u0301-" + unique, probe + " ", "easyssf-\u200Bprob\u00e9-" + unique);
-        long now = System.currentTimeMillis();
-        if (table.endsWith(PROCESSED_SET)) {
-            jdbc.update(
-                    "INSERT INTO " + table + " (ISSUER, JTI, STATE, STATE_CHANGED_AT) VALUES (?, ?, 'PROCESSED', ?)",
-                    probe, probe, now);
+        try {
+            insertProbe(jdbc, table, probe);
         }
-        else if (table.endsWith(REVOCATION)) {
-            jdbc.update(
-                    "INSERT INTO " + table + " (KIND, ISSUER, ID, REVOKED_AT, EXPIRES_AT) VALUES ('PROBE', ?, ?, ?, ?)",
-                    probe, probe, now, now + 60_000);
-        }
-        else {
-            jdbc.update("INSERT INTO " + table + " (ISSUER, JTI, RECORDED_AT) VALUES (?, ?, ?)", probe, probe, now);
+        catch (SsfJdbcException ex) {
+            // a character set that does not keep the accent? Then a row without one is
+            // kept; if not, something else is wrong with the table
+            String plain = "easyssf-probe-" + unique;
+            insertProbe(jdbc, table, plain);
+            jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", plain, plain);
+            return false;
         }
         try {
             String count = "SELECT COUNT(*) FROM " + table + " WHERE ";
@@ -379,14 +386,40 @@ public final class JdbcSsfSchema {
             arguments.addAll(others);
             arguments.addAll(others);
             arguments.add(probe);
-            int confused = jdbc
-                .query(count + "(ISSUER = ? AND " + id + in + ") OR (ISSUER" + in + " AND " + id + " = ?)",
-                        (row) -> row.getInt(1), arguments.toArray())
-                .get(0);
+            int confused;
+            try {
+                confused = jdbc
+                    .query(count + "(ISSUER = ? AND " + id + in + ") OR (ISSUER" + in + " AND " + id + " = ?)",
+                            (row) -> row.getInt(1), arguments.toArray())
+                    .get(0);
+            }
+            catch (SsfJdbcException ex) {
+                // the row was found a moment ago, so it is these identifiers the columns
+                // cannot be compared with: MySQL and MariaDB report an illegal mix of
+                // collations for a column in latin1
+                return false;
+            }
             return confused == 0;
         }
         finally {
             jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", probe, probe);
+        }
+    }
+
+    private static void insertProbe(SsfJdbcOperations jdbc, String table, String probe) {
+        long now = System.currentTimeMillis();
+        if (table.endsWith(PROCESSED_SET)) {
+            jdbc.update(
+                    "INSERT INTO " + table + " (ISSUER, JTI, STATE, STATE_CHANGED_AT) VALUES (?, ?, 'PROCESSED', ?)",
+                    probe, probe, now);
+        }
+        else if (table.endsWith(REVOCATION)) {
+            jdbc.update(
+                    "INSERT INTO " + table + " (KIND, ISSUER, ID, REVOKED_AT, EXPIRES_AT) VALUES ('PROBE', ?, ?, ?, ?)",
+                    probe, probe, now, now + 60_000);
+        }
+        else {
+            jdbc.update("INSERT INTO " + table + " (ISSUER, JTI, RECORDED_AT) VALUES (?, ?, ?)", probe, probe, now);
         }
     }
 

@@ -59,9 +59,14 @@ class MariaDbJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
         // depend on the one of the server; the binary one, which ignores trailing
         // spaces; one that is sensitive to case and accents and does not pad, but takes
         // the two ways to write a letter with an accent for the same
+        // and the character sets of an old installation, which do not keep every
+        // identifier: latin1 cannot be compared with one outside of it, ascii does not
+        // keep the accent of the probe
         return List.of("VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci",
                 "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
-                "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_nopad_as_cs");
+                "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_nopad_as_cs",
+                "VARCHAR(255) CHARACTER SET latin1 COLLATE latin1_bin",
+                "VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin");
     }
 
 }

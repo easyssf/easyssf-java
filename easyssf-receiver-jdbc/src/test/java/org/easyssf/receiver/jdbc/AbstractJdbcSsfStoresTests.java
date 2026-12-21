@@ -14,6 +14,7 @@ import java.util.Map;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.receiver.poll.SsfPendingAck;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -330,33 +331,87 @@ abstract class AbstractJdbcSsfStoresTests {
     }
 
     @Test
+    void tableOfAnInstallationWhoseCharacterSetIsNotUnicodeKeepsEveryErrorDescription() {
+        String database = this.jdbc.databaseProductName();
+        Assumptions.assumeTrue("MySQL".equals(database) || "MariaDB".equals(database));
+        String table = JdbcSsfSchema.pollAckTable(PREFIX);
+        String description = "The SET has the jti 'a\uFFFDb \u0436 \uD83D\uDE00'";
+        // the identifiers were made exact by the statements of an earlier snapshot, the
+        // description is as the installation created it
+        this.jdbc.execute("ALTER TABLE " + table + " MODIFY ERROR_DESCRIPTION VARCHAR(1024) CHARACTER SET latin1");
+        JdbcSsfPollAckStore store = ackStore();
+        store.record(ISSUER, SsfPendingAck.error("jti-1", "invalid_request", description));
+        store.record(ISSUER, SsfPendingAck.error("jti-2", "invalid_request", "plain"));
+        assertThat(store.pending(ISSUER, 10)).extracting(SsfPendingAck::jti, SsfPendingAck::errorDescription)
+            .containsExactlyInAnyOrder(tuple("jti-1", "The SET has the jti 'a?b ? ?'"), tuple("jti-2", "plain"));
+        store.remove(ISSUER, List.of("jti-1", "jti-2"));
+
+        // the whole table as such an installation created it: changed where it may be
+        this.jdbc.execute("ALTER TABLE " + table + " CONVERT TO CHARACTER SET latin1");
+        assertThatIllegalStateException().isThrownBy(this::ackStore).withMessageContaining("ERROR_DESCRIPTION");
+        JdbcSsfSchema.prepareTable(this.jdbc, table, JdbcSsfSchema.createPollAckTable(PREFIX), true, null);
+        store = ackStore();
+        store.record(ISSUER, SsfPendingAck.error("jti-\u0436", "invalid_request", description));
+        assertThat(store.pending(ISSUER, 10)).extracting(SsfPendingAck::jti, SsfPendingAck::errorDescription)
+            .containsExactly(tuple("jti-\u0436", description));
+    }
+
+    @Test
     void sessionWhoseIdLooksLikeTheHashOfAnotherIsNotRevokedWithIt() {
         JdbcSsfTokenRevocationStore store = revocationStore();
         String longSession = "s".repeat(300);
-        String kept = JdbcSsfTokenRevocationStore.column(longSession);
-        assertThat(kept).startsWith("easyssf:sha256:").hasSize(15 + 64);
+        String hash = JdbcSsfTokenRevocationStore.Kept.of(longSession).text();
+        assertThat(hash).hasSize(64);
         store.revokeSession(ISSUER, longSession);
         store.revokeSubject(ISSUER, longSession, NOW);
+        assertThat(this.jdbc.query("SELECT KIND FROM EASYSSF_REVOCATION WHERE ID = ?", (row) -> row.getString(1), hash))
+            .containsExactlyInAnyOrder("SESSION/ID", "SUBJECT/ID");
         // the text the row of the long id holds is the id of another session
-        assertThat(store.isSessionRevoked(ISSUER, kept)).isFalse();
-        assertThat(store.getSubjectRevokedAt(ISSUER, kept)).isNull();
-        assertThat(store.isRevoked(ISSUER, kept, kept, NOW.minusSeconds(1))).isFalse();
+        assertThat(store.isSessionRevoked(ISSUER, hash)).isFalse();
+        assertThat(store.getSubjectRevokedAt(ISSUER, hash)).isNull();
+        assertThat(store.isRevoked(ISSUER, hash, hash, NOW.minusSeconds(1))).isFalse();
         assertThat(store.isSessionRevoked(ISSUER, longSession)).isTrue();
-        // which can be revoked on its own, as can any text in that namespace
-        store.revokeSession(ISSUER, kept);
-        store.revokeSession(ISSUER, "easyssf:sha256:");
-        assertThat(store.isSessionRevoked(ISSUER, kept)).isTrue();
-        assertThat(store.isSessionRevoked(ISSUER, "easyssf:sha256:")).isTrue();
-        assertThat(store.isSessionRevoked(ISSUER, "easyssf:sha256:0")).isFalse();
-        assertThat(count("EASYSSF_REVOCATION")).isEqualTo(4);
+        assertThat(store.isRevoked(ISSUER, longSession, null, NOW.plusSeconds(60))).isTrue();
+        assertThat(store.isRevoked(ISSUER, null, longSession, NOW.plusSeconds(60))).isFalse();
+        // which can be revoked on its own
+        store.revokeSession(ISSUER, hash);
+        assertThat(store.isSessionRevoked(ISSUER, hash)).isTrue();
+        assertThat(count("EASYSSF_REVOCATION")).isEqualTo(3);
         // an issuer is kept the same way
-        store.revokeSession("https://idp.example/" + "t".repeat(300), "session-1");
-        assertThat(store.isSessionRevoked(JdbcSsfTokenRevocationStore.column("https://idp.example/" + "t".repeat(300)),
-                "session-1"))
+        String longIssuer = "https://idp.example/" + "t".repeat(300);
+        store.revokeSession(longIssuer, "session-1");
+        store.revokeSession(longIssuer, longSession);
+        assertThat(store.isSessionRevoked(JdbcSsfTokenRevocationStore.Kept.of(longIssuer).text(), "session-1"))
             .isFalse();
-        // text that only resembles the namespace is kept as it is
-        assertThat(JdbcSsfTokenRevocationStore.column("EASYSSF:sha256:abc")).isEqualTo("EASYSSF:sha256:abc");
-        assertThat(JdbcSsfTokenRevocationStore.column("easyssf:sha256")).isEqualTo("easyssf:sha256");
+        assertThat(store.isSessionRevoked(longIssuer, hash)).isFalse();
+        assertThat(store.isSessionRevoked(longIssuer, longSession)).isTrue();
+        assertThat(this.jdbc.query("SELECT KIND FROM EASYSSF_REVOCATION WHERE ISSUER = ?", (row) -> row.getString(1),
+                JdbcSsfTokenRevocationStore.Kept.of(longIssuer).text()))
+            .containsExactlyInAnyOrder("SESSION/ISS", "SESSION/ISS+ID");
+    }
+
+    @Test
+    void revocationsOfEarlierReleasesStayInEffectWhateverTheIdLooksLike() {
+        // 0.9.0 kept every id as it is, under the kinds SESSION and SUBJECT
+        long expiresAt = NOW.plusSeconds(3600).toEpochMilli();
+        List<String> ids = List.of("ordinary", "easyssf:sha256:abc", "easyssf:sha256:" + "0".repeat(64), "0".repeat(64),
+                "SESSION/ID");
+        for (String id : ids) {
+            for (String kind : List.of("SESSION", "SUBJECT")) {
+                this.jdbc.update(
+                        "INSERT INTO EASYSSF_REVOCATION (KIND, ISSUER, ID, REVOKED_AT, EXPIRES_AT) VALUES (?, ?, ?, ?, ?)",
+                        kind, ISSUER, id, NOW.toEpochMilli(), expiresAt);
+            }
+        }
+        JdbcSsfTokenRevocationStore store = revocationStore();
+        for (String id : ids) {
+            assertThat(store.isSessionRevoked(ISSUER, id)).as(id).isTrue();
+            assertThat(store.getSubjectRevokedAt(ISSUER, id)).as(id).isEqualTo(NOW);
+            assertThat(store.isRevoked(ISSUER, null, id, NOW.minusSeconds(1))).as(id).isTrue();
+        }
+        // and are renewed in their row
+        store.revokeSession(ISSUER, "easyssf:sha256:abc");
+        assertThat(count("EASYSSF_REVOCATION")).isEqualTo(2 * ids.size());
     }
 
     private List<String> statements(String resource) {
@@ -591,8 +646,8 @@ abstract class AbstractJdbcSsfStoresTests {
                 "k".repeat(255)))
             .hasSize(1);
         // text that is not Unicode, as the sid of an access token may be: told apart
-        assertThat(JdbcSsfTokenRevocationStore.column("\uD800")).startsWith("easyssf:sha256:")
-            .isNotEqualTo(JdbcSsfTokenRevocationStore.column("\uD801"));
+        assertThat(JdbcSsfTokenRevocationStore.Kept.of("\uD800")).matches(JdbcSsfTokenRevocationStore.Kept::hashed)
+            .isNotEqualTo(JdbcSsfTokenRevocationStore.Kept.of("\uD801"));
         assertThat(store.isSessionRevoked(ISSUER, "\uD800")).isFalse();
     }
 

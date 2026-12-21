@@ -525,7 +525,7 @@ the state is kept in its database instead, without further configuration:
   a trailing space or the way an accent is written, and deleting it; the application fails with the
   statements to run if the table would take two identifiers for one. `utf8mb4_bin` does, as it
   ignores trailing spaces, and so does a case-sensitive and accent-sensitive collation such as
-  `utf8mb4_0900_as_cs`. With MariaDB use the JDBC driver of MariaDB: the one of MySQL reports a MariaDB server as
+  `utf8mb4_0900_as_cs`, and a table in a character set that is not Unicode, such as `latin1`. With MariaDB use the JDBC driver of MariaDB: the one of MySQL reports a MariaDB server as
   MySQL, whose collation it does not know.
 - **Several instances**: a SET is claimed before its handlers run and marked processed afterwards. An
   instance that receives a SET another one is handling leaves it for the transmitter's redelivery,

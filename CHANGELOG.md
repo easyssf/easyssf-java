@@ -28,7 +28,9 @@ The notable changes of every release. The section of a version is the text of it
   and with a zero width space. So a table with `utf8mb4_bin`, which ignores trailing spaces (`order-X`
   and `order-X `), or with a case-sensitive and accent-sensitive collation such as
   `utf8mb4_0900_as_cs`, which takes `café` written with U+00E9 and with `e` and U+0301 for the same,
-  is refused as well, and changed with `initialize-schema=always`. SQL Server ignores trailing
+  is refused as well, and changed with `initialize-schema=always`; so is a table whose character
+  set is not Unicode, `latin1` of an old installation, which the statements convert to `utf8mb4`,
+  the description of an error in the acknowledgement table included. SQL Server ignores trailing
   spaces in every collation, so the stores do not start on it; it was never tested. The stores are
   now tested on MariaDB as well. The Quarkus extension gets the check with the stores and has
   nothing to mirror.
@@ -103,15 +105,18 @@ The notable changes of every release. The section of a version is the text of it
 - `JdbcSsfTokenRevocationStore` failed on the id of a session or a subject longer than 255
   characters, the length of its column, and on PostgreSQL on one with U+0000: the revocation did
   not take effect, the handler failed and the SET was delivered again for good. Such an id, and
-  such an issuer, is now kept as its SHA-256 (`easyssf:sha256:` and 64 hexadecimal digits) and
-  revoked like any other, and so is one that begins with `easyssf:sha256:` itself, so that no id
-  can be taken for the SHA-256 of another. Rows that exist stay as they are.
+  such an issuer, is now kept as its SHA-256 and revoked like any other. The column `KIND` says
+  what a row keeps that way (`SESSION/ID`, `SESSION/ISS`, `SESSION/ISS+ID`, the same for `SUBJECT`),
+  so no id can be taken for the SHA-256 of another, and rows that exist stay as they are and in
+  effect.
 - A polled SET listed under another key than its `jti` was delivered again for good with the
   stores on PostgreSQL if that `jti` holds U+0000: the report of the rejection quotes the `jti` in
   its description, which the acknowledgement table could not keep. The poller now replaces U+0000
   and surrogates without their pair by U+FFFD in the description of every report, and so does
   `JdbcSsfPollAckStore`, which could also cut a description of more than 1024 characters in the
-  middle of a surrogate pair. `SsfUnicode.storable` is the method that does it.
+  middle of a surrogate pair. `SsfUnicode.storable` is the method that does it. Where the column
+  of the description does not keep it all the same, in a character set that is not Unicode, the
+  store keeps it with `?` for every character that is not ASCII.
 - The reports the poller keeps in memory, see above, were sent to whatever endpoint it polled next.
   A poller without `setTransmitter` whose endpoint changed, as a stream that was created anew at
   another transmitter does it, reported the SETs of the first endpoint to the second. They are now

@@ -18,7 +18,8 @@ import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
  * instances of a resource server reject the access tokens of a revoked session or
  * subject, whichever instance received the event. Sessions and subjects are keyed by the
  * issuer of their tokens. An issuer or an id a column cannot keep, one longer than 255
- * characters for instance, is kept as its SHA-256, so that it is revoked like any other.
+ * characters for instance, is kept as its SHA-256, so that it is revoked like any other;
+ * the column {@code KIND} says which of the two a row holds that way.
  *
  * <p>
  * Checking an access token takes one query on the primary key of the table. Revocations
@@ -36,7 +37,14 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
     /** the length of the columns {@code ISSUER} and {@code ID} */
     private static final int MAX_LENGTH = 255;
 
-    private static final String HASHED = "easyssf:sha256:";
+    /** added to the kind of a row whose issuer is kept as its SHA-256 */
+    private static final String ISSUER_HASHED = "/ISS";
+
+    /** added to the kind of a row whose id is kept as its SHA-256 */
+    private static final String ID_HASHED = "/ID";
+
+    /** added to the kind of a row whose issuer and id are kept as their SHA-256 */
+    private static final String BOTH_HASHED = "/ISS+ID";
 
     private final SsfJdbcOperations jdbc;
 
@@ -91,8 +99,11 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
     private void revoke(String kind, String issuer, String id, Instant revokedAt) {
         SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.hasText(id, "id must not be empty");
-        issuer = column(issuer);
-        id = column(id);
+        Kept keptIssuer = Kept.of(issuer);
+        Kept keptId = Kept.of(id);
+        kind = kind(kind, keptIssuer, keptId);
+        issuer = keptIssuer.text();
+        id = keptId.text();
         Instant now = this.clock.instant();
         purgeExpired();
         long expiresAt = now.plus(this.ttl).toEpochMilli();
@@ -133,9 +144,12 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         if (issuer == null || subject == null) {
             return null;
         }
+        Kept keptIssuer = Kept.of(issuer);
+        Kept keptSubject = Kept.of(subject);
         List<Long> revokedAt = this.jdbc.query(
                 "SELECT REVOKED_AT FROM " + this.table + " WHERE KIND = ? AND ISSUER = ? AND ID = ? AND EXPIRES_AT > ?",
-                (row) -> row.getLong(1), SUBJECT, column(issuer), column(subject), this.clock.instant().toEpochMilli());
+                (row) -> row.getLong(1), kind(SUBJECT, keptIssuer, keptSubject), keptIssuer.text(), keptSubject.text(),
+                this.clock.instant().toEpochMilli());
         return revokedAt.isEmpty() ? null : Instant.ofEpochMilli(revokedAt.get(0));
     }
 
@@ -147,22 +161,40 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         List<String> conditions = new ArrayList<>();
         List<Object> arguments = new ArrayList<>();
         arguments.add(this.clock.instant().toEpochMilli());
-        arguments.add(column(issuer));
+        Kept keptIssuer = Kept.of(issuer);
+        arguments.add(keptIssuer.text());
         if (sessionId != null) {
+            Kept keptSession = Kept.of(sessionId);
             conditions.add("(KIND = ? AND ID = ?)");
-            arguments.add(SESSION);
-            arguments.add(column(sessionId));
+            arguments.add(kind(SESSION, keptIssuer, keptSession));
+            arguments.add(keptSession.text());
         }
         if (subject != null) {
+            Kept keptSubject = Kept.of(subject);
             conditions.add("(KIND = ? AND ID = ?)");
-            arguments.add(SUBJECT);
-            arguments.add(column(subject));
+            arguments.add(kind(SUBJECT, keptIssuer, keptSubject));
+            arguments.add(keptSubject.text());
         }
         String query = "SELECT KIND, REVOKED_AT FROM " + this.table + " WHERE EXPIRES_AT > ? AND ISSUER = ? AND ("
                 + String.join(" OR ", conditions) + ")";
-        List<Boolean> revoked = this.jdbc.query(query, (row) -> SESSION.equals(row.getString(1)) || issuedAt == null
+        List<Boolean> revoked = this.jdbc.query(query, (row) -> row.getString(1).startsWith(SESSION) || issuedAt == null
                 || issuedAt.toEpochMilli() <= row.getLong(2), arguments.toArray());
         return revoked.contains(Boolean.TRUE);
+    }
+
+    /**
+     * The kind of a row, which also says what the row keeps as a SHA-256, see
+     * {@link Kept}: {@code SESSION}, {@code SESSION/ID}, {@code SESSION/ISS} or
+     * {@code SESSION/ISS+ID}. A row with text as it is and one with a SHA-256 are of
+     * different kinds that way, so that no text is taken for the SHA-256 of another one,
+     * whatever it looks like, and the rows of earlier releases, which kept all text as it
+     * is, are found as before.
+     */
+    private static String kind(String kind, Kept issuer, Kept id) {
+        if (issuer.hashed()) {
+            return kind + (id.hashed() ? BOTH_HASHED : ISSUER_HASHED);
+        }
+        return id.hashed() ? kind + ID_HASHED : kind;
     }
 
     /**
@@ -175,29 +207,31 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
      * limits a {@code sub} to 255 ASCII characters, other identifiers of a subject are
      * not limited).
      *
-     * <p>
-     * Text that begins with {@value #HASHED} is kept as its SHA-256 as well, whatever its
-     * length: kept as it is, it would be the row of whatever text has that SHA-256, and
-     * the session it names would count as revoked with that one.
+     * @param text the text or the SHA-256 in hexadecimal digits
+     * @param hashed whether it is the SHA-256
      */
-    static String column(String value) {
-        if (value.length() <= MAX_LENGTH && value.indexOf('\0') < 0 && SsfUnicode.isWellFormed(value)
-                && !value.startsWith(HASHED)) {
-            return value;
+    record Kept(String text, boolean hashed) {
+
+        static Kept of(String value) {
+            if (value.length() <= MAX_LENGTH && value.indexOf('\0') < 0 && SsfUnicode.isWellFormed(value)) {
+                return new Kept(value, false);
+            }
+            // the characters as they are, two bytes each: a charset would turn every
+            // surrogate without its pair into the same replacement
+            byte[] characters = new byte[value.length() * 2];
+            for (int i = 0; i < value.length(); i++) {
+                characters[2 * i] = (byte) (value.charAt(i) >>> 8);
+                characters[2 * i + 1] = (byte) value.charAt(i);
+            }
+            try {
+                return new Kept(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(characters)),
+                        true);
+            }
+            catch (NoSuchAlgorithmException ex) {
+                throw new IllegalStateException(ex);
+            }
         }
-        // the characters as they are, two bytes each: a charset would turn every
-        // surrogate without its pair into the same replacement
-        byte[] characters = new byte[value.length() * 2];
-        for (int i = 0; i < value.length(); i++) {
-            characters[2 * i] = (byte) (value.charAt(i) >>> 8);
-            characters[2 * i + 1] = (byte) value.charAt(i);
-        }
-        try {
-            return HASHED + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(characters));
-        }
-        catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException(ex);
-        }
+
     }
 
 }
