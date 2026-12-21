@@ -102,7 +102,7 @@ session are rejected and local sessions are ended as the events arrive. The
 <dependency>
     <groupId>io.quarkiverse.openid-ssf</groupId>
     <artifactId>quarkus-openid-ssf-receiver</artifactId>
-    <version>0.8.0</version>
+    <version>0.9.0</version>
 </dependency>
 ```
 
