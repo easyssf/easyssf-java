@@ -294,8 +294,8 @@ public final class JdbcSsfSchema {
         List<String> statements = exactIdentifierStatements(table, jdbc.databaseProductName());
         throw new IllegalStateException("The table " + table + " must compare ISSUER and " + idColumn(table)
                 + " exactly, including case, accents and trailing spaces. "
-                + (statements.isEmpty() ? "" : "Run " + statements + ". ") + "See " + MYSQL_SCHEMA_LOCATION + " or "
-                + MARIADB_SCHEMA_LOCATION + ".");
+                + (statements.isEmpty() ? "" : "Run: " + String.join("; ", statements) + "; ") + "See "
+                + MYSQL_SCHEMA_LOCATION + " or " + MARIADB_SCHEMA_LOCATION + ".");
     }
 
     /**

@@ -269,7 +269,9 @@ abstract class AbstractJdbcSsfStoresTests {
                 assertThatThrownBy(table.store()::run).as(name)
                     .isInstanceOfAny(IllegalStateException.class, SsfJdbcException.class)
                     .hasMessageContaining(table.name())
-                    .hasMessageContaining("MariaDB".equals(database) ? "schema-mariadb.sql" : "schema-mysql.sql");
+                    .hasMessageContaining("MariaDB".equals(database) ? "schema-mariadb.sql" : "schema-mysql.sql")
+                    // the statements as they are run, not as a list is printed
+                    .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("[ALTER"));
                 assertThat(count(table.name())).isZero();
                 if (changeable) {
                     migrateIdentifiers(table.name());
