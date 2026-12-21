@@ -54,10 +54,14 @@ class MariaDbJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
     }
 
     @Override
-    protected String typeThatIgnoresCase() {
+    protected List<String> typesThatCompareInexactly() {
         // the default collation of MariaDB before 11.5, named so that the test does not
-        // depend on the one of the server
-        return "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci";
+        // depend on the one of the server; the binary one, which ignores trailing
+        // spaces; one that is sensitive to case and accents and does not pad, but takes
+        // the two ways to write a letter with an accent for the same
+        return List.of("VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci",
+                "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+                "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_nopad_as_cs");
     }
 
 }

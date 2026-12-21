@@ -1,5 +1,6 @@
 package org.easyssf.receiver.jdbc;
 
+import java.util.List;
 import java.util.UUID;
 
 import org.h2.jdbcx.JdbcDataSource;
@@ -17,8 +18,8 @@ class JdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
     }
 
     @Override
-    protected String typeThatIgnoresCase() {
-        return "VARCHAR_IGNORECASE(255)";
+    protected List<String> typesThatCompareInexactly() {
+        return List.of("VARCHAR_IGNORECASE(255)");
     }
 
 }

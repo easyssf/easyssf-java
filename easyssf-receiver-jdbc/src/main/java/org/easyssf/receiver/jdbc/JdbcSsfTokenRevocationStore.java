@@ -174,9 +174,15 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
      * session nor a subject has a length limit (OpenID Connect Core 1.0, section 2,
      * limits a {@code sub} to 255 ASCII characters, other identifiers of a subject are
      * not limited).
+     *
+     * <p>
+     * Text that begins with {@value #HASHED} is kept as its SHA-256 as well, whatever its
+     * length: kept as it is, it would be the row of whatever text has that SHA-256, and
+     * the session it names would count as revoked with that one.
      */
     static String column(String value) {
-        if (value.length() <= MAX_LENGTH && value.indexOf('\0') < 0 && SsfUnicode.isWellFormed(value)) {
+        if (value.length() <= MAX_LENGTH && value.indexOf('\0') < 0 && SsfUnicode.isWellFormed(value)
+                && !value.startsWith(HASHED)) {
             return value;
         }
         // the characters as they are, two bytes each: a charset would turn every

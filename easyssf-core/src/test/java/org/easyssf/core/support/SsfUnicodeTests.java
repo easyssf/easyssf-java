@@ -33,4 +33,15 @@ class SsfUnicodeTests {
             .isEqualTo("{\"ack\":[\"\\uD800\",\"" + PAIR + "\\uDC01x\"]}");
     }
 
+    @Test
+    void storableReplacesWhatADatabaseDoesNotKeep() {
+        assertThat(SsfUnicode.storable(null)).isNull();
+        String fine = "jti 'a\tb' \uD83D\uDE00 \u00e9";
+        assertThat(SsfUnicode.storable(fine)).isSameAs(fine);
+        assertThat(SsfUnicode.storable("a\u0000b")).isEqualTo("a\uFFFDb");
+        assertThat(SsfUnicode.storable("\uD800a\uDC00")).isEqualTo("\uFFFDa\uFFFD");
+        assertThat(SsfUnicode.storable("a\uD83D")).isEqualTo("a\uFFFD");
+        assertThat(SsfUnicode.storable("\u0000\uD83D\uDE00\uDE00")).isEqualTo("\uFFFD\uD83D\uDE00\uFFFD");
+    }
+
 }

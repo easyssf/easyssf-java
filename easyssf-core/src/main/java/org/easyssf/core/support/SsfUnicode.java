@@ -46,6 +46,32 @@ public final class SsfUnicode {
         return escaped.append(json, from, json.length()).toString();
     }
 
+    /**
+     * Makes text for a person, a log message or the description of an error, fit for a
+     * database: U+0000, which is Unicode but which PostgreSQL takes in no text column,
+     * and every surrogate without its pair become U+FFFD, the replacement character. Not
+     * for an identifier, which would be another one afterwards.
+     * @param text the text, may be {@code null}
+     * @return the text with these characters replaced, the same instance if there is none
+     */
+    public static String storable(String text) {
+        if (text == null || (text.indexOf('\0') < 0 && indexOfUnpairedSurrogate(text, 0) < 0)) {
+            return text;
+        }
+        StringBuilder storable = new StringBuilder(text);
+        int unpaired = indexOfUnpairedSurrogate(text, 0);
+        while (unpaired >= 0) {
+            storable.setCharAt(unpaired, '\uFFFD');
+            unpaired = indexOfUnpairedSurrogate(text, unpaired + 1);
+        }
+        for (int i = 0; i < storable.length(); i++) {
+            if (storable.charAt(i) == '\0') {
+                storable.setCharAt(i, '\uFFFD');
+            }
+        }
+        return storable.toString();
+    }
+
     private static int indexOfUnpairedSurrogate(CharSequence text, int from) {
         for (int i = from; i < text.length(); i++) {
             char c = text.charAt(i);

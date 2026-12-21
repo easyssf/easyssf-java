@@ -521,9 +521,11 @@ the state is kept in its database instead, without further configuration:
   which give the identifier columns a collation that compares by code point. They rebuild the
   tables, and an installation of 0.9.0 or earlier needs them too. With `initialize-schema=always`
   the receiver runs them on startup. The stores check on startup how their table compares, on any
-  database, by inserting a row, looking for it in upper case and with an accent, and deleting it;
-  the application fails with the statements to run if the table would take two identifiers for
-  one. With MariaDB use the JDBC driver of MariaDB: the one of MySQL reports a MariaDB server as
+  database, by inserting a row, looking for it under identifiers that differ in case, an accent,
+  a trailing space or the way an accent is written, and deleting it; the application fails with the
+  statements to run if the table would take two identifiers for one. `utf8mb4_bin` does, as it
+  ignores trailing spaces, and so does a case-sensitive and accent-sensitive collation such as
+  `utf8mb4_0900_as_cs`. With MariaDB use the JDBC driver of MariaDB: the one of MySQL reports a MariaDB server as
   MySQL, whose collation it does not know.
 - **Several instances**: a SET is claimed before its handlers run and marked processed afterwards. An
   instance that receives a SET another one is handling leaves it for the transmitter's redelivery,

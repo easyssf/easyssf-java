@@ -1,5 +1,7 @@
 package org.easyssf.receiver.jdbc;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -292,10 +294,12 @@ public final class JdbcSsfSchema {
     }
 
     private static String inexactIdentifiers(String table, String databaseProductName) {
-        String problem = "The table " + table + " of the easyssf receiver compares the columns ISSUER and "
-                + idColumn(table) + " without regard to case or accents, as the default collations of MySQL and "
-                + "MariaDB do: two identifiers that differ only in that would count as one, and a SET would be taken "
-                + "for one that was processed already (RFC 7519, section 4.1.7: a jti is case-sensitive). ";
+        String problem = "The table " + table + " of the easyssf receiver does not compare the columns ISSUER and "
+                + idColumn(table) + " exactly: their collation ignores case, accents, trailing spaces or the "
+                + "difference between two ways to write one character, as the default collations of MySQL and "
+                + "MariaDB and their utf8mb4_bin do. Two identifiers that differ only in that would count as one, "
+                + "and a SET would be taken for one that was processed already (RFC 7519, section 4.1.7: a jti is "
+                + "case-sensitive). ";
         List<String> statements = exactIdentifierStatements(table, databaseProductName);
         if (!statements.isEmpty()) {
             return problem + "Run " + statements + ", see "
@@ -304,23 +308,38 @@ public final class JdbcSsfSchema {
         }
         return problem + "On MySQL run " + exactIdentifierStatements(table, MYSQL) + ", see " + MYSQL_SCHEMA_LOCATION
                 + ", on MariaDB " + MARIADB_SCHEMA_LOCATION + "; on another database give the two columns a "
-                + "collation that is case-sensitive and accent-sensitive.";
+                + "collation that compares by code point and does not ignore trailing spaces.";
     }
 
     /**
      * Tells whether a table compares its identifiers exactly, that is whether the
-     * collation of the columns {@code ISSUER} and {@code JTI} (or {@code ID}) is
-     * sensitive to case and accents. The default ones of MySQL and MariaDB are not: two
+     * collation of the columns {@code ISSUER} and {@code JTI} (or {@code ID}) takes two
+     * different texts for different. The default ones of MySQL and MariaDB do not: two
      * SETs whose {@code jti} differ in the case of a letter would share a row, and the
      * second would be skipped as a duplicate and acknowledged without its handlers having
      * run.
      *
      * <p>
      * The answer comes from the table itself, as JDBC does not tell the collation of a
-     * column: a row with identifiers nothing else uses is inserted, looked for under the
-     * same identifiers in upper case and with an accent, and deleted. Should the process
-     * die in between, the row goes like any other after the retention time. Trailing
-     * spaces are not looked at; SQL Server ignores them in every collation.
+     * column: a row with identifiers nothing else uses is inserted, looked for under
+     * identifiers that are other ones, and deleted. Should the process die in between,
+     * the row goes like any other after the retention time. The other identifiers differ
+     * in what collations are known to ignore:
+     * <ul>
+     * <li>the case of the letters and an accent, as the default collations of MySQL and
+     * MariaDB do,</li>
+     * <li>a trailing space, as the collations of MySQL older than 8.0 and all but the
+     * {@code nopad} ones of MariaDB do, {@code utf8mb4_bin} among them, and SQL Server in
+     * every collation, which the stores can therefore not be used with,</li>
+     * <li>the two ways to write a letter with an accent, as one character and as the
+     * letter with a combining accent (Unicode Standard Annex #15, canonical equivalence),
+     * which every collation that follows the Unicode Collation Algorithm takes for the
+     * same, a case-sensitive and accent-sensitive one like {@code utf8mb4_0900_as_cs} as
+     * well,</li>
+     * <li>a character such a collation may give no weight, U+200B.</li>
+     * </ul>
+     * A collation that compares by code point and does not pad passes, and it is hard to
+     * think of another one that does.
      * @param table the name of a table of the stores, which exists and has the columns of
      * this release
      * @throws SsfJdbcException if a statement fails
@@ -328,9 +347,10 @@ public final class JdbcSsfSchema {
     public static boolean comparesIdentifiersExactly(SsfJdbcOperations jdbc, String table) {
         String id = idColumn(table);
         String unique = UUID.randomUUID().toString();
-        String probe = "easyssf-probe-" + unique;
-        String upperCase = probe.toUpperCase(Locale.ROOT);
-        String accent = "easyssf-prob\u00e9-" + unique;
+        // with an accent, written as one character
+        String probe = "easyssf-prob\u00e9-" + unique;
+        List<String> others = List.of(probe.toUpperCase(Locale.ROOT), "easyssf-probe-" + unique,
+                "easyssf-probe\u0301-" + unique, probe + " ", "easyssf-\u200Bprob\u00e9-" + unique);
         long now = System.currentTimeMillis();
         if (table.endsWith(PROCESSED_SET)) {
             jdbc.update(
@@ -353,9 +373,15 @@ public final class JdbcSsfSchema {
                 throw new IllegalStateException("Could not tell how the table " + table
                         + " of the easyssf receiver compares identifiers: the row inserted to find out is gone");
             }
+            String in = " IN (" + String.join(", ", Collections.nCopies(others.size(), "?")) + ")";
+            List<Object> arguments = new ArrayList<>();
+            arguments.add(probe);
+            arguments.addAll(others);
+            arguments.addAll(others);
+            arguments.add(probe);
             int confused = jdbc
-                .query(count + "(ISSUER = ? AND " + id + " IN (?, ?)) OR (ISSUER IN (?, ?) AND " + id + " = ?)",
-                        (row) -> row.getInt(1), probe, upperCase, accent, upperCase, accent, probe)
+                .query(count + "(ISSUER = ? AND " + id + in + ") OR (ISSUER" + in + " AND " + id + " = ?)",
+                        (row) -> row.getInt(1), arguments.toArray())
                 .get(0);
             return confused == 0;
         }

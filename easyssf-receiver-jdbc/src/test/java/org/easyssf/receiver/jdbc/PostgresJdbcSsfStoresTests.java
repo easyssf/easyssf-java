@@ -47,12 +47,16 @@ class PostgresJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
         // PostgreSQL compares exactly unless a column is given a collation that does not
         jdbc.execute("CREATE COLLATION IF NOT EXISTS EASYSSF_IGNORES_CASE "
                 + "(provider = icu, locale = 'und-u-ks-level1', deterministic = false)");
+        // sensitive to case and accents, but takes the two ways to write a letter with
+        // an accent for the same
+        jdbc.execute("CREATE COLLATION IF NOT EXISTS EASYSSF_UNICODE "
+                + "(provider = icu, locale = 'und', deterministic = false)");
         return jdbc;
     }
 
     @Override
-    protected String typeThatIgnoresCase() {
-        return "VARCHAR(255) COLLATE EASYSSF_IGNORES_CASE";
+    protected List<String> typesThatCompareInexactly() {
+        return List.of("VARCHAR(255) COLLATE EASYSSF_IGNORES_CASE", "VARCHAR(255) COLLATE EASYSSF_UNICODE");
     }
 
 }
