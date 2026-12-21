@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.List;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.poll.SsfPendingAck;
 import org.easyssf.receiver.poll.SsfPollAckStore;
 
@@ -114,6 +115,10 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         if (description != null && description.length() > MAX_DESCRIPTION_LENGTH) {
             description = description.substring(0, MAX_DESCRIPTION_LENGTH);
         }
+        // text for a person, which may quote what the transmitter sent: without U+0000,
+        // which PostgreSQL does not take, and without half a surrogate pair, which the
+        // cut above may have left
+        description = SsfUnicode.storable(description);
         try {
             this.jdbc.update(this.insert, issuer, ack.jti(), ack.errorCode(), description, now.toEpochMilli());
         }

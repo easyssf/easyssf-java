@@ -716,6 +716,10 @@ class SsfPollerTests {
                 if (ack.jti().indexOf('\0') >= 0) {
                     throw new IllegalStateException("invalid byte sequence for encoding \"UTF8\": 0x00");
                 }
+                String description = ack.errorDescription();
+                if (description != null && (description.indexOf('\0') >= 0 || !SsfUnicode.isWellFormed(description))) {
+                    throw new IllegalStateException("invalid byte sequence for encoding \"UTF8\" in the description");
+                }
                 super.record(key, ack);
             }
 
@@ -771,6 +775,35 @@ class SsfPollerTests {
         assertThat(transmitter.reportedErrors()).containsOnlyKeys("\uD800");
         assertThat(transmitter.reportedErrors().get("\uD800")).asString().contains("invalid_request");
         assertThat(this.poller.getLastPollError()).isNull();
+        assertThat(this.poller.pollNow()).isZero();
+    }
+
+    @Test
+    void reportOfASetListedUnderAnotherJtiDoesNotCarryWhatAStoreCannotKeep() {
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        // the key is fine, so the report goes to the store, and its description names
+        // the jti of the SET, which holds U+0000 or is not Unicode
+        transmitter.queueSet("listed-1", transmitter
+            .signSet(transmitter.setClaims("CaepSessionRevoked", opaque("s")).jwtID("order-\u0000-1").build()));
+        transmitter.queueSet("listed-2",
+                transmitter.signSet(transmitter.setClaims("CaepSessionRevoked", opaque("s"))
+                    .jwtID("PLACEHOLDER")
+                    .build()
+                    .toString()
+                    .replace("PLACEHOLDER", "order-\\uD800-2")));
+        String fine = queue("session-1");
+
+        assertThat(this.poller.pollNow()).isEqualTo(3);
+
+        assertThat(this.handled).containsExactly(fine);
+        assertThat(transmitter.acknowledgedSets()).containsExactly(fine);
+        assertThat(transmitter.reportedErrors()).containsOnlyKeys("listed-1", "listed-2");
+        assertThat(transmitter.reportedErrors().get("listed-1")).asString()
+            .contains("invalid_request", "order-\uFFFD-1", "listed-1")
+            .doesNotContain("\u0000");
+        assertThat(transmitter.reportedErrors().get("listed-2")).asString().contains("order-\uFFFD-2");
+        assertThat(this.poller.getLastPollError()).isNull();
+        assertThat(this.poller.getPendingAckCount()).isZero();
         assertThat(this.poller.pollNow()).isZero();
     }
 

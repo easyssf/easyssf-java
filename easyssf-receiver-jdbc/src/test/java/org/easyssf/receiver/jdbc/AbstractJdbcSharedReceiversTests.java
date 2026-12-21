@@ -153,6 +153,26 @@ abstract class AbstractJdbcSharedReceiversTests {
     }
 
     @Test
+    void setListedUnderAnotherJtiThanItsOwnWhichHoldsNulIsReportedAndNotDeliveredAgain() {
+        Receiver receiver = receiver();
+        // the key is one the store keeps, the description of the error names the jti of
+        // the SET, with U+0000, which PostgreSQL takes in no text column
+        this.transmitter.queueSet("listed-1", setWithJti("order-\\u0000-1"));
+        String fine = queue("session-2");
+
+        receiver.poller.pollNow();
+
+        assertThat(receiver.handled).containsExactly(fine);
+        assertThat(this.transmitter.acknowledgedSets()).containsExactly(fine);
+        assertThat(this.transmitter.reportedErrors()).containsOnlyKeys("listed-1");
+        assertThat(this.transmitter.reportedErrors().get("listed-1")).asString()
+            .contains("invalid_request", "order-\uFFFD-1");
+        assertThat(receiver.poller.getLastPollError()).isNull();
+        assertThat(this.ackStore.size(this.transmitter.issuer())).isZero();
+        assertThat(receiver.poller.pollNow()).isZero();
+    }
+
+    @Test
     void setsWhoseJtiDifferOnlyInCaseAreAllHandledAndAcknowledged() {
         Receiver receiver = receiver();
         // RFC 7519, section 4.1.7: a jti is case-sensitive. A table that compares

@@ -511,13 +511,22 @@ public class SsfPoller {
      * are error reports, the verifier rejects such a SET; the key of a SET in the
      * response, under which a SET with another {@code jti} is reported, is whatever the
      * transmitter sent.
+     *
+     * <p>
+     * The description of an error is text for a person and may quote what the transmitter
+     * sent, the {@code jti} of a SET listed under another one for instance: what a
+     * database does not keep is replaced in it, see {@link SsfUnicode#storable}, so that
+     * the report can be stored.
      * @return whether it was kept; not if the {@code jti} is longer than
      * {@link #MAX_REPORTED_JTI_LENGTH} or {@link #MAX_UNSTORED_ACKS} are waiting already
      * for this key. The SET is not settled then, as the transmitter is not told and
      * delivers it again
      */
-    private boolean record(String key, SsfPendingAck ack) {
-        String jti = ack.jti();
+    private boolean record(String key, SsfPendingAck reported) {
+        String jti = reported.jti();
+        String description = SsfUnicode.storable(reported.errorDescription());
+        SsfPendingAck ack = Objects.equals(description, reported.errorDescription()) ? reported
+                : SsfPendingAck.error(jti, reported.errorCode(), description);
         if (storable(jti)) {
             this.ackStore.record(key, ack);
             return true;

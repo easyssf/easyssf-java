@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * The tests of the JDBC stores, run against H2 by {@link JdbcSsfStoresTests} and against
@@ -44,10 +45,11 @@ abstract class AbstractJdbcSsfStoresTests {
     protected abstract SsfJdbcOperations emptyDatabase();
 
     /**
-     * Returns the type of a column that keeps 255 characters and compares them without
-     * regard to case, as the default collation of MySQL does.
+     * Returns the types of a column that keeps 255 characters and takes two different
+     * texts for the same: the first without regard to case, as the default collation of
+     * MySQL does, the others in what else the database has to offer.
      */
-    protected abstract String typeThatIgnoresCase();
+    protected abstract List<String> typesThatCompareInexactly();
 
     @BeforeEach
     void createTables() {
@@ -229,7 +231,7 @@ abstract class AbstractJdbcSsfStoresTests {
     }
 
     @Test
-    void tableThatComparesIdentifiersWithoutRegardToCaseIsChangedOnMySqlAndMariaDbAndReportedOtherwise() {
+    void tableThatDoesNotCompareIdentifiersExactlyIsChangedOnMySqlAndMariaDbAndReportedOtherwise() {
         record Table(String name, List<String> create, Runnable store) {
         }
         List<Table> tables = List.of(
@@ -241,40 +243,120 @@ abstract class AbstractJdbcSsfStoresTests {
                         this::ackStore));
         String database = this.jdbc.databaseProductName();
         boolean changeable = "MySQL".equals(database) || "MariaDB".equals(database);
-        for (Table table : tables) {
-            assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(table.name()).isTrue();
-            this.jdbc.execute("DROP TABLE " + table.name());
-            // the table as a database with a collation like the default one of MySQL
-            // creates it
-            table.create()
-                .stream()
-                .map((statement) -> statement.replaceAll("(ISSUER|JTI|ID) VARCHAR\\(255\\) NOT NULL",
-                        "$1 " + typeThatIgnoresCase() + " NOT NULL"))
-                .forEach(this.jdbc::execute);
-            assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(table.name()).isFalse();
-            // the probe leaves no row behind
-            assertThat(count(table.name())).isZero();
+        assertThat(typesThatCompareInexactly()).isNotEmpty();
+        for (String type : typesThatCompareInexactly()) {
+            for (Table table : tables) {
+                String name = table.name() + " as " + type;
+                assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(name).isTrue();
+                this.jdbc.execute("DROP TABLE " + table.name());
+                // the table as a database with such a collation creates it
+                table.create()
+                    .stream()
+                    .map((statement) -> statement.replaceAll("(ISSUER|JTI|ID) VARCHAR\\(255\\) NOT NULL",
+                            "$1 " + type + " NOT NULL"))
+                    .forEach(this.jdbc::execute);
+                assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(name).isFalse();
+                // the probe leaves no row behind
+                assertThat(count(table.name())).isZero();
 
-            assertThatIllegalStateException().as(table.name())
-                .isThrownBy(table.store()::run)
-                .withMessageContaining(table.name())
-                .withMessageContaining("without regard to case or accents")
-                .withMessageContaining(
-                        "MariaDB".equals(database) ? "COLLATE utf8mb4_nopad_bin" : "COLLATE utf8mb4_0900_bin")
-                .withMessageContaining("MariaDB".equals(database) ? "schema-mariadb.sql" : "schema-mysql.sql");
-            // where tables may not be changed, the store is the one that reports it
-            JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), false, null);
-            if (changeable) {
-                JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null);
-                assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(table.name()).isTrue();
-                table.store().run();
-            }
-            else {
-                assertThatIllegalStateException().as(table.name())
-                    .isThrownBy(() -> JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null))
-                    .withMessageContaining("without regard to case or accents");
+                assertThatIllegalStateException().as(name)
+                    .isThrownBy(table.store()::run)
+                    .withMessageContaining(table.name())
+                    .withMessageContaining("does not compare the columns ISSUER and")
+                    .withMessageContaining(
+                            "MariaDB".equals(database) ? "COLLATE utf8mb4_nopad_bin" : "COLLATE utf8mb4_0900_bin")
+                    .withMessageContaining("MariaDB".equals(database) ? "schema-mariadb.sql" : "schema-mysql.sql");
+                // where tables may not be changed, the store is the one that reports it
+                JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), false, null);
+                if (changeable) {
+                    JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null);
+                    assertThat(JdbcSsfSchema.comparesIdentifiersExactly(this.jdbc, table.name())).as(name).isTrue();
+                    table.store().run();
+                }
+                else {
+                    assertThatIllegalStateException().as(name)
+                        .isThrownBy(
+                                () -> JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null))
+                        .withMessageContaining("does not compare the columns ISSUER and");
+                    this.jdbc.execute("DROP TABLE " + table.name());
+                    JdbcSsfSchema.prepareTable(this.jdbc, table.name(), table.create(), true, null);
+                }
             }
         }
+    }
+
+    @Test
+    void identifiersThatDifferInATrailingSpaceOrInTheWayAnAccentIsWrittenAreDifferentOnes() {
+        JdbcSsfJtiDedupStore dedup = dedupStore();
+        // a jti is compared as it is, code point for code point (RFC 7519, section
+        // 4.1.7, and section 7.1 on comparing strings: no Unicode Normalization)
+        assertThat(dedup.seenBefore(set("order-X"))).isFalse();
+        assertThat(dedup.seenBefore(set("order-X "))).isFalse();
+        assertThat(dedup.seenBefore(set("caf\u00e9"))).isFalse();
+        assertThat(dedup.seenBefore(set("cafe\u0301"))).isFalse();
+        assertThat(dedup.seenBefore(set("ca\u200Bf\u00e9"))).isFalse();
+        assertThat(dedup.seenBefore(set(ISSUER + " ", "order-X"))).isFalse();
+        assertThat(count("EASYSSF_PROCESSED_SET")).isEqualTo(6);
+        assertThat(dedup.seenBefore(set("order-X "))).isTrue();
+
+        JdbcSsfPollAckStore acks = ackStore();
+        acks.record(ISSUER, SsfPendingAck.ack("order-X"));
+        acks.record(ISSUER, SsfPendingAck.ack("order-X "));
+        acks.record(ISSUER, SsfPendingAck.ack("caf\u00e9"));
+        acks.record(ISSUER, SsfPendingAck.ack("cafe\u0301"));
+        acks.remove(ISSUER, List.of("order-X", "caf\u00e9"));
+        assertThat(acks.pending(ISSUER, 10)).extracting(SsfPendingAck::jti)
+            .containsExactlyInAnyOrder("order-X ", "cafe\u0301");
+
+        JdbcSsfTokenRevocationStore revocations = revocationStore();
+        revocations.revokeSession(ISSUER, "session-X");
+        revocations.revokeSession(ISSUER, "caf\u00e9");
+        assertThat(revocations.isSessionRevoked(ISSUER, "session-X ")).isFalse();
+        assertThat(revocations.isSessionRevoked(ISSUER, "cafe\u0301")).isFalse();
+        assertThat(revocations.isSessionRevoked(ISSUER, "caf\u00e9")).isTrue();
+    }
+
+    @Test
+    void errorDescriptionADatabaseDoesNotKeepIsStoredWithTheCharactersReplaced() {
+        JdbcSsfPollAckStore store = ackStore();
+        // U+0000, which PostgreSQL takes in no text column, and a description cut in the
+        // middle of a surrogate pair
+        store.record(ISSUER, SsfPendingAck.error("jti-1", "invalid_request", "The SET has the jti 'a\u0000b'"));
+        store.record(ISSUER, SsfPendingAck.error("jti-2", "invalid_request", "x".repeat(1023) + "\uD83D\uDE00"));
+        store.record(ISSUER, SsfPendingAck.error("jti-3", "invalid_request", "half \uD83D of a pair"));
+        assertThat(store.pending(ISSUER, 10)).extracting(SsfPendingAck::jti, SsfPendingAck::errorDescription)
+            .containsExactlyInAnyOrder(tuple("jti-1", "The SET has the jti 'a\uFFFDb'"),
+                    tuple("jti-2", "x".repeat(1023) + "\uFFFD"), tuple("jti-3", "half \uFFFD of a pair"));
+    }
+
+    @Test
+    void sessionWhoseIdLooksLikeTheHashOfAnotherIsNotRevokedWithIt() {
+        JdbcSsfTokenRevocationStore store = revocationStore();
+        String longSession = "s".repeat(300);
+        String kept = JdbcSsfTokenRevocationStore.column(longSession);
+        assertThat(kept).startsWith("easyssf:sha256:").hasSize(15 + 64);
+        store.revokeSession(ISSUER, longSession);
+        store.revokeSubject(ISSUER, longSession, NOW);
+        // the text the row of the long id holds is the id of another session
+        assertThat(store.isSessionRevoked(ISSUER, kept)).isFalse();
+        assertThat(store.getSubjectRevokedAt(ISSUER, kept)).isNull();
+        assertThat(store.isRevoked(ISSUER, kept, kept, NOW.minusSeconds(1))).isFalse();
+        assertThat(store.isSessionRevoked(ISSUER, longSession)).isTrue();
+        // which can be revoked on its own, as can any text in that namespace
+        store.revokeSession(ISSUER, kept);
+        store.revokeSession(ISSUER, "easyssf:sha256:");
+        assertThat(store.isSessionRevoked(ISSUER, kept)).isTrue();
+        assertThat(store.isSessionRevoked(ISSUER, "easyssf:sha256:")).isTrue();
+        assertThat(store.isSessionRevoked(ISSUER, "easyssf:sha256:0")).isFalse();
+        assertThat(count("EASYSSF_REVOCATION")).isEqualTo(4);
+        // an issuer is kept the same way
+        store.revokeSession("https://idp.example/" + "t".repeat(300), "session-1");
+        assertThat(store.isSessionRevoked(JdbcSsfTokenRevocationStore.column("https://idp.example/" + "t".repeat(300)),
+                "session-1"))
+            .isFalse();
+        // text that only resembles the namespace is kept as it is
+        assertThat(JdbcSsfTokenRevocationStore.column("EASYSSF:sha256:abc")).isEqualTo("EASYSSF:sha256:abc");
+        assertThat(JdbcSsfTokenRevocationStore.column("easyssf:sha256")).isEqualTo("easyssf:sha256");
     }
 
     private List<String> statements(String resource) {
