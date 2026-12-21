@@ -44,7 +44,15 @@ class PostgresJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
         for (String table : TABLES) {
             jdbc.execute("DROP TABLE IF EXISTS " + table);
         }
+        // PostgreSQL compares exactly unless a column is given a collation that does not
+        jdbc.execute("CREATE COLLATION IF NOT EXISTS EASYSSF_IGNORES_CASE "
+                + "(provider = icu, locale = 'und-u-ks-level1', deterministic = false)");
         return jdbc;
+    }
+
+    @Override
+    protected String typeThatIgnoresCase() {
+        return "VARCHAR(255) COLLATE EASYSSF_IGNORES_CASE";
     }
 
 }

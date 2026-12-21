@@ -78,7 +78,8 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
      * The longest {@code jti} a SET may have, in characters. RFC 7519 sets no limit, but
      * the {@code jti} is what the receiver remembers a SET by, and the JDBC stores keep
      * it in a column of this length: a SET with a longer one could neither be recorded as
-     * processed nor be acknowledged, and would be delivered again for good.
+     * processed nor be acknowledged, and would be delivered again for good. For the same
+     * reason a {@code jti} may not hold U+0000, which PostgreSQL does not keep.
      */
     public static final int MAX_JTI_LENGTH = 255;
 
@@ -338,6 +339,12 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         if (claims.getJWTID().length() > MAX_JTI_LENGTH) {
             throw invalid(SsfSetVerificationException.INVALID_REQUEST,
                     "The jti claim of the SET is longer than " + MAX_JTI_LENGTH + " characters", null);
+        }
+        if (claims.getJWTID().indexOf('\0') >= 0) {
+            // Unicode, and JSON can write it (RFC 8259, section 7), but PostgreSQL does
+            // not take it in a text column: the SET could not be recorded as processed
+            throw invalid(SsfSetVerificationException.INVALID_REQUEST,
+                    "The jti claim of the SET holds the character U+0000", null);
         }
         Date issuedAt = claims.getIssueTime();
         if (issuedAt == null) {

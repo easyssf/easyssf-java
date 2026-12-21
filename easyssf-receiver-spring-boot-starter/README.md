@@ -510,7 +510,21 @@ the state is kept in its database instead, without further configuration:
   the receiver create and upgrade the tables itself. If a table or a column is missing the application
   fails on startup with the statements to run, rather than on the first event. The stores use plain SQL (`VARCHAR`,
   `BIGINT`, no vendor syntax; a result limit is applied by the JDBC driver) and are tested on H2,
-  PostgreSQL and MySQL.
+  PostgreSQL, MySQL and MariaDB.
+- **MySQL and MariaDB**: the tables keep identifiers, the issuer and the `jti` of a SET, the id of a
+  session, a subject, which are compared exactly: a `jti` is case-sensitive (RFC 7519, section 4.1.7).
+  The default collations of MySQL and MariaDB compare without regard to case or accents, so after
+  `schema.sql` run
+  [`schema-mysql.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)
+  or
+  [`schema-mariadb.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql),
+  which give the identifier columns a collation that compares by code point. They rebuild the
+  tables, and an installation of 0.9.0 or earlier needs them too. With `initialize-schema=always`
+  the receiver runs them on startup. The stores check on startup how their table compares, on any
+  database, by inserting a row, looking for it in upper case and with an accent, and deleting it;
+  the application fails with the statements to run if the table would take two identifiers for
+  one. With MariaDB use the JDBC driver of MariaDB: the one of MySQL reports a MariaDB server as
+  MySQL, whose collation it does not know.
 - **Several instances**: a SET is claimed before its handlers run and marked processed afterwards. An
   instance that receives a SET another one is handling leaves it for the transmitter's redelivery,
   neither handling nor acknowledging it, so a handler failure on the first instance is not masked by
@@ -518,7 +532,10 @@ the state is kept in its database instead, without further configuration:
   `easyssf.receiver.dedup.lease` (60 seconds) while the handlers run; a claim that was not renewed
   for the lease counts as abandoned by a crashed instance and the SET is handled again. The guarantee
   is therefore at-least-once processing with concurrent deliveries suppressed, not exactly once:
-  handlers stay idempotent and key their side effects by `eventContext.idempotencyKey()`.
+  handlers stay idempotent and key their side effects by `eventContext.idempotencyKey()`, the issuer
+  and the `jti` joined with `::`. With several transmitters whose issuers you do not choose, key by
+  the two apart: the joined text is the same for the issuer `https://a` with the `jti` `b::c` and
+  the issuer `https://a::b` with the `jti` `c`.
 - **Upgrading**: from 0.1.0 or 0.2.0 run `migration/V0_3_0__dedup_state_and_poll_acks.sql`, which adds
   the column `STATE` to `EASYSSF_PROCESSED_SET` and creates `EASYSSF_POLL_ACK`; from 0.3.0 or earlier run
   `migration/V0_4_0__state_changed_at.sql`, which renames `PROCESSED_AT` to `STATE_CHANGED_AT`. With
@@ -536,7 +553,7 @@ the state is kept in its database instead, without further configuration:
   their SQL, over a `DataSource` (`DataSourceSsfJdbcOperations`) or, in Spring Boot, the `JdbcTemplate`
   of the application, so its transactions and exception translation apply.
 - The stores use plain SQL (timestamps are stored as milliseconds since the epoch) and were tested
-  with H2, PostgreSQL and MySQL. The revocation table is only used by resource servers. Sessions of an
+  with H2, PostgreSQL, MySQL and MariaDB. The revocation table is only used by resource servers. Sessions of an
   OIDC client are not affected, see `SsfSessionTerminator`.
 
 ## Sizing

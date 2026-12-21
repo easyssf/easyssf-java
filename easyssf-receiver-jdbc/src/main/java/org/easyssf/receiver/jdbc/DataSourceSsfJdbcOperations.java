@@ -98,6 +98,17 @@ public class DataSourceSsfJdbcOperations implements SsfJdbcOperations {
         }
     }
 
+    @Override
+    public String databaseProductName() {
+        try (Connection connection = this.dataSource.getConnection()) {
+            return connection.getMetaData().getDatabaseProductName();
+        }
+        catch (SQLException ex) {
+            throw new SsfJdbcException("Could not read the name of the database: " + ex.getMessage(), ex.getSQLState(),
+                    ex);
+        }
+    }
+
     private static void bind(PreparedStatement statement, Object... args) throws SQLException {
         for (int i = 0; i < args.length; i++) {
             statement.setObject(i + 1, args[i]);

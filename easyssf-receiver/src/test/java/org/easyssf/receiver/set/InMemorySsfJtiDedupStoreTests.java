@@ -45,6 +45,22 @@ class InMemorySsfJtiDedupStoreTests {
     }
 
     @Test
+    void setsOfTwoIssuersWhoseIssuerAndJtiJoinToTheSameTextAreDifferentSets() {
+        InMemorySsfJtiDedupStore store = new InMemorySsfJtiDedupStore(10);
+        SsfEventToken first = set("https://idp.example", "tenant::jti-1");
+        SsfEventToken second = set("https://idp.example::tenant", "jti-1");
+        assertThat(first.idempotencyKey()).isEqualTo(second.idempotencyKey());
+
+        SsfJtiDedupStore.Claim claim = store.claim(first);
+        assertThat(claim.isNew()).isTrue();
+        store.processed(first, claim);
+        // not the SET that was processed
+        assertThat(store.claim(second).isNew()).isTrue();
+        assertThat(store.claim(first)).isEqualTo(SsfJtiDedupStore.Claim.processed());
+        assertThat(store.size()).isEqualTo(2);
+    }
+
+    @Test
     void abandonedClaimIsTakenOverAfterTheLease() {
         this.store.setLease(Duration.ofSeconds(30));
         Claim first = this.store.claim(set("jti-1"));

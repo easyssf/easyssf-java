@@ -228,6 +228,17 @@ class SsfPushHandlerTests {
     }
 
     @Test
+    void rejectsSetWithAJtiThatHoldsNul() throws Exception {
+        String set = transmitter.signSet(transmitter.setClaims("CaepSessionRevoked", opaque("session-1"))
+            .audience(TestTransmitter.AUDIENCE)
+            .jwtID("order-\u0000-1")
+            .build());
+        SsfPushResponse response = push(AUTHORIZATION, set);
+        assertThat(response.status()).isEqualTo(400);
+        assertThat(error(response)).containsEntry("err", "invalid_request");
+    }
+
+    @Test
     void rejectsSetWithTextThatIsNotUnicode() throws Exception {
         // an escaped surrogate without its pair (RFC 8259, section 8.2), as jti and in
         // a claim the receiver does not read

@@ -1,0 +1,63 @@
+package org.easyssf.receiver.jdbc;
+
+import java.sql.SQLException;
+import java.util.List;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.mariadb.jdbc.MariaDbDataSource;
+import org.testcontainers.mariadb.MariaDBContainer;
+
+/**
+ * The stores on MariaDB, in a Testcontainers container shared by the tests of the class.
+ * Tagged {@code database}: the normal build excludes it, {@code -Pdatabase-tests} runs it
+ * (Docker required).
+ */
+@Tag("database")
+class MariaDbJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
+
+    private static final String IMAGE = "mariadb:11.8";
+
+    private static final List<String> TABLES = List.of("EASYSSF_PROCESSED_SET", "EASYSSF_REVOCATION",
+            "APP_SSF_PROCESSED_SET", "OTHER_REVOCATION", "EASYSSF_POLL_ACK");
+
+    private static MariaDBContainer mariadb;
+
+    @BeforeAll
+    static void startDatabase() {
+        mariadb = new MariaDBContainer(IMAGE);
+        mariadb.start();
+    }
+
+    @AfterAll
+    static void stopDatabase() {
+        mariadb.stop();
+    }
+
+    @Override
+    protected SsfJdbcOperations emptyDatabase() {
+        MariaDbDataSource dataSource = new MariaDbDataSource();
+        try {
+            dataSource.setUrl(mariadb.getJdbcUrl());
+            dataSource.setUser(mariadb.getUsername());
+            dataSource.setPassword(mariadb.getPassword());
+        }
+        catch (SQLException ex) {
+            throw new IllegalStateException(ex);
+        }
+        SsfJdbcOperations jdbc = new DataSourceSsfJdbcOperations(dataSource);
+        for (String table : TABLES) {
+            jdbc.execute("DROP TABLE IF EXISTS " + table);
+        }
+        return jdbc;
+    }
+
+    @Override
+    protected String typeThatIgnoresCase() {
+        // the default collation of MariaDB before 11.5, named so that the test does not
+        // depend on the one of the server
+        return "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci";
+    }
+
+}

@@ -73,7 +73,9 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
      * @param tablePrefix the prefix of the table name, see
      * {@link JdbcSsfSchema#DEFAULT_TABLE_PREFIX}
      * @throws IllegalStateException if the table exists without the {@code STATE} column
-     * of easyssf 0.3.0, with the statement that adds it
+     * of easyssf 0.3.0, with the statement that adds it, or if it does not tell a
+     * {@code jti} from one that differs in case or accents, see
+     * {@link JdbcSsfSchema#comparesIdentifiersExactly}
      */
     public JdbcSsfJtiDedupStore(SsfJdbcOperations jdbc, String tablePrefix) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
@@ -98,7 +100,8 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
 
     /**
      * Fails with the statements to run if the table predates this release: {@code STATE}
-     * came with 0.3.0, {@code STATE_CHANGED_AT} with 0.4.0.
+     * came with 0.3.0, {@code STATE_CHANGED_AT} with 0.4.0. Or if it compares identifiers
+     * without regard to case or accents.
      */
     private void requireCurrentColumns(String tablePrefix) {
         if (!this.jdbc.tableExists(this.table)) {
@@ -112,6 +115,7 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
                     + ". Run " + missing.stream().map(JdbcSsfSchema.Upgrade::statement).toList()
                     + " or the migration scripts in " + JdbcSsfSchema.MIGRATION_LOCATION);
         }
+        JdbcSsfSchema.requireExactIdentifiers(this.jdbc, this.table);
     }
 
     public void setRetention(Duration retention) {

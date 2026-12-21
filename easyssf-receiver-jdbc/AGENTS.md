@@ -12,11 +12,17 @@ The JDBC stores of the receiver in plain SQL, over the small `SsfJdbcOperations`
   that the scripts end at the current schema. Prefer standard SQL to dialect features; a result limit goes
   through `SsfJdbcOperations.query(sql, maxRows, ...)` (the driver's `setMaxRows`), not through
   `FETCH FIRST` or `LIMIT`.
-- Tests run on H2 in the normal build. `PostgresJdbcSsfStoresTests` and `MySqlJdbcSsfStoresTests`
-  are tagged `database`, run in Testcontainers and are excluded by default:
+- Identifier columns (`ISSUER`, `JTI`, `ID`) are compared exactly. `schema.sql` cannot say so in
+  standard SQL, so `JdbcSsfSchema.exactIdentifierStatements` holds the statements MySQL and MariaDB
+  need on top (`schema-mysql.sql`, `schema-mariadb.sql`, checked against it by a test), `prepareTable`
+  runs them where it may create tables, and every store calls `requireExactIdentifiers` in its
+  constructor. A new table with an identifier column gets all three, and a row for the probe in
+  `comparesIdentifiersExactly`.
+- Tests run on H2 in the normal build. `PostgresJdbcSsfStoresTests`, `MySqlJdbcSsfStoresTests` and
+  `MariaDbJdbcSsfStoresTests` are tagged `database`, run in Testcontainers and are excluded by default:
   `./mvnw -pl easyssf-receiver-jdbc -Pdatabase-tests verify` (Docker). Run them when the SQL or the
   schema changes. All share `AbstractJdbcSsfStoresTests`; add store tests there.
-  `AbstractJdbcSharedReceiversTests` (same three databases) runs two receivers against one
+  `AbstractJdbcSharedReceiversTests` (same four databases) runs two receivers against one
   `TestTransmitter` on shared stores: a SET handled by one instance and skipped by the others,
   acknowledgements handed over between instances, the race where one instance acknowledges a SET
   another is still handling, the at-least-once path (an instance dies after its handler and before

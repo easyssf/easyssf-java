@@ -58,4 +58,15 @@ public interface SsfJdbcOperations {
      */
     boolean tableExists(String table);
 
+    /**
+     * The name of the database as its JDBC driver reports it
+     * ({@code DatabaseMetaData.getDatabaseProductName()}), {@code MySQL} or
+     * {@code PostgreSQL} for instance. {@link JdbcSsfSchema} takes it to choose the
+     * statements only one database needs.
+     * @return the name, or {@code null} if it is not known, which this default returns
+     */
+    default String databaseProductName() {
+        return null;
+    }
+
 }

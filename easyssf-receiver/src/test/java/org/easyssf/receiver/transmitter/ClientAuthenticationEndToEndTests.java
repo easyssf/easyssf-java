@@ -115,6 +115,20 @@ class ClientAuthenticationEndToEndTests {
     }
 
     @Test
+    void transmitterThatKnowsNoKeyOfTheClientRefusesEveryAssertion() throws Exception {
+        // without arguments: has to compile next to the overloads for keys and for
+        // certificates
+        transmitter.requirePrivateKeyJwt();
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
+                    keyPair("RSA", 2048).getPrivate(), "key-1");
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(tokenProvider::getAccessToken);
+        assertThat(transmitter.clientAuthenticationFailures())
+            .containsExactly("The client assertion is not signed with a key of the client");
+        assertThat(tokenRequests(transmitter)).isZero();
+    }
+
+    @Test
     void expiredAssertionAndAssertionForAnotherAudienceAreRefused() throws Exception {
         KeyPair keyPair = keyPair("RSA", 2048);
         transmitter.requirePrivateKeyJwt(publicKey(keyPair, "key-1"));

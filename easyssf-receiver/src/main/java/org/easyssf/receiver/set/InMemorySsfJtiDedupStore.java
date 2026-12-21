@@ -19,7 +19,13 @@ import org.easyssf.core.support.SsfAssert;
  */
 public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
 
-    private final Map<String, Known> entries;
+    /**
+     * By issuer and {@code jti} as a pair, not as the one string of
+     * {@link SsfEventToken#idempotencyKey()}, which is the same for the issuer
+     * {@code https://a} with the {@code jti} {@code b::c} and for the issuer
+     * {@code https://a::b} with the {@code jti} {@code c}.
+     */
+    private final Map<Key, Known> entries;
 
     /** a lock rather than synchronized, which pins virtual threads before JDK 24 */
     private final ReentrantLock lock = new ReentrantLock();
@@ -34,7 +40,7 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
         int maxEntries = Math.max(1, capacity);
         this.entries = new LinkedHashMap<>() {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Known> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<Key, Known> eldest) {
                 return size() > maxEntries;
             }
         };
@@ -57,7 +63,7 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
 
     @Override
     public Claim claim(SsfEventToken eventToken) {
-        String key = SsfJtiDedupStore.key(eventToken);
+        Key key = Key.of(eventToken);
         Instant now = this.clock.instant();
         this.lock.lock();
         try {
@@ -79,7 +85,7 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
         }
     }
 
-    private Claim grant(String key, Instant now) {
+    private Claim grant(Key key, Instant now) {
         long token = this.nextToken.incrementAndGet();
         this.entries.put(key, new Known(State.IN_PROGRESS, now, token));
         return Claim.granted(token);
@@ -88,7 +94,7 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
     @Override
     public void processed(SsfEventToken eventToken, Claim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
-        String key = SsfJtiDedupStore.key(eventToken);
+        Key key = Key.of(eventToken);
         this.lock.lock();
         try {
             Known entry = this.entries.get(key);
@@ -105,7 +111,7 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
     @Override
     public void forget(SsfEventToken eventToken, Claim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
-        String key = SsfJtiDedupStore.key(eventToken);
+        Key key = Key.of(eventToken);
         this.lock.lock();
         try {
             Known entry = this.entries.get(key);
@@ -121,7 +127,7 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
     @Override
     public Claim renew(SsfEventToken eventToken, Claim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
-        String key = SsfJtiDedupStore.key(eventToken);
+        Key key = Key.of(eventToken);
         this.lock.lock();
         try {
             Known entry = this.entries.get(key);
@@ -155,6 +161,14 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
     }
 
     private record Known(State state, Instant since, long token) {
+    }
+
+    private record Key(String issuer, String jti) {
+
+        static Key of(SsfEventToken eventToken) {
+            return new Key(eventToken.iss(), eventToken.jti());
+        }
+
     }
 
 }
