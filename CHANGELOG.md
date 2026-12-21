@@ -36,6 +36,7 @@ The notable changes of every release. The section of a version is the text of it
   `"\uD800"` (RFC 8259, section 8.2), in its header or anywhere in its claims, is rejected as
   `invalid_request` by `NimbusSsfSetVerifier`, see Fixed. It was accepted before unless the text
   was in a claim the verifier compares, the issuer for instance.
+- The Keycloak of the examples is 26.8.4 (was 26.8.2-3).
 
 ### Fixed
 
