@@ -15,7 +15,7 @@ The JDBC stores of the receiver in plain SQL, over the small `SsfJdbcOperations`
 - Identifier columns (`ISSUER`, `JTI`, `ID`) are compared exactly. `schema.sql` cannot say so in
   standard SQL, so `JdbcSsfSchema.exactIdentifierStatements` holds the statements MySQL and MariaDB
   need on top (`schema-mysql.sql`, `schema-mariadb.sql`, checked against it by a test), `prepareTable`
-  runs them where it may create tables, and every store calls `requireExactIdentifiers` in its
+  runs them when it creates a table and leaves an existing one alone, and every store calls `requireExactIdentifiers` in its
   constructor. A new table with an identifier column gets all three, and a row for the probe in
   `comparesIdentifiersExactly`.
 - Tests run on H2 in the normal build. `PostgresJdbcSsfStoresTests`, `MySqlJdbcSsfStoresTests` and

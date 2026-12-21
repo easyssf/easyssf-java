@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
-import java.util.Objects;
 
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
@@ -121,31 +120,11 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         // cut above may have left
         description = SsfUnicode.storable(description);
         try {
-            insert(issuer, ack, description, now);
+            this.jdbc.update(this.insert, issuer, ack.jti(), ack.errorCode(), description, now.toEpochMilli());
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             // recorded already, for example a SET delivered twice before it was
             // acknowledged
-        }
-    }
-
-    private void insert(String issuer, SsfPendingAck ack, String description, Instant now) {
-        try {
-            this.jdbc.update(this.insert, issuer, ack.jti(), ack.errorCode(), description, now.toEpochMilli());
-        }
-        catch (SsfJdbcDuplicateKeyException ex) {
-            throw ex;
-        }
-        catch (SsfJdbcException ex) {
-            String ascii = (description != null) ? description.replaceAll("[^\\x00-\\x7F]", "?") : null;
-            if (Objects.equals(ascii, description)) {
-                throw ex;
-            }
-            // a column whose character set is not Unicode, latin1 of an old MySQL
-            // installation, does not keep every description, the replacement character
-            // for one. The description is for a person; a report that is not kept means
-            // a SET that is delivered again for good
-            this.jdbc.update(this.insert, issuer, ack.jti(), ack.errorCode(), ascii, now.toEpochMilli());
         }
     }
 

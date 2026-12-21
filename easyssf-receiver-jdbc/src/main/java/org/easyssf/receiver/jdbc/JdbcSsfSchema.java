@@ -1,6 +1,5 @@
 package org.easyssf.receiver.jdbc;
 
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -187,7 +186,9 @@ public final class JdbcSsfSchema {
     }
 
     /**
-     * Makes sure a table exists and has the columns of this release.
+     * Makes sure a table exists and has the columns of this release. A table it creates
+     * gets the statements of {@link #exactIdentifierStatements} as well; one that exists
+     * is not rebuilt, the store reports it, see {@link #requireExactIdentifiers}.
      * @param jdbc runs the statements
      * @param table the name of the table
      * @param createStatements the statements that create it
@@ -208,14 +209,11 @@ public final class JdbcSsfSchema {
                         + "Create it with the statements in " + SCHEMA_LOCATION + orElse + ".");
             }
             createStatements.forEach(jdbc::execute);
-            compareIdentifiersExactly(jdbc, table);
+            exactIdentifierStatements(table, jdbc.databaseProductName()).forEach(jdbc::execute);
             return;
         }
         List<Upgrade> missing = missingUpgrades(jdbc, table, upgrades);
         if (missing.isEmpty()) {
-            if (create) {
-                compareIdentifiersExactly(jdbc, table);
-            }
             return;
         }
         if (!create) {
@@ -235,22 +233,6 @@ public final class JdbcSsfSchema {
                 }
             }
         }
-        compareIdentifiersExactly(jdbc, table);
-    }
-
-    /**
-     * Where tables may be changed: runs the statements that make the table compare its
-     * identifiers exactly, if it does not and the database is one they are known for.
-     */
-    private static void compareIdentifiersExactly(SsfJdbcOperations jdbc, String table) {
-        if (comparesIdentifiersExactly(jdbc, table)) {
-            return;
-        }
-        List<String> statements = exactIdentifierStatements(table, jdbc.databaseProductName());
-        if (statements.isEmpty()) {
-            throw new IllegalStateException(inexactIdentifiers(table, jdbc.databaseProductName()));
-        }
-        statements.forEach(jdbc::execute);
     }
 
     /**
@@ -291,71 +273,38 @@ public final class JdbcSsfSchema {
     }
 
     /**
-     * Fails if a table does not compare its identifiers exactly, see
-     * {@link #comparesIdentifiersExactly}.
-     * @throws IllegalStateException with what to do about it
+     * Checks a store at construction time. Only a new table gets database-specific DDL
+     * during setup. An existing installation can schedule a table rebuild separately.
+     * @throws IllegalStateException if the table treats distinct identifiers as equal
+     * @throws SsfJdbcException if the probe fails, including on an unsupported character
+     * set
      */
     public static void requireExactIdentifiers(SsfJdbcOperations jdbc, String table) {
-        if (!comparesIdentifiersExactly(jdbc, table)) {
-            throw new IllegalStateException(inexactIdentifiers(table, jdbc.databaseProductName()));
+        try {
+            if (comparesIdentifiersExactly(jdbc, table)) {
+                return;
+            }
         }
-    }
-
-    private static String inexactIdentifiers(String table, String databaseProductName) {
-        String problem = "The table " + table + " of the easyssf receiver does not compare the columns ISSUER and "
-                + idColumn(table) + " exactly: their collation ignores case, accents, trailing spaces or the "
-                + "difference between two ways to write one character, as the default collations of MySQL and "
-                + "MariaDB and their utf8mb4_bin do, or their character set is not Unicode. Two identifiers that differ only in that would count as one, "
-                + "and a SET would be taken for one that was processed already (RFC 7519, section 4.1.7: a jti is "
-                + "case-sensitive). ";
-        List<String> statements = exactIdentifierStatements(table, databaseProductName);
-        if (!statements.isEmpty()) {
-            return problem + "Run " + statements + ", see "
-                    + (MYSQL.equalsIgnoreCase(databaseProductName) ? MYSQL_SCHEMA_LOCATION : MARIADB_SCHEMA_LOCATION)
-                    + ".";
+        catch (SsfJdbcException ex) {
+            throw new SsfJdbcException("Could not check Unicode support in " + table + ". " + ex.getMessage()
+                    + " For character set errors see " + MYSQL_SCHEMA_LOCATION + " or " + MARIADB_SCHEMA_LOCATION + ".",
+                    ex.getSqlState(), ex);
         }
-        return problem + "On MySQL run " + exactIdentifierStatements(table, MYSQL) + ", see " + MYSQL_SCHEMA_LOCATION
-                + ", on MariaDB " + MARIADB_SCHEMA_LOCATION + "; on another database give the two columns a "
-                + "collation that compares by code point and does not ignore trailing spaces.";
+        // the statements for this table, which the scripts hold for the default prefix
+        List<String> statements = exactIdentifierStatements(table, jdbc.databaseProductName());
+        throw new IllegalStateException("The table " + table + " must compare ISSUER and " + idColumn(table)
+                + " exactly, including case, accents and trailing spaces. "
+                + (statements.isEmpty() ? "" : "Run " + statements + ". ") + "See " + MYSQL_SCHEMA_LOCATION + " or "
+                + MARIADB_SCHEMA_LOCATION + ".");
     }
 
     /**
-     * Tells whether a table compares its identifiers exactly, that is whether the
-     * collation of the columns {@code ISSUER} and {@code JTI} (or {@code ID}) takes two
-     * different texts for different. The default ones of MySQL and MariaDB do not: two
-     * SETs whose {@code jti} differ in the case of a letter would share a row, and the
-     * second would be skipped as a duplicate and acknowledged without its handlers having
-     * run.
-     *
-     * <p>
-     * The answer comes from the table itself, as JDBC does not tell the collation of a
-     * column: a row with identifiers nothing else uses is inserted, looked for under
-     * identifiers that are other ones, and deleted. Should the process die in between,
-     * the row goes like any other after the retention time. The other identifiers differ
-     * in what collations are known to ignore:
-     * <ul>
-     * <li>the case of the letters and an accent, as the default collations of MySQL and
-     * MariaDB do,</li>
-     * <li>a trailing space, as the collations of MySQL older than 8.0 and all but the
-     * {@code nopad} ones of MariaDB do, {@code utf8mb4_bin} among them, and SQL Server in
-     * every collation, which the stores can therefore not be used with,</li>
-     * <li>the two ways to write a letter with an accent, as one character and as the
-     * letter with a combining accent (Unicode Standard Annex #15, canonical equivalence),
-     * which every collation that follows the Unicode Collation Algorithm takes for the
-     * same, a case-sensitive and accent-sensitive one like {@code utf8mb4_0900_as_cs} as
-     * well,</li>
-     * <li>a character such a collation may give no weight, U+200B.</li>
-     * </ul>
-     * A collation that compares by code point and does not pad passes, and it is hard to
-     * think of another one that does. Columns whose character set does not keep the
-     * identifiers of the probe or cannot compare with them, {@code latin1}, {@code ascii}
-     * or {@code utf8mb3} of an old MySQL installation, do not compare exactly either: a
-     * {@code jti} is any Unicode text, and the probe holds a character outside of the
-     * Basic Multilingual Plane for that. A statement that fails for another reason fails
-     * the probe.
-     * @param table the name of a table of the stores, which exists and has the columns of
-     * this release
-     * @throws SsfJdbcException if a statement fails
+     * Inserts a temporary row to check how the database compares both keys. A jti is
+     * case-sensitive (RFC 7519, section 4.1.7). Check accents, canonical equivalence,
+     * trailing spaces and zero-width spaces as well. The probe includes a supplementary
+     * character to check that the columns can store it, including the error description.
+     * @return whether the database distinguishes the probe from every variant
+     * @throws SsfJdbcException if the probe cannot be stored or queried
      */
     public static boolean comparesIdentifiersExactly(SsfJdbcOperations jdbc, String table) {
         String id = idColumn(table);
@@ -366,16 +315,7 @@ public final class JdbcSsfSchema {
         String probe = "easyssf-prob\u00e9" + tail;
         List<String> others = List.of(probe.toUpperCase(Locale.ROOT), "easyssf-probe" + tail,
                 "easyssf-probe\u0301" + tail, probe + " ", "easyssf-\u200Bprob\u00e9" + tail);
-        try {
-            insertProbe(jdbc, table, probe);
-        }
-        catch (SsfJdbcException ex) {
-            if (isAboutCharacters(ex)) {
-                // a character set that does not keep the probe
-                return false;
-            }
-            throw ex;
-        }
+        insertProbe(jdbc, table, probe);
         try {
             String count = "SELECT COUNT(*) FROM " + table + " WHERE ";
             int found = jdbc.query(count + "ISSUER = ? AND " + id + " = ?", (row) -> row.getInt(1), probe, probe)
@@ -390,50 +330,14 @@ public final class JdbcSsfSchema {
             arguments.addAll(others);
             arguments.addAll(others);
             arguments.add(probe);
-            int confused;
-            try {
-                confused = jdbc
-                    .query(count + "(ISSUER = ? AND " + id + in + ") OR (ISSUER" + in + " AND " + id + " = ?)",
-                            (row) -> row.getInt(1), arguments.toArray())
-                    .get(0);
-            }
-            catch (SsfJdbcException ex) {
-                if (isAboutCharacters(ex)) {
-                    // identifiers the columns cannot be compared with: MySQL and MariaDB
-                    // report an illegal mix of collations for a column in latin1
-                    return false;
-                }
-                throw ex;
-            }
-            return confused == 0;
+            return jdbc
+                .query(count + "(ISSUER = ? AND " + id + in + ") OR (ISSUER" + in + " AND " + id + " = ?)",
+                        (row) -> row.getInt(1), arguments.toArray())
+                .get(0) == 0;
         }
         finally {
             jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", probe, probe);
         }
-    }
-
-    /**
-     * Whether a statement of the probe failed for the characters it holds and not for
-     * another reason, a timeout or a lost connection, which must not be taken for a table
-     * to change: SQLSTATE class 22, a data exception (ISO/IEC 9075-2, PostgreSQL reports
-     * 22P05 and 22021), or the errors of MySQL and MariaDB, which come with the general
-     * HY000: 1267, 1270 and 1271 (illegal mix of collations), 1300 (invalid character
-     * string) and 1366 (incorrect string value).
-     */
-    private static boolean isAboutCharacters(SsfJdbcException failure) {
-        if (failure.getSqlState() != null && failure.getSqlState().startsWith("22")) {
-            return true;
-        }
-        for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
-            if (cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("22")) {
-                return true;
-            }
-            if (cause instanceof SQLException sql
-                    && List.of(1267, 1270, 1271, 1300, 1366).contains(sql.getErrorCode())) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static void insertProbe(SsfJdbcOperations jdbc, String table, String probe) {
@@ -449,7 +353,8 @@ public final class JdbcSsfSchema {
                     probe, probe, now, now + 60_000);
         }
         else {
-            jdbc.update("INSERT INTO " + table + " (ISSUER, JTI, RECORDED_AT) VALUES (?, ?, ?)", probe, probe, now);
+            jdbc.update("INSERT INTO " + table + " (ISSUER, JTI, ERROR_CODE, ERROR_DESCRIPTION, RECORDED_AT) "
+                    + "VALUES (?, ?, 'invalid_request', ?, ?)", probe, probe, probe, now);
         }
     }
 

@@ -8,42 +8,34 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Security
 
-- **MySQL and MariaDB: the JDBC stores took two identifiers that differ only in case or accents for
-  one.** The default collations of the two databases compare that way, and the tables were created
-  with them. A SET whose `jti` is `order-a` was skipped as a duplicate of the processed `order-A` and
-  acknowledged without its handlers having run, although a `jti` is case-sensitive (RFC 7519,
-  section 4.1.7); the revocation of the session `abc` also revoked `ABC`. H2 and PostgreSQL compare
-  exactly and are not affected. **Installations on MySQL or MariaDB have to change their tables:**
-  run [`schema-mysql.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)
-  or [`schema-mariadb.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql),
-  which give the columns `ISSUER` and `JTI` or `ID` of the three tables a collation that compares
-  by code point (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`) and rebuild the tables, also after
-  `schema.sql` for a fresh installation. With `easyssf.receiver.jdbc.initialize-schema=always` the
-  receiver runs them on startup. The stores now refuse to start on a table that compares
-  identifiers inexactly, on any database, with the statements to run: `JdbcSsfJtiDedupStore`,
-  `JdbcSsfPollAckStore` and `JdbcSsfTokenRevocationStore` throw an `IllegalStateException` from
-  their constructor. To find out they insert a row into the table, look for it under identifiers
-  that are other ones, and delete it, as JDBC does not tell the collation of a column: in upper
-  case, without its accent, with a trailing space, with the accent written as a combining character
-  and with a zero width space. So a table with `utf8mb4_bin`, which ignores trailing spaces (`order-X`
-  and `order-X `), or with a case-sensitive and accent-sensitive collation such as
-  `utf8mb4_0900_as_cs`, which takes `café` written with U+00E9 and with `e` and U+0301 for the same,
-  is refused as well, and changed with `initialize-schema=always`; so is a table whose character
-  set does not keep all of Unicode, `latin1` or `utf8mb3` of an old installation, which the statements convert to `utf8mb4`,
-  the description of an error in the acknowledgement table included. SQL Server ignores trailing
-  spaces in every collation, so the stores do not start on it; it was never tested. The stores are
-  now tested on MariaDB as well. The Quarkus extension gets the check with the stores and has
-  nothing to mirror.
+- **MySQL and MariaDB can treat distinct event IDs as duplicates.** Default collations can match
+  `order-A` and `order-a`, causing the receiver to acknowledge the second event without running
+  its handlers. They can also apply a revocation to the wrong session. The JDBC stores now check
+  identifier comparisons and Unicode storage at startup and refuse incompatible tables, on any
+  database. SQL Server ignores trailing spaces in every collation, so the stores do not start on
+  it; it was never tested. The stores are now tested on MariaDB as well.
+
+### Breaking changes
+
+- **Existing MySQL and MariaDB installations** need a one-time migration before startup, even
+  with `easyssf.receiver.jdbc.initialize-schema=always`. Run
+  [`schema-mysql.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)
+  or
+  [`schema-mariadb.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql)
+  with your table prefix; the store that refuses a table names the statements for it. These scripts rebuild the tables. New tables created by the receiver
+  get the correct settings automatically. For a manual installation run the same script after
+  `schema.sql`.
+- **Revocations from 0.9.0 and earlier** may no longer match if the issuer or ID was stored
+  literally and contains U+0000 or exceeds 255 Java UTF-16 code units. Reapply affected
+  revocations before accepting traffic. A disposable test installation can start with empty
+  tables if losing revocations, pending acknowledgements and replay history is acceptable.
 
 ### Added
 
-- `JdbcSsfSchema.comparesIdentifiersExactly(jdbc, table)` and `requireExactIdentifiers(jdbc, table)`
-  tell whether a table of the stores compares its identifiers exactly, see Security, and
-  `exactIdentifierStatements(table, databaseProductName)` are the statements that make it on MySQL
-  and MariaDB. `SsfJdbcOperations.databaseProductName()` is the name of the database as its JDBC
-  driver reports it, for `prepareTable` to choose them; a default method that returns `null`, which
-  `DataSourceSsfJdbcOperations` and `JdbcTemplateSsfJdbcOperations` implement. With an implementation
-  of your own that does not, `prepareTable` reports such a table instead of changing it.
+- `JdbcSsfSchema.comparesIdentifiersExactly` and `requireExactIdentifiers` check a store's table.
+  `exactIdentifierStatements` supplies MySQL and MariaDB migration SQL for custom table prefixes.
+  The new default method `SsfJdbcOperations.databaseProductName()` returns `null`. Both built-in
+  adapters supply the product name so new tables use the appropriate settings.
 
 - `private_key_jwt` for an authorization server that finds the key of the client by its certificate,
   Microsoft Entra ID for instance: with
@@ -107,19 +99,14 @@ The notable changes of every release. The section of a version is the text of it
   not take effect, the handler failed and the SET was delivered again for good. Such an id, and
   such an issuer, is now kept as its SHA-256 and revoked like any other. The column `KIND` says
   what a row keeps that way (`SESSION/ID`, `SESSION/ISS`, `SESSION/ISS+ID`, the same for `SUBJECT`),
-  so no id can be taken for the SHA-256 of another, and rows that exist stay as they are and in
-  effect. The exception is a row of 0.9.0 or earlier for an id the store now keeps as its SHA-256
-  although the database kept it, one of more than 127 characters outside of the Basic Multilingual
-  Plane or, on MySQL and MariaDB, one with U+0000: it is not found any more, until the session or
-  the subject is revoked again.
+  so a literal ID can never match the encoded value of another ID. See Breaking changes above.
 - A polled SET listed under another key than its `jti` was delivered again for good with the
   stores on PostgreSQL if that `jti` holds U+0000: the report of the rejection quotes the `jti` in
   its description, which the acknowledgement table could not keep. The poller now replaces U+0000
   and surrogates without their pair by U+FFFD in the description of every report, and so does
   `JdbcSsfPollAckStore`, which could also cut a description of more than 1024 characters in the
-  middle of a surrogate pair. `SsfUnicode.storable` is the method that does it. Where the column
-  of the description does not keep it all the same, in a character set that is not Unicode, the
-  store keeps it with `?` for every character that is not ASCII.
+  middle of a surrogate pair. The store also checks that the description column can hold
+  Unicode when it starts.
 - The reports the poller keeps in memory, see above, were sent to whatever endpoint it polled next.
   A poller without `setTransmitter` whose endpoint changed, as a stream that was created anew at
   another transmitter does it, reported the SETs of the first endpoint to the second. They are now
