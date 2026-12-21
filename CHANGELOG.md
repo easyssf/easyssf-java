@@ -29,7 +29,7 @@ The notable changes of every release. The section of a version is the text of it
   and `order-X `), or with a case-sensitive and accent-sensitive collation such as
   `utf8mb4_0900_as_cs`, which takes `café` written with U+00E9 and with `e` and U+0301 for the same,
   is refused as well, and changed with `initialize-schema=always`; so is a table whose character
-  set is not Unicode, `latin1` of an old installation, which the statements convert to `utf8mb4`,
+  set does not keep all of Unicode, `latin1` or `utf8mb3` of an old installation, which the statements convert to `utf8mb4`,
   the description of an error in the acknowledgement table included. SQL Server ignores trailing
   spaces in every collation, so the stores do not start on it; it was never tested. The stores are
   now tested on MariaDB as well. The Quarkus extension gets the check with the stores and has
@@ -108,7 +108,10 @@ The notable changes of every release. The section of a version is the text of it
   such an issuer, is now kept as its SHA-256 and revoked like any other. The column `KIND` says
   what a row keeps that way (`SESSION/ID`, `SESSION/ISS`, `SESSION/ISS+ID`, the same for `SUBJECT`),
   so no id can be taken for the SHA-256 of another, and rows that exist stay as they are and in
-  effect.
+  effect. The exception is a row of 0.9.0 or earlier for an id the store now keeps as its SHA-256
+  although the database kept it, one of more than 127 characters outside of the Basic Multilingual
+  Plane or, on MySQL and MariaDB, one with U+0000: it is not found any more, until the session or
+  the subject is revoked again.
 - A polled SET listed under another key than its `jti` was delivered again for good with the
   stores on PostgreSQL if that `jti` holds U+0000: the report of the rejection quotes the `jti` in
   its description, which the acknowledgement table could not keep. The poller now replaces U+0000

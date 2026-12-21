@@ -61,12 +61,14 @@ class MariaDbJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
         // the two ways to write a letter with an accent for the same
         // and the character sets of an old installation, which do not keep every
         // identifier: latin1 cannot be compared with one outside of it, ascii does not
-        // keep the accent of the probe
+        // keep the accent of the probe, utf8mb3 no character outside of the Basic
+        // Multilingual Plane
         return List.of("VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci",
                 "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
                 "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_nopad_as_cs",
                 "VARCHAR(255) CHARACTER SET latin1 COLLATE latin1_bin",
-                "VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin");
+                "VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin",
+                "VARCHAR(255) CHARACTER SET utf8mb3 COLLATE utf8mb3_nopad_bin");
     }
 
 }

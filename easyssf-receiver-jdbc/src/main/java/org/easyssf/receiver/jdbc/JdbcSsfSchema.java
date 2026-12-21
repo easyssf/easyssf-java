@@ -1,5 +1,6 @@
 package org.easyssf.receiver.jdbc;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -347,9 +348,11 @@ public final class JdbcSsfSchema {
      * </ul>
      * A collation that compares by code point and does not pad passes, and it is hard to
      * think of another one that does. Columns whose character set does not keep the
-     * identifiers of the probe or cannot compare with them, {@code latin1} or
-     * {@code ascii} of an old MySQL installation, do not compare exactly either: a
-     * {@code jti} is any Unicode text.
+     * identifiers of the probe or cannot compare with them, {@code latin1}, {@code ascii}
+     * or {@code utf8mb3} of an old MySQL installation, do not compare exactly either: a
+     * {@code jti} is any Unicode text, and the probe holds a character outside of the
+     * Basic Multilingual Plane for that. A statement that fails for another reason fails
+     * the probe.
      * @param table the name of a table of the stores, which exists and has the columns of
      * this release
      * @throws SsfJdbcException if a statement fails
@@ -357,20 +360,21 @@ public final class JdbcSsfSchema {
     public static boolean comparesIdentifiersExactly(SsfJdbcOperations jdbc, String table) {
         String id = idColumn(table);
         String unique = UUID.randomUUID().toString();
-        // with an accent, written as one character
-        String probe = "easyssf-prob\u00e9-" + unique;
-        List<String> others = List.of(probe.toUpperCase(Locale.ROOT), "easyssf-probe-" + unique,
-                "easyssf-probe\u0301-" + unique, probe + " ", "easyssf-\u200Bprob\u00e9-" + unique);
+        // with an accent, written as one character, and a character outside of the
+        // Basic Multilingual Plane, which utf8mb3 of MySQL and MariaDB does not keep
+        String tail = "-\uD83D\uDD11-" + unique;
+        String probe = "easyssf-prob\u00e9" + tail;
+        List<String> others = List.of(probe.toUpperCase(Locale.ROOT), "easyssf-probe" + tail,
+                "easyssf-probe\u0301" + tail, probe + " ", "easyssf-\u200Bprob\u00e9" + tail);
         try {
             insertProbe(jdbc, table, probe);
         }
         catch (SsfJdbcException ex) {
-            // a character set that does not keep the accent? Then a row without one is
-            // kept; if not, something else is wrong with the table
-            String plain = "easyssf-probe-" + unique;
-            insertProbe(jdbc, table, plain);
-            jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", plain, plain);
-            return false;
+            if (isAboutCharacters(ex)) {
+                // a character set that does not keep the probe
+                return false;
+            }
+            throw ex;
         }
         try {
             String count = "SELECT COUNT(*) FROM " + table + " WHERE ";
@@ -394,16 +398,42 @@ public final class JdbcSsfSchema {
                     .get(0);
             }
             catch (SsfJdbcException ex) {
-                // the row was found a moment ago, so it is these identifiers the columns
-                // cannot be compared with: MySQL and MariaDB report an illegal mix of
-                // collations for a column in latin1
-                return false;
+                if (isAboutCharacters(ex)) {
+                    // identifiers the columns cannot be compared with: MySQL and MariaDB
+                    // report an illegal mix of collations for a column in latin1
+                    return false;
+                }
+                throw ex;
             }
             return confused == 0;
         }
         finally {
             jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", probe, probe);
         }
+    }
+
+    /**
+     * Whether a statement of the probe failed for the characters it holds and not for
+     * another reason, a timeout or a lost connection, which must not be taken for a table
+     * to change: SQLSTATE class 22, a data exception (ISO/IEC 9075-2, PostgreSQL reports
+     * 22P05 and 22021), or the errors of MySQL and MariaDB, which come with the general
+     * HY000: 1267, 1270 and 1271 (illegal mix of collations), 1300 (invalid character
+     * string) and 1366 (incorrect string value).
+     */
+    private static boolean isAboutCharacters(SsfJdbcException failure) {
+        if (failure.getSqlState() != null && failure.getSqlState().startsWith("22")) {
+            return true;
+        }
+        for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("22")) {
+                return true;
+            }
+            if (cause instanceof SQLException sql
+                    && List.of(1267, 1270, 1271, 1300, 1366).contains(sql.getErrorCode())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void insertProbe(SsfJdbcOperations jdbc, String table, String probe) {
