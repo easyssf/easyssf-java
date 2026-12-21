@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.tuple;
@@ -284,6 +285,70 @@ abstract class AbstractJdbcSsfStoresTests {
                 }
             }
         }
+    }
+
+    @Test
+    void probeThatFailsForAnotherReasonThanItsCharactersDoesNotPassForATableToChange() {
+        String table = JdbcSsfSchema.pollAckTable(PREFIX);
+        for (String failing : List.of("INSERT", " IN (")) {
+            SsfJdbcOperations timingOut = new SsfJdbcOperations() {
+
+                @Override
+                public int update(String sql, Object... args) {
+                    fail(sql);
+                    return AbstractJdbcSsfStoresTests.this.jdbc.update(sql, args);
+                }
+
+                @Override
+                public <T> List<T> query(String sql, SsfJdbcRowMapper<T> mapper, Object... args) {
+                    fail(sql);
+                    return AbstractJdbcSsfStoresTests.this.jdbc.query(sql, mapper, args);
+                }
+
+                @Override
+                public void execute(String sql) {
+                    throw new AssertionError("The table must not be changed: " + sql);
+                }
+
+                @Override
+                public boolean tableExists(String name) {
+                    return AbstractJdbcSsfStoresTests.this.jdbc.tableExists(name);
+                }
+
+                @Override
+                public String databaseProductName() {
+                    return "MySQL";
+                }
+
+                private void fail(String sql) {
+                    if (sql.contains(failing)) {
+                        throw new SsfJdbcException("Could not run " + sql, "HYT00",
+                                new java.sql.SQLTimeoutException("Query timed out", "HYT00", 1317));
+                    }
+                }
+
+            };
+            assertThatExceptionOfType(SsfJdbcException.class).as(failing)
+                .isThrownBy(() -> JdbcSsfSchema.prepareTable(timingOut, table, JdbcSsfSchema.createPollAckTable(PREFIX),
+                        true, null))
+                .withMessageContaining("Could not run");
+            assertThatExceptionOfType(SsfJdbcException.class).as(failing)
+                .isThrownBy(() -> JdbcSsfSchema.requireExactIdentifiers(timingOut, table));
+            // the probe leaves no row behind
+            assertThat(count(table)).isZero();
+        }
+    }
+
+    @Test
+    void identifiersOutsideOfTheBasicMultilingualPlaneAreKept() {
+        // "one" and U+1F600, which utf8mb3 of MySQL and MariaDB does not keep
+        String jti = "one\uD83D\uDE00";
+        assertThat(dedupStore().seenBefore(set(jti))).isFalse();
+        assertThat(dedupStore().seenBefore(set(jti))).isTrue();
+        ackStore().record(ISSUER, SsfPendingAck.ack(jti));
+        assertThat(ackStore().pending(ISSUER, 10)).extracting(SsfPendingAck::jti).containsExactly(jti);
+        revocationStore().revokeSession(ISSUER, jti);
+        assertThat(revocationStore().isSessionRevoked(ISSUER, jti)).isTrue();
     }
 
     @Test
