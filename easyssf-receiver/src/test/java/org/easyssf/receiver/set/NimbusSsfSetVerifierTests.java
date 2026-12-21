@@ -1,5 +1,7 @@
 package org.easyssf.receiver.set;
 
+import java.nio.charset.StandardCharsets;
+import java.security.Signature;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
@@ -27,6 +29,7 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
@@ -147,6 +150,60 @@ class NimbusSsfSetVerifierTests {
                 sessionRevoked().build());
         set.sign(new ECDSASigner(key));
         return set.serialize();
+    }
+
+    @Test
+    void rejectsEcdsaSignatureMadeWithAKeyOfAnotherCurveThanTheOneOfTheAlgorithm() throws Exception {
+        ECKey p384 = new ECKeyGenerator(Curve.P_384).keyID("p-384").generate();
+        transmitter.publishJwks(List.of(p384));
+        this.verifier = verifier(transmitter.jwksUri());
+        // RFC 7518, section 3.4: ES512 is ECDSA with the curve P-521. Nimbus does not
+        // sign such a SET, so it is signed by hand
+        SignedJWT set = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES512).type(SECEVENT).keyID("p-384").build(),
+                sessionRevoked().build());
+        Signature signature = Signature.getInstance("SHA512withECDSAinP1363Format");
+        signature.initSign(p384.toECPrivateKey());
+        signature.update(set.getSigningInput());
+        String labelledEs512 = new String(set.getSigningInput(), StandardCharsets.US_ASCII) + "."
+                + Base64URL.encode(signature.sign());
+        // Nimbus verifies with a key of the curve P-384 for ES384 only
+        assertRejected(labelledEs512, SsfSetVerificationException.INVALID_REQUEST);
+        assertThat(this.verifier.verify(sign(p384, JWSAlgorithm.ES384))).isNotNull();
+    }
+
+    /**
+     * The claims as JSON text in which the placeholder is an escaped surrogate without
+     * its pair, which no JSON writer produces (RFC 8259, section 8.2).
+     */
+    private static String notUnicode(JWTClaimsSet.Builder claims) {
+        return claims.build().toString().replace("PLACEHOLDER", "\\uD800");
+    }
+
+    @Test
+    void rejectsTextThatIsNotUnicodeWhereverItIs() {
+        assertRejected(transmitter.signSet(notUnicode(sessionRevoked().jwtID("PLACEHOLDER"))),
+                SsfSetVerificationException.INVALID_REQUEST);
+        // in a claim the verifier does not read
+        assertRejected(transmitter.signSet(notUnicode(sessionRevoked().claim("txn", "txn-PLACEHOLDER"))),
+                SsfSetVerificationException.INVALID_REQUEST);
+        // inside an event, as a value and as the name of a member
+        assertRejected(
+                transmitter.signSet(notUnicode(transmitter.setClaims("CaepSessionRevoked", opaque("session-1"),
+                        Map.of("reason_admin", Map.of("en", List.of("PLACEHOLDER")))))),
+                SsfSetVerificationException.INVALID_REQUEST);
+        assertRejected(
+                transmitter.signSet(notUnicode(
+                        transmitter.setClaims("CaepSessionRevoked", opaque("session-1"), Map.of("PLACEHOLDER", 1)))),
+                SsfSetVerificationException.INVALID_REQUEST);
+    }
+
+    @Test
+    void acceptsEscapedSurrogatesThatAreAPair() {
+        String claims = sessionRevoked().claim("txn", "PLACEHOLDER")
+            .build()
+            .toString()
+            .replace("PLACEHOLDER", "\\uD83D\\uDE00");
+        assertThat(this.verifier.verify(transmitter.signSet(claims)).txn()).isEqualTo("\uD83D\uDE00");
     }
 
     @Test

@@ -14,15 +14,18 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.event.SsfEventHandlingException;
 import org.easyssf.receiver.event.SsfSetInProgressException;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
 import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
+import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetClaims;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
@@ -100,6 +103,19 @@ public class SsfPoller {
      */
     private static final Duration FLUSH_TIME = Duration.ofSeconds(5);
 
+    /**
+     * How many acknowledgements and error reports the poller keeps itself, for SETs whose
+     * {@code jti} is longer than a store keeps, see {@link #record}. A transmitter that
+     * sends such identifiers is broken or hostile, so what is kept for it is bounded.
+     */
+    private static final int MAX_UNSTORED_ACKS = 100;
+
+    /**
+     * The longest {@code jti} that is sent back to the transmitter. A SET with a longer
+     * one is not reported.
+     */
+    private static final int MAX_REPORTED_JTI_LENGTH = 8192;
+
     private final SsfHttpClient httpClient;
 
     private final SsfTransmitterTokenProvider tokenProvider;
@@ -163,6 +179,14 @@ public class SsfPoller {
     private final ReentrantLock lifecycle = new ReentrantLock();
 
     private final ReentrantLock pausing = new ReentrantLock();
+
+    /**
+     * What waits for the transmitter and is not in the store, by {@code jti}, oldest
+     * first, see {@link #record}. Guarded by itself.
+     */
+    private final Map<String, SsfPendingAck> unstoredAcks = new LinkedHashMap<>();
+
+    private final ReentrantLock unstored = new ReentrantLock();
 
     /**
      * What {@link SsfReceiverMetrics#pollerStarted} gets to read the pending
@@ -458,7 +482,97 @@ public class SsfPoller {
      */
     public int getPendingAckCount() {
         String key = ackKey(this.endpoint.get());
-        return (key != null) ? this.ackStore.size(key) : 0;
+        return (key != null) ? pendingAckCount(key) : 0;
+    }
+
+    private int pendingAckCount(String key) {
+        return this.ackStore.size(key) + unstoredAckCount();
+    }
+
+    private int unstoredAckCount() {
+        this.unstored.lock();
+        try {
+            return this.unstoredAcks.size();
+        }
+        finally {
+            this.unstored.unlock();
+        }
+    }
+
+    /**
+     * Keeps an acknowledgement or error report for the next poll request. One whose
+     * {@code jti} is longer than {@link NimbusSsfSetVerifier#MAX_JTI_LENGTH} is not given
+     * to the store: the JDBC store keeps the {@code jti} in a column of that length and
+     * fails on it, and a SET that is neither acknowledged nor reported is delivered again
+     * for good. Nor is one whose {@code jti} is not Unicode, a surrogate without its pair
+     * (RFC 8259, section 8.2), which a database refuses or replaces. The poller keeps it
+     * itself until a request carried it. A restart loses it: the transmitter delivers the
+     * SET once more, and it is reported then. As a rule these are error reports, the
+     * verifier rejects such a SET; the key of a SET in the response, under which a SET
+     * with another {@code jti} is reported, is whatever the transmitter sent.
+     * @return whether it was kept; not if the {@code jti} is longer than
+     * {@link #MAX_REPORTED_JTI_LENGTH} or {@link #MAX_UNSTORED_ACKS} are waiting already.
+     * The SET is not settled then, as the transmitter is not told and delivers it again
+     */
+    private boolean record(String key, SsfPendingAck ack) {
+        String jti = ack.jti();
+        if (jti.length() <= NimbusSsfSetVerifier.MAX_JTI_LENGTH && SsfUnicode.isWellFormed(jti)) {
+            this.ackStore.record(key, ack);
+            return true;
+        }
+        this.unstored.lock();
+        try {
+            boolean known = this.unstoredAcks.containsKey(jti);
+            if (jti.length() > MAX_REPORTED_JTI_LENGTH || (!known && this.unstoredAcks.size() >= MAX_UNSTORED_ACKS)) {
+                logger.warn("Not reporting polled SET " + abbreviate(jti) + " to the transmitter, which will deliver "
+                        + "it again: "
+                        + ((jti.length() > MAX_REPORTED_JTI_LENGTH)
+                                ? "its jti has " + jti.length() + " characters, more than " + MAX_REPORTED_JTI_LENGTH
+                                : MAX_UNSTORED_ACKS + " SETs with a jti of more than "
+                                        + NimbusSsfSetVerifier.MAX_JTI_LENGTH + " characters wait to be reported"));
+                return false;
+            }
+            this.unstoredAcks.put(jti, ack);
+            return true;
+        }
+        finally {
+            this.unstored.unlock();
+        }
+    }
+
+    /**
+     * @return what the poller keeps itself, oldest first
+     */
+    private List<SsfPendingAck> unstoredAcks(int limit) {
+        this.unstored.lock();
+        try {
+            return this.unstoredAcks.values().stream().limit(limit).toList();
+        }
+        finally {
+            this.unstored.unlock();
+        }
+    }
+
+    /**
+     * Forgets what a request carried, unless it was recorded anew meanwhile.
+     */
+    private void removeUnstoredAcks(List<SsfPendingAck> sent) {
+        this.unstored.lock();
+        try {
+            sent.forEach((ack) -> this.unstoredAcks.remove(ack.jti(), ack));
+        }
+        finally {
+            this.unstored.unlock();
+        }
+    }
+
+    /**
+     * A {@code jti} for a log message or an error description: the transmitter decides
+     * how long it is.
+     */
+    private static String abbreviate(String jti) {
+        return (jti.length() <= NimbusSsfSetVerifier.MAX_JTI_LENGTH) ? jti
+                : jti.substring(0, 64) + "... (" + jti.length() + " characters)";
     }
 
     /**
@@ -603,11 +717,15 @@ public class SsfPoller {
                 // away
                 Map<String, Object> response = poll(endpoint, key, this.maxEvents, !(hold && request == 0));
                 Map<String, Object> sets = sets(response);
-                settled += process(key, sets, failures);
+                int settledNow = process(key, sets, failures);
+                settled += settledNow;
                 fetched += sets.size();
-                moreAvailable = Boolean.TRUE.equals(response.get("moreAvailable")) && !sets.isEmpty();
+                // more is only asked for after progress: SETs that were neither
+                // acknowledged nor reported come back with the next request (RFC 8936,
+                // section 2.4), which would fetch the same ones again
+                moreAvailable = Boolean.TRUE.equals(response.get("moreAvailable")) && settledNow > 0;
             }
-            if (!hold && this.ackStore.size(key) > 0) {
+            if (!hold && pendingAckCount(key) > 0) {
                 // acknowledge right away instead of with the next poll; a long poll sends
                 // its next request at once anyway
                 Map<String, Object> sets = sets(poll(endpoint, key, 0, true));
@@ -658,9 +776,9 @@ public class SsfPoller {
             catch (RuntimeException ex) {
                 // a store that fails on this SET, for instance: not acknowledged, and the
                 // SETs that came with it are processed all the same
-                logger.warn("Could not process polled SET " + set.getKey() + ": " + ex);
+                logger.warn("Could not process polled SET " + abbreviate(set.getKey()) + ": " + ex);
                 logger.debug("Cause of the failed SET", ex);
-                failures.add("Could not process SET " + set.getKey() + ": " + ex.getMessage());
+                failures.add("Could not process SET " + abbreviate(set.getKey()) + ": " + ex.getMessage());
             }
         }
         return settled;
@@ -678,29 +796,27 @@ public class SsfPoller {
         // to the verifier, which rejects it the same way
         String setJti = SsfSetClaims.unverifiedJti(set);
         if (setJti != null && !setJti.equals(jti)) {
-            String message = "The SET has the jti '" + setJti + "' but is listed under '" + jti + "'";
-            logger.warn("Rejecting polled SET " + jti + ": " + message);
+            String message = "The SET has the jti '" + abbreviate(setJti) + "' but is listed under '" + abbreviate(jti)
+                    + "'";
+            logger.warn("Rejecting polled SET " + abbreviate(jti) + ": " + message);
             this.metrics.setReceived(this.transmitter, SsfDeliveryMethod.POLL, SsfReceiverMetrics.SetOutcome.INVALID);
-            this.ackStore.record(key, SsfPendingAck.error(jti, SsfSetVerificationException.INVALID_REQUEST, message));
-            return true;
+            return record(key, SsfPendingAck.error(jti, SsfSetVerificationException.INVALID_REQUEST, message));
         }
         try {
             this.processor.process(set, SsfDeliveryMethod.POLL);
-            this.ackStore.record(key, SsfPendingAck.ack(jti));
-            return true;
+            return record(key, SsfPendingAck.ack(jti));
         }
         catch (SsfSetVerificationException ex) {
-            logger.warn("Rejecting polled SET " + jti + ": " + ex.getMessage());
-            this.ackStore.record(key, SsfPendingAck.error(jti, ex.getErrorCode(), ex.getMessage()));
-            return true;
+            logger.warn("Rejecting polled SET " + abbreviate(jti) + ": " + ex.getMessage());
+            return record(key, SsfPendingAck.error(jti, ex.getErrorCode(), ex.getMessage()));
         }
         catch (SsfSetInProgressException ex) {
             // another instance is on it, the transmitter delivers the SET again
-            logger.debug("Not acknowledging polled SET " + jti + ": " + ex.getMessage());
+            logger.debug("Not acknowledging polled SET " + abbreviate(jti) + ": " + ex.getMessage());
         }
         catch (SsfTransmitterUnavailableException | SsfEventHandlingException ex) {
             // not acknowledged, the transmitter delivers the SET again
-            logger.warn("Could not process polled SET " + jti + ": " + ex.getMessage());
+            logger.warn("Could not process polled SET " + abbreviate(jti) + ": " + ex.getMessage());
         }
         return false;
     }
@@ -722,10 +838,14 @@ public class SsfPoller {
     private Map<String, Object> poll(URI endpoint, String key, int maxEvents, boolean returnImmediately,
             Long deadline) {
         checkEndpoint(endpoint);
-        List<SsfPendingAck> pending = this.ackStore.pending(key, this.maxAckBatch);
+        // what the poller keeps itself first, as a restart loses it; both count for the
+        // batch
+        List<SsfPendingAck> unstored = unstoredAcks(this.maxAckBatch);
+        List<SsfPendingAck> pending = (unstored.size() < this.maxAckBatch)
+                ? this.ackStore.pending(key, this.maxAckBatch - unstored.size()) : List.of();
         List<String> acks = new ArrayList<>();
         Map<String, Object> errors = new LinkedHashMap<>();
-        for (SsfPendingAck ack : pending) {
+        for (SsfPendingAck ack : Stream.concat(unstored.stream(), pending.stream()).toList()) {
             if (ack.isError()) {
                 Map<String, Object> error = new LinkedHashMap<>();
                 error.put("err", ack.errorCode());
@@ -778,6 +898,7 @@ public class SsfPoller {
         // only a poll response tells that the transmitter took the acknowledgements:
         // after
         // any other answer they stay pending and are sent again, which does no harm
+        removeUnstoredAcks(unstored);
         if (!pending.isEmpty()) {
             this.ackStore.remove(key, pending.stream().map(SsfPendingAck::jti).toList());
         }
@@ -833,7 +954,9 @@ public class SsfPoller {
         SsfHttpRequest httpRequest = SsfHttpRequest.of("POST", endpoint)
             .withHeader("Accept", "application/json")
             .withBearerToken(accessToken)
-            .withJsonBody(JSONObjectUtils.toJSONString(request));
+            // a jti the transmitter sent with a surrogate that has no pair goes back as
+            // it came, escaped; encoded as UTF-8 it would be another one
+            .withJsonBody(SsfUnicode.escapeUnpairedSurrogates(JSONObjectUtils.toJSONString(request)));
         if (deadline != null) {
             // the time the flush on stop has left, so that a transmitter that does not
             // answer holds the shutdown up no longer than that
@@ -862,7 +985,7 @@ public class SsfPoller {
         try {
             URI endpoint = this.endpoint.get();
             String key = ackKey(endpoint);
-            if (key == null || this.ackStore.size(key) == 0) {
+            if (key == null || pendingAckCount(key) == 0) {
                 return;
             }
             locked = this.polling.tryLock();
@@ -870,10 +993,10 @@ public class SsfPoller {
                 return;
             }
             long deadline = System.nanoTime() + FLUSH_TIME.toNanos();
-            int pending = this.ackStore.size(key);
+            int pending = pendingAckCount(key);
             while (pending > 0 && System.nanoTime() - deadline < 0) {
                 poll(endpoint, key, 0, true, deadline);
-                int left = this.ackStore.size(key);
+                int left = pendingAckCount(key);
                 if (left >= pending) {
                     break;
                 }

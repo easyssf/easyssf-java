@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
@@ -676,6 +677,181 @@ class SsfPollerTests {
         assertThat(this.poller.pollNow()).isGreaterThanOrEqualTo(2);
         assertThat(this.handled).contains(fine);
         assertThat(transmitter.acknowledgedSets()).containsExactly(fine);
+    }
+
+    @Test
+    void pollDoesNotAskForMoreWhenTheHandlerFailsOnEverySetOfAResponse() {
+        queue("session-1");
+        queue("session-2");
+        for (int i = 0; i < 1000; i++) {
+            this.failures.add(new IllegalStateException("store is down"));
+        }
+        this.poller.setMaxEvents(1);
+        assertThat(this.poller.pollNow()).isEqualTo(1);
+        // the transmitter said that there is more, and would have returned the same SET
+        // for 100 requests in a row
+        assertThat(transmitter.pollRequests()).isEqualTo(1);
+        // the handler recovers: the backlog is fetched in one poll, request after request
+        this.failures.clear();
+        assertThat(this.poller.pollNow()).isEqualTo(2);
+        assertThat(this.handled).hasSize(2);
+    }
+
+    /**
+     * An acknowledgement store that, like the JDBC store with its column of 255
+     * characters, cannot keep a longer {@code jti}, nor one that is not Unicode.
+     */
+    private static InMemorySsfPollAckStore storeWithAColumnForTheJti() {
+        return new InMemorySsfPollAckStore() {
+
+            @Override
+            public void record(String key, SsfPendingAck ack) {
+                if (ack.jti().length() > 255) {
+                    throw new IllegalStateException("value too long for column JTI");
+                }
+                if (!SsfUnicode.isWellFormed(ack.jti())) {
+                    throw new IllegalStateException("invalid byte sequence for encoding UTF8");
+                }
+                super.record(key, ack);
+            }
+
+        };
+    }
+
+    private String queueWithJti(String jti) {
+        transmitter
+            .queueSet(transmitter.signSet(transmitter.setClaims("CaepSessionRevoked", opaque("s")).jwtID(jti).build()));
+        return jti;
+    }
+
+    @Test
+    void setWithAJtiTheAckStoreCannotKeepIsReportedAndNotDeliveredAgain() {
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        String oversized = queueWithJti("j".repeat(256));
+        // a SET listed under a key that is not its jti is reported under that key, which
+        // is as long as the transmitter likes
+        String oversizedKey = "k".repeat(300);
+        transmitter.queueSet(oversizedKey,
+                transmitter.signSet(transmitter.setClaims("CaepSessionRevoked", opaque("session-0")).build()));
+        String fine = queue("session-1");
+
+        assertThat(this.poller.pollNow()).isEqualTo(3);
+
+        assertThat(this.handled).containsExactly(fine);
+        assertThat(transmitter.acknowledgedSets()).containsExactly(fine);
+        assertThat(transmitter.reportedErrors()).containsOnlyKeys(oversized, oversizedKey);
+        assertThat(transmitter.reportedErrors().get(oversized)).asString().contains("invalid_request");
+        assertThat(this.poller.getLastPollError()).isNull();
+        assertThat(this.poller.getPendingAckCount()).isZero();
+        // nothing is delivered again
+        assertThat(this.poller.pollNow()).isZero();
+    }
+
+    @Test
+    void setWithAJtiThatIsNotUnicodeIsReportedUnderThatJtiAndNotDeliveredAgain() {
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        // an escaped surrogate without its pair (RFC 8259, section 8.2): encoded as
+        // UTF-8 it would go back as another jti, and the SET would come again
+        String claims = transmitter.setClaims("CaepSessionRevoked", opaque("session-0"))
+            .jwtID("PLACEHOLDER")
+            .build()
+            .toString()
+            .replace("PLACEHOLDER", "\\uD800");
+        transmitter.queueSet(transmitter.signSet(claims));
+        String fine = queue("session-1");
+
+        assertThat(this.poller.pollNow()).isEqualTo(2);
+
+        assertThat(this.handled).containsExactly(fine);
+        assertThat(transmitter.acknowledgedSets()).containsExactly(fine);
+        assertThat(transmitter.reportedErrors()).containsOnlyKeys("\uD800");
+        assertThat(transmitter.reportedErrors().get("\uD800")).asString().contains("invalid_request");
+        assertThat(this.poller.getLastPollError()).isNull();
+        assertThat(this.poller.pollNow()).isZero();
+    }
+
+    @Test
+    void setWithAJtiTooLongToReportIsNotSettledAndDoesNotMakeALongPollSpin() {
+        transmitter.setLongPollHold(Duration.ofMillis(10));
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        this.poller.setLongPolling(Duration.ofSeconds(5));
+        this.poller.setInterval(Duration.ofHours(1));
+        String endless = queueWithJti("j".repeat(8193));
+        this.poller.start();
+        try {
+            await().atMost(Duration.ofSeconds(5)).until(() -> transmitter.pollRequests() >= 1);
+            // not reported, so the transmitter returns it at once with every request:
+            // the poller waits its interval instead of asking again right away
+            await().during(Duration.ofMillis(500))
+                .atMost(Duration.ofSeconds(2))
+                .until(() -> transmitter.pollRequests() == 1);
+            assertThat(transmitter.reportedErrors()).doesNotContainKey(endless);
+            assertThat(this.poller.getPendingAckCount()).isZero();
+        }
+        finally {
+            this.poller.stop();
+        }
+    }
+
+    @Test
+    void reportsThePollerKeepsItselfAreBoundedAndTheRestIsReportedLater() {
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        this.poller.setMaxEvents(200);
+        List<String> oversized = new ArrayList<>();
+        for (int i = 0; i < 101; i++) {
+            oversized.add(queueWithJti("j".repeat(256) + i));
+        }
+        // one response with all of them: 100 reports are kept and sent, the SET beyond is
+        // neither reported nor settled
+        assertThat(this.poller.pollNow()).isEqualTo(101);
+        assertThat(transmitter.reportedErrors()).hasSize(100)
+            .containsKeys(oversized.subList(0, 100).toArray(String[]::new));
+        assertThat(this.poller.getPendingAckCount()).isZero();
+        // it comes back with the next poll and is reported then
+        assertThat(this.poller.pollNow()).isEqualTo(1);
+        assertThat(transmitter.reportedErrors()).hasSize(101);
+        assertThat(this.poller.pollNow()).isZero();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reportsThePollerKeepsItselfCountForTheAckBatchAndGoFirst() {
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        this.poller.setMaxAckBatch(2);
+        String first = queueWithJti("a".repeat(256));
+        String second = queueWithJti("b".repeat(256));
+        String fine1 = queue("session-1");
+        String fine2 = queue("session-2");
+
+        assertThat(this.poller.pollNow()).isEqualTo(4);
+        // the one request that acknowledges right away carries a batch: the two reports
+        // a restart would lose
+        assertThat((Map<String, Object>) transmitter.lastPollRequest().get("setErrs")).containsOnlyKeys(first, second);
+        assertThat(transmitter.lastPollRequest()).doesNotContainKey("ack");
+        assertThat(transmitter.acknowledgedSets()).isEmpty();
+        assertThat(this.poller.getPendingAckCount()).isEqualTo(2);
+
+        assertThat(this.poller.pollNow()).isZero();
+        assertThat(transmitter.acknowledgedSets()).containsExactlyInAnyOrder(fine1, fine2);
+        assertThat(this.poller.getPendingAckCount()).isZero();
+    }
+
+    @Test
+    void stopSendsTheReportsThePollerKeepsItself() {
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        this.poller.setMaxAckBatch(1);
+        String first = queueWithJti("a".repeat(256));
+        String second = queueWithJti("b".repeat(256));
+        // a poll acknowledges right away with one request, which carries one batch
+        assertThat(this.poller.pollNow()).isEqualTo(2);
+        assertThat(transmitter.reportedErrors()).containsOnlyKeys(first);
+        assertThat(this.poller.getPendingAckCount()).isEqualTo(1);
+
+        this.poller.setInitialDelay(Duration.ofHours(1));
+        this.poller.start();
+        this.poller.stop();
+        assertThat(transmitter.reportedErrors()).containsOnlyKeys(first, second);
+        assertThat(this.poller.getPendingAckCount()).isZero();
     }
 
     @Test

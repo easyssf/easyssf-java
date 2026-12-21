@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
 import org.easyssf.receiver.http.SsfHttpResponse;
@@ -285,7 +286,38 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         return toEventToken(claims);
     }
 
+    /**
+     * RFC 8259, section 8.2: a JSON string may hold an escaped surrogate without its
+     * pair, which is not Unicode and which the parser passes on. An identifier with one,
+     * a {@code jti} for instance, cannot be written as UTF-8, so the SET could neither be
+     * remembered in a database nor be acknowledged as the one it is; in any other claim
+     * it would reach the handlers and what they write to.
+     */
+    private static boolean isUnicode(Object json) {
+        if (json instanceof CharSequence text) {
+            return SsfUnicode.isWellFormed(text);
+        }
+        if (json instanceof Map<?, ?> object) {
+            return object.entrySet()
+                .stream()
+                .allMatch((member) -> isUnicode(member.getKey()) && isUnicode(member.getValue()));
+        }
+        if (json instanceof Iterable<?> array) {
+            for (Object element : array) {
+                if (!isUnicode(element)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private void validate(SignedJWT jwt, JWTClaimsSet claims) {
+        if (!isUnicode(jwt.getHeader().toJSONObject()) || !isUnicode(claims.toJSONObject())) {
+            throw invalid(SsfSetVerificationException.INVALID_REQUEST,
+                    "The SET holds text that is not Unicode, a surrogate without its pair (RFC 8259, section 8.2)",
+                    null);
+        }
         JOSEObjectType type = jwt.getHeader().getType();
         if (this.requireTypeHeader && (type == null || !SECEVENT_JWT_TYPE.equalsIgnoreCase(type.getType()))) {
             throw invalid(SsfSetVerificationException.INVALID_REQUEST,
