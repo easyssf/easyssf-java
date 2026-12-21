@@ -30,10 +30,14 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
 
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.support.SsfUnicode;
 
+import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.crypto.factories.DefaultJWSVerifierFactory;
 import com.nimbusds.jose.jwk.AsymmetricJWK;
@@ -280,7 +284,9 @@ public final class TestTransmitter implements AutoCloseable {
                 this.verificationRequests.add(String.valueOf(request.get("state")));
                 respond(exchange, 204, null);
             }
-            case "poll" -> respond(exchange, 200, JSONObjectUtils.toJSONString(poll(request)));
+            // a jti with a surrogate that has no pair is returned as it was queued
+            case "poll" -> respond(exchange, 200,
+                    SsfUnicode.escapeUnpairedSurrogates(JSONObjectUtils.toJSONString(poll(request))));
             case "subjects/add" -> {
                 this.addedSubjects.add(subject(request));
                 respond(exchange, 200, null);
@@ -930,6 +936,26 @@ public final class TestTransmitter implements AutoCloseable {
 
     public String signSet(JWTClaimsSet claims) {
         return sign(this.key, new JOSEObjectType("secevent+jwt"), claims);
+    }
+
+    /**
+     * Signs the claims of a SET given as JSON text, as they are: for a SET no JSON writer
+     * produces, with an escaped surrogate that has no pair for instance (RFC 8259,
+     * section 8.2), and for tests that do not read the types of Nimbus.
+     * @param claimsJson the payload of the SET
+     */
+    public String signSet(String claimsJson) {
+        try {
+            JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256).type(new JOSEObjectType("secevent+jwt"))
+                .keyID(this.key.getKeyID())
+                .build();
+            JWSObject set = new JWSObject(header, new Payload(claimsJson));
+            set.sign(new RSASSASigner(this.key.toPrivateKey()));
+            return set.serialize();
+        }
+        catch (JOSEException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     public String accessToken(String subject, String sessionId, Instant issuedAt) {

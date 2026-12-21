@@ -228,6 +228,23 @@ class SsfPushHandlerTests {
     }
 
     @Test
+    void rejectsSetWithTextThatIsNotUnicode() throws Exception {
+        // an escaped surrogate without its pair (RFC 8259, section 8.2), as jti and in
+        // a claim the receiver does not read
+        for (String claim : List.of("jti", "txn")) {
+            String claims = transmitter.setClaims("CaepSessionRevoked", opaque("session-1"))
+                .audience(TestTransmitter.AUDIENCE)
+                .claim(claim, "PLACEHOLDER")
+                .build()
+                .toString()
+                .replace("PLACEHOLDER", "\\uD800");
+            SsfPushResponse response = push(AUTHORIZATION, transmitter.signSet(claims));
+            assertThat(response.status()).as(claim).isEqualTo(400);
+            assertThat(error(response)).as(claim).containsEntry("err", "invalid_request");
+        }
+    }
+
+    @Test
     void rejectsInvalidSetWithErrorDocument() throws Exception {
         SsfPushResponse malformed = push(AUTHORIZATION, "not-a-set");
         assertThat(malformed.status()).isEqualTo(400);

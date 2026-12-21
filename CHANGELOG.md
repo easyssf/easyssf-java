@@ -22,6 +22,9 @@ The notable changes of every release. The section of a version is the text of it
   server: the assertion has to name one of the certificates in `x5t#S256` and to be signed with its
   key, a `kid` does not find a certificate. `TestTlsIdentity.privateKey()` returns the key of the
   certificate of a test identity to sign with.
+- `SsfUnicode` in `easyssf-core` tells whether text is Unicode, without a surrogate that has no
+  pair, and escapes such surrogates in a JSON document, see Fixed. `TestTransmitter.signSet(String)`
+  signs the claims of a SET given as JSON text as they are, for a SET no JSON writer produces.
 
 ### Changed
 
@@ -29,6 +32,32 @@ The notable changes of every release. The section of a version is the text of it
   it was issued at. Both are optional in RFC 7523 and listed by Microsoft Entra ID. An authorization
   server that validates `nbf` and whose clock is behind the receiver's by more than it tolerates
   refuses the assertion as not yet valid, where it took it before.
+- A SET that holds text that is not Unicode, an escaped surrogate without its pair such as
+  `"\uD800"` (RFC 8259, section 8.2), in its header or anywhere in its claims, is rejected as
+  `invalid_request` by `NimbusSsfSetVerifier`, see Fixed. It was accepted before unless the text
+  was in a claim the verifier compares, the issuer for instance.
+
+### Fixed
+
+- A polled SET whose `jti` is longer than 255 characters was delivered again for good with the
+  database stores: the SET is rejected, but the report of the rejection could not be kept in the
+  acknowledgement table, whose column for the `jti` has that length, so the transmitter was never
+  told. The same held for a SET listed under another key than its `jti`, which is reported under
+  that key, as long as the transmitter likes. The poller now keeps such a report in memory until a
+  request carried it, whatever the acknowledgement store, for at most 100 SETs and a `jti` of up to
+  8192 characters; these reports count for `maxAckBatch` like the others, go first, and are sent by
+  the flush on stop. A SET beyond those bounds is not reported and not settled: it is logged with a
+  warning, and a long poll waits the interval before it asks for it again. Log messages and error
+  descriptions show the first 64 characters of such a `jti`.
+- A SET whose `jti` is not Unicode, an escaped surrogate without its pair, was accepted, and
+  handled when pushed. Polled it could never be acknowledged: the `jti` went back to the transmitter
+  as `?`, as it cannot be encoded as UTF-8, and the SET came again with every poll. Such a SET is
+  rejected now, see Changed, and the poller reports it under the `jti` it came with, escaped in the
+  request, and keeps the report in memory like the one of a `jti` that is too long.
+- A poll whose response held only SETs that could not be handled asked for more all the same when
+  the transmitter said that there was more, up to 100 requests in a row that each returned the same
+  SETs. A poll now goes on fetching only after a response of which a SET was acknowledged or
+  reported.
 
 ## [0.9.0] - 2026-12-20
 

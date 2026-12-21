@@ -20,6 +20,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.easyssf.core.event.SsfEventToken;
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
@@ -108,6 +109,30 @@ abstract class AbstractJdbcSharedReceiversTests {
         assertThat(a.poller.getPendingAckCount()).isZero();
         assertThat(b.poller.getPendingAckCount()).isZero();
         assertThat(this.transmitter.queuedSetCount()).isZero();
+    }
+
+    @Test
+    void setWithAJtiTheTableCannotKeepIsReportedAndNotDeliveredAgain() {
+        Receiver receiver = receiver();
+        // longer than the column of the jti, and an escaped surrogate without its pair
+        // (RFC 8259, section 8.2), which is not text a database stores
+        String oversized = "j".repeat(256);
+        this.transmitter.queueSet(setWithJti(oversized));
+        this.transmitter.queueSet(setWithJti("\\uD800"));
+        // a SET listed under another key than its jti is reported under that key
+        String oversizedKey = "k".repeat(300);
+        this.transmitter.queueSet(oversizedKey, setWithJti("jti-0"));
+        String fine = queue("session-2");
+
+        receiver.poller.pollNow();
+
+        assertThat(receiver.handled).containsExactly(fine);
+        assertThat(this.transmitter.acknowledgedSets()).containsExactly(fine);
+        assertThat(this.transmitter.reportedErrors()).containsOnlyKeys(oversized, "\uD800", oversizedKey);
+        assertThat(receiver.poller.getLastPollError()).isNull();
+        assertThat(this.ackStore.size(this.transmitter.issuer())).isZero();
+        // nothing is delivered again
+        assertThat(receiver.poller.pollNow()).isZero();
     }
 
     @Test
@@ -415,6 +440,18 @@ abstract class AbstractJdbcSharedReceiversTests {
         receiver.poller.setTransmitter(this.transmitter.issuer());
         receiver.poller.setFlushOnStop(false);
         return receiver;
+    }
+
+    /**
+     * A SET with the given {@code jti}, signed as the JSON text it is given as.
+     * @param jtiJson the {@code jti} as it stands between the quotes of a JSON string
+     */
+    private String setWithJti(String jtiJson) {
+        return this.transmitter.signSet("{\"iss\":\"" + this.transmitter.issuer() + "\",\"jti\":\"" + jtiJson
+                + "\",\"iat\":" + Instant.now().getEpochSecond() + ",\"aud\":\"" + TestTransmitter.AUDIENCE
+                + "\",\"sub_id\":{\"format\":\"opaque\",\"id\":\"session-0\"},\"events\":{\""
+                + SsfEventTypes.CAEP_SESSION_REVOKED + "\":{\"event_timestamp\":" + Instant.now().getEpochSecond()
+                + "}}}");
     }
 
     private String queue(String sessionId) {
