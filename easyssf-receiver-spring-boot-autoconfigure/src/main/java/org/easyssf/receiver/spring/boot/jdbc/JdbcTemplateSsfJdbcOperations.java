@@ -11,6 +11,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.util.Assert;
 
@@ -84,6 +85,17 @@ public class JdbcTemplateSsfJdbcOperations implements SsfJdbcOperations {
         }
         catch (BadSqlGrammarException ex) {
             return false;
+        }
+    }
+
+    @Override
+    public String databaseProductName() {
+        try {
+            return this.jdbc.execute(
+                    (ConnectionCallback<String>) (connection) -> connection.getMetaData().getDatabaseProductName());
+        }
+        catch (DataAccessException ex) {
+            throw new SsfJdbcException("Could not read the name of the database: " + ex.getMessage(), null, ex);
         }
     }
 

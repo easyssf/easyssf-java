@@ -198,6 +198,13 @@ class NimbusSsfSetVerifierTests {
     }
 
     @Test
+    void rejectsJtiThatHoldsNul() {
+        // Unicode and valid in JSON as \u0000, but PostgreSQL keeps it in no text column
+        assertRejected(transmitter.signSet(sessionRevoked().jwtID("order-\u0000-1").build()),
+                SsfSetVerificationException.INVALID_REQUEST);
+    }
+
+    @Test
     void acceptsEscapedSurrogatesThatAreAPair() {
         String claims = sessionRevoked().claim("txn", "PLACEHOLDER")
             .build()

@@ -699,7 +699,8 @@ class SsfPollerTests {
 
     /**
      * An acknowledgement store that, like the JDBC store with its column of 255
-     * characters, cannot keep a longer {@code jti}, nor one that is not Unicode.
+     * characters, cannot keep a longer {@code jti}, nor one that is not Unicode, nor,
+     * like PostgreSQL, one with U+0000.
      */
     private static InMemorySsfPollAckStore storeWithAColumnForTheJti() {
         return new InMemorySsfPollAckStore() {
@@ -711,6 +712,9 @@ class SsfPollerTests {
                 }
                 if (!SsfUnicode.isWellFormed(ack.jti())) {
                     throw new IllegalStateException("invalid byte sequence for encoding UTF8");
+                }
+                if (ack.jti().indexOf('\0') >= 0) {
+                    throw new IllegalStateException("invalid byte sequence for encoding \"UTF8\": 0x00");
                 }
                 super.record(key, ack);
             }
@@ -768,6 +772,100 @@ class SsfPollerTests {
         assertThat(transmitter.reportedErrors().get("\uD800")).asString().contains("invalid_request");
         assertThat(this.poller.getLastPollError()).isNull();
         assertThat(this.poller.pollNow()).isZero();
+    }
+
+    @Test
+    void setWithAJtiThatHoldsNulIsReportedAndNotDeliveredAgain() {
+        this.poller.setAckStore(storeWithAColumnForTheJti());
+        // Unicode, and written as \u0000 in JSON, but PostgreSQL keeps it in no text
+        // column: the SET could not be remembered as processed
+        String nul = queueWithJti("order-\u0000-1");
+        String fine = queue("session-1");
+
+        assertThat(this.poller.pollNow()).isEqualTo(2);
+
+        assertThat(this.handled).containsExactly(fine);
+        assertThat(transmitter.acknowledgedSets()).containsExactly(fine);
+        assertThat(transmitter.reportedErrors()).containsOnlyKeys(nul);
+        assertThat(transmitter.reportedErrors().get(nul)).asString().contains("invalid_request");
+        assertThat(this.poller.getLastPollError()).isNull();
+        assertThat(this.poller.getPendingAckCount()).isZero();
+        assertThat(this.poller.pollNow()).isZero();
+    }
+
+    @Test
+    void reportThePollerKeepsItselfIsNotSentToAnotherEndpoint() {
+        try (TestTransmitter other = new TestTransmitter()) {
+            AtomicReference<URI> endpoint = new AtomicReference<>(URI.create(transmitter.pollUri()));
+            SsfPoller poller = poller(endpoint::get, TestTransmitter.ACCESS_TOKEN);
+            poller.setAckStore(storeWithAColumnForTheJti());
+            String oversized = queueWithJti("j".repeat(256));
+            String fine = queue("session-1");
+            // the SETs are handled, the request that acknowledges them fails
+            this.afterHandling = () -> transmitter.setAvailable(false);
+            assertThatIllegalStateException().isThrownBy(poller::pollNow);
+            assertThat(poller.getPendingAckCount()).isEqualTo(2);
+            this.afterHandling = () -> {
+            };
+
+            // the endpoint changes: what waits for the first transmitter is not for the
+            // second one, neither what is in the store nor what the poller keeps itself
+            endpoint.set(URI.create(other.pollUri()));
+            assertThat(poller.getPendingAckCount()).isZero();
+            assertThat(poller.pollNow()).isZero();
+            assertThat(other.pollRequests()).isEqualTo(1);
+            assertThat(other.lastPollRequest()).doesNotContainKeys("ack", "setErrs");
+            assertThat(other.reportedErrors()).isEmpty();
+
+            // and it still waits for the first one
+            transmitter.setAvailable(true);
+            endpoint.set(URI.create(transmitter.pollUri()));
+            assertThat(poller.getPendingAckCount()).isEqualTo(2);
+            assertThat(poller.pollNow()).isZero();
+            assertThat(transmitter.reportedErrors()).containsOnlyKeys(oversized);
+            assertThat(transmitter.acknowledgedSets()).containsExactly(fine);
+            assertThat(poller.getPendingAckCount()).isZero();
+        }
+    }
+
+    @Test
+    void reportsThePollerKeepsItselfAreBoundedForAllEndpointsTogetherAndTheOnePolledNowGoesFirst() {
+        try (TestTransmitter other = new TestTransmitter()) {
+            AtomicReference<URI> endpoint = new AtomicReference<>(URI.create(transmitter.pollUri()));
+            SsfPoller poller = poller(endpoint::get, TestTransmitter.ACCESS_TOKEN);
+            poller.setAckStore(storeWithAColumnForTheJti());
+            poller.setMaxEvents(200);
+            List<String> oversized = new ArrayList<>();
+            for (int i = 0; i < 100; i++) {
+                oversized.add(queueWithJti("j".repeat(256) + i));
+            }
+            queue("session-1");
+            this.afterHandling = () -> transmitter.setAvailable(false);
+            assertThatIllegalStateException().isThrownBy(poller::pollNow);
+            // 100 reports the poller keeps itself and an acknowledgement in the store
+            assertThat(poller.getPendingAckCount()).isEqualTo(101);
+            this.afterHandling = () -> {
+            };
+
+            // a SET of the other endpoint whose report the store cannot keep either: it
+            // is not issued by the transmitter the poller verifies for, and it takes the
+            // place of the oldest report that waits for the first endpoint
+            endpoint.set(URI.create(other.pollUri()));
+            String strange = "s".repeat(256);
+            other.queueSet(
+                    other.signSet(other.setClaims("CaepSessionRevoked", opaque("session-2")).jwtID(strange).build()));
+            assertThat(poller.pollNow()).isEqualTo(1);
+            assertThat(other.reportedErrors()).containsOnlyKeys(strange);
+
+            // the first endpoint gets the 99 that are left, and delivers the SET whose
+            // report made room again, which is reported then
+            transmitter.setAvailable(true);
+            endpoint.set(URI.create(transmitter.pollUri()));
+            assertThat(poller.getPendingAckCount()).isEqualTo(100);
+            assertThat(poller.pollNow()).isEqualTo(1);
+            assertThat(transmitter.reportedErrors()).containsOnlyKeys(oversized.toArray(String[]::new));
+            assertThat(poller.pollNow()).isZero();
+        }
     }
 
     @Test

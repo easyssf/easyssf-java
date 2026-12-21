@@ -63,8 +63,8 @@ to submit the change under the project's license. The CI checks it for every com
   `target/central-publishing/central-bundle.zip` for `_remote.repositories`. The settings step of the
   workflows that scopes the Central credentials (`repositoryOrigins`, needed by 3.10) stays: Maven 3.9
   only warns about the unknown tag.
-- **Database tests**: the JDBC stores are tested on H2 by the normal build and on PostgreSQL and
-  MySQL in Testcontainers containers by the tests tagged `database`, which the normal build excludes:
+- **Database tests**: the JDBC stores are tested on H2 by the normal build and on PostgreSQL,
+  MySQL and MariaDB in Testcontainers containers by the tests tagged `database`, which the normal build excludes:
   `./mvnw -pl easyssf-receiver-jdbc -Pdatabase-tests verify` runs them (Docker required). CI runs
   them in the `database` job.
 - **Redis tests**: the termination of sessions that Spring Session keeps is tested with its JDBC
@@ -98,7 +98,7 @@ GitHub Actions, see [`.github/workflows`](.github/workflows):
   3. Behind `build`: `spring` (the Spring Boot modules on Java 21), `jdk` (every module on Java 25,
      and on the newest JDK as a job that does not fail the build; it passes
      `-Dbytebuddy.experimental=true` in case Mockito's Byte Buddy does not know the class file
-     version yet), and `database` (the stores of `easyssf-receiver-jdbc` on PostgreSQL and MySQL).
+     version yet), and `database` (the stores of `easyssf-receiver-jdbc` on PostgreSQL, MySQL and MariaDB).
      The `jdk` job is also where a javadoc comment attached to nothing fails the build: the profile
      `dangling-doc-comments` of the root POM turns on javac's lint of that name with `-Werror`
      wherever the build JDK is 23 or newer, which knows the lint; Java 21 does not. To run the check

@@ -6,7 +6,36 @@ The notable changes of every release. The section of a version is the text of it
 
 ## [Unreleased]
 
+### Security
+
+- **MySQL and MariaDB: the JDBC stores took two identifiers that differ only in case or accents for
+  one.** The default collations of the two databases compare that way, and the tables were created
+  with them. A SET whose `jti` is `order-a` was skipped as a duplicate of the processed `order-A` and
+  acknowledged without its handlers having run, although a `jti` is case-sensitive (RFC 7519,
+  section 4.1.7); the revocation of the session `abc` also revoked `ABC`. H2 and PostgreSQL compare
+  exactly and are not affected. **Installations on MySQL or MariaDB have to change their tables:**
+  run [`schema-mysql.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)
+  or [`schema-mariadb.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql),
+  which give the columns `ISSUER` and `JTI` or `ID` of the three tables a collation that compares
+  by code point (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`) and rebuild the tables, also after
+  `schema.sql` for a fresh installation. With `easyssf.receiver.jdbc.initialize-schema=always` the
+  receiver runs them on startup. The stores now refuse to start on a table that compares
+  identifiers inexactly, on any database, with the statements to run: `JdbcSsfJtiDedupStore`,
+  `JdbcSsfPollAckStore` and `JdbcSsfTokenRevocationStore` throw an `IllegalStateException` from
+  their constructor. To find out they insert a row into the table, look for it in upper case and
+  with an accent, and delete it, as JDBC does not tell the collation of a column. The stores are
+  now tested on MariaDB as well. The Quarkus extension gets the check with the stores and has
+  nothing to mirror.
+
 ### Added
+
+- `JdbcSsfSchema.comparesIdentifiersExactly(jdbc, table)` and `requireExactIdentifiers(jdbc, table)`
+  tell whether a table of the stores compares its identifiers exactly, see Security, and
+  `exactIdentifierStatements(table, databaseProductName)` are the statements that make it on MySQL
+  and MariaDB. `SsfJdbcOperations.databaseProductName()` is the name of the database as its JDBC
+  driver reports it, for `prepareTable` to choose them; a default method that returns `null`, which
+  `DataSourceSsfJdbcOperations` and `JdbcTemplateSsfJdbcOperations` implement. With an implementation
+  of your own that does not, `prepareTable` reports such a table instead of changing it.
 
 - `private_key_jwt` for an authorization server that finds the key of the client by its certificate,
   Microsoft Entra ID for instance: with
@@ -21,7 +50,9 @@ The notable changes of every release. The section of a version is the text of it
 - `TestTransmitter.requirePrivateKeyJwt(X509Certificate...)` authenticates a client like such a
   server: the assertion has to name one of the certificates in `x5t#S256` and to be signed with its
   key, a `kid` does not find a certificate. `TestTlsIdentity.privateKey()` returns the key of the
-  certificate of a test identity to sign with.
+  certificate of a test identity to sign with. `requirePrivateKeyJwt()` without arguments, which
+  would be ambiguous between the two, is a method of its own and knows no key of the client, as it
+  did before.
 - `SsfUnicode` in `easyssf-core` tells whether text is Unicode, without a surrogate that has no
   pair, and escapes such surrogates in a JSON document, see Fixed. `TestTransmitter.signSet(String)`
   signs the claims of a SET given as JSON text as they are, for a SET no JSON writer produces.
@@ -36,6 +67,10 @@ The notable changes of every release. The section of a version is the text of it
   `"\uD800"` (RFC 8259, section 8.2), in its header or anywhere in its claims, is rejected as
   `invalid_request` by `NimbusSsfSetVerifier`, see Fixed. It was accepted before unless the text
   was in a claim the verifier compares, the issuer for instance.
+- A SET whose `jti` holds the character U+0000 is rejected as `invalid_request` by
+  `NimbusSsfSetVerifier`, see Fixed. It is Unicode and JSON writes it as `\u0000` (RFC 8259,
+  section 7), so this is a limit of the receiver like the 255 characters of a `jti`, not a rule of
+  a specification.
 - The Keycloak of the examples is 26.8.4 (was 26.8.2-3).
 
 ### Fixed
@@ -55,6 +90,28 @@ The notable changes of every release. The section of a version is the text of it
   as `?`, as it cannot be encoded as UTF-8, and the SET came again with every poll. Such a SET is
   rejected now, see Changed, and the poller reports it under the `jti` it came with, escaped in the
   request, and keeps the report in memory like the one of a `jti` that is too long.
+- A SET whose `jti` holds U+0000 was delivered again for good with the stores on PostgreSQL, which
+  keeps that character in no text column: the SET could not be recorded as processed, so it was
+  never acknowledged. It is rejected now, see Changed, and the poller keeps the report in memory
+  like the one of a `jti` that is too long.
+- `JdbcSsfTokenRevocationStore` failed on the id of a session or a subject longer than 255
+  characters, the length of its column, and on PostgreSQL on one with U+0000: the revocation did
+  not take effect, the handler failed and the SET was delivered again for good. Such an id, and
+  such an issuer, is now kept as its SHA-256 (`easyssf:sha256:` and 64 hexadecimal digits) and
+  revoked like any other. Rows that exist stay as they are.
+- The reports the poller keeps in memory, see above, were sent to whatever endpoint it polled next.
+  A poller without `setTransmitter` whose endpoint changed, as a stream that was created anew at
+  another transmitter does it, reported the SETs of the first endpoint to the second. They are now
+  kept under the key the acknowledgement store uses, the transmitter or the endpoint, and wait for
+  it. The bound of 100 holds for all keys together: when it is reached, a report for the endpoint
+  polled now takes the place of the oldest one that waits for another. The Spring Boot starter
+  sets the transmitter and was not affected.
+- `InMemorySsfJtiDedupStore` kept a SET under `SsfEventToken.idempotencyKey()`, the issuer and the
+  `jti` joined with `::`, which is the same text for the issuer `https://a` with the `jti` `b::c`
+  and the issuer `https://a::b` with the `jti` `c`: with both as transmitters of one receiver the
+  second SET was skipped as a duplicate. The store keeps the two apart now, as the JDBC store does.
+  The key itself is unchanged, its javadoc says what it cannot tell apart; a handler that takes
+  SETs of several transmitters whose issuers it does not choose keys by `iss()` and `jti()`.
 - A poll whose response held only SETs that could not be handled asked for more all the same when
   the transmitter said that there was more, up to 100 requests in a row that each returned the same
   SETs. A poll now goes on fetching only after a response of which a SET was acknowledged or

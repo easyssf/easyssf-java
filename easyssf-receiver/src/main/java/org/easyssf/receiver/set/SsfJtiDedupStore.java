@@ -149,7 +149,10 @@ public interface SsfJtiDedupStore {
     }
 
     /**
-     * The key identifying a SET, the same one handlers use for their side effects.
+     * The key identifying a SET, the same one handlers use for their side effects. A
+     * store for several transmitters keeps the issuer and the {@code jti} apart instead,
+     * as the stores of the library do: the key joins them and is not unique for every
+     * pair.
      * @see SsfEventToken#idempotencyKey()
      */
     static String key(SsfEventToken eventToken) {

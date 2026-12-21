@@ -571,6 +571,17 @@ public final class TestTransmitter implements AutoCloseable {
 
     /**
      * Makes the token endpoint authenticate the client with {@code private_key_jwt} (RFC
+     * 7523) and know no key of it, so that it refuses every assertion. Without this
+     * method a call without arguments would be ambiguous between
+     * {@link #requirePrivateKeyJwt(JWK...)} and
+     * {@link #requirePrivateKeyJwt(X509Certificate...)}.
+     */
+    public void requirePrivateKeyJwt() {
+        requirePrivateKeyJwt(new JWK[0]);
+    }
+
+    /**
+     * Makes the token endpoint authenticate the client with {@code private_key_jwt} (RFC
      * 7523) instead of its secret: the token request has to carry a JWT signed with one
      * of the given keys, with the client id as {@code iss} and {@code sub}, the token
      * endpoint or the issuer as {@code aud}, an {@code exp} in the future and a

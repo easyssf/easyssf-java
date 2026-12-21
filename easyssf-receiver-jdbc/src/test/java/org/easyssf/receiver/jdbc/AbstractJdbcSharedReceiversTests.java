@@ -136,6 +136,41 @@ abstract class AbstractJdbcSharedReceiversTests {
     }
 
     @Test
+    void setWithAJtiThatHoldsNulIsReportedAndNotDeliveredAgain() {
+        Receiver receiver = receiver();
+        // U+0000 is Unicode and JSON writes it, but PostgreSQL keeps it in no text column
+        this.transmitter.queueSet(setWithJti("order-\\u0000-1"));
+        String fine = queue("session-2");
+
+        receiver.poller.pollNow();
+
+        assertThat(receiver.handled).containsExactly(fine);
+        assertThat(this.transmitter.acknowledgedSets()).containsExactly(fine);
+        assertThat(this.transmitter.reportedErrors()).containsOnlyKeys("order-\u0000-1");
+        assertThat(receiver.poller.getLastPollError()).isNull();
+        assertThat(this.ackStore.size(this.transmitter.issuer())).isZero();
+        assertThat(receiver.poller.pollNow()).isZero();
+    }
+
+    @Test
+    void setsWhoseJtiDifferOnlyInCaseAreAllHandledAndAcknowledged() {
+        Receiver receiver = receiver();
+        // RFC 7519, section 4.1.7: a jti is case-sensitive. A table that compares
+        // without regard to case, as MySQL does by default, would take the second SET
+        // for the first, skip its handlers and acknowledge it
+        this.transmitter.queueSet(setWithJti("order-A"));
+        this.transmitter.queueSet(setWithJti("order-a"));
+        this.transmitter.queueSet(setWithJti("order-b"));
+
+        receiver.poller.pollNow();
+        receiver.poller.pollNow();
+
+        assertThat(receiver.handled).containsExactly("order-A", "order-a", "order-b");
+        assertThat(this.transmitter.acknowledgedSets()).containsExactlyInAnyOrder("order-A", "order-a", "order-b");
+        assertThat(this.ackStore.size(this.transmitter.issuer())).isZero();
+    }
+
+    @Test
     void errorReportOfOneInstanceLeavesWithTheNextPollOfAnother() {
         Receiver a = receiver();
         Receiver b = receiver();

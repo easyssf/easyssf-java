@@ -16,4 +16,9 @@ class JdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
         return new DataSourceSsfJdbcOperations(dataSource);
     }
 
+    @Override
+    protected String typeThatIgnoresCase() {
+        return "VARCHAR_IGNORECASE(255)";
+    }
+
 }

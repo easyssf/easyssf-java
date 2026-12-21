@@ -105,8 +105,9 @@ public class SsfPoller {
 
     /**
      * How many acknowledgements and error reports the poller keeps itself, for SETs whose
-     * {@code jti} is longer than a store keeps, see {@link #record}. A transmitter that
-     * sends such identifiers is broken or hostile, so what is kept for it is bounded.
+     * {@code jti} a store does not keep, see {@link #record}. A transmitter that sends
+     * such identifiers is broken or hostile, so what is kept is bounded, for all the
+     * transmitters or endpoints the poller has polled together.
      */
     private static final int MAX_UNSTORED_ACKS = 100;
 
@@ -181,10 +182,10 @@ public class SsfPoller {
     private final ReentrantLock pausing = new ReentrantLock();
 
     /**
-     * What waits for the transmitter and is not in the store, by {@code jti}, oldest
-     * first, see {@link #record}. Guarded by itself.
+     * What waits for a transmitter and is not in the store, oldest first, see
+     * {@link #record}. Guarded by {@link #unstored}.
      */
-    private final Map<String, SsfPendingAck> unstoredAcks = new LinkedHashMap<>();
+    private final Map<UnstoredAck, SsfPendingAck> unstoredAcks = new LinkedHashMap<>();
 
     private final ReentrantLock unstored = new ReentrantLock();
 
@@ -486,13 +487,13 @@ public class SsfPoller {
     }
 
     private int pendingAckCount(String key) {
-        return this.ackStore.size(key) + unstoredAckCount();
+        return this.ackStore.size(key) + unstoredAckCount(key);
     }
 
-    private int unstoredAckCount() {
+    private int unstoredAckCount(String key) {
         this.unstored.lock();
         try {
-            return this.unstoredAcks.size();
+            return (int) this.unstoredAcks.keySet().stream().filter((waiting) -> waiting.key().equals(key)).count();
         }
         finally {
             this.unstored.unlock();
@@ -501,38 +502,55 @@ public class SsfPoller {
 
     /**
      * Keeps an acknowledgement or error report for the next poll request. One whose
-     * {@code jti} is longer than {@link NimbusSsfSetVerifier#MAX_JTI_LENGTH} is not given
-     * to the store: the JDBC store keeps the {@code jti} in a column of that length and
-     * fails on it, and a SET that is neither acknowledged nor reported is delivered again
-     * for good. Nor is one whose {@code jti} is not Unicode, a surrogate without its pair
-     * (RFC 8259, section 8.2), which a database refuses or replaces. The poller keeps it
-     * itself until a request carried it. A restart loses it: the transmitter delivers the
-     * SET once more, and it is reported then. As a rule these are error reports, the
-     * verifier rejects such a SET; the key of a SET in the response, under which a SET
-     * with another {@code jti} is reported, is whatever the transmitter sent.
+     * {@code jti} a database may not keep is not given to the store, see
+     * {@link #storable}: a SET that is neither acknowledged nor reported is delivered
+     * again for good. The poller keeps it itself until a request carried it, under the
+     * key the store would keep it under, so that it reaches the transmitter the SET came
+     * from and no other one, should the endpoint change. A restart loses it: the
+     * transmitter delivers the SET once more, and it is reported then. As a rule these
+     * are error reports, the verifier rejects such a SET; the key of a SET in the
+     * response, under which a SET with another {@code jti} is reported, is whatever the
+     * transmitter sent.
      * @return whether it was kept; not if the {@code jti} is longer than
-     * {@link #MAX_REPORTED_JTI_LENGTH} or {@link #MAX_UNSTORED_ACKS} are waiting already.
-     * The SET is not settled then, as the transmitter is not told and delivers it again
+     * {@link #MAX_REPORTED_JTI_LENGTH} or {@link #MAX_UNSTORED_ACKS} are waiting already
+     * for this key. The SET is not settled then, as the transmitter is not told and
+     * delivers it again
      */
     private boolean record(String key, SsfPendingAck ack) {
         String jti = ack.jti();
-        if (jti.length() <= NimbusSsfSetVerifier.MAX_JTI_LENGTH && SsfUnicode.isWellFormed(jti)) {
+        if (storable(jti)) {
             this.ackStore.record(key, ack);
             return true;
         }
+        if (jti.length() > MAX_REPORTED_JTI_LENGTH) {
+            logger.warn("Not reporting polled SET " + abbreviate(jti) + " to the transmitter, which will deliver it "
+                    + "again: its jti has " + jti.length() + " characters, more than " + MAX_REPORTED_JTI_LENGTH);
+            return false;
+        }
+        UnstoredAck unstored = new UnstoredAck(key, jti);
         this.unstored.lock();
         try {
-            boolean known = this.unstoredAcks.containsKey(jti);
-            if (jti.length() > MAX_REPORTED_JTI_LENGTH || (!known && this.unstoredAcks.size() >= MAX_UNSTORED_ACKS)) {
-                logger.warn("Not reporting polled SET " + abbreviate(jti) + " to the transmitter, which will deliver "
-                        + "it again: "
-                        + ((jti.length() > MAX_REPORTED_JTI_LENGTH)
-                                ? "its jti has " + jti.length() + " characters, more than " + MAX_REPORTED_JTI_LENGTH
-                                : MAX_UNSTORED_ACKS + " SETs with a jti of more than "
-                                        + NimbusSsfSetVerifier.MAX_JTI_LENGTH + " characters wait to be reported"));
-                return false;
+            if (!this.unstoredAcks.containsKey(unstored) && this.unstoredAcks.size() >= MAX_UNSTORED_ACKS) {
+                // the bound holds for all keys together. What waits for another key makes
+                // room, the oldest first: with an endpoint that changes it may wait for a
+                // transmitter that is not polled any more
+                UnstoredAck other = this.unstoredAcks.keySet()
+                    .stream()
+                    .filter((waiting) -> !waiting.key().equals(key))
+                    .findFirst()
+                    .orElse(null);
+                if (other == null) {
+                    logger.warn("Not reporting polled SET " + abbreviate(jti) + " to the transmitter, which will "
+                            + "deliver it again: " + MAX_UNSTORED_ACKS + " SETs with a jti the store does not keep "
+                            + "wait to be reported");
+                    return false;
+                }
+                this.unstoredAcks.remove(other);
+                logger.warn("Not reporting polled SET " + abbreviate(other.jti()) + " to " + other.key()
+                        + ", which will deliver it again: " + MAX_UNSTORED_ACKS + " SETs with a jti the store does "
+                        + "not keep wait to be reported, and " + key + " is the one polled now");
             }
-            this.unstoredAcks.put(jti, ack);
+            this.unstoredAcks.put(unstored, ack);
             return true;
         }
         finally {
@@ -541,12 +559,29 @@ public class SsfPoller {
     }
 
     /**
-     * @return what the poller keeps itself, oldest first
+     * Whether an acknowledgement store can be expected to keep a {@code jti}: not one
+     * longer than {@link NimbusSsfSetVerifier#MAX_JTI_LENGTH}, the length of the column
+     * of the JDBC store, not one that is not Unicode, a surrogate without its pair (RFC
+     * 8259, section 8.2), which a database refuses or replaces, and not one with U+0000,
+     * which is Unicode but which PostgreSQL does not take in a text column.
      */
-    private List<SsfPendingAck> unstoredAcks(int limit) {
+    private static boolean storable(String jti) {
+        return jti.length() <= NimbusSsfSetVerifier.MAX_JTI_LENGTH && SsfUnicode.isWellFormed(jti)
+                && jti.indexOf('\0') < 0;
+    }
+
+    /**
+     * @return what the poller keeps itself for a key, oldest first
+     */
+    private List<SsfPendingAck> unstoredAcks(String key, int limit) {
         this.unstored.lock();
         try {
-            return this.unstoredAcks.values().stream().limit(limit).toList();
+            return this.unstoredAcks.entrySet()
+                .stream()
+                .filter((waiting) -> waiting.getKey().key().equals(key))
+                .map(Map.Entry::getValue)
+                .limit(limit)
+                .toList();
         }
         finally {
             this.unstored.unlock();
@@ -556,14 +591,23 @@ public class SsfPoller {
     /**
      * Forgets what a request carried, unless it was recorded anew meanwhile.
      */
-    private void removeUnstoredAcks(List<SsfPendingAck> sent) {
+    private void removeUnstoredAcks(String key, List<SsfPendingAck> sent) {
         this.unstored.lock();
         try {
-            sent.forEach((ack) -> this.unstoredAcks.remove(ack.jti(), ack));
+            sent.forEach((ack) -> this.unstoredAcks.remove(new UnstoredAck(key, ack.jti()), ack));
         }
         finally {
             this.unstored.unlock();
         }
+    }
+
+    /**
+     * What an acknowledgement the poller keeps itself is found by.
+     *
+     * @param key the key the store would keep it under, the transmitter or the endpoint
+     * @param jti the {@code jti} of the SET
+     */
+    private record UnstoredAck(String key, String jti) {
     }
 
     /**
@@ -840,7 +884,7 @@ public class SsfPoller {
         checkEndpoint(endpoint);
         // what the poller keeps itself first, as a restart loses it; both count for the
         // batch
-        List<SsfPendingAck> unstored = unstoredAcks(this.maxAckBatch);
+        List<SsfPendingAck> unstored = unstoredAcks(key, this.maxAckBatch);
         List<SsfPendingAck> pending = (unstored.size() < this.maxAckBatch)
                 ? this.ackStore.pending(key, this.maxAckBatch - unstored.size()) : List.of();
         List<String> acks = new ArrayList<>();
@@ -898,7 +942,7 @@ public class SsfPoller {
         // only a poll response tells that the transmitter took the acknowledgements:
         // after
         // any other answer they stay pending and are sent again, which does no harm
-        removeUnstoredAcks(unstored);
+        removeUnstoredAcks(key, unstored);
         if (!pending.isEmpty()) {
             this.ackStore.remove(key, pending.stream().map(SsfPendingAck::jti).toList());
         }

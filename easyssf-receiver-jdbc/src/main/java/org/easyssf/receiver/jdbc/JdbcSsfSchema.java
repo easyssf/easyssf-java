@@ -1,6 +1,8 @@
 package org.easyssf.receiver.jdbc;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 
 import org.easyssf.core.support.SsfAssert;
 
@@ -9,6 +11,15 @@ import org.easyssf.core.support.SsfAssert;
  * available as {@code schema.sql} next to this class
  * ({@code classpath:org/easyssf/receiver/jdbc/schema.sql}) to create the tables with a
  * schema migration tool.
+ *
+ * <p>
+ * The tables keep identifiers: the issuer and the {@code jti} of a SET, the id of a
+ * session, a subject. These are compared exactly, a {@code jti} is case-sensitive (RFC
+ * 7519, section 4.1.7). A database whose default collation compares without regard to
+ * case or accents, as MySQL's does, would take two of them for one, see
+ * {@link #comparesIdentifiersExactly}; {@link #exactIdentifierStatements} are the
+ * statements that change that on MySQL and on MariaDB, which {@code schema-mysql.sql} and
+ * {@code schema-mariadb.sql} next to this class hold for the default table prefix.
  */
 public final class JdbcSsfSchema {
 
@@ -29,6 +40,28 @@ public final class JdbcSsfSchema {
     public static final String MIGRATION_LOCATION = "classpath:org/easyssf/receiver/jdbc/migration/";
 
     /**
+     * Where the statements are that make MySQL compare the identifiers exactly, to run
+     * after those of {@link #SCHEMA_LOCATION}.
+     */
+    public static final String MYSQL_SCHEMA_LOCATION = "classpath:org/easyssf/receiver/jdbc/schema-mysql.sql";
+
+    /**
+     * Where the statements are that make MariaDB compare the identifiers exactly, to run
+     * after those of {@link #SCHEMA_LOCATION}.
+     */
+    public static final String MARIADB_SCHEMA_LOCATION = "classpath:org/easyssf/receiver/jdbc/schema-mariadb.sql";
+
+    private static final String PROCESSED_SET = "PROCESSED_SET";
+
+    private static final String REVOCATION = "REVOCATION";
+
+    private static final String POLL_ACK = "POLL_ACK";
+
+    private static final String MYSQL = "MySQL";
+
+    private static final String MARIADB = "MariaDB";
+
+    /**
      * A column a current table has and the statement that adds it to a table of an older
      * release.
      *
@@ -46,21 +79,21 @@ public final class JdbcSsfSchema {
      * The name of the table of the {@link JdbcSsfJtiDedupStore}.
      */
     public static String processedSetTable(String tablePrefix) {
-        return validPrefix(tablePrefix) + "PROCESSED_SET";
+        return validPrefix(tablePrefix) + PROCESSED_SET;
     }
 
     /**
      * The name of the table of the {@link JdbcSsfTokenRevocationStore}.
      */
     public static String revocationTable(String tablePrefix) {
-        return validPrefix(tablePrefix) + "REVOCATION";
+        return validPrefix(tablePrefix) + REVOCATION;
     }
 
     /**
      * The name of the table of the {@link JdbcSsfPollAckStore}.
      */
     public static String pollAckTable(String tablePrefix) {
-        return validPrefix(tablePrefix) + "POLL_ACK";
+        return validPrefix(tablePrefix) + POLL_ACK;
     }
 
     private static String validPrefix(String tablePrefix) {
@@ -172,10 +205,14 @@ public final class JdbcSsfSchema {
                         + "Create it with the statements in " + SCHEMA_LOCATION + orElse + ".");
             }
             createStatements.forEach(jdbc::execute);
+            compareIdentifiersExactly(jdbc, table);
             return;
         }
         List<Upgrade> missing = missingUpgrades(jdbc, table, upgrades);
         if (missing.isEmpty()) {
+            if (create) {
+                compareIdentifiersExactly(jdbc, table);
+            }
             return;
         }
         if (!create) {
@@ -195,6 +232,147 @@ public final class JdbcSsfSchema {
                 }
             }
         }
+        compareIdentifiersExactly(jdbc, table);
+    }
+
+    /**
+     * Where tables may be changed: runs the statements that make the table compare its
+     * identifiers exactly, if it does not and the database is one they are known for.
+     */
+    private static void compareIdentifiersExactly(SsfJdbcOperations jdbc, String table) {
+        if (comparesIdentifiersExactly(jdbc, table)) {
+            return;
+        }
+        List<String> statements = exactIdentifierStatements(table, jdbc.databaseProductName());
+        if (statements.isEmpty()) {
+            throw new IllegalStateException(inexactIdentifiers(table, jdbc.databaseProductName()));
+        }
+        statements.forEach(jdbc::execute);
+    }
+
+    /**
+     * The statements that make a table compare its identifiers exactly, for a database
+     * that does not by default.
+     * @param table the name of a table of the stores, see {@link #processedSetTable},
+     * {@link #revocationTable} and {@link #pollAckTable}
+     * @param databaseProductName the name of the database as its JDBC driver reports it,
+     * see {@link SsfJdbcOperations#databaseProductName()}
+     * @return the statement that gives the identifier columns a collation that compares
+     * by code point and does not ignore trailing spaces, which rebuilds the table: for
+     * {@code MySQL} {@code utf8mb4_0900_bin} (MySQL 8.0 or newer), for {@code MariaDB}
+     * {@code utf8mb4_nopad_bin} (MariaDB 10.2 or newer); none for any other database. The
+     * driver of MySQL reports {@code MySQL} for a MariaDB server as well, which does not
+     * know the collation of MySQL: use the driver of MariaDB there
+     */
+    public static List<String> exactIdentifierStatements(String table, String databaseProductName) {
+        String collation = identifierCollation(databaseProductName);
+        if (collation == null) {
+            return List.of();
+        }
+        String type = "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE " + collation + " NOT NULL";
+        return List.of("ALTER TABLE %s MODIFY ISSUER %s, MODIFY %s %s".formatted(table, type, idColumn(table), type));
+    }
+
+    private static String identifierCollation(String databaseProductName) {
+        if (MYSQL.equalsIgnoreCase(databaseProductName)) {
+            return "utf8mb4_0900_bin";
+        }
+        return MARIADB.equalsIgnoreCase(databaseProductName) ? "utf8mb4_nopad_bin" : null;
+    }
+
+    /**
+     * Fails if a table does not compare its identifiers exactly, see
+     * {@link #comparesIdentifiersExactly}.
+     * @throws IllegalStateException with what to do about it
+     */
+    public static void requireExactIdentifiers(SsfJdbcOperations jdbc, String table) {
+        if (!comparesIdentifiersExactly(jdbc, table)) {
+            throw new IllegalStateException(inexactIdentifiers(table, jdbc.databaseProductName()));
+        }
+    }
+
+    private static String inexactIdentifiers(String table, String databaseProductName) {
+        String problem = "The table " + table + " of the easyssf receiver compares the columns ISSUER and "
+                + idColumn(table) + " without regard to case or accents, as the default collations of MySQL and "
+                + "MariaDB do: two identifiers that differ only in that would count as one, and a SET would be taken "
+                + "for one that was processed already (RFC 7519, section 4.1.7: a jti is case-sensitive). ";
+        List<String> statements = exactIdentifierStatements(table, databaseProductName);
+        if (!statements.isEmpty()) {
+            return problem + "Run " + statements + ", see "
+                    + (MYSQL.equalsIgnoreCase(databaseProductName) ? MYSQL_SCHEMA_LOCATION : MARIADB_SCHEMA_LOCATION)
+                    + ".";
+        }
+        return problem + "On MySQL run " + exactIdentifierStatements(table, MYSQL) + ", see " + MYSQL_SCHEMA_LOCATION
+                + ", on MariaDB " + MARIADB_SCHEMA_LOCATION + "; on another database give the two columns a "
+                + "collation that is case-sensitive and accent-sensitive.";
+    }
+
+    /**
+     * Tells whether a table compares its identifiers exactly, that is whether the
+     * collation of the columns {@code ISSUER} and {@code JTI} (or {@code ID}) is
+     * sensitive to case and accents. The default ones of MySQL and MariaDB are not: two
+     * SETs whose {@code jti} differ in the case of a letter would share a row, and the
+     * second would be skipped as a duplicate and acknowledged without its handlers having
+     * run.
+     *
+     * <p>
+     * The answer comes from the table itself, as JDBC does not tell the collation of a
+     * column: a row with identifiers nothing else uses is inserted, looked for under the
+     * same identifiers in upper case and with an accent, and deleted. Should the process
+     * die in between, the row goes like any other after the retention time. Trailing
+     * spaces are not looked at; SQL Server ignores them in every collation.
+     * @param table the name of a table of the stores, which exists and has the columns of
+     * this release
+     * @throws SsfJdbcException if a statement fails
+     */
+    public static boolean comparesIdentifiersExactly(SsfJdbcOperations jdbc, String table) {
+        String id = idColumn(table);
+        String unique = UUID.randomUUID().toString();
+        String probe = "easyssf-probe-" + unique;
+        String upperCase = probe.toUpperCase(Locale.ROOT);
+        String accent = "easyssf-prob\u00e9-" + unique;
+        long now = System.currentTimeMillis();
+        if (table.endsWith(PROCESSED_SET)) {
+            jdbc.update(
+                    "INSERT INTO " + table + " (ISSUER, JTI, STATE, STATE_CHANGED_AT) VALUES (?, ?, 'PROCESSED', ?)",
+                    probe, probe, now);
+        }
+        else if (table.endsWith(REVOCATION)) {
+            jdbc.update(
+                    "INSERT INTO " + table + " (KIND, ISSUER, ID, REVOKED_AT, EXPIRES_AT) VALUES ('PROBE', ?, ?, ?, ?)",
+                    probe, probe, now, now + 60_000);
+        }
+        else {
+            jdbc.update("INSERT INTO " + table + " (ISSUER, JTI, RECORDED_AT) VALUES (?, ?, ?)", probe, probe, now);
+        }
+        try {
+            String count = "SELECT COUNT(*) FROM " + table + " WHERE ";
+            int found = jdbc.query(count + "ISSUER = ? AND " + id + " = ?", (row) -> row.getInt(1), probe, probe)
+                .get(0);
+            if (found != 1) {
+                throw new IllegalStateException("Could not tell how the table " + table
+                        + " of the easyssf receiver compares identifiers: the row inserted to find out is gone");
+            }
+            int confused = jdbc
+                .query(count + "(ISSUER = ? AND " + id + " IN (?, ?)) OR (ISSUER IN (?, ?) AND " + id + " = ?)",
+                        (row) -> row.getInt(1), probe, upperCase, accent, upperCase, accent, probe)
+                .get(0);
+            return confused == 0;
+        }
+        finally {
+            jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", probe, probe);
+        }
+    }
+
+    /**
+     * @return the column that holds the identifier next to the issuer
+     */
+    private static String idColumn(String table) {
+        SsfAssert.isTrue(
+                table != null
+                        && (table.endsWith(PROCESSED_SET) || table.endsWith(REVOCATION) || table.endsWith(POLL_ACK)),
+                "Not a table of the easyssf receiver: " + table);
+        return table.endsWith(REVOCATION) ? "ID" : "JTI";
     }
 
     /**

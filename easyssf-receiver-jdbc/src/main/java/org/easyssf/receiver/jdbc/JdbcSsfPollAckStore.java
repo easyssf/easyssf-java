@@ -59,6 +59,9 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
      * @param jdbc used to access the database
      * @param tablePrefix the prefix of the table name, see
      * {@link JdbcSsfSchema#DEFAULT_TABLE_PREFIX}
+     * @throws IllegalStateException if the table exists and does not tell a {@code jti}
+     * from one that differs in case or accents, see
+     * {@link JdbcSsfSchema#comparesIdentifiersExactly}
      */
     public JdbcSsfPollAckStore(SsfJdbcOperations jdbc, String tablePrefix) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
@@ -74,6 +77,10 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         this.deletePrefix = "DELETE FROM " + table + " WHERE ISSUER = ? AND JTI IN (";
         this.count = "SELECT COUNT(*) FROM " + table + " WHERE ISSUER = ?";
         this.deleteExpired = "DELETE FROM " + table + " WHERE RECORDED_AT < ?";
+        if (jdbc.tableExists(table)) {
+            // otherwise the first access reports the missing table
+            JdbcSsfSchema.requireExactIdentifiers(jdbc, table);
+        }
     }
 
     /**

@@ -48,4 +48,11 @@ class MySqlJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
         return jdbc;
     }
 
+    @Override
+    protected String typeThatIgnoresCase() {
+        // the default collation of MySQL 8, named so that the test does not depend on
+        // the one of the server
+        return "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci";
+    }
+
 }

@@ -44,6 +44,11 @@ class JdbcTemplateSsfJdbcOperationsTests {
     }
 
     @Test
+    void tellsTheNameOfTheDatabase() {
+        assertThat(this.jdbc.databaseProductName()).isEqualTo("H2");
+    }
+
+    @Test
     void limitsAQueryThroughTheDriver() {
         String prefix = JdbcSsfSchema.DEFAULT_TABLE_PREFIX;
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.pollAckTable(prefix),
