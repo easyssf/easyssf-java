@@ -39,8 +39,10 @@ import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
+import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamStore;
+import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,7 +56,8 @@ import org.slf4j.LoggerFactory;
  * API without HTTP; {@code SsfTransmitterEndpoints} maps requests onto them and says
  * where the endpoints are. A receiver has one stream, a second one is refused. Streams
  * and the SETs that wait for delivery are kept in memory unless another
- * {@link #setStreamStore store} and {@link #setEventQueue queue} are set.
+ * {@link #setStreamStore store}, {@link #setSubjectStore subject store} and
+ * {@link #setEventQueue queue} are set.
  *
  * <p>
  * A transmitter is one issuer. An application with tenants has one per tenant, see
@@ -81,6 +84,8 @@ public class SsfTransmitter implements AutoCloseable {
     private final ReentrantLock streams = new ReentrantLock();
 
     private SsfStreamStore streamStore = new InMemorySsfStreamStore();
+
+    private SsfStreamSubjectStore subjectStore = new InMemorySsfStreamSubjectStore();
 
     private SsfEventQueue eventQueue = new InMemorySsfEventQueue();
 
@@ -134,6 +139,14 @@ public class SsfTransmitter implements AutoCloseable {
         SsfAssert.notNull(streamStore, "streamStore must not be null");
         this.streamStore = streamStore;
         wire();
+    }
+
+    /**
+     * Sets where it is kept which stream follows which subject, in memory by default.
+     */
+    public void setSubjectStore(SsfStreamSubjectStore subjectStore) {
+        SsfAssert.notNull(subjectStore, "subjectStore must not be null");
+        this.subjectStore = subjectStore;
     }
 
     public void setEventQueue(SsfEventQueue eventQueue) {
@@ -243,8 +256,10 @@ public class SsfTransmitter implements AutoCloseable {
                 throw new SsfTransmitterException(Reason.CONFLICT, "The receiver has a stream already");
             }
             String streamId = UUID.randomUUID().toString();
-            SsfEventStream stream = new SsfEventStream(receiver, configuration(streamId, receiver, request), request,
-                    new SsfStreamStatus(streamId, SsfStreamStatus.ENABLED, null), List.of());
+            SsfEventStream stream = SsfEventStream.builder(receiver)
+                .configuration(configuration(streamId, receiver, request))
+                .request(request)
+                .build();
             this.streamStore.save(stream);
             logger.info("Created stream " + streamId + " of receiver " + receiver + " ("
                     + stream.configuration().deliveryMethod() + ")");
@@ -296,7 +311,10 @@ public class SsfTransmitter implements AutoCloseable {
             SsfEventStream stream = stream(receiver, streamId);
             SsfStreamRequest supplied = merge ? stream.request().merge(request) : request;
             checkDelivery(supplied);
-            changed = stream.withRequest(configuration(stream.streamId(), receiver, supplied), supplied);
+            changed = stream.toBuilder()
+                .configuration(configuration(stream.streamId(), receiver, supplied))
+                .request(supplied)
+                .build();
             this.streamStore.save(changed);
         }
         finally {
@@ -315,6 +333,7 @@ public class SsfTransmitter implements AutoCloseable {
         SsfEventStream stream = stream(receiver, streamId);
         this.streamStore.delete(this.issuer, stream.streamId());
         this.eventQueue.clear(this.issuer, stream.streamId());
+        this.subjectStore.clear(this.issuer, stream.streamId());
         this.pushDelivery.forget(this.issuer, stream.streamId());
         logger.info("Deleted stream " + stream.streamId() + " of receiver " + receiver);
     }
@@ -340,7 +359,7 @@ public class SsfTransmitter implements AutoCloseable {
         this.streams.lock();
         SsfEventStream changed;
         try {
-            changed = stream(receiver, streamId).withStatus(status, reason);
+            changed = stream(receiver, streamId).toBuilder().status(status, reason).build();
             this.streamStore.save(changed);
         }
         finally {
@@ -360,18 +379,7 @@ public class SsfTransmitter implements AutoCloseable {
      */
     public void addSubject(String receiver, String streamId, Map<String, Object> subject) {
         checkSubject(subject);
-        this.streams.lock();
-        try {
-            SsfEventStream stream = stream(receiver, streamId);
-            if (!stream.subjects().contains(subject)) {
-                List<Map<String, Object>> subjects = new ArrayList<>(stream.subjects());
-                subjects.add(subject);
-                this.streamStore.save(stream.withSubjects(subjects));
-            }
-        }
-        finally {
-            this.streams.unlock();
-        }
+        this.subjectStore.add(this.issuer, stream(receiver, streamId).streamId(), subject);
     }
 
     /**
@@ -380,17 +388,7 @@ public class SsfTransmitter implements AutoCloseable {
      */
     public void removeSubject(String receiver, String streamId, Map<String, Object> subject) {
         checkSubject(subject);
-        this.streams.lock();
-        try {
-            SsfEventStream stream = stream(receiver, streamId);
-            List<Map<String, Object>> subjects = new ArrayList<>(stream.subjects());
-            if (subjects.remove(subject)) {
-                this.streamStore.save(stream.withSubjects(subjects));
-            }
-        }
-        finally {
-            this.streams.unlock();
-        }
+        this.subjectStore.remove(this.issuer, stream(receiver, streamId).streamId(), subject);
     }
 
     private static void checkSubject(Map<String, Object> subject) {
@@ -508,9 +506,14 @@ public class SsfTransmitter implements AutoCloseable {
         String resolved = SsfEventTypes.resolve(eventType);
         String txn = UUID.randomUUID().toString();
         List<String> jtis = new ArrayList<>();
+        // SSF 1.0, section 7.1: a transmitter that does not say delivers for all
+        // subjects;
+        // otherwise the streams that were given the subject, found from the subject
+        Set<String> following = SsfTransmitterMetadataProvider.DEFAULT_SUBJECTS_NONE.equals(
+                metadata().defaultSubjects()) ? this.subjectStore.findStreams(this.issuer, matching(subject)) : null;
         for (SsfEventStream stream : this.streamStore.findAll(this.issuer)) {
             if (stream.isDisabled() || !stream.configuration().eventsDelivered().contains(resolved)
-                    || !wants(stream, subject)) {
+                    || (following != null && !following.contains(stream.streamId()))) {
                 continue;
             }
             jtis.add(deliver(stream, resolved, subject.raw(), payload, txn));
@@ -535,34 +538,31 @@ public class SsfTransmitter implements AutoCloseable {
         }
     }
 
-    private boolean wants(SsfEventStream stream, SsfSubject subject) {
-        // SSF 1.0, section 7.1: a transmitter that does not say delivers for all subjects
-        if (!SsfTransmitterMetadataProvider.DEFAULT_SUBJECTS_NONE.equals(metadata().defaultSubjects())) {
-            return true;
-        }
-        return stream.subjects().stream().anyMatch((wanted) -> matches(SsfSubject.from(wanted), subject));
-    }
-
     /**
-     * A simplified subject matching (SSF 1.0, section 8.1.3.1): equal subjects match, a
-     * simple subject matches a complex one that has it as a member, and a complex subject
-     * matches one that agrees on all of its members.
+     * The subjects a stream may have been given that make it want an event about the
+     * given one, a simplified subject matching (SSF 1.0, section 8.1.3.1): the subject
+     * itself, each member of a complex subject by itself, and every complex subject made
+     * of some of its members, as members a stream's subject leaves out match anything.
+     * The store is asked for these as they are, so that it never has to compare: a
+     * complex subject has seven members at most, which makes 127 combinations.
      */
-    static boolean matches(SsfSubject wanted, SsfSubject actual) {
-        if (wanted.raw().equals(actual.raw())) {
-            return true;
+    static List<Map<String, Object>> matching(SsfSubject subject) {
+        List<Map<String, Object>> matching = new ArrayList<>();
+        matching.add(subject.raw());
+        List<Map.Entry<String, SsfSubjectIdentifier>> members = List.copyOf(subject.members().entrySet());
+        for (int combination = 1; combination < (1 << members.size()); combination++) {
+            Map<String, Map<String, Object>> chosen = new LinkedHashMap<>();
+            for (int member = 0; member < members.size(); member++) {
+                if ((combination & (1 << member)) != 0) {
+                    chosen.put(members.get(member).getKey(), members.get(member).getValue().claims());
+                }
+            }
+            if (chosen.size() == 1) {
+                matching.add(chosen.values().iterator().next());
+            }
+            matching.add(SsfSubjectIdentifiers.complex(chosen));
         }
-        if (!wanted.isComplex()) {
-            SsfSubjectIdentifier identifier = wanted.identifier();
-            return identifier != null && actual.members()
-                .values()
-                .stream()
-                .anyMatch((member) -> member.claims().equals(identifier.claims()));
-        }
-        return actual.isComplex() && wanted.members().entrySet().stream().allMatch((member) -> {
-            SsfSubjectIdentifier other = actual.members().get(member.getKey());
-            return other != null && other.claims().equals(member.getValue().claims());
-        });
+        return matching;
     }
 
     private SsfEventStream stream(String receiver, String streamId) {

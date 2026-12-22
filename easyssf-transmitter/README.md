@@ -79,6 +79,7 @@ transmitters.forIssuer(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfSetSigner`, `NimbusSsfSetSigner` | Signs SETs, publishes the keys | sign in a KMS or HSM |
 | `SsfSetFactory` | The claims of a SET; `SubjectCompatibilityMode.LEGACY` for receivers of the drafts | |
 | `SsfStreamStore`, in memory | Streams with their status and subjects, by issuer | keep streams in a database |
+| `SsfStreamSubjectStore`, in memory | Which stream follows which subject, asked from the subject | keep thousands of subjects in a database, or at the user as an identity provider does |
 | `SsfEventQueue`, in memory | The SETs of each stream that wait for delivery, by issuer | a transactional outbox |
 | `SsfSetPusher`, `JdkSsfSetPusher` | One RFC 8935 request | use another HTTP client, trust other certificates |
 | `SsfReceiverAuthenticator`, fixed token | Tells which receiver is calling which transmitter | validate OAuth 2.0 access tokens |
@@ -113,9 +114,10 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
   ignored on create and have to match on update and replace (SSF 1.0, sections 8.1.1.3 and
   8.1.1.4).
 - Subjects only matter with `default_subjects` `NONE` in the metadata
-  (`DefaultSsfTransmitterMetadataProvider.setDefaultSubjects`), and matching is simplified: equal
-  subjects, a simple subject as a member of a complex one, and a complex subject that agrees on
-  all its members.
+  (`DefaultSsfTransmitterMetadataProvider.setDefaultSubjects`), and matching is simplified: a
+  stream gets an event when it was given the subject of the event, one of the members of a
+  complex subject, or a complex subject made of some of its members. The transmitter asks the
+  subject store for exactly those, so the store compares whole subjects and never matches.
 - No `stream-updated` event: the transmitter never changes the status of a stream by itself.
 
 ## Tests
@@ -128,6 +130,7 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
 - `SsfSetRoundTripTests`: SETs of every family, built and signed here, verified by the
   `NimbusSsfSetVerifier` of the receiver.
 - `SsfTransmitterEndpointsTests`, `SsfPushDeliveryTests`: the protocol without HTTP.
+- `SsfStreamSubjectStoreTests`: which stream gets the events of which subject.
 - `SsfTransmittersTests`: three tenants that share their store and queue, two by path and one by
   host, and what one of them must not see of another.
 - `SsfTransmitterReceiverTests`: the receiver of `easyssf-receiver` registers its stream at the

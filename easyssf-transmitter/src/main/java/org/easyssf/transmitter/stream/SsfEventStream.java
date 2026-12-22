@@ -1,7 +1,6 @@
 package org.easyssf.transmitter.stream;
 
-import java.util.List;
-import java.util.Map;
+import java.util.Objects;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -9,31 +8,80 @@ import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.core.support.SsfCollections;
 
 /**
- * An event stream as the transmitter keeps it.
- *
- * @param receiver the receiver the stream belongs to
- * @param configuration the configuration as the receiver reads it (SSF 1.0, section
- * 8.1.1)
- * @param request what the receiver supplied for the stream, with the
- * {@code Authorization} header it asked for on pushes (SSF 1.0, section 6.1.1), which the
- * configuration leaves out
- * @param status the status of the stream (SSF 1.0, section 8.1.2)
- * @param subjects the subjects the receiver added to the stream (SSF 1.0, section 8.1.3)
+ * An event stream as a transmitter keeps it: its configuration, what the receiver asked
+ * for and its status. The subjects of a stream, of which there may be thousands, are not
+ * part of it: they are in the {@link SsfStreamSubjectStore}. Immutable; a change is a new
+ * stream built {@link #toBuilder() from this one}.
  */
-public record SsfEventStream(String receiver, SsfStreamConfiguration configuration, SsfStreamRequest request,
-        SsfStreamStatus status, List<Map<String, Object>> subjects) {
+public final class SsfEventStream {
 
-    public SsfEventStream {
-        SsfAssert.hasText(receiver, "receiver must not be empty");
-        SsfAssert.notNull(configuration, "configuration must not be null");
-        SsfAssert.hasText(configuration.streamId(), "configuration must have a stream_id");
-        SsfAssert.hasText(configuration.issuer(), "configuration must have an issuer");
-        SsfAssert.notNull(request, "request must not be null");
-        SsfAssert.notNull(status, "status must not be null");
-        subjects = SsfCollections.copyOf(subjects);
+    private final String receiver;
+
+    private final SsfStreamConfiguration configuration;
+
+    private final SsfStreamRequest request;
+
+    private final SsfStreamStatus status;
+
+    private SsfEventStream(Builder builder) {
+        SsfAssert.hasText(builder.receiver, "receiver must not be empty");
+        SsfAssert.notNull(builder.configuration, "configuration must not be null");
+        SsfAssert.hasText(builder.configuration.streamId(), "configuration must have a stream_id");
+        SsfAssert.hasText(builder.configuration.issuer(), "configuration must have an issuer");
+        SsfAssert.notNull(builder.request, "request must not be null");
+        this.receiver = builder.receiver;
+        this.configuration = builder.configuration;
+        this.request = builder.request;
+        // SSF 1.0, section 8.1.2: a stream is enabled unless something else is said
+        this.status = (builder.status != null) ? builder.status
+                : new SsfStreamStatus(builder.configuration.streamId(), SsfStreamStatus.ENABLED, null);
+    }
+
+    /**
+     * Starts a stream of a receiver.
+     * @param receiver the receiver the stream belongs to; its name is unique for the
+     * transmitter only
+     */
+    public static Builder builder(String receiver) {
+        return new Builder(receiver);
+    }
+
+    /**
+     * @return a builder with everything of this stream, to change some of it
+     */
+    public Builder toBuilder() {
+        return new Builder(this.receiver).configuration(this.configuration).request(this.request).status(this.status);
+    }
+
+    /**
+     * The receiver the stream belongs to.
+     */
+    public String receiver() {
+        return this.receiver;
+    }
+
+    /**
+     * The configuration as the receiver reads it (SSF 1.0, section 8.1.1).
+     */
+    public SsfStreamConfiguration configuration() {
+        return this.configuration;
+    }
+
+    /**
+     * What the receiver supplied for the stream, with the {@code Authorization} header it
+     * asked for on pushes (SSF 1.0, section 6.1.1), which the configuration leaves out.
+     */
+    public SsfStreamRequest request() {
+        return this.request;
+    }
+
+    /**
+     * The status of the stream (SSF 1.0, section 8.1.2).
+     */
+    public SsfStreamStatus status() {
+        return this.status;
     }
 
     /**
@@ -66,17 +114,83 @@ public record SsfEventStream(String receiver, SsfStreamConfiguration configurati
         return this.request.delivery().map(SsfStreamDelivery::authorizationHeader).orElse(null);
     }
 
-    public SsfEventStream withRequest(SsfStreamConfiguration configuration, SsfStreamRequest request) {
-        return new SsfEventStream(this.receiver, configuration, request, this.status, this.subjects);
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof SsfEventStream stream && this.receiver.equals(stream.receiver)
+                && this.configuration.equals(stream.configuration) && this.request.equals(stream.request)
+                && this.status.equals(stream.status);
     }
 
-    public SsfEventStream withStatus(String status, String reason) {
-        return new SsfEventStream(this.receiver, this.configuration, this.request,
-                new SsfStreamStatus(streamId(), status, reason), this.subjects);
+    @Override
+    public int hashCode() {
+        return Objects.hash(this.receiver, this.configuration, this.request, this.status);
     }
 
-    public SsfEventStream withSubjects(List<Map<String, Object>> subjects) {
-        return new SsfEventStream(this.receiver, this.configuration, this.request, this.status, subjects);
+    /**
+     * Without the {@code Authorization} header of a push delivery, which is a secret.
+     */
+    @Override
+    public String toString() {
+        return "SsfEventStream[receiver=" + this.receiver + ", configuration=" + this.configuration + ", status="
+                + this.status.status() + "]";
+    }
+
+    /**
+     * Builds an {@link SsfEventStream}.
+     */
+    public static final class Builder {
+
+        private final String receiver;
+
+        private SsfStreamConfiguration configuration;
+
+        private SsfStreamRequest request;
+
+        private SsfStreamStatus status;
+
+        private Builder(String receiver) {
+            this.receiver = receiver;
+        }
+
+        /**
+         * @param configuration the configuration as the receiver reads it, with its
+         * {@code stream_id} and {@code iss}
+         */
+        public Builder configuration(SsfStreamConfiguration configuration) {
+            this.configuration = configuration;
+            return this;
+        }
+
+        /**
+         * @param request what the receiver supplied, with the {@code Authorization}
+         * header for pushes
+         */
+        public Builder request(SsfStreamRequest request) {
+            this.request = request;
+            return this;
+        }
+
+        /**
+         * @param status the status of the stream; enabled if none is set
+         */
+        public Builder status(SsfStreamStatus status) {
+            this.status = status;
+            return this;
+        }
+
+        /**
+         * @param status {@code enabled}, {@code paused} or {@code disabled}
+         * @param reason why, may be {@code null}
+         */
+        public Builder status(String status, String reason) {
+            SsfAssert.notNull(this.configuration, "set the configuration before the status");
+            return status(new SsfStreamStatus(this.configuration.streamId(), status, reason));
+        }
+
+        public SsfEventStream build() {
+            return new SsfEventStream(this);
+        }
+
     }
 
 }
