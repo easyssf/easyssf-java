@@ -35,7 +35,7 @@ import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
  * A receiver with two transmitters, assembled by hand: SETs are verified by the
  * transmitter that issued them, and each transmitter authenticates with its own header.
  */
-class SsfTransmittersTests {
+class SsfRemoteTransmittersTests {
 
     private static final TestTransmitter keycloak = new TestTransmitter();
 
@@ -51,7 +51,7 @@ class SsfTransmittersTests {
 
     @Test
     void verifiesSetsOfEveryTransmitterByIssuer() {
-        SsfTransmitters transmitters = transmitters();
+        SsfRemoteTransmitters transmitters = transmitters();
         assertThat(transmitters.verifier().verify(set(keycloak)).iss()).isEqualTo(keycloak.issuer());
         assertThat(transmitters.verifier().verify(set(okta)).iss()).isEqualTo(okta.issuer());
         assertThat(transmitters.verifier()).isInstanceOf(IssuerRoutingSsfSetVerifier.class);
@@ -59,7 +59,7 @@ class SsfTransmittersTests {
 
     @Test
     void rejectsSetsOfUnknownIssuersAndGarbage() {
-        SsfTransmitters transmitters = transmitters();
+        SsfRemoteTransmitters transmitters = transmitters();
         TestTransmitter stranger = new TestTransmitter();
         try {
             assertThatThrownBy(() -> transmitters.verifier().verify(set(stranger)))
@@ -89,7 +89,7 @@ class SsfTransmittersTests {
 
     @Test
     void pushAuthenticatesEveryTransmitterWithItsOwnHeader() {
-        SsfTransmitters transmitters = transmitters();
+        SsfRemoteTransmitters transmitters = transmitters();
         SsfSetProcessor processor = new SsfSetProcessor(transmitters.verifier(), new InMemorySsfJtiDedupStore(10),
                 List.of((SsfEventHandler) (eventContext) -> {
                 }));
@@ -105,11 +105,11 @@ class SsfTransmittersTests {
 
     @Test
     void looksUpTransmittersByNameAndIssuer() {
-        SsfTransmitters transmitters = transmitters();
-        assertThat(transmitters.all()).extracting(SsfTransmitter::getName).containsExactly("keycloak", "okta");
-        assertThat(transmitters.get("okta")).get().extracting(SsfTransmitter::getIssuer).isEqualTo(okta.issuer());
+        SsfRemoteTransmitters transmitters = transmitters();
+        assertThat(transmitters.all()).extracting(SsfRemoteTransmitter::getName).containsExactly("keycloak", "okta");
+        assertThat(transmitters.get("okta")).get().extracting(SsfRemoteTransmitter::getIssuer).isEqualTo(okta.issuer());
         assertThat(transmitters.byIssuer(keycloak.issuer())).get()
-            .extracting(SsfTransmitter::getName)
+            .extracting(SsfRemoteTransmitter::getName)
             .isEqualTo("keycloak");
         assertThat(transmitters.get("auth0")).isEmpty();
         assertThat(transmitters.primary()).isEmpty();
@@ -119,13 +119,13 @@ class SsfTransmittersTests {
 
     @Test
     void transmitterIsResponsibleForItsOwnIssuerUnlessGivenOthers() {
-        SsfTransmitters transmitters = transmitters();
+        SsfRemoteTransmitters transmitters = transmitters();
         assertThat(transmitters.subjectIssuers(keycloak.issuer())).containsExactly(keycloak.issuer());
         assertThat(transmitters.subjectIssuers("https://other.example")).isEmpty();
         assertThat(transmitters.subjectIssuers(null)).isEmpty();
         SsfTransmitterMetadataResolver metadataResolver = new SsfTransmitterMetadataResolver(okta.issuer(), null,
                 this.httpClient);
-        SsfTransmitter service = SsfTransmitter.builder("okta", okta.issuer())
+        SsfRemoteTransmitter service = SsfRemoteTransmitter.builder("okta", okta.issuer())
             .metadataResolver(metadataResolver)
             .verifier(new NimbusSsfSetVerifier(okta.issuer(), () -> metadataResolver.resolve().jwksUri().toString(),
                     this.httpClient))
@@ -140,7 +140,7 @@ class SsfTransmittersTests {
      */
     @Test
     void handlersAreToldTheIssuersTheTransmitterOfASetIsResponsibleFor() {
-        SsfTransmitters transmitters = transmitters();
+        SsfRemoteTransmitters transmitters = transmitters();
         List<Set<String>> issuers = new ArrayList<>();
         SsfSetProcessor processor = new SsfSetProcessor(transmitters.verifier(), null,
                 List.of((SsfEventHandler) (eventContext) -> issuers.add(eventContext.subjectIssuers())));
@@ -160,9 +160,9 @@ class SsfTransmittersTests {
     @Test
     void pollerThatFailsToStopDoesNotKeepTheOthersFromStopping() {
         List<String> stopped = new ArrayList<>();
-        SsfTransmitter failing = stoppable("keycloak", keycloak, stopped, true);
-        SsfTransmitter fine = stoppable("okta", okta, stopped, false);
-        SsfTransmitters transmitters = new SsfTransmitters(List.of(failing, fine));
+        SsfRemoteTransmitter failing = stoppable("keycloak", keycloak, stopped, true);
+        SsfRemoteTransmitter fine = stoppable("okta", okta, stopped, false);
+        SsfRemoteTransmitters transmitters = new SsfRemoteTransmitters(List.of(failing, fine));
         transmitters.start();
         assertThat(failing.getStreamRegistrar().isRunning()).isTrue();
         assertThat(fine.getStreamRegistrar().isRunning()).isTrue();
@@ -174,7 +174,8 @@ class SsfTransmittersTests {
         assertThat(fine.getStreamRegistrar().isRunning()).isFalse();
     }
 
-    private SsfTransmitter stoppable(String name, TestTransmitter transmitter, List<String> stopped, boolean failing) {
+    private SsfRemoteTransmitter stoppable(String name, TestTransmitter transmitter, List<String> stopped,
+            boolean failing) {
         SsfTransmitterMetadataResolver metadataResolver = new SsfTransmitterMetadataResolver(transmitter.issuer(), null,
                 this.httpClient);
         NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri,
@@ -196,7 +197,7 @@ class SsfTransmittersTests {
             }
 
         };
-        return SsfTransmitter.builder(name, transmitter.issuer())
+        return SsfRemoteTransmitter.builder(name, transmitter.issuer())
             .metadataResolver(metadataResolver)
             .verifier(verifier)
             .streamClient(streamClient)
@@ -208,36 +209,37 @@ class SsfTransmittersTests {
 
     @Test
     void primaryIsTheOnlyOrTheDefaultTransmitter() {
-        SsfTransmitter only = transmitter("okta", okta, null);
-        assertThat(new SsfTransmitters(List.of(only)).primary()).contains(only);
-        SsfTransmitter dflt = transmitter(SsfTransmitter.DEFAULT_NAME, keycloak, null);
-        assertThat(new SsfTransmitters(List.of(only, dflt)).primary()).contains(dflt);
+        SsfRemoteTransmitter only = transmitter("okta", okta, null);
+        assertThat(new SsfRemoteTransmitters(List.of(only)).primary()).contains(only);
+        SsfRemoteTransmitter dflt = transmitter(SsfRemoteTransmitter.DEFAULT_NAME, keycloak, null);
+        assertThat(new SsfRemoteTransmitters(List.of(only, dflt)).primary()).contains(dflt);
     }
 
     @Test
     void rejectsDuplicateNamesAndIssuers() {
         assertThatIllegalArgumentException()
-            .isThrownBy(
-                    () -> new SsfTransmitters(List.of(transmitter("a", keycloak, null), transmitter("a", okta, null))))
+            .isThrownBy(() -> new SsfRemoteTransmitters(
+                    List.of(transmitter("a", keycloak, null), transmitter("a", okta, null))))
             .withMessageContaining("named 'a'");
-        assertThatIllegalArgumentException().isThrownBy(
-                () -> new SsfTransmitters(List.of(transmitter("a", keycloak, null), transmitter("b", keycloak, null))))
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new SsfRemoteTransmitters(
+                    List.of(transmitter("a", keycloak, null), transmitter("b", keycloak, null))))
             .withMessageContaining("same issuer");
-        assertThatIllegalArgumentException().isThrownBy(() -> new SsfTransmitters(List.of()));
+        assertThatIllegalArgumentException().isThrownBy(() -> new SsfRemoteTransmitters(List.of()));
     }
 
-    private SsfTransmitters transmitters() {
-        return new SsfTransmitters(
+    private SsfRemoteTransmitters transmitters() {
+        return new SsfRemoteTransmitters(
                 List.of(transmitter("keycloak", keycloak, "Bearer keycloak-secret"), transmitter("okta", okta, null)));
     }
 
-    private SsfTransmitter transmitter(String name, TestTransmitter transmitter, String pushHeader) {
+    private SsfRemoteTransmitter transmitter(String name, TestTransmitter transmitter, String pushHeader) {
         SsfTransmitterMetadataResolver metadataResolver = new SsfTransmitterMetadataResolver(transmitter.issuer(), null,
                 this.httpClient);
         NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(),
                 () -> metadataResolver.resolve().jwksUri().toString(), this.httpClient);
         verifier.setExpectedAudience(TestTransmitter.AUDIENCE);
-        return SsfTransmitter.builder(name, transmitter.issuer())
+        return SsfRemoteTransmitter.builder(name, transmitter.issuer())
             .metadataResolver(metadataResolver)
             .verifier(verifier)
             .pushAuthorizationHeader(pushHeader)

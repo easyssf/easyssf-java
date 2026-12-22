@@ -29,7 +29,7 @@ import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
  * The parts of a transmitter working together: the registrar registers the stream in the
  * background and the poller fetches right after, not an interval later.
  */
-class SsfTransmitterTests {
+class SsfRemoteTransmitterTests {
 
     private static final TestTransmitter transmitter = new TestTransmitter();
 
@@ -49,7 +49,7 @@ class SsfTransmitterTests {
         SsfReceiverStream receiverStream = new SsfReceiverStream();
         SsfTransmitterMetadataResolver metadataResolver = new SsfTransmitterMetadataResolver(transmitter.issuer(), null,
                 this.http);
-        SsfTransmitterTokenProvider tokenProvider = () -> TestTransmitter.ACCESS_TOKEN;
+        SsfAccessTokenProvider tokenProvider = () -> TestTransmitter.ACCESS_TOKEN;
         SsfStreamClient streamClient = new SsfStreamClient(this.http, tokenProvider, metadataResolver);
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(streamClient, receiverStream,
                 SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
@@ -62,7 +62,7 @@ class SsfTransmitterTests {
         // only the wake-up of the registration can make the poller fetch within the test
         poller.setInterval(Duration.ofHours(1));
         poller.setEndpointRetry(Duration.ofHours(1));
-        SsfTransmitter ssfTransmitter = SsfTransmitter.builder("test", transmitter.issuer())
+        SsfRemoteTransmitter ssfTransmitter = SsfRemoteTransmitter.builder("test", transmitter.issuer())
             .metadataResolver(metadataResolver)
             .verifier(verifier)
             .tokenProvider(tokenProvider)

@@ -18,27 +18,27 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The transmitters of a receiver, by name and by issuer. Most applications have one, the
- * {@link SsfTransmitter#DEFAULT_NAME default} one.
+ * {@link SsfRemoteTransmitter#DEFAULT_NAME default} one.
  */
-public final class SsfTransmitters {
+public final class SsfRemoteTransmitters {
 
-    private static final Logger logger = LoggerFactory.getLogger(SsfTransmitters.class);
+    private static final Logger logger = LoggerFactory.getLogger(SsfRemoteTransmitters.class);
 
-    private final Map<String, SsfTransmitter> byName;
+    private final Map<String, SsfRemoteTransmitter> byName;
 
-    private final Map<String, SsfTransmitter> byIssuer;
+    private final Map<String, SsfRemoteTransmitter> byIssuer;
 
     private final IssuerRoutingSsfSetVerifier verifier;
 
-    public SsfTransmitters(Collection<SsfTransmitter> transmitters) {
+    public SsfRemoteTransmitters(Collection<SsfRemoteTransmitter> transmitters) {
         SsfAssert.isTrue(transmitters != null && !transmitters.isEmpty(), "transmitters must not be empty");
-        Map<String, SsfTransmitter> byName = new LinkedHashMap<>();
-        Map<String, SsfTransmitter> byIssuer = new LinkedHashMap<>();
+        Map<String, SsfRemoteTransmitter> byName = new LinkedHashMap<>();
+        Map<String, SsfRemoteTransmitter> byIssuer = new LinkedHashMap<>();
         Map<String, SsfSetVerifier> verifiers = new LinkedHashMap<>();
-        for (SsfTransmitter transmitter : transmitters) {
+        for (SsfRemoteTransmitter transmitter : transmitters) {
             SsfAssert.isTrue(byName.put(transmitter.getName(), transmitter) == null,
                     "Two transmitters are named '" + transmitter.getName() + "'");
-            SsfTransmitter sameIssuer = byIssuer.put(transmitter.getIssuer(), transmitter);
+            SsfRemoteTransmitter sameIssuer = byIssuer.put(transmitter.getIssuer(), transmitter);
             SsfAssert.isTrue(sameIssuer == null,
                     "The transmitters '" + transmitter.getName() + "' and '"
                             + ((sameIssuer != null) ? sameIssuer.getName() : "") + "' have the same issuer "
@@ -50,15 +50,15 @@ public final class SsfTransmitters {
         this.verifier = new IssuerRoutingSsfSetVerifier(verifiers);
     }
 
-    public List<SsfTransmitter> all() {
+    public List<SsfRemoteTransmitter> all() {
         return List.copyOf(this.byName.values());
     }
 
-    public Optional<SsfTransmitter> get(String name) {
+    public Optional<SsfRemoteTransmitter> get(String name) {
         return Optional.ofNullable(this.byName.get(name));
     }
 
-    public Optional<SsfTransmitter> byIssuer(String issuer) {
+    public Optional<SsfRemoteTransmitter> byIssuer(String issuer) {
         return Optional.ofNullable(this.byIssuer.get(issuer));
     }
 
@@ -66,11 +66,11 @@ public final class SsfTransmitters {
      * @return the transmitter if there is exactly one, else the default one if there is
      * one
      */
-    public Optional<SsfTransmitter> primary() {
+    public Optional<SsfRemoteTransmitter> primary() {
         if (this.byName.size() == 1) {
             return Optional.of(this.byName.values().iterator().next());
         }
-        return get(SsfTransmitter.DEFAULT_NAME);
+        return get(SsfRemoteTransmitter.DEFAULT_NAME);
     }
 
     /**
@@ -80,7 +80,7 @@ public final class SsfTransmitters {
      * no transmitter has it
      */
     public String nameOf(String issuer) {
-        SsfTransmitter transmitter = (issuer != null) ? this.byIssuer.get(issuer) : null;
+        SsfRemoteTransmitter transmitter = (issuer != null) ? this.byIssuer.get(issuer) : null;
         return (transmitter != null) ? transmitter.getName() : issuer;
     }
 
@@ -96,7 +96,7 @@ public final class SsfTransmitters {
      * {@code null} for an unknown issuer
      */
     public SsfStreamVerification streamVerification(String issuer) {
-        SsfTransmitter transmitter = this.byIssuer.get(issuer);
+        SsfRemoteTransmitter transmitter = this.byIssuer.get(issuer);
         return (transmitter != null) ? transmitter.getStreamVerification() : null;
     }
 
@@ -108,7 +108,7 @@ public final class SsfTransmitters {
      * discovery, and its critical members are not known then.
      */
     public List<String> criticalSubjectMembers(String issuer) {
-        SsfTransmitter transmitter = this.byIssuer.get(issuer);
+        SsfRemoteTransmitter transmitter = this.byIssuer.get(issuer);
         if (transmitter == null || transmitter.getMetadataResolver() == null) {
             return List.of();
         }
@@ -120,10 +120,10 @@ public final class SsfTransmitters {
 
     /**
      * @return the issuers the transmitter with the given issuer is responsible for
-     * ({@link SsfTransmitter#getSubjectIssuers()}), empty for an unknown issuer
+     * ({@link SsfRemoteTransmitter#getSubjectIssuers()}), empty for an unknown issuer
      */
     public Set<String> subjectIssuers(String issuer) {
-        SsfTransmitter transmitter = (issuer != null) ? this.byIssuer.get(issuer) : null;
+        SsfRemoteTransmitter transmitter = (issuer != null) ? this.byIssuer.get(issuer) : null;
         return (transmitter != null) ? transmitter.getSubjectIssuers() : Set.of();
     }
 
@@ -133,7 +133,7 @@ public final class SsfTransmitters {
      * unknown
      */
     public String pushAuthorizationHeader(String issuer) {
-        SsfTransmitter transmitter = this.byIssuer.get(issuer);
+        SsfRemoteTransmitter transmitter = this.byIssuer.get(issuer);
         return (transmitter != null) ? transmitter.getPushAuthorizationHeader() : null;
     }
 
@@ -141,7 +141,7 @@ public final class SsfTransmitters {
      * Starts the background work of every transmitter.
      */
     public void start() {
-        this.byName.values().forEach(SsfTransmitter::start);
+        this.byName.values().forEach(SsfRemoteTransmitter::start);
     }
 
     /**
@@ -149,7 +149,7 @@ public final class SsfTransmitters {
      * does not keep the others from stopping.
      */
     public void stop() {
-        for (SsfTransmitter transmitter : this.byName.values()) {
+        for (SsfRemoteTransmitter transmitter : this.byName.values()) {
             try {
                 transmitter.stop();
             }

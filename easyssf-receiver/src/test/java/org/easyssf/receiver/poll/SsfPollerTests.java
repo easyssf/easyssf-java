@@ -17,8 +17,8 @@ import org.easyssf.receiver.metrics.MicrometerSsfReceiverMetrics;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetProcessor;
-import org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider;
-import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
+import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
+import org.easyssf.receiver.transmitter.SsfClientCredentialsAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterUriPolicy;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
@@ -69,16 +69,16 @@ class SsfPollerTests {
         return poller(endpoint, () -> accessToken);
     }
 
-    private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfTransmitterTokenProvider tokenProvider) {
+    private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfAccessTokenProvider tokenProvider) {
         return poller(endpoint, tokenProvider, new JdkSsfHttpClient());
     }
 
-    private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfTransmitterTokenProvider tokenProvider,
+    private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfAccessTokenProvider tokenProvider,
             SsfHttpClient http) {
         return poller(endpoint, tokenProvider, http, http);
     }
 
-    private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfTransmitterTokenProvider tokenProvider,
+    private SsfPoller poller(java.util.function.Supplier<URI> endpoint, SsfAccessTokenProvider tokenProvider,
             SsfHttpClient http, SsfHttpClient verifierHttp) {
         SsfEventHandler handler = (eventContext) -> {
             if (!this.failures.isEmpty()) {
@@ -273,7 +273,7 @@ class SsfPollerTests {
 
     @Test
     void obtainsNewAccessTokenWhenTheTransmitterRejectsTheCurrentOne() {
-        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = new ClientCredentialsSsfTransmitterTokenProvider(
+        SsfClientCredentialsAccessTokenProvider tokenProvider = new SsfClientCredentialsAccessTokenProvider(
                 new JdkSsfHttpClient(), URI.create(transmitter.tokenUri()), TestTransmitter.CLIENT_ID,
                 TestTransmitter.CLIENT_SECRET);
         SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), tokenProvider);

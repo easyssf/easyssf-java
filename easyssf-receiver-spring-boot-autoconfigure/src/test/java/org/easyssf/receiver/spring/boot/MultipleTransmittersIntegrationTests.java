@@ -14,8 +14,8 @@ import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
 import org.easyssf.receiver.spring.boot.health.SsfReceiverHealthIndicator;
 import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
-import org.easyssf.receiver.transmitter.SsfTransmitter;
-import org.easyssf.receiver.transmitter.SsfTransmitters;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitters;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -76,7 +76,7 @@ class MultipleTransmittersIntegrationTests {
     private ApplicationContext context;
 
     @Autowired
-    private SsfTransmitters transmitters;
+    private SsfRemoteTransmitters transmitters;
 
     @Autowired
     private SsfReceiverHealthIndicator health;
@@ -105,12 +105,13 @@ class MultipleTransmittersIntegrationTests {
 
     @Test
     void knowsBothTransmittersAndKeepsTheBeansOfTheDefaultOne() {
-        assertThat(this.transmitters.all()).extracting(SsfTransmitter::getName).containsExactly("default", "okta");
+        assertThat(this.transmitters.all()).extracting(SsfRemoteTransmitter::getName)
+            .containsExactly("default", "okta");
         assertThat(this.transmitters.primary()).get()
-            .extracting(SsfTransmitter::getIssuer)
+            .extracting(SsfRemoteTransmitter::getIssuer)
             .isEqualTo(keycloak.issuer());
-        assertThat(this.transmitters.get("okta")).get().extracting(SsfTransmitter::getPoller).isNotNull();
-        assertThat(this.transmitters.get("default")).get().extracting(SsfTransmitter::getPoller).isNull();
+        assertThat(this.transmitters.get("okta")).get().extracting(SsfRemoteTransmitter::getPoller).isNotNull();
+        assertThat(this.transmitters.get("default")).get().extracting(SsfRemoteTransmitter::getPoller).isNull();
         // the beans belong to the default transmitter
         assertThat(this.context.getBean(SsfStreamClient.class))
             .isSameAs(this.transmitters.get("default").orElseThrow().getStreamClient());

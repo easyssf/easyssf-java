@@ -22,18 +22,18 @@ import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.spring.boot.SsfReceiverLifecycle;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
-import org.easyssf.receiver.spring.boot.SsfTransmitterCustomizer;
-import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
-import org.easyssf.receiver.spring.boot.SsfTransmitterProperties;
+import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterCustomizer;
+import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterFactory;
+import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterProperties;
 import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.stream.SsfStreamVerification;
+import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
-import org.easyssf.receiver.transmitter.SsfTransmitter;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitters;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
-import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
-import org.easyssf.receiver.transmitter.SsfTransmitters;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -56,12 +56,13 @@ import org.springframework.core.Ordered;
  * stream management and POLL delivery.
  *
  * <p>
- * The parts of the {@link SsfTransmitter#DEFAULT_NAME default} transmitter, configured at
- * {@code easyssf.receiver.*}, are beans, so each of them can be replaced by a bean of its
- * type. The transmitters configured at {@code easyssf.receiver.transmitters.<name>.*} are
- * built by the {@link SsfTransmitterFactory} and customized with
- * {@link SsfTransmitterCustomizer} beans. All of them are available from the
- * {@link SsfTransmitters} bean.
+ * The parts of the {@link SsfRemoteTransmitter#DEFAULT_NAME default} transmitter,
+ * configured at {@code easyssf.receiver.*}, are beans, so each of them can be replaced by
+ * a bean of its type. The transmitters configured at
+ * {@code easyssf.receiver.transmitters.<name>.*} are built by the
+ * {@link SsfRemoteTransmitterFactory} and customized with
+ * {@link SsfRemoteTransmitterCustomizer} beans. All of them are available from the
+ * {@link SsfRemoteTransmitters} bean.
  *
  * <p>
  * Like all auto-configurations of the receiver it has the lowest precedence: they are
@@ -99,7 +100,7 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnMissingBean(SsfHttpClient.class)
     JdkSsfHttpClient ssfHttpClient(SsfReceiverProperties properties, ObjectProvider<SslBundles> sslBundles) {
         SsfReceiverProperties.Http http = properties.getHttp();
-        SslBundle sslBundle = SsfTransmitterFactory.sslBundle(http, sslBundles.getIfAvailable());
+        SslBundle sslBundle = SsfRemoteTransmitterFactory.sslBundle(http, sslBundles.getIfAvailable());
         JdkSsfHttpClient httpClient = new JdkSsfHttpClient(
                 (http.getConnectTimeout() != null) ? http.getConnectTimeout()
                         : SsfReceiverProperties.Http.DEFAULT_TIMEOUT,
@@ -117,7 +118,7 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
     SsfTransmitterMetadataResolver ssfTransmitterMetadataResolver(SsfReceiverProperties properties,
             SsfHttpClient httpClient) {
-        return SsfTransmitterFactory.metadataResolver(SsfTransmitter.DEFAULT_NAME, properties, httpClient);
+        return SsfRemoteTransmitterFactory.metadataResolver(SsfRemoteTransmitter.DEFAULT_NAME, properties, httpClient);
     }
 
     @Bean
@@ -132,32 +133,32 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
     NimbusSsfSetVerifier ssfSetVerifier(SsfReceiverProperties properties, SsfHttpClient httpClient,
             SsfTransmitterMetadataResolver metadataResolver, SsfReceiverStream receiverStream) {
-        return SsfTransmitterFactory.verifier(SsfTransmitter.DEFAULT_NAME, properties, httpClient, metadataResolver,
-                receiverStream);
+        return SsfRemoteTransmitterFactory.verifier(SsfRemoteTransmitter.DEFAULT_NAME, properties, httpClient,
+                metadataResolver, receiverStream);
     }
 
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
     SsfStreamVerification ssfStreamVerification(SsfReceiverStream receiverStream) {
-        return SsfTransmitterFactory.streamVerification(receiverStream);
+        return SsfRemoteTransmitterFactory.streamVerification(receiverStream);
     }
 
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
-    SsfTransmitterTokenProvider ssfTransmitterTokenProvider(SsfReceiverProperties properties, SsfHttpClient httpClient,
+    SsfAccessTokenProvider ssfTransmitterTokenProvider(SsfReceiverProperties properties, SsfHttpClient httpClient,
             ObjectProvider<SsfClientAssertionProvider> clientAssertionProvider) {
-        return SsfTransmitterFactory.tokenProvider(SsfTransmitter.DEFAULT_NAME, properties, httpClient,
+        return SsfRemoteTransmitterFactory.tokenProvider(SsfRemoteTransmitter.DEFAULT_NAME, properties, httpClient,
                 clientAssertionProvider.getIfAvailable());
     }
 
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
-    SsfStreamClient ssfStreamClient(SsfHttpClient httpClient, SsfTransmitterTokenProvider tokenProvider,
+    SsfStreamClient ssfStreamClient(SsfHttpClient httpClient, SsfAccessTokenProvider tokenProvider,
             SsfTransmitterMetadataResolver metadataResolver) {
-        return SsfTransmitterFactory.streamClient(httpClient, tokenProvider, metadataResolver);
+        return SsfRemoteTransmitterFactory.streamClient(httpClient, tokenProvider, metadataResolver);
     }
 
     @Bean
@@ -166,7 +167,7 @@ public final class SsfReceiverAutoConfiguration {
     @Conditional(StreamRegistrationCondition.class)
     SsfStreamRegistrar ssfStreamRegistrar(SsfReceiverProperties properties, SsfStreamClient streamClient,
             SsfReceiverStream receiverStream) {
-        return SsfTransmitterFactory.streamRegistrar(SsfTransmitter.DEFAULT_NAME, properties, streamClient,
+        return SsfRemoteTransmitterFactory.streamRegistrar(SsfRemoteTransmitter.DEFAULT_NAME, properties, streamClient,
                 receiverStream);
     }
 
@@ -175,14 +176,14 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
     @ConditionalOnProperty(name = "easyssf.receiver.delivery-method", havingValue = "poll")
     SsfPoller ssfPoller(SsfReceiverProperties properties, SsfHttpClient httpClient,
-            SsfTransmitterTokenProvider tokenProvider, SsfSetProcessor processor, SsfReceiverStream receiverStream,
+            SsfAccessTokenProvider tokenProvider, SsfSetProcessor processor, SsfReceiverStream receiverStream,
             ObjectProvider<SsfReceiverMetrics> metrics, ObjectProvider<SsfPollAckStore> ackStore,
             ObjectProvider<SslBundles> sslBundles) {
-        SsfHttpClient pollClient = SsfTransmitterFactory.pollHttpClient(SsfTransmitter.DEFAULT_NAME, properties,
-                httpClient, properties.getHttp(),
-                SsfTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable()));
-        return SsfTransmitterFactory.poller(SsfTransmitter.DEFAULT_NAME, properties, pollClient, tokenProvider,
-                processor, receiverStream, metrics.getIfAvailable(), ackStore.getIfAvailable());
+        SsfHttpClient pollClient = SsfRemoteTransmitterFactory.pollHttpClient(SsfRemoteTransmitter.DEFAULT_NAME,
+                properties, httpClient, properties.getHttp(),
+                SsfRemoteTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable()));
+        return SsfRemoteTransmitterFactory.poller(SsfRemoteTransmitter.DEFAULT_NAME, properties, pollClient,
+                tokenProvider, processor, receiverStream, metrics.getIfAvailable(), ackStore.getIfAvailable());
     }
 
     // ---- shared by all transmitters
@@ -203,9 +204,9 @@ public final class SsfReceiverAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    SsfSetProcessor ssfSetProcessor(SsfReceiverProperties properties, ObjectProvider<SsfTransmitters> transmitters,
-            ObjectProvider<SsfJtiDedupStore> dedupStore, ObjectProvider<SsfEventHandler> handlers,
-            ObjectProvider<SsfReceiverMetrics> metrics) {
+    SsfSetProcessor ssfSetProcessor(SsfReceiverProperties properties,
+            ObjectProvider<SsfRemoteTransmitters> transmitters, ObjectProvider<SsfJtiDedupStore> dedupStore,
+            ObjectProvider<SsfEventHandler> handlers, ObjectProvider<SsfReceiverMetrics> metrics) {
         SsfJtiDedupStore store = properties.getDedup().isEnabled() ? dedupStore.getIfAvailable() : null;
         // the transmitters are created after the processor, hence not a reference to
         // their verifier
@@ -241,16 +242,16 @@ public final class SsfReceiverAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    SsfTransmitters ssfTransmitters(SsfReceiverProperties properties, SsfHttpClient httpClient,
+    SsfRemoteTransmitters ssfTransmitters(SsfReceiverProperties properties, SsfHttpClient httpClient,
             SsfSetProcessor processor, ObjectProvider<SsfReceiverMetrics> metrics,
             ObjectProvider<SsfTransmitterMetadataResolver> metadataResolver, ObjectProvider<SsfSetVerifier> verifier,
-            ObjectProvider<SsfTransmitterTokenProvider> tokenProvider, ObjectProvider<SsfStreamClient> streamClient,
+            ObjectProvider<SsfAccessTokenProvider> tokenProvider, ObjectProvider<SsfStreamClient> streamClient,
             ObjectProvider<SsfReceiverStream> receiverStream, ObjectProvider<SsfStreamVerification> streamVerification,
             ObjectProvider<SsfStreamRegistrar> streamRegistrar, ObjectProvider<SsfPoller> poller,
-            ObjectProvider<SsfTransmitterCustomizer> customizers, ObjectProvider<SsfPollAckStore> ackStore,
+            ObjectProvider<SsfRemoteTransmitterCustomizer> customizers, ObjectProvider<SsfPollAckStore> ackStore,
             ObjectProvider<SslBundles> sslBundles) {
-        SslBundle sslBundle = SsfTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable());
-        Map<String, SsfTransmitterProperties> configured;
+        SslBundle sslBundle = SsfRemoteTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable());
+        Map<String, SsfRemoteTransmitterProperties> configured;
         try {
             configured = properties.getConfiguredTransmitters();
         }
@@ -264,11 +265,11 @@ public final class SsfReceiverAutoConfiguration {
                             + "easyssf.receiver.transmitters. Set easyssf.receiver.enabled=false to switch the "
                             + "receiver off.");
         }
-        List<SsfTransmitter> transmitters = new ArrayList<>();
+        List<SsfRemoteTransmitter> transmitters = new ArrayList<>();
         configured.forEach((name, transmitterProperties) -> {
-            SsfTransmitter.Builder builder;
-            if (SsfTransmitter.DEFAULT_NAME.equals(name) && transmitterProperties == properties) {
-                builder = SsfTransmitter.builder(name, SsfTransmitterFactory.issuer(name, properties))
+            SsfRemoteTransmitter.Builder builder;
+            if (SsfRemoteTransmitter.DEFAULT_NAME.equals(name) && transmitterProperties == properties) {
+                builder = SsfRemoteTransmitter.builder(name, SsfRemoteTransmitterFactory.issuer(name, properties))
                     .metadataResolver(metadataResolver.getObject())
                     .verifier(verifier.getObject())
                     .tokenProvider(tokenProvider.getObject())
@@ -281,14 +282,14 @@ public final class SsfReceiverAutoConfiguration {
                     .subjectIssuers(properties.getSubjectIssuers());
             }
             else {
-                builder = SsfTransmitterFactory.builder(name, transmitterProperties, httpClient, processor,
+                builder = SsfRemoteTransmitterFactory.builder(name, transmitterProperties, httpClient, processor,
                         metrics.getIfAvailable(), ackStore.getIfAvailable(), properties.getHttp(), sslBundle);
             }
             customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
             transmitters.add(builder.build());
         });
         try {
-            SsfTransmitters all = new SsfTransmitters(transmitters);
+            SsfRemoteTransmitters all = new SsfRemoteTransmitters(transmitters);
             if (all.all().size() > 1) {
                 logger.info("SSF transmitters: " + all.all());
             }
@@ -306,7 +307,7 @@ public final class SsfReceiverAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    SsfReceiverLifecycle ssfReceiverLifecycle(SsfTransmitters transmitters) {
+    SsfReceiverLifecycle ssfReceiverLifecycle(SsfRemoteTransmitters transmitters) {
         return new SsfReceiverLifecycle(transmitters);
     }
 

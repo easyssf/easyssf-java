@@ -27,12 +27,12 @@ import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.stream.SsfStreamVerification;
-import org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.FileSsfClientAssertionProvider;
+import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
-import org.easyssf.receiver.transmitter.SsfTransmitter;
+import org.easyssf.receiver.transmitter.SsfClientCredentialsAccessTokenProvider;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
-import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.receiver.transmitter.SsfTransmitterUriPolicy;
 import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
@@ -44,26 +44,26 @@ import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.util.StringUtils;
 
 /**
- * Builds the parts of a transmitter from its {@link SsfTransmitterProperties}. The
+ * Builds the parts of a transmitter from its {@link SsfRemoteTransmitterProperties}. The
  * auto-configuration uses it for the beans of the default transmitter and for the
  * transmitters configured by name.
  */
-public final class SsfTransmitterFactory {
+public final class SsfRemoteTransmitterFactory {
 
-    private static final Log logger = LogFactory.getLog(SsfTransmitterFactory.class);
+    private static final Log logger = LogFactory.getLog(SsfRemoteTransmitterFactory.class);
 
-    private SsfTransmitterFactory() {
+    private SsfRemoteTransmitterFactory() {
     }
 
     /**
      * @return the prefix of the properties of the transmitter, for messages
      */
     public static String prefix(String name) {
-        return SsfTransmitter.DEFAULT_NAME.equals(name) ? "easyssf.receiver."
+        return SsfRemoteTransmitter.DEFAULT_NAME.equals(name) ? "easyssf.receiver."
                 : "easyssf.receiver.transmitters." + name + ".";
     }
 
-    public static String issuer(String name, SsfTransmitterProperties properties) {
+    public static String issuer(String name, SsfRemoteTransmitterProperties properties) {
         String issuer = properties.getTransmitterIssuer();
         if (!StringUtils.hasText(issuer)) {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "transmitter-issuer", issuer,
@@ -72,12 +72,12 @@ public final class SsfTransmitterFactory {
         return issuer;
     }
 
-    public static SsfTransmitterUriPolicy uriPolicy(SsfTransmitterProperties properties) {
+    public static SsfTransmitterUriPolicy uriPolicy(SsfRemoteTransmitterProperties properties) {
         return properties.isAllowInsecureHttp() ? SsfTransmitterUriPolicy.INSECURE : SsfTransmitterUriPolicy.DEFAULT;
     }
 
-    public static SsfTransmitterMetadataResolver metadataResolver(String name, SsfTransmitterProperties properties,
-            SsfHttpClient httpClient) {
+    public static SsfTransmitterMetadataResolver metadataResolver(String name,
+            SsfRemoteTransmitterProperties properties, SsfHttpClient httpClient) {
         String issuer = issuer(name, properties);
         SsfTransmitterMetadataResolver resolver;
         try {
@@ -114,10 +114,10 @@ public final class SsfTransmitterFactory {
      * @throws InvalidConfigurationPropertyValueException if the audience of the SETs
      * cannot be known, or an algorithm or the JWK Set URL is not acceptable
      */
-    public static NimbusSsfSetVerifier verifier(String name, SsfTransmitterProperties properties,
+    public static NimbusSsfSetVerifier verifier(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfTransmitterMetadataResolver metadataResolver,
             SsfReceiverStream receiverStream) {
-        SsfTransmitterProperties.SetValidation validation = properties.getSetValidation();
+        SsfRemoteTransmitterProperties.SetValidation validation = properties.getSetValidation();
         NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(issuer(name, properties),
                 jwkSetUri(name, properties, metadataResolver), httpClient);
         if (StringUtils.hasText(properties.getExpectedAudience())) {
@@ -179,7 +179,7 @@ public final class SsfTransmitterFactory {
                 "There is no SSL bundle of that name, configure it at spring.ssl.bundle.*");
     }
 
-    public static SsfTransmitterTokenProvider tokenProvider(String name, SsfTransmitterProperties properties,
+    public static SsfAccessTokenProvider tokenProvider(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient) {
         return tokenProvider(name, properties, httpClient, null);
     }
@@ -190,13 +190,13 @@ public final class SsfTransmitterFactory {
      * method {@code client-assertion} when no {@code oauth2.client-assertion.file} is
      * configured; {@code null} if there is none
      */
-    public static SsfTransmitterTokenProvider tokenProvider(String name, SsfTransmitterProperties properties,
+    public static SsfAccessTokenProvider tokenProvider(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfClientAssertionProvider clientAssertionProvider) {
         if (StringUtils.hasText(properties.getTransmitterAccessToken())) {
             String accessToken = properties.getTransmitterAccessToken();
             return () -> accessToken;
         }
-        SsfTransmitterProperties.Oauth2 oauth2 = properties.getOauth2();
+        SsfRemoteTransmitterProperties.Oauth2 oauth2 = properties.getOauth2();
         if (oauth2.getTokenUri() == null) {
             return () -> null;
         }
@@ -209,14 +209,15 @@ public final class SsfTransmitterFactory {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.token-uri",
                     oauth2.getTokenUri(), ex.getMessage());
         }
-        SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod method = oauth2.getClientAuthenticationMethod();
+        SsfRemoteTransmitterProperties.Oauth2.ClientAuthenticationMethod method = oauth2
+            .getClientAuthenticationMethod();
         // RFC 8705, section 2: the certificate of the HTTP client authenticates; RFC
         // 7523, section 2.2: a JWT does, which may tell the client as well. No secret
         // in either case.
-        boolean assertion = method == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.CLIENT_ASSERTION;
+        boolean assertion = method == SsfRemoteTransmitterProperties.Oauth2.ClientAuthenticationMethod.CLIENT_ASSERTION;
         boolean secret = !assertion
-                && method != SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.TLS_CLIENT_AUTH
-                && method != SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.PRIVATE_KEY_JWT;
+                && method != SsfRemoteTransmitterProperties.Oauth2.ClientAuthenticationMethod.TLS_CLIENT_AUTH
+                && method != SsfRemoteTransmitterProperties.Oauth2.ClientAuthenticationMethod.PRIVATE_KEY_JWT;
         if ((!assertion && !StringUtils.hasText(oauth2.getClientId()))
                 || (secret && !StringUtils.hasText(oauth2.getClientSecret()))) {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.client-id",
@@ -226,26 +227,26 @@ public final class SsfTransmitterFactory {
                             + "oauth2.token-uri (no secret with " + prefix(name)
                             + "oauth2.client-authentication-method=tls-client-auth, private-key-jwt or client-assertion)");
         }
-        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = switch (method) {
-            case TLS_CLIENT_AUTH -> ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication(httpClient,
+        SsfClientCredentialsAccessTokenProvider tokenProvider = switch (method) {
+            case TLS_CLIENT_AUTH -> SsfClientCredentialsAccessTokenProvider.withTlsClientAuthentication(httpClient,
                     oauth2.getTokenUri(), oauth2.getClientId());
             case PRIVATE_KEY_JWT -> privateKeyJwtTokenProvider(name, oauth2, httpClient);
             case CLIENT_ASSERTION ->
-                ClientCredentialsSsfTransmitterTokenProvider.withClientAssertion(httpClient, oauth2.getTokenUri(),
+                SsfClientCredentialsAccessTokenProvider.withClientAssertion(httpClient, oauth2.getTokenUri(),
                         oauth2.getClientId(), clientAssertionProvider(name, oauth2, clientAssertionProvider));
-            default -> new ClientCredentialsSsfTransmitterTokenProvider(httpClient, oauth2.getTokenUri(),
+            default -> new SsfClientCredentialsAccessTokenProvider(httpClient, oauth2.getTokenUri(),
                     oauth2.getClientId(), oauth2.getClientSecret());
         };
         tokenProvider.setScopes(oauth2.getScopes());
-        tokenProvider
-            .setAuthenticateWithRequestBody(method == SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod.POST);
+        tokenProvider.setAuthenticateWithRequestBody(
+                method == SsfRemoteTransmitterProperties.Oauth2.ClientAuthenticationMethod.POST);
         tokenProvider.setExpirySafetyWindow(oauth2.getExpirySafetyWindow());
         tokenProvider.setAdditionalParameters(oauth2.getAdditionalParameters());
         return tokenProvider;
     }
 
     private static SsfClientAssertionProvider clientAssertionProvider(String name,
-            SsfTransmitterProperties.Oauth2 oauth2, SsfClientAssertionProvider clientAssertionProvider) {
+            SsfRemoteTransmitterProperties.Oauth2 oauth2, SsfClientAssertionProvider clientAssertionProvider) {
         if (oauth2.getClientAssertion().getFile() != null) {
             // the file may appear later, it is read with every token request
             return new FileSsfClientAssertionProvider(oauth2.getClientAssertion().getFile());
@@ -258,16 +259,16 @@ public final class SsfTransmitterFactory {
         return clientAssertionProvider;
     }
 
-    private static ClientCredentialsSsfTransmitterTokenProvider privateKeyJwtTokenProvider(String name,
-            SsfTransmitterProperties.Oauth2 oauth2, SsfHttpClient httpClient) {
-        SsfTransmitterProperties.Oauth2.PrivateKeyJwt jwt = oauth2.getPrivateKeyJwt();
+    private static SsfClientCredentialsAccessTokenProvider privateKeyJwtTokenProvider(String name,
+            SsfRemoteTransmitterProperties.Oauth2 oauth2, SsfHttpClient httpClient) {
+        SsfRemoteTransmitterProperties.Oauth2.PrivateKeyJwt jwt = oauth2.getPrivateKeyJwt();
         String property = prefix(name) + "oauth2.private-key-jwt.";
         if (!StringUtils.hasText(jwt.getPrivateKey())) {
             throw new InvalidConfigurationPropertyValueException(property + "private-key", null,
                     "The private key to sign the client assertion with is required for " + prefix(name)
                             + "oauth2.client-authentication-method=private-key-jwt");
         }
-        ClientCredentialsSsfTransmitterTokenProvider tokenProvider;
+        SsfClientCredentialsAccessTokenProvider tokenProvider;
         try {
             // a location or the PEM content itself, like the PEM SSL bundles
             String pem = PemContent.isPresentInText(jwt.getPrivateKey()) ? jwt.getPrivateKey()
@@ -277,8 +278,8 @@ public final class SsfTransmitterFactory {
             if (privateKey == null) {
                 throw new IllegalArgumentException("It holds no private key");
             }
-            tokenProvider = ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt(httpClient,
-                    oauth2.getTokenUri(), oauth2.getClientId(), privateKey, jwt.getKeyId());
+            tokenProvider = SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt(httpClient, oauth2.getTokenUri(),
+                    oauth2.getClientId(), privateKey, jwt.getKeyId());
         }
         catch (IOException | RuntimeException ex) {
             // never the value: it may be the key itself
@@ -315,7 +316,7 @@ public final class SsfTransmitterFactory {
         return tokenProvider;
     }
 
-    public static SsfStreamClient streamClient(SsfHttpClient httpClient, SsfTransmitterTokenProvider tokenProvider,
+    public static SsfStreamClient streamClient(SsfHttpClient httpClient, SsfAccessTokenProvider tokenProvider,
             SsfTransmitterMetadataResolver metadataResolver) {
         return new SsfStreamClient(httpClient, tokenProvider, metadataResolver);
     }
@@ -329,13 +330,13 @@ public final class SsfTransmitterFactory {
     /**
      * @return the registrar, {@code null} if the stream is neither looked up nor managed
      */
-    public static SsfStreamRegistrar streamRegistrar(String name, SsfTransmitterProperties properties,
+    public static SsfStreamRegistrar streamRegistrar(String name, SsfRemoteTransmitterProperties properties,
             SsfStreamClient streamClient, SsfReceiverStream receiverStream) {
         if (!registersStream(properties)) {
             return null;
         }
-        SsfTransmitterProperties.Stream stream = properties.getStream();
-        if (stream.getManagement() != SsfTransmitterProperties.Stream.Management.RECEIVER) {
+        SsfRemoteTransmitterProperties.Stream stream = properties.getStream();
+        if (stream.getManagement() != SsfRemoteTransmitterProperties.Stream.Management.RECEIVER) {
             return SsfStreamRegistrar.forExistingStream(streamClient, receiverStream, stream.getId());
         }
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(streamClient, receiverStream,
@@ -347,8 +348,8 @@ public final class SsfTransmitterFactory {
     /**
      * @return the poller, {@code null} with PUSH delivery
      */
-    public static SsfPoller poller(String name, SsfTransmitterProperties properties, SsfHttpClient httpClient,
-            SsfTransmitterTokenProvider tokenProvider, SsfSetProcessor processor, SsfReceiverStream receiverStream,
+    public static SsfPoller poller(String name, SsfRemoteTransmitterProperties properties, SsfHttpClient httpClient,
+            SsfAccessTokenProvider tokenProvider, SsfSetProcessor processor, SsfReceiverStream receiverStream,
             SsfReceiverMetrics metrics) {
         return poller(name, properties, httpClient, tokenProvider, processor, receiverStream, metrics, null);
     }
@@ -366,14 +367,14 @@ public final class SsfTransmitterFactory {
      * @param http the {@code easyssf.receiver.http.*} properties, {@code null} for their
      * defaults
      */
-    public static SsfHttpClient pollHttpClient(String name, SsfTransmitterProperties properties,
+    public static SsfHttpClient pollHttpClient(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfReceiverProperties.Http http) {
         return pollHttpClient(name, properties, httpClient, http, null);
     }
 
     /**
      * The HTTP client the poller of a transmitter calls the transmitter with, see
-     * {@link #pollHttpClient(String, SsfTransmitterProperties, SsfHttpClient, SsfReceiverProperties.Http)}.
+     * {@link #pollHttpClient(String, SsfRemoteTransmitterProperties, SsfHttpClient, SsfReceiverProperties.Http)}.
      * @param httpClient the client of the application
      * @param http the {@code easyssf.receiver.http.*} properties, {@code null} for their
      * defaults
@@ -382,9 +383,9 @@ public final class SsfTransmitterFactory {
      * poller that left the client certificate of the receiver behind could not use an
      * access token bound to it (RFC 8705, section 3).
      */
-    public static SsfHttpClient pollHttpClient(String name, SsfTransmitterProperties properties,
+    public static SsfHttpClient pollHttpClient(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfReceiverProperties.Http http, SslBundle sslBundle) {
-        SsfTransmitterProperties.Poll poll = properties.getPoll();
+        SsfRemoteTransmitterProperties.Poll poll = properties.getPoll();
         if (properties.getDeliveryMethod() != SsfDeliveryMethod.POLL || !poll.isLongPolling()
                 || httpClient instanceof JdkSsfHttpClient) {
             return httpClient;
@@ -409,13 +410,13 @@ public final class SsfTransmitterFactory {
      * {@code null} for the in-memory default
      * @return the poller, {@code null} with PUSH delivery
      */
-    public static SsfPoller poller(String name, SsfTransmitterProperties properties, SsfHttpClient httpClient,
-            SsfTransmitterTokenProvider tokenProvider, SsfSetProcessor processor, SsfReceiverStream receiverStream,
+    public static SsfPoller poller(String name, SsfRemoteTransmitterProperties properties, SsfHttpClient httpClient,
+            SsfAccessTokenProvider tokenProvider, SsfSetProcessor processor, SsfReceiverStream receiverStream,
             SsfReceiverMetrics metrics, SsfPollAckStore ackStore) {
         if (properties.getDeliveryMethod() != SsfDeliveryMethod.POLL) {
             return null;
         }
-        SsfTransmitterProperties.Poll poll = properties.getPoll();
+        SsfRemoteTransmitterProperties.Poll poll = properties.getPoll();
         SsfPoller poller = new SsfPoller(httpClient, tokenProvider, pollEndpoint(name, properties, receiverStream),
                 processor);
         if (ackStore != null) {
@@ -439,7 +440,7 @@ public final class SsfTransmitterFactory {
     /**
      * A builder with every part of the transmitter built from its properties.
      */
-    public static SsfTransmitter.Builder builder(String name, SsfTransmitterProperties properties,
+    public static SsfRemoteTransmitter.Builder builder(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfSetProcessor processor, SsfReceiverMetrics metrics) {
         return builder(name, properties, httpClient, processor, metrics, null);
     }
@@ -449,7 +450,7 @@ public final class SsfTransmitterFactory {
      * @param ackStore keeps the acknowledgements a poller owes the transmitter,
      * {@code null} for the in-memory default
      */
-    public static SsfTransmitter.Builder builder(String name, SsfTransmitterProperties properties,
+    public static SsfRemoteTransmitter.Builder builder(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfSetProcessor processor, SsfReceiverMetrics metrics, SsfPollAckStore ackStore) {
         return builder(name, properties, httpClient, processor, metrics, ackStore, null);
     }
@@ -462,7 +463,7 @@ public final class SsfTransmitterFactory {
      * {@link #pollHttpClient poll client} of a long polling transmitter; {@code null} for
      * their defaults
      */
-    public static SsfTransmitter.Builder builder(String name, SsfTransmitterProperties properties,
+    public static SsfRemoteTransmitter.Builder builder(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfSetProcessor processor, SsfReceiverMetrics metrics, SsfPollAckStore ackStore,
             SsfReceiverProperties.Http http) {
         return builder(name, properties, httpClient, processor, metrics, ackStore, http, null);
@@ -478,14 +479,14 @@ public final class SsfTransmitterFactory {
      * @param sslBundle the {@link #sslBundle SSL bundle} of the {@code http} properties,
      * for that poll client as well; {@code null} for the default of the JDK
      */
-    public static SsfTransmitter.Builder builder(String name, SsfTransmitterProperties properties,
+    public static SsfRemoteTransmitter.Builder builder(String name, SsfRemoteTransmitterProperties properties,
             SsfHttpClient httpClient, SsfSetProcessor processor, SsfReceiverMetrics metrics, SsfPollAckStore ackStore,
             SsfReceiverProperties.Http http, SslBundle sslBundle) {
         SsfReceiverStream receiverStream = new SsfReceiverStream();
         SsfTransmitterMetadataResolver metadataResolver = metadataResolver(name, properties, httpClient);
-        SsfTransmitterTokenProvider tokenProvider = tokenProvider(name, properties, httpClient);
+        SsfAccessTokenProvider tokenProvider = tokenProvider(name, properties, httpClient);
         SsfStreamClient streamClient = streamClient(httpClient, tokenProvider, metadataResolver);
-        return SsfTransmitter.builder(name, issuer(name, properties))
+        return SsfRemoteTransmitter.builder(name, issuer(name, properties))
             .metadataResolver(metadataResolver)
             .verifier(verifier(name, properties, httpClient, metadataResolver, receiverStream))
             .tokenProvider(tokenProvider)
@@ -506,7 +507,7 @@ public final class SsfTransmitterFactory {
      * instead of being accepted blindly; a stream without {@code aud} accepts any
      * audience only with {@code set-validation.allow-any-audience}.
      */
-    private static Supplier<List<String>> streamAudience(String name, SsfTransmitterProperties properties,
+    private static Supplier<List<String>> streamAudience(String name, SsfRemoteTransmitterProperties properties,
             SsfReceiverStream receiverStream) {
         boolean anyAudience = properties.getSetValidation().isAllowAnyAudience();
         String transmitter = describe(name, properties.getTransmitterIssuer());
@@ -525,14 +526,14 @@ public final class SsfTransmitterFactory {
         };
     }
 
-    public static boolean registersStream(SsfTransmitterProperties properties) {
-        SsfTransmitterProperties.Stream stream = properties.getStream();
-        return stream.getManagement() == SsfTransmitterProperties.Stream.Management.RECEIVER
+    public static boolean registersStream(SsfRemoteTransmitterProperties properties) {
+        SsfRemoteTransmitterProperties.Stream stream = properties.getStream();
+        return stream.getManagement() == SsfRemoteTransmitterProperties.Stream.Management.RECEIVER
                 || StringUtils.hasText(stream.getId());
     }
 
-    private static SsfStreamRequest desiredStream(String name, SsfTransmitterProperties properties) {
-        SsfTransmitterProperties.Stream stream = properties.getStream();
+    private static SsfStreamRequest desiredStream(String name, SsfRemoteTransmitterProperties properties) {
+        SsfRemoteTransmitterProperties.Stream stream = properties.getStream();
         if (stream.getEventsRequested().isEmpty()) {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "stream.events-requested",
                     stream.getEventsRequested(), "A stream managed by the receiver has to request at least one event");
@@ -552,7 +553,7 @@ public final class SsfTransmitterFactory {
                 stream.getDescription());
     }
 
-    private static Supplier<URI> pollEndpoint(String name, SsfTransmitterProperties properties,
+    private static Supplier<URI> pollEndpoint(String name, SsfRemoteTransmitterProperties properties,
             SsfReceiverStream receiverStream) {
         URI configured = properties.getPoll().getEndpointUrl();
         if (configured != null) {
@@ -576,7 +577,7 @@ public final class SsfTransmitterFactory {
             .orElse(null);
     }
 
-    private static Supplier<String> jwkSetUri(String name, SsfTransmitterProperties properties,
+    private static Supplier<String> jwkSetUri(String name, SsfRemoteTransmitterProperties properties,
             SsfTransmitterMetadataResolver metadataResolver) {
         URI configured = properties.getTransmitterJwksUrl();
         if (configured != null) {
@@ -600,7 +601,7 @@ public final class SsfTransmitterFactory {
     }
 
     private static String describe(String name, String issuer) {
-        return SsfTransmitter.DEFAULT_NAME.equals(name) ? issuer : "'" + name + "' (" + issuer + ")";
+        return SsfRemoteTransmitter.DEFAULT_NAME.equals(name) ? issuer : "'" + name + "' (" + issuer + ")";
     }
 
 }

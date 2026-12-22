@@ -21,7 +21,7 @@ import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
-import org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider;
+import org.easyssf.receiver.transmitter.SsfClientCredentialsAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.test.TestTransmitter;
@@ -49,14 +49,14 @@ class SsfStreamManagementTests {
 
     private final SsfReceiverStream receiverStream = new SsfReceiverStream();
 
-    private ClientCredentialsSsfTransmitterTokenProvider tokenProvider;
+    private SsfClientCredentialsAccessTokenProvider tokenProvider;
 
     private SsfStreamClient streamClient;
 
     @BeforeEach
     void setUp() {
         transmitter.reset();
-        this.tokenProvider = new ClientCredentialsSsfTransmitterTokenProvider(http, URI.create(transmitter.tokenUri()),
+        this.tokenProvider = new SsfClientCredentialsAccessTokenProvider(http, URI.create(transmitter.tokenUri()),
                 TestTransmitter.CLIENT_ID, TestTransmitter.CLIENT_SECRET);
         this.streamClient = streamClient(this.tokenProvider.getAccessToken());
     }
@@ -81,7 +81,7 @@ class SsfStreamManagementTests {
 
     @Test
     void tokenProviderAuthenticatesWithRequestBody() {
-        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(http,
+        SsfClientCredentialsAccessTokenProvider provider = new SsfClientCredentialsAccessTokenProvider(http,
                 URI.create(transmitter.tokenUri()), TestTransmitter.CLIENT_ID, TestTransmitter.CLIENT_SECRET);
         provider.setAuthenticateWithRequestBody(true);
         provider.setScopes(List.of("ssf.read", "ssf.manage"));
@@ -90,7 +90,7 @@ class SsfStreamManagementTests {
 
     @Test
     void tokenProviderReportsRejectedCredentials() {
-        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(http,
+        SsfClientCredentialsAccessTokenProvider provider = new SsfClientCredentialsAccessTokenProvider(http,
                 URI.create(transmitter.tokenUri()), TestTransmitter.CLIENT_ID, "wrong");
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(provider::getAccessToken);
     }

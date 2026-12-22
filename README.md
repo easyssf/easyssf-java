@@ -350,16 +350,16 @@ Ready-made pieces for the common reactions:
 - `SsfScimEventHandler` to react to SCIM Events (RFC 9967) by operation, with `SsfScimEvent` and
   `SsfScimSubject` from `easyssf-core` for the payload and the resource.
 - `SsfStreamClient` and `SsfStreamRegistrar` for stream management,
-  `ClientCredentialsSsfTransmitterTokenProvider` for the access token, `MicrometerSsfReceiverMetrics`
+  `SsfClientCredentialsAccessTokenProvider` for the access token, `MicrometerSsfReceiverMetrics`
   for metrics.
-- `private_key_jwt` (RFC 7523): `ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt` for
+- `private_key_jwt` (RFC 7523): `SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt` for
   an authorization server that authenticates the client by a JWT signed with its RSA or EC key. With
   `setClientAssertionCertificate` the JWT names the certificate of the key (`x5t#S256`), which
   Microsoft Entra ID requires.
 - A JWT of the platform as client assertion (workload identity, such as the service account token of
-  a Kubernetes pod): `ClientCredentialsSsfTransmitterTokenProvider.withClientAssertion` with a
+  a Kubernetes pod): `SsfClientCredentialsAccessTokenProvider.withClientAssertion` with a
   `FileSsfClientAssertionProvider` or your own `SsfClientAssertionProvider`.
-- Mutual TLS (RFC 8705): `ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication`
+- Mutual TLS (RFC 8705): `SsfClientCredentialsAccessTokenProvider.withTlsClientAuthentication`
   for an authorization server that authenticates the client by its certificate instead of a secret,
   with an HTTP client that presents it, such as
   `new JdkSsfHttpClient(connectTimeout, readTimeout, sslContext)`. Use the same client for stream
@@ -370,9 +370,9 @@ only act on the sessions and tokens of that issuer, ignore an event whose subjec
 hand the issuers to the `SsfSessionTerminator` for the subjects that name none (an email address, a
 session identifier). The signature of a SET proves who sent it, not that the sender is responsible
 for the subject, which matters as soon as a receiver has more than one transmitter, the identity
-providers of the tenants of an application for instance (`SsfTransmitters`). If a transmitter is not
+providers of the tenants of an application for instance (`SsfRemoteTransmitters`). If a transmitter is not
 the issuer of the tokens, tell the processor which issuers it is responsible for besides its own,
-with `SsfSetProcessor.setSubjectIssuers` or `SsfTransmitter.Builder.subjectIssuers`; your own
+with `SsfSetProcessor.setSubjectIssuers` or `SsfRemoteTransmitter.Builder.subjectIssuers`; your own
 handlers find them in `eventContext.subjectIssuers()`.
 
 The Spring Boot starter (`easyssf-receiver-spring-boot-autoconfigure`) and the Quarkus extension are

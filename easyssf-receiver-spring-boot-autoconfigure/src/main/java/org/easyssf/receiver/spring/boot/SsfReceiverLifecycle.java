@@ -1,6 +1,6 @@
 package org.easyssf.receiver.spring.boot;
 
-import org.easyssf.receiver.transmitter.SsfTransmitters;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitters;
 import org.springframework.context.SmartLifecycle;
 
 /**
@@ -10,11 +10,11 @@ import org.springframework.context.SmartLifecycle;
  */
 public class SsfReceiverLifecycle implements SmartLifecycle {
 
-    private final SsfTransmitters transmitters;
+    private final SsfRemoteTransmitters transmitters;
 
     private volatile boolean running;
 
-    public SsfReceiverLifecycle(SsfTransmitters transmitters) {
+    public SsfReceiverLifecycle(SsfRemoteTransmitters transmitters) {
         this.transmitters = transmitters;
     }
 

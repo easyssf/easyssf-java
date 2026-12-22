@@ -20,9 +20,9 @@ import org.slf4j.LoggerFactory;
  * called, the stream of the receiver at it, and the background work for it. Build it with
  * {@link #builder(String, String)}.
  */
-public final class SsfTransmitter {
+public final class SsfRemoteTransmitter {
 
-    private static final Logger logger = LoggerFactory.getLogger(SsfTransmitter.class);
+    private static final Logger logger = LoggerFactory.getLogger(SsfRemoteTransmitter.class);
 
     /**
      * The name of the transmitter an application configures without naming it.
@@ -37,7 +37,7 @@ public final class SsfTransmitter {
 
     private final SsfSetVerifier verifier;
 
-    private final SsfTransmitterTokenProvider tokenProvider;
+    private final SsfAccessTokenProvider tokenProvider;
 
     private final SsfStreamClient streamClient;
 
@@ -55,7 +55,7 @@ public final class SsfTransmitter {
 
     private final Set<String> subjectIssuers;
 
-    private SsfTransmitter(Builder builder) {
+    private SsfRemoteTransmitter(Builder builder) {
         this.name = builder.name;
         this.issuer = builder.issuer;
         this.metadataResolver = builder.metadataResolver;
@@ -105,7 +105,7 @@ public final class SsfTransmitter {
     /**
      * @return the token provider, {@code null} if the transmitter is not called
      */
-    public SsfTransmitterTokenProvider getTokenProvider() {
+    public SsfAccessTokenProvider getTokenProvider() {
         return this.tokenProvider;
     }
 
@@ -205,7 +205,7 @@ public final class SsfTransmitter {
 
         private SsfSetVerifier verifier;
 
-        private SsfTransmitterTokenProvider tokenProvider;
+        private SsfAccessTokenProvider tokenProvider;
 
         private SsfStreamClient streamClient;
 
@@ -256,12 +256,12 @@ public final class SsfTransmitter {
             return this.verifier;
         }
 
-        public Builder tokenProvider(SsfTransmitterTokenProvider tokenProvider) {
+        public Builder tokenProvider(SsfAccessTokenProvider tokenProvider) {
             this.tokenProvider = tokenProvider;
             return this;
         }
 
-        public SsfTransmitterTokenProvider tokenProvider() {
+        public SsfAccessTokenProvider tokenProvider() {
             return this.tokenProvider;
         }
 
@@ -304,7 +304,7 @@ public final class SsfTransmitter {
 
         /**
          * @param poller the poller, {@code null} with PUSH delivery
-         * @param autoStart whether {@link SsfTransmitter#start()} starts it
+         * @param autoStart whether {@link SsfRemoteTransmitter#start()} starts it
          */
         public Builder poller(SsfPoller poller, boolean autoStart) {
             this.poller = poller;
@@ -328,7 +328,8 @@ public final class SsfTransmitter {
 
         /**
          * @param subjectIssuers the issuers the transmitter is responsible for besides
-         * its own, see {@link SsfTransmitter#getSubjectIssuers()}; {@code null} for none
+         * its own, see {@link SsfRemoteTransmitter#getSubjectIssuers()}; {@code null} for
+         * none
          */
         public Builder subjectIssuers(Collection<String> subjectIssuers) {
             Set<String> issuers = new LinkedHashSet<>();
@@ -346,14 +347,14 @@ public final class SsfTransmitter {
             return this.subjectIssuers;
         }
 
-        public SsfTransmitter build() {
+        public SsfRemoteTransmitter build() {
             SsfAssert.notNull(this.metadataResolver, "metadataResolver must not be null");
             SsfAssert.notNull(this.verifier, "verifier must not be null");
             if (this.streamVerification == null) {
                 this.streamVerification = new SsfStreamVerification();
                 this.streamVerification.setStreamId(this.receiverStream::getStreamId);
             }
-            return new SsfTransmitter(this);
+            return new SsfRemoteTransmitter(this);
         }
 
     }

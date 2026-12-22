@@ -44,7 +44,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
 /**
- * {@link SsfTransmitterTokenProvider} that obtains access tokens with the OAuth2 client
+ * {@link SsfAccessTokenProvider} that obtains access tokens with the OAuth2 client
  * credentials grant and caches them until shortly before they expire.
  *
  * <p>
@@ -54,9 +54,9 @@ import com.nimbusds.jwt.SignedJWT;
  * signs with its private key, see {@link #withPrivateKeyJwt}, or with a JWT of the
  * platform it runs on, see {@link #withClientAssertion}.
  */
-public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmitterTokenProvider {
+public class SsfClientCredentialsAccessTokenProvider implements SsfAccessTokenProvider {
 
-    private static final Logger logger = LoggerFactory.getLogger(ClientCredentialsSsfTransmitterTokenProvider.class);
+    private static final Logger logger = LoggerFactory.getLogger(SsfClientCredentialsAccessTokenProvider.class);
 
     private static final Duration DEFAULT_EXPIRY_SAFETY_WINDOW = Duration.ofSeconds(30);
 
@@ -103,7 +103,7 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
     /**
      * A provider for a client that authenticates with its secret.
      */
-    public ClientCredentialsSsfTransmitterTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
+    public SsfClientCredentialsAccessTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
             String clientSecret) {
         this(httpClient, tokenUri, requireClientId(clientId), clientSecret, false);
     }
@@ -113,7 +113,7 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         return clientId;
     }
 
-    private ClientCredentialsSsfTransmitterTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
+    private SsfClientCredentialsAccessTokenProvider(SsfHttpClient httpClient, URI tokenUri, String clientId,
             String clientSecret, boolean tlsClientAuthentication) {
         SsfAssert.notNull(httpClient, "httpClient must not be null");
         SsfAssert.notNull(tokenUri, "tokenUri must not be null");
@@ -145,10 +145,9 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
      * {@code mtls_endpoint_aliases} (RFC 8705, section 5) the {@code token_endpoint} of
      * those
      */
-    public static ClientCredentialsSsfTransmitterTokenProvider withTlsClientAuthentication(SsfHttpClient httpClient,
+    public static SsfClientCredentialsAccessTokenProvider withTlsClientAuthentication(SsfHttpClient httpClient,
             URI tokenUri, String clientId) {
-        return new ClientCredentialsSsfTransmitterTokenProvider(httpClient, tokenUri, requireClientId(clientId), null,
-                true);
+        return new SsfClientCredentialsAccessTokenProvider(httpClient, tokenUri, requireClientId(clientId), null, true);
     }
 
     /**
@@ -162,11 +161,11 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
      * @param assertionProvider where the assertion comes from, for example a
      * {@link FileSsfClientAssertionProvider}
      */
-    public static ClientCredentialsSsfTransmitterTokenProvider withClientAssertion(SsfHttpClient httpClient,
-            URI tokenUri, String clientId, SsfClientAssertionProvider assertionProvider) {
+    public static SsfClientCredentialsAccessTokenProvider withClientAssertion(SsfHttpClient httpClient, URI tokenUri,
+            String clientId, SsfClientAssertionProvider assertionProvider) {
         SsfAssert.notNull(assertionProvider, "assertionProvider must not be null");
-        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
-                httpClient, tokenUri, (clientId != null && !clientId.isBlank()) ? clientId : null, null, true);
+        SsfClientCredentialsAccessTokenProvider provider = new SsfClientCredentialsAccessTokenProvider(httpClient,
+                tokenUri, (clientId != null && !clientId.isBlank()) ? clientId : null, null, true);
         provider.assertionProvider = assertionProvider;
         return provider;
     }
@@ -191,11 +190,11 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
      * @param keyId the {@code kid} header of the assertion, by which an authorization
      * server picks the key from the JWK Set of the client; {@code null} to send none
      */
-    public static ClientCredentialsSsfTransmitterTokenProvider withPrivateKeyJwt(SsfHttpClient httpClient, URI tokenUri,
+    public static SsfClientCredentialsAccessTokenProvider withPrivateKeyJwt(SsfHttpClient httpClient, URI tokenUri,
             String clientId, PrivateKey privateKey, String keyId) {
         SsfAssert.notNull(privateKey, "privateKey must not be null");
-        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
-                httpClient, tokenUri, requireClientId(clientId), null, true);
+        SsfClientCredentialsAccessTokenProvider provider = new SsfClientCredentialsAccessTokenProvider(httpClient,
+                tokenUri, requireClientId(clientId), null, true);
         provider.assertionAlgorithm = defaultAlgorithm(privateKey);
         if (JWSAlgorithm.ES256.equals(provider.assertionAlgorithm)) {
             // draft-jones-jose-update-alg-recommendations-00, section 3.1: deprecated

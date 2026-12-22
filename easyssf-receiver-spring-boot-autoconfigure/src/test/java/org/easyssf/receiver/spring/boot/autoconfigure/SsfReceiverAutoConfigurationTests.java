@@ -41,9 +41,9 @@ import org.easyssf.receiver.set.SsfJtiDedupStore;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
-import org.easyssf.receiver.spring.boot.SsfTransmitterCustomizer;
-import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
-import org.easyssf.receiver.spring.boot.SsfTransmitterProperties;
+import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterCustomizer;
+import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterFactory;
+import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterProperties;
 import org.easyssf.receiver.spring.boot.http.RestClientSsfHttpClient;
 import org.easyssf.receiver.spring.boot.oidcclient.DefaultSsfPrincipalNameResolver;
 import org.easyssf.receiver.spring.boot.oidcclient.HttpSessionSsfSessionTerminator;
@@ -54,10 +54,10 @@ import org.easyssf.receiver.spring.boot.web.SsfPushEndpoint;
 import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
+import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
-import org.easyssf.receiver.transmitter.SsfTransmitter;
-import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
-import org.easyssf.receiver.transmitter.SsfTransmitters;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitters;
 import org.easyssf.test.TestTlsIdentity;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.Test;
@@ -177,7 +177,7 @@ class SsfReceiverAutoConfigurationTests {
 
     @Test
     void longPollingGetsAJdkClientUnlessTheApplicationClientIsOne() {
-        SsfTransmitterProperties properties = new SsfTransmitterProperties();
+        SsfRemoteTransmitterProperties properties = new SsfRemoteTransmitterProperties();
         properties.setTransmitterIssuer("https://idp.example/realms/test");
         properties.setDeliveryMethod(SsfDeliveryMethod.POLL);
         SsfHttpClient restClient = (request) -> null;
@@ -186,14 +186,17 @@ class SsfReceiverAutoConfigurationTests {
         http.setUserAgent("my-receiver/1.0");
 
         // short polling: the client of the application, whatever it is
-        assertThat(SsfTransmitterFactory.pollHttpClient("default", properties, restClient, http)).isSameAs(restClient);
+        assertThat(SsfRemoteTransmitterFactory.pollHttpClient("default", properties, restClient, http))
+            .isSameAs(restClient);
         properties.getPoll().setLongPolling(true);
-        assertThat(SsfTransmitterFactory.pollHttpClient("default", properties, jdkClient, http)).isSameAs(jdkClient);
-        SsfHttpClient pollClient = SsfTransmitterFactory.pollHttpClient("default", properties, restClient, http);
+        assertThat(SsfRemoteTransmitterFactory.pollHttpClient("default", properties, jdkClient, http))
+            .isSameAs(jdkClient);
+        SsfHttpClient pollClient = SsfRemoteTransmitterFactory.pollHttpClient("default", properties, restClient, http);
         assertThat(pollClient).isInstanceOf(JdkSsfHttpClient.class).isNotSameAs(restClient);
         assertThat(((JdkSsfHttpClient) pollClient).getUserAgent()).isEqualTo("my-receiver/1.0");
         properties.setDeliveryMethod(SsfDeliveryMethod.PUSH);
-        assertThat(SsfTransmitterFactory.pollHttpClient("default", properties, restClient, http)).isSameAs(restClient);
+        assertThat(SsfRemoteTransmitterFactory.pollHttpClient("default", properties, restClient, http))
+            .isSameAs(restClient);
     }
 
     @Test
@@ -207,12 +210,12 @@ class SsfReceiverAutoConfigurationTests {
                     "easyssf.receiver.transmitters.b.poll.endpoint-url=https://b.example/realms/test/poll")
             .run((context) -> {
                 assertThat(context).hasNotFailed()
-                    .hasSingleBean(SsfTransmitters.class)
+                    .hasSingleBean(SsfRemoteTransmitters.class)
                     .hasSingleBean(SsfSetProcessor.class);
-                SsfTransmitters transmitters = context.getBean(SsfTransmitters.class);
-                assertThat(transmitters.all()).extracting(SsfTransmitter::getName).containsExactly("a", "b");
+                SsfRemoteTransmitters transmitters = context.getBean(SsfRemoteTransmitters.class);
+                assertThat(transmitters.all()).extracting(SsfRemoteTransmitter::getName).containsExactly("a", "b");
                 assertThat(transmitters.primary()).isEmpty();
-                assertThat(transmitters.get("b")).get().extracting(SsfTransmitter::getPoller).isNotNull();
+                assertThat(transmitters.get("b")).get().extracting(SsfRemoteTransmitter::getPoller).isNotNull();
                 // the beans belong to the default transmitter, which is not configured
                 assertThat(context).doesNotHaveBean(SsfStreamClient.class)
                     .doesNotHaveBean(SsfReceiverStream.class)
@@ -227,10 +230,10 @@ class SsfReceiverAutoConfigurationTests {
             .withPropertyValues("easyssf.receiver.transmitter-issuer=https://idp.example/realms/test",
                     "easyssf.receiver.transmitters.b.transmitter-issuer=https://b.example/realms/test",
                     "easyssf.receiver.transmitters.b.expected-audience=https://receiver.example")
-            .withBean(SsfTransmitterCustomizer.class,
+            .withBean(SsfRemoteTransmitterCustomizer.class,
                     () -> (builder) -> builder.pushAuthorizationHeader("Bearer " + builder.name()))
             .run((context) -> {
-                SsfTransmitters transmitters = context.getBean(SsfTransmitters.class);
+                SsfRemoteTransmitters transmitters = context.getBean(SsfRemoteTransmitters.class);
                 assertThat(transmitters.pushAuthorizationHeader("https://idp.example/realms/test"))
                     .isEqualTo("Bearer default");
                 assertThat(transmitters.pushAuthorizationHeader("https://b.example/realms/test")).isEqualTo("Bearer b");
@@ -245,7 +248,7 @@ class SsfReceiverAutoConfigurationTests {
                     "easyssf.receiver.transmitters.b.transmitter-issuer=https://b.example/realms/test",
                     "easyssf.receiver.transmitters.b.expected-audience=https://receiver.example")
             .run((context) -> {
-                SsfTransmitters transmitters = context.getBean(SsfTransmitters.class);
+                SsfRemoteTransmitters transmitters = context.getBean(SsfRemoteTransmitters.class);
                 assertThat(transmitters.subjectIssuers("https://idp.example/realms/test"))
                     .containsExactly("https://idp.example/realms/test", "https://tokens.example");
                 // nothing is inherited from the default transmitter
@@ -715,7 +718,7 @@ class SsfReceiverAutoConfigurationTests {
                     "easyssf.receiver.oauth2.client-authentication-method=tls-client-auth")
             .run((context) -> {
                 assertThat(context).hasNotFailed();
-                assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+                assertThat(context.getBean(SsfAccessTokenProvider.class).getAccessToken()).isEqualTo("t-1");
                 // RFC 8705, section 2: client_id in the request, no secret
                 SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
                 assertThat(request.body()).isEqualTo("grant_type=client_credentials&client_id=receiver");
@@ -768,7 +771,7 @@ class SsfReceiverAutoConfigurationTests {
                         "easyssf.receiver.oauth2.private-key-jwt.audience=https://idp.example")
                 .run((context) -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+                    assertThat(context.getBean(SsfAccessTokenProvider.class).getAccessToken()).isEqualTo("t-1");
                     SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
                     assertThat(request.headers()).doesNotContainKey("Authorization");
                     assertThat(request.body()).contains("client_id=receiver").doesNotContain("client_secret");
@@ -832,7 +835,7 @@ class SsfReceiverAutoConfigurationTests {
                         "easyssf.receiver.oauth2.private-key-jwt.certificate=" + certificate)
                 .run((context) -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+                    assertThat(context.getBean(SsfAccessTokenProvider.class).getAccessToken()).isEqualTo("t-1");
                     SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
                     String encoded = request.body().substring(request.body().indexOf("client_assertion=") + 17);
                     SignedJWT assertion = SignedJWT.parse(URLDecoder.decode(encoded, StandardCharsets.UTF_8));
@@ -872,7 +875,7 @@ class SsfReceiverAutoConfigurationTests {
         // no client id configured: the assertion tells the client
         runner.run((context) -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBean(SsfTransmitterTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+            assertThat(context.getBean(SsfAccessTokenProvider.class).getAccessToken()).isEqualTo("t-1");
             SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
             assertThat(request.headers()).doesNotContainKey("Authorization");
             assertThat(request.body()).isEqualTo("grant_type=client_credentials&client_assertion_type="
@@ -884,7 +887,7 @@ class SsfReceiverAutoConfigurationTests {
                     "easyssf.receiver.oauth2.client-assertion.file=" + file)
             .run((context) -> {
                 assertThat(context).hasNotFailed();
-                context.getBean(SsfTransmitterTokenProvider.class).getAccessToken();
+                context.getBean(SsfAccessTokenProvider.class).getAccessToken();
                 SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
                 assertThat(request.body()).contains("client_id=receiver").endsWith("&client_assertion=from.the.file");
             });

@@ -43,6 +43,22 @@ The notable changes of every release. The section of a version is the text of it
     a URI, where it threw before.
 
   The Quarkus extension is affected in its `SsfTransmitterFactory` and `SsfReceiverStreamClient`.
+- **The receiver's types for the transmitter it talks to say that it is the remote side.** The name
+  `SsfTransmitter` is now free for a transmitter itself (#55). No configuration property and no
+  package changed; `SsfEventHandler` and everything an event handler sees are untouched.
+
+  | Before | Now |
+  |---|---|
+  | `SsfTransmitter`, `SsfTransmitters` | `SsfRemoteTransmitter`, `SsfRemoteTransmitters` |
+  | `SsfTransmitterTokenProvider` | `SsfAccessTokenProvider` |
+  | `ClientCredentialsSsfTransmitterTokenProvider` | `SsfClientCredentialsAccessTokenProvider` |
+  | `SsfTransmitterCustomizer` (Spring Boot) | `SsfRemoteTransmitterCustomizer` |
+  | `SsfTransmitterFactory`, `SsfTransmitterProperties` (Spring Boot) | `SsfRemoteTransmitterFactory`, `SsfRemoteTransmitterProperties` |
+
+  `SsfTransmitterMetadata`, `SsfTransmitterMetadataResolver`, `SsfTransmitterUriPolicy` and
+  `SsfTransmitterUnavailableException` keep their names. An application with a
+  `SsfTransmitterCustomizer` bean renames the type; the Quarkus extension renames its uses of
+  `SsfTransmitter` and `SsfTransmitters`.
 
 ### Added
 

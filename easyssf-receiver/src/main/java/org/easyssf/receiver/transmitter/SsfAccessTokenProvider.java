@@ -6,7 +6,7 @@ package org.easyssf.receiver.transmitter;
  * another way than the built-in ones.
  */
 @FunctionalInterface
-public interface SsfTransmitterTokenProvider {
+public interface SsfAccessTokenProvider {
 
     /**
      * @return the access token to send as bearer token, or {@code null} to call the

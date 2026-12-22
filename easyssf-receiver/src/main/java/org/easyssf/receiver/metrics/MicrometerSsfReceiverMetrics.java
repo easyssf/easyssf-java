@@ -97,7 +97,7 @@ public class MicrometerSsfReceiverMetrics implements SsfReceiverMetrics {
     /**
      * @param transmitterLabels the value of the {@code transmitter} tag for the issuer of
      * a transmitter, for example its name, as issuers are long; the issuer itself by
-     * default. See {@code SsfTransmitters.nameOf}.
+     * default. See {@code SsfRemoteTransmitters.nameOf}.
      */
     public void setTransmitterLabels(Function<String, String> transmitterLabels) {
         SsfAssert.notNull(transmitterLabels, "transmitterLabels must not be null");

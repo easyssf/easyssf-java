@@ -32,8 +32,8 @@ import org.slf4j.LoggerFactory;
  *
  * <p>
  * {@link #addListener Listeners} learn when the stream is registered;
- * {@code SsfTransmitter} uses that to have the poller fetch right away instead of an
- * interval later.
+ * {@code SsfRemoteTransmitter} uses that to have the poller fetch right away instead of
+ * an interval later.
  */
 public class SsfStreamRegistrar {
 

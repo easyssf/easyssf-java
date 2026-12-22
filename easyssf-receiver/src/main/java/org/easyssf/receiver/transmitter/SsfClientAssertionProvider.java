@@ -10,7 +10,7 @@ package org.easyssf.receiver.transmitter;
  * platform.
  *
  * @see FileSsfClientAssertionProvider
- * @see ClientCredentialsSsfTransmitterTokenProvider#withClientAssertion
+ * @see SsfClientCredentialsAccessTokenProvider#withClientAssertion
  */
 @FunctionalInterface
 public interface SsfClientAssertionProvider {

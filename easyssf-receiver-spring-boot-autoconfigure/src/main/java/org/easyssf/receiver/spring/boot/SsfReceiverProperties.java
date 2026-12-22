@@ -10,7 +10,7 @@ import org.easyssf.core.event.SsfSubject;
 import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;
-import org.easyssf.receiver.transmitter.SsfTransmitter;
+import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 
@@ -18,14 +18,14 @@ import org.springframework.util.unit.DataSize;
  * Configuration properties for the OpenID Shared Signals Framework (SSF) receiver.
  *
  * <p>
- * The settings of a transmitter ({@link SsfTransmitterProperties}) at
- * {@code easyssf.receiver.*} configure the {@link SsfTransmitter#DEFAULT_NAME default}
- * transmitter; {@link #getTransmitters() easyssf.receiver.transmitters.&lt;name&gt;.*}
- * adds further ones, each complete on its own. Everything else is shared by all
- * transmitters.
+ * The settings of a transmitter ({@link SsfRemoteTransmitterProperties}) at
+ * {@code easyssf.receiver.*} configure the {@link SsfRemoteTransmitter#DEFAULT_NAME
+ * default} transmitter; {@link #getTransmitters()
+ * easyssf.receiver.transmitters.&lt;name&gt;.*} adds further ones, each complete on its
+ * own. Everything else is shared by all transmitters.
  */
 @ConfigurationProperties("easyssf.receiver")
-public class SsfReceiverProperties extends SsfTransmitterProperties {
+public class SsfReceiverProperties extends SsfRemoteTransmitterProperties {
 
     /**
      * Whether the SSF receiver is enabled.
@@ -51,7 +51,7 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
      * Further transmitters by name, each with the settings of a transmitter. The settings
      * at easyssf.receiver.* configure the transmitter named 'default'.
      */
-    private final Map<String, SsfTransmitterProperties> transmitters = new LinkedHashMap<>();
+    private final Map<String, SsfRemoteTransmitterProperties> transmitters = new LinkedHashMap<>();
 
     private final Http http = new Http();
 
@@ -87,7 +87,7 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
         this.understoodSubjectMembers = understoodSubjectMembers;
     }
 
-    public Map<String, SsfTransmitterProperties> getTransmitters() {
+    public Map<String, SsfRemoteTransmitterProperties> getTransmitters() {
         return this.transmitters;
     }
 
@@ -97,18 +97,18 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
      * @throws IllegalStateException if a named transmitter is called 'default' while the
      * default transmitter is configured as well
      */
-    public Map<String, SsfTransmitterProperties> getConfiguredTransmitters() {
-        Map<String, SsfTransmitterProperties> configured = new LinkedHashMap<>();
+    public Map<String, SsfRemoteTransmitterProperties> getConfiguredTransmitters() {
+        Map<String, SsfRemoteTransmitterProperties> configured = new LinkedHashMap<>();
         boolean hasDefault = getTransmitterIssuer() != null && !getTransmitterIssuer().isBlank();
         if (hasDefault) {
-            configured.put(SsfTransmitter.DEFAULT_NAME, this);
+            configured.put(SsfRemoteTransmitter.DEFAULT_NAME, this);
         }
         this.transmitters.forEach((name, transmitter) -> {
             if (name == null || name.isBlank()) {
                 throw new IllegalStateException("A transmitter under easyssf.receiver.transmitters needs a name");
             }
-            if (SsfTransmitter.DEFAULT_NAME.equals(name) && hasDefault) {
-                throw new IllegalStateException("The transmitter named '" + SsfTransmitter.DEFAULT_NAME
+            if (SsfRemoteTransmitter.DEFAULT_NAME.equals(name) && hasDefault) {
+                throw new IllegalStateException("The transmitter named '" + SsfRemoteTransmitter.DEFAULT_NAME
                         + "' is the one configured at easyssf.receiver.*, it cannot be configured under "
                         + "easyssf.receiver.transmitters as well");
             }
@@ -382,7 +382,7 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
      * The push endpoint of this application (RFC 8935), shared by all transmitters, and
      * PUSH delivery from the default transmitter.
      */
-    public static class Push extends SsfTransmitterProperties.Push {
+    public static class Push extends SsfRemoteTransmitterProperties.Push {
 
         /**
          * Whether to expose the push endpoint when a transmitter delivers by 'push'.
