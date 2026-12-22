@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
@@ -51,7 +52,7 @@ class SsfTransmitterTests {
         SsfTransmitterTokenProvider tokenProvider = () -> TestTransmitter.ACCESS_TOKEN;
         SsfStreamClient streamClient = new SsfStreamClient(this.http, tokenProvider, metadataResolver);
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(streamClient, receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri, this.http);
         SsfEventHandler handler = (eventContext) -> this.handled.add(eventContext.eventToken().jti());
         SsfSetProcessor processor = new SsfSetProcessor(verifier, new InMemorySsfJtiDedupStore(10), List.of(handler));

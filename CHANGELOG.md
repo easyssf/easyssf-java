@@ -29,9 +29,30 @@ The notable changes of every release. The section of a version is the text of it
   literally and contains U+0000 or exceeds 255 Java UTF-16 code units. Reapply affected
   revocations before accepting traffic. A disposable test installation can start with empty
   tables if losing revocations, pending acknowledgements and replay history is acceptable.
+- **What a receiver asks of a stream is a type of its own, `SsfStreamRequest`.** Until now
+  `SsfStreamConfiguration` was both the request of a receiver and the answer of a transmitter.
+  For code that manages streams:
+  - `SsfStreamConfiguration.push(...)` and `poll(...)` are now `SsfStreamRequest.push(...)` and
+    `poll(...)`, with the same arguments. `SsfStreamRegistrar.forManagedStream`,
+    `SsfStreamClient.createStream` and `replaceStream` take a `SsfStreamRequest`.
+  - `SsfStreamClient.updateStream(streamId, Map)` takes a `SsfStreamRequest` as well:
+    `SsfStreamRequest.builder().description("...").build()` in place of `Map.of("description", "...")`.
+  - `SsfStreamConfiguration` is a final class and no longer a record: `new SsfStreamConfiguration(claims)`
+    is `SsfStreamConfiguration.from(claims)`. Its accessors and `claims()` are unchanged.
+  - `SsfStreamConfiguration.deliveryEndpointUrl()` returns `null` for an `endpoint_url` that is not
+    a URI, where it threw before.
+
+  The Quarkus extension is affected in its `SsfTransmitterFactory` and `SsfReceiverStreamClient`.
 
 ### Added
 
+- `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
+  `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
+  builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the
+  member it refuses, and completes it to a configuration with `SsfStreamConfiguration.builder`.
+  `SsfStreamConfiguration` gained `delivery()`, `request()`, `minVerificationInterval()`,
+  `inactivityTimeout()` and `satisfies(request)`. The `Authorization` header of a push delivery is
+  left out of `toString()`.
 - `JdbcSsfSchema.comparesIdentifiersExactly` and `requireExactIdentifiers` check a store's table.
   `exactIdentifierStatements` supplies MySQL and MariaDB migration SQL for custom table prefixes.
   The new default method `SsfJdbcOperations.databaseProductName()` returns `null`. Both built-in

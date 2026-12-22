@@ -16,6 +16,7 @@ import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.http.SsfHttpClient;
@@ -295,7 +296,7 @@ public class ConformanceRun implements Runnable {
         log("Transmitter metadata: jwks_uri " + metadata.jwksUri() + ", configuration_endpoint "
                 + metadata.configurationEndpoint());
 
-        SsfStreamConfiguration desired = desiredStream("easyssf conformance run " + this.id);
+        SsfStreamRequest desired = desiredStream("easyssf conformance run " + this.id);
         try {
             this.stream = this.streamClient.createStream(desired);
         }
@@ -323,10 +324,10 @@ public class ConformanceRun implements Runnable {
 
         if (this.scenario == ConformanceScenario.STREAM_MANAGEMENT) {
             SsfStreamConfiguration updated = this.streamClient.updateStream(streamId(),
-                    Map.of("description", desired.description() + " (updated)"));
+                    SsfStreamRequest.builder().description(desired.description().orElseThrow() + " (updated)").build());
             log("Updated stream: description '" + updated.description() + "'");
             SsfStreamConfiguration replaced = this.streamClient.replaceStream(streamId(),
-                    desiredStream(desired.description() + " (replaced)"));
+                    desiredStream(desired.description().orElseThrow() + " (replaced)"));
             log("Replaced stream: description '" + replaced.description() + "'");
         }
 
@@ -388,13 +389,13 @@ public class ConformanceRun implements Runnable {
         }
     }
 
-    private SsfStreamConfiguration desiredStream(String description) {
+    private SsfStreamRequest desiredStream(String description) {
         List<String> events = this.properties.getStream().getEventsRequested();
         if (this.deliveryMethod == SsfDeliveryMethod.POLL) {
-            return SsfStreamConfiguration.poll(events, description);
+            return SsfStreamRequest.poll(events, description);
         }
-        return SsfStreamConfiguration.push(this.properties.getDelivery().getPushUrl(), this.pushAuthorizationHeader,
-                events, description);
+        return SsfStreamRequest.push(this.properties.getDelivery().getPushUrl(), this.pushAuthorizationHeader, events,
+                description);
     }
 
     private void deleteStream() {

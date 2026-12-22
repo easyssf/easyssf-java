@@ -1,0 +1,242 @@
+package org.easyssf.core.stream;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.event.SsfEventTypes;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+class SsfStreamRequestTests {
+
+    private static final URI PUSH_ENDPOINT = URI.create("https://receiver.example/push");
+
+    private static final Map<String, Object> PUSH = Map.of("method", SsfDeliveryMethod.PUSH.uri(), "endpoint_url",
+            PUSH_ENDPOINT.toString());
+
+    private static void assertRefused(Map<String, Object> claims, String member) {
+        assertThatExceptionOfType(SsfStreamRequestException.class).isThrownBy(() -> SsfStreamRequest.parse(claims))
+            .satisfies((ex) -> assertThat(ex.getMember()).isEqualTo(member))
+            .withMessageStartingWith(member + " ");
+    }
+
+    @Test
+    void parseRefusesMembersOfTheWrongType() {
+        assertRefused(Map.of("delivery", "poll"), "delivery");
+        assertRefused(Map.of("delivery", Map.of()), "delivery.method");
+        assertRefused(Map.of("delivery", Map.of("method", 8936)), "delivery.method");
+        assertRefused(Map.of("events_requested", "CaepSessionRevoked"), "events_requested");
+        assertRefused(Map.of("events_requested", List.of("CaepSessionRevoked", 1)), "events_requested");
+        assertRefused(Map.of("description", 1), "description");
+    }
+
+    @Test
+    void parseRefusesAPushDeliveryWithoutAnAbsoluteEndpoint() {
+        String push = SsfDeliveryMethod.PUSH.uri();
+        assertRefused(Map.of("delivery", Map.of("method", push)), "delivery.endpoint_url");
+        for (Object endpoint : List.of("", "receiver.example/push", "/push", "https://", "not a url", 1)) {
+            assertRefused(Map.of("delivery", Map.of("method", push, "endpoint_url", endpoint)),
+                    "delivery.endpoint_url");
+        }
+        assertRefused(Map.of("delivery", Map.of("method", push, "endpoint_url", PUSH_ENDPOINT.toString(),
+                "authorization_header", List.of("Bearer secret"))), "delivery.authorization_header");
+    }
+
+    @Test
+    void parseDoesNotLookAtWhatTheTransmitterSupplies() {
+        SsfStreamRequest request = SsfStreamRequest
+            .parse(Map.of("stream_id", 1, "iss", List.of(), "events_delivered", "all", "delivery", PUSH));
+        assertThat(request.claims()).containsOnlyKeys("delivery");
+    }
+
+    @Test
+    void parseKeepsADeliveryMethodItDoesNotKnow() {
+        SsfStreamDelivery delivery = SsfStreamRequest.parse(Map.of("delivery", Map.of("method", "urn:example:other")))
+            .delivery()
+            .orElseThrow();
+        assertThat(delivery.method()).isEqualTo("urn:example:other");
+        assertThat(delivery.deliveryMethod()).isNull();
+        assertThat(delivery.isPush()).isFalse();
+        assertThat(delivery.isPoll()).isFalse();
+    }
+
+    @Test
+    void whatIsNotNamedIsNotTheSameAsEmpty() {
+        SsfStreamRequest empty = SsfStreamRequest.parse(Map.of());
+        assertThat(empty.delivery()).isEmpty();
+        assertThat(empty.eventsRequested()).isEmpty();
+        assertThat(empty.description()).isEmpty();
+        assertThat(empty.claims()).isEmpty();
+
+        SsfStreamRequest none = SsfStreamRequest.parse(Map.of("events_requested", List.of()));
+        assertThat(none.eventsRequested()).contains(List.of());
+        assertThat(none.claims()).containsOnlyKeys("events_requested");
+    }
+
+    @Test
+    void factoriesBuildWhatAReceiverSends() {
+        SsfStreamRequest push = SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret",
+                List.of("CaepSessionRevoked", SsfEventTypes.CAEP_SESSION_REVOKED), "test");
+        Map<String, Object> delivery = new LinkedHashMap<>(PUSH);
+        delivery.put("authorization_header", "Bearer secret");
+        assertThat(push.claims()).isEqualTo(Map.of("delivery", delivery, "events_requested",
+                List.of(SsfEventTypes.CAEP_SESSION_REVOKED), "description", "test"));
+        assertThat(SsfStreamRequest.parse(push.claims())).isEqualTo(push);
+
+        SsfStreamRequest poll = SsfStreamRequest.poll(List.of("RiscAccountDisabled"), null);
+        assertThat(poll.claims()).isEqualTo(Map.of("delivery", Map.of("method", SsfDeliveryMethod.POLL.uri()),
+                "events_requested", List.of(SsfEventTypes.RISC_ACCOUNT_DISABLED)));
+    }
+
+    @Test
+    void mergeReplacesOnlyWhatTheChangesName() {
+        SsfStreamRequest current = SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"),
+                "first");
+        SsfStreamRequest described = current.merge(SsfStreamRequest.builder().description("second").build());
+        assertThat(described.description()).contains("second");
+        assertThat(described.delivery()).isEqualTo(current.delivery());
+        assertThat(described.eventsRequested()).isEqualTo(current.eventsRequested());
+
+        // the delivery is replaced as a whole: the header does not survive a new one
+        SsfStreamRequest polled = current.merge(SsfStreamRequest.builder().delivery(SsfStreamDelivery.poll()).build());
+        assertThat(polled.delivery().orElseThrow().authorizationHeader()).isNull();
+        assertThat(polled.description()).contains("first");
+    }
+
+    @Test
+    void authorizationHeaderIsNotPrinted() {
+        SsfStreamRequest request = SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of(), null);
+        assertThat(request.toString()).doesNotContain("secret").contains("(set)");
+        assertThat(request.delivery().orElseThrow().toString()).doesNotContain("secret");
+        assertThat(SsfStreamConfiguration.from(request.claims()).toString()).doesNotContain("secret");
+    }
+
+    @Test
+    void configurationIsBuiltFromTheRequestAndLeavesTheHeaderOut() {
+        SsfStreamRequest request = SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret",
+                List.of("CaepSessionRevoked", "https://example.com/unknown"), "test");
+        SsfStreamConfiguration configuration = SsfStreamConfiguration.builder(request)
+            .streamId("stream-1")
+            .issuer("https://transmitter.example")
+            .audience(List.of("https://receiver.example"))
+            .eventsSupported(List.of("CaepSessionRevoked", "CaepCredentialChange"))
+            .minVerificationInterval(Duration.ofSeconds(30))
+            .build();
+
+        assertThat(configuration.claims()).containsOnlyKeys("stream_id", "iss", "aud", "delivery", "events_supported",
+                "events_requested", "events_delivered", "description", "min_verification_interval");
+        assertThat(configuration.streamId()).isEqualTo("stream-1");
+        assertThat(configuration.delivery()).isEqualTo(SsfStreamDelivery.push(PUSH_ENDPOINT));
+        assertThat(configuration.eventsRequested()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED,
+                "https://example.com/unknown");
+        assertThat(configuration.eventsDelivered()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED);
+        assertThat(configuration.minVerificationInterval()).isEqualTo(Duration.ofSeconds(30));
+        assertThat(configuration.inactivityTimeout()).isNull();
+        // the request read back is the one of the receiver, but for the header
+        assertThat(configuration.request())
+            .isEqualTo(SsfStreamRequest.push(PUSH_ENDPOINT, null, request.eventsRequested().orElseThrow(), "test"));
+    }
+
+    @Test
+    void configurationNeedsItsStreamAndIssuer() {
+        SsfStreamRequest request = SsfStreamRequest.poll(List.of(), null);
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfStreamConfiguration.builder(request).issuer("https://transmitter.example").build());
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfStreamConfiguration.builder(request).streamId("stream-1").build());
+    }
+
+    @Test
+    void streamWithoutRequestedEventsDeliversWhatIsSupportedAndIsPolled() {
+        SsfStreamConfiguration configuration = SsfStreamConfiguration.builder(SsfStreamRequest.builder().build())
+            .streamId("stream-1")
+            .issuer("https://transmitter.example")
+            .eventsSupported(List.of("CaepSessionRevoked"))
+            .build();
+        assertThat(configuration.claims()).doesNotContainKeys("events_requested", "description");
+        assertThat(configuration.eventsDelivered()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED);
+        assertThat(configuration.delivery()).isEqualTo(SsfStreamDelivery.poll());
+    }
+
+    @Test
+    void streamDoesNotSatisfyARequestThatDiffers() {
+        SsfStreamConfiguration stream = SsfStreamConfiguration.from(Map.of("delivery", PUSH, "events_requested",
+                List.of(SsfEventTypes.CAEP_SESSION_REVOKED), "description", "first"));
+
+        assertThat(stream.satisfies(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null))).isFalse();
+        assertThat(stream.satisfies(SsfStreamRequest.push(URI.create("https://other.example/push"), null,
+                List.of("CaepSessionRevoked"), null)))
+            .isFalse();
+        assertThat(stream.satisfies(SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of("CaepCredentialChange"), null)))
+            .isFalse();
+        // the transmitter does not say which header it sends
+        assertThat(stream
+            .satisfies(SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"), null)))
+            .isFalse();
+        assertThat(SsfStreamConfiguration.from(Map.of()).satisfies(SsfStreamRequest.poll(List.of(), null))).isFalse();
+    }
+
+    @Test
+    void streamSatisfiesARequestForWhatItIs() {
+        Map<String, Object> delivery = new LinkedHashMap<>(PUSH);
+        delivery.put("authorization_header", "Bearer secret");
+        SsfStreamConfiguration stream = SsfStreamConfiguration.from(Map.of("delivery", delivery, "events_requested",
+                List.of(SsfEventTypes.CAEP_SESSION_REVOKED), "description", "first"));
+
+        assertThat(stream
+            .satisfies(SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"), "other")))
+            .isTrue();
+        assertThat(stream.satisfies(SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked"), null)))
+            .isTrue();
+        // what the request does not name is not compared
+        assertThat(stream.satisfies(SsfStreamRequest.builder().build())).isTrue();
+        // the poll endpoint is the transmitter's
+        SsfStreamConfiguration polled = SsfStreamConfiguration.from(Map.of("delivery",
+                Map.of("method", SsfDeliveryMethod.POLL.uri(), "endpoint_url", "https://transmitter.example/poll/1"),
+                "events_requested", List.of()));
+        assertThat(polled.satisfies(SsfStreamRequest.poll(List.of(), null))).isTrue();
+    }
+
+    @Test
+    void transmitterSuppliedMembersOfAnUpdateHaveToMatch() {
+        SsfStreamConfiguration stream = SsfStreamConfiguration.builder(SsfStreamRequest.poll(List.of(), null))
+            .streamId("stream-1")
+            .issuer("https://transmitter.example")
+            .audience(List.of("https://receiver.example"))
+            .eventsSupported(List.of("CaepSessionRevoked"))
+            .build();
+
+        assertThat(stream.mismatchOfTransmitterSupplied(Map.of("iss", "https://other.example"))).isEqualTo("iss");
+        assertThat(stream.mismatchOfTransmitterSupplied(Map.of("aud", "https://other.example"))).isEqualTo("aud");
+        assertThat(stream.mismatchOfTransmitterSupplied(Map.of("events_supported", List.of())))
+            .isEqualTo("events_supported");
+        assertThat(stream.mismatchOfTransmitterSupplied(Map.of("events_delivered", List.of("x"))))
+            .isEqualTo("events_delivered");
+
+        assertThat(stream.mismatchOfTransmitterSupplied(stream.claims())).isNull();
+        // an audience may come back as a string
+        assertThat(stream.mismatchOfTransmitterSupplied(Map.of("aud", "https://receiver.example"))).isNull();
+        assertThat(stream.mismatchOfTransmitterSupplied(Map.of("description", "other"))).isNull();
+    }
+
+    @Test
+    void lenientReadingLeavesOutWhatItCannotRead() {
+        SsfStreamConfiguration stream = SsfStreamConfiguration
+            .from(Map.of("delivery", Map.of("method", SsfDeliveryMethod.PUSH.uri(), "endpoint_url", "not a url"),
+                    "events_requested", "CaepSessionRevoked", "min_verification_interval", "soon"));
+        assertThat(stream.deliveryMethod()).isEqualTo(SsfDeliveryMethod.PUSH.uri());
+        assertThat(stream.deliveryEndpointUrl()).isNull();
+        assertThat(stream.eventsRequested()).isEmpty();
+        assertThat(stream.minVerificationInterval()).isNull();
+        assertThat(SsfStreamConfiguration.from(Map.of("delivery", "poll")).delivery()).isNull();
+        assertThat(SsfStreamConfiguration.from(null).request().claims()).isEmpty();
+    }
+
+}

@@ -74,7 +74,7 @@ class SsfTransmitterFactoryAudienceTests {
         // the stream is known: SETs for other receivers are rejected, the stream's are
         // accepted
         this.receiverStream.setConfiguration(
-                new SsfStreamConfiguration(Map.of("stream_id", "stream-1", "aud", List.of(TestTransmitter.AUDIENCE))));
+                SsfStreamConfiguration.from(Map.of("stream_id", "stream-1", "aud", List.of(TestTransmitter.AUDIENCE))));
         response = push.handle(null, set("https://other.example").getBytes(StandardCharsets.UTF_8));
         assertThat(response.status()).isEqualTo(400);
         assertThat(response.body()).contains(SsfSetVerificationException.INVALID_AUDIENCE);
@@ -89,7 +89,7 @@ class SsfTransmitterFactoryAudienceTests {
         NimbusSsfSetVerifier verifier = verifier(properties);
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class)
             .isThrownBy(() -> verifier.verify(set("https://other.example")));
-        this.receiverStream.setConfiguration(new SsfStreamConfiguration(Map.of("stream_id", "stream-1")));
+        this.receiverStream.setConfiguration(SsfStreamConfiguration.from(Map.of("stream_id", "stream-1")));
         assertThatExceptionOfType(SsfSetVerificationException.class)
             .isThrownBy(() -> verifier.verify(set("https://other.example")))
             .satisfies((ex) -> assertThat(ex.getErrorCode()).isEqualTo(SsfSetVerificationException.INVALID_AUDIENCE))

@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
@@ -183,7 +183,7 @@ class SsfTransmittersTests {
         // no token the transmitter takes: the registrar keeps trying until it is stopped
         SsfStreamClient streamClient = new SsfStreamClient(this.httpClient, () -> "no-token", metadataResolver);
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(streamClient, receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         SsfPoller poller = new SsfPoller(this.httpClient, () -> "no-token", () -> null,
                 new SsfSetProcessor(verifier, null, List.of())) {
 

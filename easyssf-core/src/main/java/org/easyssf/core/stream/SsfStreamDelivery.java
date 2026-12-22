@@ -1,0 +1,182 @@
+package org.easyssf.core.stream;
+
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.support.SsfAssert;
+
+/**
+ * How the SETs of a stream are delivered: the {@code delivery} member of a stream
+ * configuration (SSF 1.0, sections 6.1 and 8.1.1).
+ *
+ * @param method the identifier of the delivery method, see
+ * {@link SsfDeliveryMethod#uri()}; a transmitter may offer one this library does not know
+ * @param endpointUrl the push endpoint of the receiver, set by the receiver, or the poll
+ * endpoint of the transmitter, set by the transmitter; {@code null} if not known
+ * @param authorizationHeader the {@code Authorization} header the transmitter sends with
+ * every push (SSF 1.0, section 6.1.1), a secret; {@code null} if the receiver asks for
+ * none or the transmitter does not return it
+ */
+public record SsfStreamDelivery(String method, URI endpointUrl, String authorizationHeader) {
+
+    public SsfStreamDelivery {
+        SsfAssert.hasText(method, "method must not be empty");
+    }
+
+    /**
+     * The receiver polls (RFC 8936); the transmitter supplies the endpoint.
+     */
+    public static SsfStreamDelivery poll() {
+        return new SsfStreamDelivery(SsfDeliveryMethod.POLL.uri(), null, null);
+    }
+
+    /**
+     * The transmitter pushes (RFC 8935) to an endpoint of the receiver.
+     * @param endpointUrl the push endpoint of the receiver, as the transmitter reaches it
+     */
+    public static SsfStreamDelivery push(URI endpointUrl) {
+        SsfAssert.notNull(endpointUrl, "endpointUrl must not be null");
+        return new SsfStreamDelivery(SsfDeliveryMethod.PUSH.uri(), endpointUrl, null);
+    }
+
+    /**
+     * Reads a {@code delivery} member a peer sent, leniently.
+     * @param delivery the value of the member, may be {@code null}
+     * @return the delivery, {@code null} if the value is not an object with a
+     * {@code method}; an {@code endpoint_url} that is not a URI is left out
+     */
+    public static SsfStreamDelivery from(Object delivery) {
+        if (!(delivery instanceof Map<?, ?> claims) || !(claims.get("method") instanceof String method)
+                || method.isBlank()) {
+            return null;
+        }
+        URI endpointUrl = null;
+        if (claims.get("endpoint_url") instanceof String value && !value.isBlank()) {
+            try {
+                endpointUrl = new URI(value);
+            }
+            catch (URISyntaxException ex) {
+                // left out
+            }
+        }
+        return new SsfStreamDelivery(method, endpointUrl,
+                (claims.get("authorization_header") instanceof String header) ? header : null);
+    }
+
+    /**
+     * Reads the {@code delivery} member of a request of a receiver, strictly.
+     * @param delivery the value of the member
+     * @throws SsfStreamRequestException if it is not an object, has no {@code method}, an
+     * {@code endpoint_url} that is not an absolute URL, none although the transmitter is
+     * to push, or an {@code authorization_header} that is not a string
+     */
+    public static SsfStreamDelivery parse(Object delivery) {
+        if (!(delivery instanceof Map<?, ?> claims)) {
+            throw new SsfStreamRequestException("delivery", "must be an object");
+        }
+        if (!(claims.get("method") instanceof String method) || method.isBlank()) {
+            throw new SsfStreamRequestException("delivery.method", "is required");
+        }
+        URI endpointUrl = null;
+        Object url = claims.get("endpoint_url");
+        if (url != null) {
+            try {
+                endpointUrl = (url instanceof String value) ? new URI(value) : null;
+            }
+            catch (URISyntaxException ex) {
+                // refused below
+            }
+            if (endpointUrl == null || !endpointUrl.isAbsolute() || endpointUrl.getHost() == null) {
+                throw new SsfStreamRequestException("delivery.endpoint_url", "must be an absolute URL");
+            }
+        }
+        else if (SsfDeliveryMethod.PUSH.uri().equals(method)) {
+            throw new SsfStreamRequestException("delivery.endpoint_url", "is required for push delivery");
+        }
+        Object header = claims.get("authorization_header");
+        if (header != null && !(header instanceof String)) {
+            throw new SsfStreamRequestException("delivery.authorization_header", "must be a string");
+        }
+        return new SsfStreamDelivery(method, endpointUrl, (String) header);
+    }
+
+    public SsfStreamDelivery withEndpointUrl(URI endpointUrl) {
+        return new SsfStreamDelivery(this.method, endpointUrl, this.authorizationHeader);
+    }
+
+    /**
+     * @param authorizationHeader the {@code Authorization} header the transmitter has to
+     * send, {@code null} for none
+     */
+    public SsfStreamDelivery withAuthorizationHeader(String authorizationHeader) {
+        return new SsfStreamDelivery(this.method, this.endpointUrl, authorizationHeader);
+    }
+
+    /**
+     * The delivery as a transmitter that keeps the header to itself returns it.
+     */
+    public SsfStreamDelivery withoutAuthorizationHeader() {
+        return withAuthorizationHeader(null);
+    }
+
+    /**
+     * @return the delivery method, {@code null} if it is not one this library knows
+     */
+    public SsfDeliveryMethod deliveryMethod() {
+        for (SsfDeliveryMethod deliveryMethod : SsfDeliveryMethod.values()) {
+            if (deliveryMethod.uri().equals(this.method)) {
+                return deliveryMethod;
+            }
+        }
+        return null;
+    }
+
+    public boolean isPush() {
+        return SsfDeliveryMethod.PUSH.uri().equals(this.method);
+    }
+
+    public boolean isPoll() {
+        return SsfDeliveryMethod.POLL.uri().equals(this.method);
+    }
+
+    /**
+     * Whether the SETs go the same way: by the same method and, pushed, to the same
+     * endpoint. The poll endpoint is the transmitter's to choose and not compared, nor is
+     * the {@code Authorization} header.
+     */
+    public boolean hasSameTargetAs(SsfStreamDelivery other) {
+        if (other == null || !this.method.equals(other.method)) {
+            return false;
+        }
+        return isPoll() || Objects.equals(this.endpointUrl, other.endpointUrl);
+    }
+
+    /**
+     * The {@code delivery} member as it is sent.
+     */
+    public Map<String, Object> claims() {
+        Map<String, Object> claims = new LinkedHashMap<>();
+        claims.put("method", this.method);
+        if (this.endpointUrl != null) {
+            claims.put("endpoint_url", this.endpointUrl.toString());
+        }
+        if (this.authorizationHeader != null) {
+            claims.put("authorization_header", this.authorizationHeader);
+        }
+        return claims;
+    }
+
+    /**
+     * Without the {@code Authorization} header, which is a secret.
+     */
+    @Override
+    public String toString() {
+        return "SsfStreamDelivery[method=" + this.method + ", endpointUrl=" + this.endpointUrl
+                + ", authorizationHeader=" + ((this.authorizationHeader != null) ? "(set)" : "(none)") + "]";
+    }
+
+}

@@ -13,6 +13,7 @@ import java.util.function.Function;
 
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.http.SsfHttpClient;
@@ -74,12 +75,12 @@ public class SsfStreamClient {
             if (body.stripLeading().startsWith("[")) {
                 for (Object stream : JSONArrayUtils.parse(body)) {
                     if (stream instanceof Map<?, ?> claims) {
-                        streams.add(new SsfStreamConfiguration((Map<String, Object>) claims));
+                        streams.add(SsfStreamConfiguration.from((Map<String, Object>) claims));
                     }
                 }
             }
             else {
-                streams.add(new SsfStreamConfiguration(JSONObjectUtils.parse(body)));
+                streams.add(SsfStreamConfiguration.from(JSONObjectUtils.parse(body)));
             }
         }
         catch (java.text.ParseException ex) {
@@ -94,41 +95,43 @@ public class SsfStreamClient {
      * transmitter
      */
     public SsfStreamConfiguration getStream(String streamId) {
-        return checkIssuer(new SsfStreamConfiguration(
-                parse(exchange("GET", withStreamId(configurationEndpoint(), streamId), null))));
+        return checkIssuer(SsfStreamConfiguration
+            .from(parse(exchange("GET", withStreamId(configurationEndpoint(), streamId), null))));
     }
 
     /**
      * Creates a stream.
      * @throws SsfStreamIssuerMismatchException if the transmitter created the stream with
      * another issuer than its own, the stream must not be used then
-     * @see SsfStreamConfiguration#push
-     * @see SsfStreamConfiguration#poll
+     * @param stream what the receiver supplies for the stream
+     * @see SsfStreamRequest#push
+     * @see SsfStreamRequest#poll
      */
-    public SsfStreamConfiguration createStream(SsfStreamConfiguration stream) {
+    public SsfStreamConfiguration createStream(SsfStreamRequest stream) {
         return checkIssuer(
-                new SsfStreamConfiguration(parse(exchange("POST", configurationEndpoint(), stream.claims()))));
+                SsfStreamConfiguration.from(parse(exchange("POST", configurationEndpoint(), stream.claims()))));
     }
 
     /**
      * Updates the given members of a stream, the others are left as they are.
-     * @param changes the members to change
+     * @param changes the members to change: what the request does not name stays
      * @throws SsfStreamIssuerMismatchException if the stream has another issuer than the
      * transmitter
      */
-    public SsfStreamConfiguration updateStream(String streamId, Map<String, Object> changes) {
-        return checkIssuer(new SsfStreamConfiguration(
-                parse(exchange("PATCH", configurationEndpoint(), withStreamId(changes, streamId)))));
+    public SsfStreamConfiguration updateStream(String streamId, SsfStreamRequest changes) {
+        return checkIssuer(SsfStreamConfiguration
+            .from(parse(exchange("PATCH", configurationEndpoint(), withStreamId(changes.claims(), streamId)))));
     }
 
     /**
-     * Replaces the configuration of a stream.
+     * Replaces what the receiver supplied for a stream: what the request does not name is
+     * removed.
      * @throws SsfStreamIssuerMismatchException if the stream has another issuer than the
      * transmitter
      */
-    public SsfStreamConfiguration replaceStream(String streamId, SsfStreamConfiguration stream) {
-        return checkIssuer(new SsfStreamConfiguration(
-                parse(exchange("PUT", configurationEndpoint(), withStreamId(stream.claims(), streamId)))));
+    public SsfStreamConfiguration replaceStream(String streamId, SsfStreamRequest stream) {
+        return checkIssuer(SsfStreamConfiguration
+            .from(parse(exchange("PUT", configurationEndpoint(), withStreamId(stream.claims(), streamId)))));
     }
 
     /**

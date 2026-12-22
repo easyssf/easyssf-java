@@ -14,6 +14,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
@@ -530,14 +531,14 @@ public final class SsfTransmitterFactory {
                 || StringUtils.hasText(stream.getId());
     }
 
-    private static SsfStreamConfiguration desiredStream(String name, SsfTransmitterProperties properties) {
+    private static SsfStreamRequest desiredStream(String name, SsfTransmitterProperties properties) {
         SsfTransmitterProperties.Stream stream = properties.getStream();
         if (stream.getEventsRequested().isEmpty()) {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "stream.events-requested",
                     stream.getEventsRequested(), "A stream managed by the receiver has to request at least one event");
         }
         if (properties.getDeliveryMethod() == SsfDeliveryMethod.POLL) {
-            return SsfStreamConfiguration.poll(stream.getEventsRequested(), stream.getDescription());
+            return SsfStreamRequest.poll(stream.getEventsRequested(), stream.getDescription());
         }
         URI deliveryEndpointUrl = properties.getPush().getDeliveryEndpointUrl();
         if (deliveryEndpointUrl == null) {
@@ -546,7 +547,7 @@ public final class SsfTransmitterFactory {
                             + "push endpoint of this application");
         }
         String authorizationHeader = properties.getPush().getExpectedAuthHeader();
-        return SsfStreamConfiguration.push(deliveryEndpointUrl,
+        return SsfStreamRequest.push(deliveryEndpointUrl,
                 StringUtils.hasText(authorizationHeader) ? authorizationHeader : null, stream.getEventsRequested(),
                 stream.getDescription());
     }

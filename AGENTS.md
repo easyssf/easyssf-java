@@ -82,7 +82,10 @@ pins a released version. Consequences for a change here:
 - **Value objects are records**, immutable, with collections defensively copied in the compact
   constructor through `SsfCollections.copyOf` and nulls normalised to empty. Arguments are checked
   with `SsfAssert`. Factories are static `from(...)` (lenient, returns `null` or an empty value for
-  input that does not fit) and `of(...)`.
+  input that does not fit) and `of(...)`. A value object with more than five components, or with
+  members that may be left out, is a final class with a builder instead (`SsfStreamRequest`,
+  `SsfStreamConfiguration`); `parse(...)` is the strict counterpart of `from(...)`, for input that
+  has to be refused when it does not fit.
 - **A javadoc comment belongs to a declaration.** One that an edit left between a method and its
   own javadoc, or above a blank line, fails the `jdk` job of the CI (javac's `dangling-doc-comments`
   lint, JDK 23 or newer, profile `dangling-doc-comments`); Java 21 builds do not notice. When you

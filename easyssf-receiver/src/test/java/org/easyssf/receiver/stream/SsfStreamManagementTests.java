@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
@@ -98,8 +99,8 @@ class SsfStreamManagementTests {
     void managesStream() {
         assertThat(this.streamClient.getStreams()).isEmpty();
 
-        SsfStreamConfiguration created = this.streamClient.createStream(
-                SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"), "test"));
+        SsfStreamConfiguration created = this.streamClient
+            .createStream(SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"), "test"));
         assertThat(created.streamId()).isNotBlank();
         assertThat(created.issuer()).isEqualTo(transmitter.issuer());
         assertThat(created.audience()).containsExactly(TestTransmitter.CLIENT_ID + "/" + created.streamId());
@@ -113,7 +114,7 @@ class SsfStreamManagementTests {
         assertThat(this.streamClient.getStream(created.streamId()).deliveryEndpointUrl()).isEqualTo(PUSH_ENDPOINT);
 
         SsfStreamConfiguration updated = this.streamClient.updateStream(created.streamId(),
-                Map.of("events_requested", List.of(SsfEventTypes.CAEP_CREDENTIAL_CHANGE)));
+                SsfStreamRequest.builder().eventsRequested(SsfEventTypes.CAEP_CREDENTIAL_CHANGE).build());
         assertThat(updated.eventsRequested()).containsExactly(SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
         assertThat(updated.deliveryEndpointUrl()).isEqualTo(PUSH_ENDPOINT);
 
@@ -155,7 +156,7 @@ class SsfStreamManagementTests {
             .respond(500, "<html>Bearer top-secret</html>");
         SsfStreamClient client = new SsfStreamClient(scripted, () -> "token",
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
-        SsfStreamConfiguration stream = SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer top-secret",
+        SsfStreamRequest stream = SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer top-secret",
                 List.of("CaepSessionRevoked"), null);
 
         assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
@@ -179,8 +180,9 @@ class SsfStreamManagementTests {
     @Test
     void refusesStreamCreatedWithAnotherIssuer() {
         transmitter.setStreamIssuer("https://other.example");
-        assertThatExceptionOfType(SsfStreamIssuerMismatchException.class).isThrownBy(
-                () -> this.streamClient.createStream(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null)))
+        assertThatExceptionOfType(SsfStreamIssuerMismatchException.class)
+            .isThrownBy(
+                    () -> this.streamClient.createStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null)))
             .satisfies((ex) -> assertThat(ex.getStream().streamId())
                 .isEqualTo(transmitter.streams().get(0).get("stream_id")))
             .withMessageContaining("https://other.example");
@@ -189,7 +191,7 @@ class SsfStreamManagementTests {
     @Test
     void registrarDeletesStreamCreatedWithAnotherIssuerAndGivesUp() {
         transmitter.setStreamIssuer("https://other.example");
-        SsfStreamRegistrar registrar = registrar(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+        SsfStreamRegistrar registrar = registrar(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setInitialRetryDelay(Duration.ofMillis(50));
         registrar.start();
         try {
@@ -207,23 +209,23 @@ class SsfStreamManagementTests {
     void refusesExistingStreamsWithAnotherIssuer() {
         transmitter.setStreamIssuer("https://other.example");
         Map<String, Object> existing = transmitter
-            .addStream(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null).claims());
+            .addStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null).claims());
         String streamId = (String) existing.get("stream_id");
         assertThatExceptionOfType(SsfStreamIssuerMismatchException.class)
             .isThrownBy(() -> this.streamClient.getStream(streamId));
         assertThatExceptionOfType(SsfStreamIssuerMismatchException.class)
             .isThrownBy(() -> this.streamClient.getStreams());
-        assertThatExceptionOfType(SsfStreamIssuerMismatchException.class)
-            .isThrownBy(() -> this.streamClient.updateStream(streamId, Map.of("description", "x")));
+        assertThatExceptionOfType(SsfStreamIssuerMismatchException.class).isThrownBy(
+                () -> this.streamClient.updateStream(streamId, SsfStreamRequest.builder().description("x").build()));
         assertThatExceptionOfType(SsfStreamIssuerMismatchException.class).isThrownBy(() -> this.streamClient
-            .replaceStream(streamId, SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null)));
+            .replaceStream(streamId, SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null)));
     }
 
     @Test
     void registrarGivesUpOnExistingStreamWithAnotherIssuerWithoutDeletingIt() {
         transmitter.setStreamIssuer("https://other.example");
         Map<String, Object> existing = transmitter
-            .addStream(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null).claims());
+            .addStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null).claims());
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forExistingStream(this.streamClient, this.receiverStream,
                 (String) existing.get("stream_id"));
         registrar.setInitialRetryDelay(Duration.ofMillis(50));
@@ -253,7 +255,7 @@ class SsfStreamManagementTests {
         SsfStreamClient client = new SsfStreamClient(recording, () -> TestTransmitter.ACCESS_TOKEN,
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(client, this.receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setInitialRetryDelay(Duration.ofMillis(20));
         registrar.start();
         registrar.start();
@@ -296,7 +298,7 @@ class SsfStreamManagementTests {
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         List<SsfStreamConfiguration> registered = new ArrayList<>();
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(client, this.receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.addListener(registered::add);
         registrar.start();
@@ -321,7 +323,7 @@ class SsfStreamManagementTests {
         CountDownLatch publishing = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         List<SsfStreamConfiguration> registered = new ArrayList<>();
-        SsfStreamRegistrar registrar = registrar(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+        SsfStreamRegistrar registrar = registrar(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.addListener((stream) -> {
             // the registration passed its check and is publishing when stop() is called
@@ -379,7 +381,7 @@ class SsfStreamManagementTests {
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         List<SsfStreamConfiguration> registered = new ArrayList<>();
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(client, this.receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.setStopTimeout(STOP_TIMEOUT);
         registrar.addListener(registered::add);
@@ -436,7 +438,7 @@ class SsfStreamManagementTests {
         SsfStreamClient client = new SsfStreamClient(stuck, () -> TestTransmitter.ACCESS_TOKEN,
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(client, this.receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.setStopTimeout(STOP_TIMEOUT);
         registrar.start();
@@ -489,7 +491,7 @@ class SsfStreamManagementTests {
         SsfStreamClient client = new SsfStreamClient(stuck, () -> TestTransmitter.ACCESS_TOKEN,
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(client, this.receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.setStopTimeout(STOP_TIMEOUT);
         registrar.start();
@@ -552,7 +554,7 @@ class SsfStreamManagementTests {
         SsfStreamClient client = new SsfStreamClient(stuck, () -> TestTransmitter.ACCESS_TOKEN,
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(client, this.receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.setStopTimeout(STOP_TIMEOUT);
         registrar.start();
@@ -613,7 +615,7 @@ class SsfStreamManagementTests {
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         List<SsfStreamConfiguration> registered = new ArrayList<>();
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forManagedStream(client, this.receiverStream,
-                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.setStopTimeout(STOP_TIMEOUT);
         registrar.setInitialRetryDelay(Duration.ofMillis(50));
@@ -675,7 +677,7 @@ class SsfStreamManagementTests {
 
     @Test
     void registrarCreatesStream() {
-        SsfStreamConfiguration stream = registrar(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null))
+        SsfStreamConfiguration stream = registrar(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null))
             .register();
         assertThat(transmitter.streams()).hasSize(1);
         assertThat(stream.deliveryEndpointUrl()).hasToString(transmitter.pollUri());
@@ -687,7 +689,7 @@ class SsfStreamManagementTests {
     @Test
     void registrarTellsItsListenersOnceTheStreamIsRegistered() {
         List<SsfStreamConfiguration> registered = new ArrayList<>();
-        SsfStreamRegistrar registrar = registrar(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+        SsfStreamRegistrar registrar = registrar(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.addListener((stream) -> {
             throw new IllegalStateException("a failing listener does not keep the others from being told");
         });
@@ -699,7 +701,7 @@ class SsfStreamManagementTests {
 
     @Test
     void registrarReusesExistingStream() {
-        SsfStreamConfiguration desired = SsfStreamConfiguration.push(PUSH_ENDPOINT, null,
+        SsfStreamRequest desired = SsfStreamRequest.push(PUSH_ENDPOINT, null,
                 List.of("CaepSessionRevoked", "CaepCredentialChange"), null);
         String streamId = registrar(desired).register().streamId();
         assertThat(registrar(desired).register().streamId()).isEqualTo(streamId);
@@ -711,13 +713,13 @@ class SsfStreamManagementTests {
         // the transmitter does not return the header, so the receiver cannot tell
         // whether the one it expects now is the one the transmitter sends
         String streamId = registrar(
-                SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer old", List.of("CaepSessionRevoked"), null))
+                SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer old", List.of("CaepSessionRevoked"), null))
             .register()
             .streamId();
         assertThat(transmitter.pushAuthorizationHeader(streamId)).isEqualTo("Bearer old");
 
         SsfStreamConfiguration stream = registrar(
-                SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer new", List.of("CaepSessionRevoked"), null))
+                SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer new", List.of("CaepSessionRevoked"), null))
             .register();
 
         assertThat(stream.streamId()).isEqualTo(streamId);
@@ -727,12 +729,11 @@ class SsfStreamManagementTests {
 
     @Test
     void registrarUpdatesRequestedEventsOfExistingStream() {
-        String streamId = registrar(
-                SsfStreamConfiguration.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked"), null))
+        String streamId = registrar(SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked"), null))
             .register()
             .streamId();
-        SsfStreamConfiguration stream = registrar(SsfStreamConfiguration.push(PUSH_ENDPOINT, null,
-                List.of("CaepSessionRevoked", "CaepCredentialChange"), null))
+        SsfStreamConfiguration stream = registrar(
+                SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked", "CaepCredentialChange"), null))
             .register();
         assertThat(stream.streamId()).isEqualTo(streamId);
         assertThat(stream.eventsRequested()).containsExactlyInAnyOrder(SsfEventTypes.CAEP_SESSION_REVOKED,
@@ -741,11 +742,10 @@ class SsfStreamManagementTests {
 
     @Test
     void registrarChangesDeliveryOfTheOnlyStreamTheTransmitterAllows() {
-        String streamId = registrar(
-                SsfStreamConfiguration.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked"), null))
+        String streamId = registrar(SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked"), null))
             .register()
             .streamId();
-        SsfStreamConfiguration stream = registrar(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null))
+        SsfStreamConfiguration stream = registrar(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null))
             .register();
         assertThat(stream.streamId()).isEqualTo(streamId);
         assertThat(stream.deliveryMethod()).isEqualTo(SsfDeliveryMethod.POLL.uri());
@@ -756,7 +756,7 @@ class SsfStreamManagementTests {
     @Test
     void registrarLooksUpStreamCreatedAtTheTransmitter() {
         Map<String, Object> existing = transmitter
-            .addStream(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null).claims());
+            .addStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null).claims());
         SsfStreamRegistrar registrar = SsfStreamRegistrar.forExistingStream(this.streamClient, this.receiverStream,
                 (String) existing.get("stream_id"));
         assertThat(registrar.register().deliveryEndpointUrl()).hasToString(transmitter.pollUri());
@@ -766,7 +766,7 @@ class SsfStreamManagementTests {
     @Test
     void registrarRetriesInTheBackgroundUntilTheTransmitterAnswers() {
         transmitter.setAvailable(false);
-        SsfStreamRegistrar registrar = registrar(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+        SsfStreamRegistrar registrar = registrar(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setInitialRetryDelay(Duration.ofMillis(50));
         registrar.start();
         try {
@@ -782,7 +782,7 @@ class SsfStreamManagementTests {
 
     @Test
     void registrarDeletesManagedStreamOnShutdownIfAsked() {
-        SsfStreamRegistrar registrar = registrar(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null));
+        SsfStreamRegistrar registrar = registrar(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         registrar.setDeleteOnShutdown(true);
         registrar.start();
         await().atMost(Duration.ofSeconds(5)).until(() -> this.receiverStream.getStreamId() != null);
@@ -790,7 +790,7 @@ class SsfStreamManagementTests {
         assertThat(transmitter.streams()).isEmpty();
     }
 
-    private SsfStreamRegistrar registrar(SsfStreamConfiguration desired) {
+    private SsfStreamRegistrar registrar(SsfStreamRequest desired) {
         return SsfStreamRegistrar.forManagedStream(this.streamClient, this.receiverStream, desired);
     }
 

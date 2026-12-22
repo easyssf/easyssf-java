@@ -17,6 +17,7 @@ import java.util.List;
 import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
@@ -339,7 +340,7 @@ class ClientAuthenticationEndToEndTests {
         SsfStreamClient streams = new SsfStreamClient(withoutCertificate, tokenProvider,
                 new SsfTransmitterMetadataResolver(tlsTransmitter.issuer(), null, withoutCertificate));
         assertThatExceptionOfType(RuntimeException.class)
-            .isThrownBy(() -> streams.createStream(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null)));
+            .isThrownBy(() -> streams.createStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null)));
         assertThat(tlsTransmitter.streams()).isEmpty();
         assertThat(tlsTransmitter.clientAuthenticationFailures())
             .contains("The access token is bound to a certificate the client did not present at streams");
@@ -365,7 +366,7 @@ class ClientAuthenticationEndToEndTests {
         SsfTransmitterMetadataResolver metadata = new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http);
         SsfStreamClient streams = new SsfStreamClient(http, tokenProvider, metadata);
         SsfStreamConfiguration stream = streams
-            .createStream(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), "end to end"));
+            .createStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), "end to end"));
         assertThat(transmitter.streams()).hasSize(1);
         assertThat(stream.deliveryEndpointUrl()).isEqualTo(URI.create(transmitter.pollUri()));
 

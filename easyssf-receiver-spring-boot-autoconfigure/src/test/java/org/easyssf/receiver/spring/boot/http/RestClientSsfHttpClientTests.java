@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
 import org.easyssf.receiver.http.SsfHttpResponse;
@@ -82,10 +83,10 @@ class RestClientSsfHttpClientTests {
         SsfStreamClient streamClient = new SsfStreamClient(this.httpClient, () -> TestTransmitter.ACCESS_TOKEN,
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, this.httpClient));
         SsfStreamConfiguration created = streamClient
-            .createStream(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), "rest client"));
+            .createStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), "rest client"));
         assertThat(created.description()).isEqualTo("rest client");
         SsfStreamConfiguration updated = streamClient.updateStream(created.streamId(),
-                java.util.Map.of("description", "updated"));
+                SsfStreamRequest.builder().description("updated").build());
         assertThat(updated.description()).isEqualTo("updated");
         streamClient.deleteStream(created.streamId());
         assertThat(streamClient.getStreams()).isEmpty();

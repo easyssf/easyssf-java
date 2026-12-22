@@ -3,17 +3,16 @@ package org.easyssf.receiver.stream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 
-import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamDelivery;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.support.SsfAssert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,7 +47,7 @@ public class SsfStreamRegistrar {
 
     private final String streamId;
 
-    private final SsfStreamConfiguration desiredStream;
+    private final SsfStreamRequest desiredStream;
 
     private boolean deleteOnShutdown;
 
@@ -154,18 +153,19 @@ public class SsfStreamRegistrar {
 
     /**
      * Discovers, updates or creates the stream of the receiver.
-     * @param desiredStream the stream the receiver wants to have
-     * @see SsfStreamConfiguration#push
-     * @see SsfStreamConfiguration#poll
+     * @param desiredStream the stream the receiver wants to have, with its delivery
+     * @see SsfStreamRequest#push
+     * @see SsfStreamRequest#poll
      */
     public static SsfStreamRegistrar forManagedStream(SsfStreamClient streamClient, SsfReceiverStream receiverStream,
-            SsfStreamConfiguration desiredStream) {
+            SsfStreamRequest desiredStream) {
         SsfAssert.notNull(desiredStream, "desiredStream must not be null");
+        SsfAssert.isTrue(desiredStream.delivery().isPresent(), "desiredStream must name its delivery");
         return new SsfStreamRegistrar(streamClient, receiverStream, null, desiredStream);
     }
 
     private SsfStreamRegistrar(SsfStreamClient streamClient, SsfReceiverStream receiverStream, String streamId,
-            SsfStreamConfiguration desiredStream) {
+            SsfStreamRequest desiredStream) {
         SsfAssert.notNull(streamClient, "streamClient must not be null");
         SsfAssert.notNull(receiverStream, "receiverStream must not be null");
         this.streamClient = streamClient;
@@ -422,16 +422,18 @@ public class SsfStreamRegistrar {
         }
         List<SsfStreamConfiguration> streams = this.streamClient.getStreams();
         Set<String> deleting = deletingStreams();
+        SsfStreamDelivery desiredDelivery = this.desiredStream.delivery().orElseThrow();
         SsfStreamConfiguration existing = streams.stream()
             .filter((stream) -> !deleting.contains(stream.streamId()))
-            .filter(this::hasDesiredDelivery)
+            .filter((stream) -> desiredDelivery.hasSameTargetAs(stream.delivery()))
             .findFirst()
             .orElse(null);
-        if (existing != null && hasDesiredEvents(existing) && hasDesiredAuthorizationHeader(existing)) {
+        if (existing != null && existing.satisfies(this.desiredStream)) {
             return new Registration(existing, "Using existing", false);
         }
         if (existing != null) {
-            return new Registration(this.streamClient.updateStream(existing.streamId(), changes()), "Updated", false);
+            return new Registration(this.streamClient.updateStream(existing.streamId(), this.desiredStream), "Updated",
+                    false);
         }
         try {
             return new Registration(this.streamClient.createStream(this.desiredStream), "Created", true);
@@ -448,8 +450,8 @@ public class SsfStreamRegistrar {
             if (ex.getStatusCode() != 409 || streams.size() != 1 || deleting.contains(streams.get(0).streamId())) {
                 throw ex;
             }
-            return new Registration(this.streamClient.updateStream(streams.get(0).streamId(), changes()), "Updated",
-                    false);
+            return new Registration(this.streamClient.updateStream(streams.get(0).streamId(), this.desiredStream),
+                    "Updated", false);
         }
     }
 
@@ -544,52 +546,6 @@ public class SsfStreamRegistrar {
         catch (RuntimeException ex) {
             logger.warn("Could not delete SSF stream " + streamId + ": " + ex.getMessage());
         }
-    }
-
-    private boolean hasDesiredEvents(SsfStreamConfiguration stream) {
-        return eventTypes(stream.eventsRequested()).equals(eventTypes(this.desiredStream.eventsRequested()));
-    }
-
-    private boolean hasDesiredDelivery(SsfStreamConfiguration stream) {
-        if (!Objects.equals(stream.deliveryMethod(), this.desiredStream.deliveryMethod())) {
-            return false;
-        }
-        return SsfDeliveryMethod.POLL.uri().equals(stream.deliveryMethod())
-                || Objects.equals(stream.deliveryEndpointUrl(), this.desiredStream.deliveryEndpointUrl());
-    }
-
-    /**
-     * Whether the transmitter is known to send the {@code Authorization} header the
-     * receiver expects with a push (SSF 1.0, section 8.1.1, {@code authorization_header}
-     * of the delivery). A transmitter that does not return the header, as it is a secret,
-     * leaves that open: the delivery is sent again then, a header that was changed since
-     * the stream was created would otherwise never reach the transmitter and every push
-     * would be answered with 401.
-     */
-    private boolean hasDesiredAuthorizationHeader(SsfStreamConfiguration stream) {
-        String desired = authorizationHeader(this.desiredStream);
-        return desired == null || desired.equals(authorizationHeader(stream));
-    }
-
-    private static String authorizationHeader(SsfStreamConfiguration stream) {
-        return (stream.claims().get("delivery") instanceof Map<?, ?> delivery
-                && delivery.get("authorization_header") instanceof String header) ? header : null;
-    }
-
-    private Map<String, Object> changes() {
-        Map<String, Object> changes = new LinkedHashMap<>();
-        changes.put("delivery", this.desiredStream.claims().get("delivery"));
-        changes.put("events_requested", this.desiredStream.eventsRequested());
-        if (this.desiredStream.description() != null) {
-            changes.put("description", this.desiredStream.description());
-        }
-        return changes;
-    }
-
-    private static Set<String> eventTypes(List<String> eventTypes) {
-        Set<String> uris = new HashSet<>();
-        eventTypes.forEach((eventType) -> uris.add(SsfEventTypes.resolve(eventType)));
-        return uris;
     }
 
 }

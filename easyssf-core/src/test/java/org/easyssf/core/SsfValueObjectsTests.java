@@ -60,13 +60,13 @@ class SsfValueObjectsTests {
         Map<String, Object> claims = new HashMap<>();
         claims.put("stream_id", "s-1");
         claims.put("description", null);
-        SsfStreamConfiguration stream = new SsfStreamConfiguration(claims);
+        SsfStreamConfiguration stream = SsfStreamConfiguration.from(claims);
         claims.put("stream_id", "s-2");
         assertThat(stream.streamId()).isEqualTo("s-1");
         assertThat(stream.claims()).containsKey("description");
         assertThat(stream.description()).isNull();
         assertThatThrownBy(() -> stream.claims().remove("stream_id")).isInstanceOf(UnsupportedOperationException.class);
-        assertThat(new SsfStreamConfiguration(null).claims()).isEmpty();
+        assertThat(SsfStreamConfiguration.from(null).claims()).isEmpty();
     }
 
 }
