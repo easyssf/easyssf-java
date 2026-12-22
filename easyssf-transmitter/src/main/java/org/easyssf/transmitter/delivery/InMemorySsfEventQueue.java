@@ -23,16 +23,18 @@ public class InMemorySsfEventQueue implements SsfEventQueue {
      * and removed by its {@code jti} whenever the receiver acknowledges it, in any order
      * (RFC 8936, section 2.4), which a linked map does without a scan.
      */
-    private final Map<String, Map<String, String>> queues = new HashMap<>();
+    private final Map<Stream, Map<String, String>> queues = new HashMap<>();
 
     @Override
-    public void enqueue(String streamId, String jti, String encodedSet) {
+    public void enqueue(String issuer, String streamId, String jti, String encodedSet) {
+        SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.hasText(streamId, "streamId must not be empty");
         SsfAssert.hasText(jti, "jti must not be empty");
         SsfAssert.hasText(encodedSet, "encodedSet must not be empty");
         this.lock.lock();
         try {
-            this.queues.computeIfAbsent(streamId, (id) -> new LinkedHashMap<>()).put(jti, encodedSet);
+            this.queues.computeIfAbsent(new Stream(issuer, streamId), (stream) -> new LinkedHashMap<>())
+                .put(jti, encodedSet);
         }
         finally {
             this.lock.unlock();
@@ -40,11 +42,12 @@ public class InMemorySsfEventQueue implements SsfEventQueue {
     }
 
     @Override
-    public Map<String, String> peek(String streamId, int maxEvents) {
+    public Map<String, String> peek(String issuer, String streamId, int maxEvents) {
         this.lock.lock();
         try {
             Map<String, String> sets = new LinkedHashMap<>();
-            for (Map.Entry<String, String> set : this.queues.getOrDefault(streamId, Map.of()).entrySet()) {
+            for (Map.Entry<String, String> set : this.queues.getOrDefault(new Stream(issuer, streamId), Map.of())
+                .entrySet()) {
                 if (sets.size() >= maxEvents) {
                     break;
                 }
@@ -58,10 +61,10 @@ public class InMemorySsfEventQueue implements SsfEventQueue {
     }
 
     @Override
-    public void acknowledge(String streamId, Collection<String> jtis) {
+    public void acknowledge(String issuer, String streamId, Collection<String> jtis) {
         this.lock.lock();
         try {
-            Map<String, String> queue = this.queues.get(streamId);
+            Map<String, String> queue = this.queues.get(new Stream(issuer, streamId));
             if (queue != null) {
                 jtis.forEach(queue::remove);
             }
@@ -72,10 +75,10 @@ public class InMemorySsfEventQueue implements SsfEventQueue {
     }
 
     @Override
-    public int size(String streamId) {
+    public int size(String issuer, String streamId) {
         this.lock.lock();
         try {
-            return this.queues.getOrDefault(streamId, Map.of()).size();
+            return this.queues.getOrDefault(new Stream(issuer, streamId), Map.of()).size();
         }
         finally {
             this.lock.unlock();
@@ -83,14 +86,17 @@ public class InMemorySsfEventQueue implements SsfEventQueue {
     }
 
     @Override
-    public void clear(String streamId) {
+    public void clear(String issuer, String streamId) {
         this.lock.lock();
         try {
-            this.queues.remove(streamId);
+            this.queues.remove(new Stream(issuer, streamId));
         }
         finally {
             this.lock.unlock();
         }
+    }
+
+    private record Stream(String issuer, String streamId) {
     }
 
 }

@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.stream;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,13 +18,14 @@ public class InMemorySsfStreamStore implements SsfStreamStore {
     /** a lock rather than synchronized, which pins virtual threads before JDK 24 */
     private final ReentrantLock lock = new ReentrantLock();
 
-    private final Map<String, SsfEventStream> streams = new LinkedHashMap<>();
+    /** the streams of each issuer by their identifier, in the order they were created */
+    private final Map<String, Map<String, SsfEventStream>> streams = new HashMap<>();
 
     @Override
-    public Optional<SsfEventStream> find(String streamId) {
+    public Optional<SsfEventStream> find(String issuer, String streamId) {
         this.lock.lock();
         try {
-            return Optional.ofNullable(this.streams.get(streamId));
+            return Optional.ofNullable(this.streams.getOrDefault(issuer, Map.of()).get(streamId));
         }
         finally {
             this.lock.unlock();
@@ -31,15 +33,15 @@ public class InMemorySsfStreamStore implements SsfStreamStore {
     }
 
     @Override
-    public List<SsfEventStream> findByReceiver(String receiver) {
-        return findAll().stream().filter((stream) -> stream.receiver().equals(receiver)).toList();
+    public List<SsfEventStream> findByReceiver(String issuer, String receiver) {
+        return findAll(issuer).stream().filter((stream) -> stream.receiver().equals(receiver)).toList();
     }
 
     @Override
-    public List<SsfEventStream> findAll() {
+    public List<SsfEventStream> findAll(String issuer) {
         this.lock.lock();
         try {
-            return List.copyOf(this.streams.values());
+            return List.copyOf(this.streams.getOrDefault(issuer, Map.of()).values());
         }
         finally {
             this.lock.unlock();
@@ -49,9 +51,11 @@ public class InMemorySsfStreamStore implements SsfStreamStore {
     @Override
     public void save(SsfEventStream stream) {
         SsfAssert.notNull(stream, "stream must not be null");
+        SsfAssert.hasText(stream.issuer(), "the stream must have an issuer");
         this.lock.lock();
         try {
-            this.streams.put(stream.streamId(), stream);
+            this.streams.computeIfAbsent(stream.issuer(), (issuer) -> new LinkedHashMap<>())
+                .put(stream.streamId(), stream);
         }
         finally {
             this.lock.unlock();
@@ -59,10 +63,11 @@ public class InMemorySsfStreamStore implements SsfStreamStore {
     }
 
     @Override
-    public boolean delete(String streamId) {
+    public boolean delete(String issuer, String streamId) {
         this.lock.lock();
         try {
-            return this.streams.remove(streamId) != null;
+            Map<String, SsfEventStream> streams = this.streams.get(issuer);
+            return streams != null && streams.remove(streamId) != null;
         }
         finally {
             this.lock.unlock();

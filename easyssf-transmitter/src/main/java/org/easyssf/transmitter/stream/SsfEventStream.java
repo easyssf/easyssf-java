@@ -30,9 +30,17 @@ public record SsfEventStream(String receiver, SsfStreamConfiguration configurati
         SsfAssert.hasText(receiver, "receiver must not be empty");
         SsfAssert.notNull(configuration, "configuration must not be null");
         SsfAssert.hasText(configuration.streamId(), "configuration must have a stream_id");
+        SsfAssert.hasText(configuration.issuer(), "configuration must have an issuer");
         SsfAssert.notNull(request, "request must not be null");
         SsfAssert.notNull(status, "status must not be null");
         subjects = SsfCollections.copyOf(subjects);
+    }
+
+    /**
+     * The issuer of the transmitter the stream belongs to.
+     */
+    public String issuer() {
+        return this.configuration.issuer();
     }
 
     public String streamId() {

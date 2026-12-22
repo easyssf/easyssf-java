@@ -54,6 +54,11 @@ import org.slf4j.LoggerFactory;
  * where the endpoints are. A receiver has one stream, a second one is refused. Streams
  * and the SETs that wait for delivery are kept in memory unless another
  * {@link #setStreamStore store} and {@link #setEventQueue queue} are set.
+ *
+ * <p>
+ * A transmitter is one issuer. An application with tenants has one per tenant, see
+ * {@link SsfTransmitters}; they may share their store, queue and pusher, as everything a
+ * transmitter keeps there is kept for its issuer.
  */
 public class SsfTransmitter implements AutoCloseable {
 
@@ -233,7 +238,7 @@ public class SsfTransmitter implements AutoCloseable {
         checkDelivery(request);
         this.streams.lock();
         try {
-            if (!this.streamStore.findByReceiver(receiver).isEmpty()) {
+            if (!this.streamStore.findByReceiver(this.issuer, receiver).isEmpty()) {
                 throw new SsfTransmitterException(Reason.CONFLICT, "The receiver has a stream already");
             }
             String streamId = UUID.randomUUID().toString();
@@ -253,7 +258,10 @@ public class SsfTransmitter implements AutoCloseable {
      * The streams of a receiver (SSF 1.0, section 8.1.1.2).
      */
     public List<SsfStreamConfiguration> getStreams(String receiver) {
-        return this.streamStore.findByReceiver(receiver).stream().map(SsfEventStream::configuration).toList();
+        return this.streamStore.findByReceiver(this.issuer, receiver)
+            .stream()
+            .map(SsfEventStream::configuration)
+            .toList();
     }
 
     /**
@@ -304,9 +312,9 @@ public class SsfTransmitter implements AutoCloseable {
      */
     public void deleteStream(String receiver, String streamId) {
         SsfEventStream stream = stream(receiver, streamId);
-        this.streamStore.delete(stream.streamId());
-        this.eventQueue.clear(stream.streamId());
-        this.pushDelivery.forget(stream.streamId());
+        this.streamStore.delete(this.issuer, stream.streamId());
+        this.eventQueue.clear(this.issuer, stream.streamId());
+        this.pushDelivery.forget(this.issuer, stream.streamId());
         logger.info("Deleted stream " + stream.streamId() + " of receiver " + receiver);
     }
 
@@ -338,7 +346,7 @@ public class SsfTransmitter implements AutoCloseable {
             this.streams.unlock();
         }
         if (changed.isDisabled()) {
-            this.eventQueue.clear(changed.streamId());
+            this.eventQueue.clear(this.issuer, changed.streamId());
         }
         logger.info("Stream " + changed.streamId() + " is " + status);
         pushIfDue(changed);
@@ -427,7 +435,7 @@ public class SsfTransmitter implements AutoCloseable {
         Map<String, Object> poll = (request != null) ? request : Map.of();
         List<String> acknowledged = strings(poll.get("ack"), "ack");
         if (!acknowledged.isEmpty()) {
-            this.eventQueue.acknowledge(stream.streamId(), acknowledged);
+            this.eventQueue.acknowledge(this.issuer, stream.streamId(), acknowledged);
         }
         if (poll.get("setErrs") != null) {
             if (!(poll.get("setErrs") instanceof Map<?, ?> errors)) {
@@ -436,7 +444,8 @@ public class SsfTransmitter implements AutoCloseable {
             // the receiver would report the same error for the same SET again
             errors.forEach((jti, error) -> logger.warn("The receiver of stream " + stream.streamId()
                     + " reported an error for SET " + jti + ": " + error + "; it is not sent again"));
-            this.eventQueue.acknowledge(stream.streamId(), errors.keySet().stream().map(String::valueOf).toList());
+            this.eventQueue.acknowledge(this.issuer, stream.streamId(),
+                    errors.keySet().stream().map(String::valueOf).toList());
         }
         int maxEvents = this.maxPollEvents;
         if (poll.get("maxEvents") != null) {
@@ -445,10 +454,12 @@ public class SsfTransmitter implements AutoCloseable {
             }
             maxEvents = Math.min(number.intValue(), this.maxPollEvents);
         }
-        Map<String, String> sets = stream.isEnabled() ? this.eventQueue.peek(stream.streamId(), maxEvents) : Map.of();
+        Map<String, String> sets = stream.isEnabled() ? this.eventQueue.peek(this.issuer, stream.streamId(), maxEvents)
+                : Map.of();
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("sets", sets);
-        response.put("moreAvailable", stream.isEnabled() && this.eventQueue.size(stream.streamId()) > sets.size());
+        response.put("moreAvailable",
+                stream.isEnabled() && this.eventQueue.size(this.issuer, stream.streamId()) > sets.size());
         return response;
     }
 
@@ -496,7 +507,7 @@ public class SsfTransmitter implements AutoCloseable {
         String resolved = SsfEventTypes.resolve(eventType);
         String txn = UUID.randomUUID().toString();
         List<String> jtis = new ArrayList<>();
-        for (SsfEventStream stream : this.streamStore.findAll()) {
+        for (SsfEventStream stream : this.streamStore.findAll(this.issuer)) {
             if (stream.isDisabled() || !stream.configuration().eventsDelivered().contains(resolved)
                     || !wants(stream, subject)) {
                 continue;
@@ -512,14 +523,14 @@ public class SsfTransmitter implements AutoCloseable {
             Map<String, Object> payload, String txn) {
         SsfEventToken token = this.setFactory.create(this.issuer, stream.configuration().audience(), eventType,
                 subjectId, payload, txn);
-        this.eventQueue.enqueue(stream.streamId(), token.jti(), this.signer.sign(token.claims()));
+        this.eventQueue.enqueue(this.issuer, stream.streamId(), token.jti(), this.signer.sign(token.claims()));
         pushIfDue(stream);
         return token.jti();
     }
 
     private void pushIfDue(SsfEventStream stream) {
         if (stream.isPush() && stream.isEnabled()) {
-            this.pushDelivery.drain(stream.streamId());
+            this.pushDelivery.drain(this.issuer, stream.streamId());
         }
     }
 
@@ -557,7 +568,7 @@ public class SsfTransmitter implements AutoCloseable {
         if (streamId == null || streamId.isBlank()) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "stream_id is required");
         }
-        return this.streamStore.find(streamId)
+        return this.streamStore.find(this.issuer, streamId)
             .filter((stream) -> stream.receiver().equals(receiver))
             .orElseThrow(() -> new SsfTransmitterException(Reason.NOT_FOUND, "There is no such stream"));
     }

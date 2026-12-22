@@ -29,7 +29,7 @@ transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", Map.of("reason_admin",
         SsfSubject.from(SsfSubjectIdentifiers.issSub("https://idp.example", userId)));
 ```
 
-`SsfTransmitterEndpoints.handle` takes a request (method, path, query, `Authorization`, body) and
+`SsfTransmitterEndpoints.handle` takes a request (method, URL, `Authorization`, body) and
 returns status, headers and body; whatever serves HTTP hands it every request below the issuer and
 the one for `/.well-known/ssf-configuration`. `TestTransmitterServer` in the tests does that with
 the HTTP server of the JDK.
@@ -44,6 +44,32 @@ the HTTP server of the JDK.
 | `/verify` | verification request |
 | `/poll/{stream_id}` | poll delivery |
 
+## Several transmitters, one per tenant
+
+A transmitter is one issuer. An application with tenants has a transmitter for each, with its own
+metadata, signing key and supported events, reached under a host or a path of its own (SSF 1.0,
+section 7.2):
+
+```java
+SsfTransmitters transmitters = new SsfTransmitters();
+transmitters.add(transmitterFor("https://ssf.example/tenants/acme"));
+transmitters.add(transmitterFor("https://globex.ssf.example"));
+SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitters, authenticator);
+
+transmitters.forIssuer(issuerOf(tenant)).orElseThrow().publish(event, subject);
+```
+
+- A request goes to the transmitter whose issuer its URL is below, so `SsfEndpointRequest` takes
+  the URL as the receiver called it, with scheme and host. A URL without host is matched by its
+  path.
+- The transmitters may share one stream store, one queue and one pusher. Every operation of
+  `SsfStreamStore` and `SsfEventQueue` names the issuer, and a stream identifier is unique for
+  its issuer only: an event published for one tenant does not reach the streams of another, and a
+  receiver of one tenant cannot read a stream of another by its identifier.
+- `SsfReceiverAuthenticator` is asked with the issuer that is called: a token for one tenant is
+  not a token for another, and a receiver name is unique for one transmitter only.
+- Transmitters can be added and removed while the application runs.
+
 ## The parts
 
 | Part | Does | Replace it to |
@@ -52,10 +78,10 @@ the HTTP server of the JDK.
 | `SsfTransmitterMetadataProvider`, default implementation | The metadata the transmitter publishes and acts by: issuer, endpoints, delivery methods, default subjects | publish other endpoint locations or more members |
 | `SsfSetSigner`, `NimbusSsfSetSigner` | Signs SETs, publishes the keys | sign in a KMS or HSM |
 | `SsfSetFactory` | The claims of a SET; `SubjectCompatibilityMode.LEGACY` for receivers of the drafts | |
-| `SsfStreamStore`, in memory | Streams with their status and subjects | keep streams in a database |
-| `SsfEventQueue`, in memory | The SETs of each stream that wait for delivery | a transactional outbox |
+| `SsfStreamStore`, in memory | Streams with their status and subjects, by issuer | keep streams in a database |
+| `SsfEventQueue`, in memory | The SETs of each stream that wait for delivery, by issuer | a transactional outbox |
 | `SsfSetPusher`, `JdkSsfSetPusher` | One RFC 8935 request | use another HTTP client, trust other certificates |
-| `SsfReceiverAuthenticator`, fixed token | Tells which receiver is calling | validate OAuth 2.0 access tokens |
+| `SsfReceiverAuthenticator`, fixed token | Tells which receiver is calling which transmitter | validate OAuth 2.0 access tokens |
 | `SsfTransmitterEndpoints` | Maps HTTP requests onto the transmitter and names the endpoint paths | |
 
 ## Delivery
@@ -102,6 +128,8 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
 - `SsfSetRoundTripTests`: SETs of every family, built and signed here, verified by the
   `NimbusSsfSetVerifier` of the receiver.
 - `SsfTransmitterEndpointsTests`, `SsfPushDeliveryTests`: the protocol without HTTP.
+- `SsfTransmittersTests`: three tenants that share their store and queue, two by path and one by
+  host, and what one of them must not see of another.
 - `SsfTransmitterReceiverTests`: the receiver of `easyssf-receiver` registers its stream at the
   transmitter over https, has it verified and gets an event, polled and pushed.
 - `org.easyssf.transmitter.conformance`: the transmitter plans of the

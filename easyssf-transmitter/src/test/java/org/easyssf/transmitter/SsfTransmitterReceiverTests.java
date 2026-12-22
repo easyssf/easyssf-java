@@ -169,7 +169,7 @@ class SsfTransmitterReceiverTests {
 
         await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5)).until(() -> this.handled.isEmpty());
         // the SET is not lost: it waits for the receiver to accept it
-        assertThat(this.queue.size(stream.streamId())).isEqualTo(1);
+        assertThat(this.queue.size(this.transmitter.getIssuer(), stream.streamId())).isEqualTo(1);
     }
 
     @Test
@@ -202,7 +202,7 @@ class SsfTransmitterReceiverTests {
 
         // acknowledged with the poll that follows at the latest
         poller.pollNow();
-        assertThat(this.queue.size(stream.streamId())).isZero();
+        assertThat(this.queue.size(this.transmitter.getIssuer(), stream.streamId())).isZero();
         assertThat(this.handled).hasSize(2);
     }
 
@@ -220,7 +220,8 @@ class SsfTransmitterReceiverTests {
         await().atMost(Duration.ofSeconds(10)).until(() -> this.handled.size() == 2);
         assertThat(handledEventTypes()).containsExactly(SsfEventTypes.SSF_STREAM_VERIFICATION,
                 SsfEventTypes.CAEP_SESSION_REVOKED);
-        await().atMost(Duration.ofSeconds(5)).until(() -> this.queue.size(stream.streamId()) == 0);
+        await().atMost(Duration.ofSeconds(5))
+            .until(() -> this.queue.size(this.transmitter.getIssuer(), stream.streamId()) == 0);
     }
 
     @Test

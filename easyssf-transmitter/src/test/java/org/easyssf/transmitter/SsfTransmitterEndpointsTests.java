@@ -59,8 +59,8 @@ class SsfTransmitterEndpointsTests {
     }
 
     private SsfEndpointResponse call(String method, String path, String query, String authorization, String body) {
-        return this.endpoints.handle(new SsfEndpointRequest(method, "/tenants/one" + path,
-                SsfEndpointRequest.parseQuery(query), authorization, body));
+        return this.endpoints.handle(new SsfEndpointRequest(method,
+                URI.create(ISSUER + path + ((query != null) ? "?" + query : "")), authorization, body));
     }
 
     private SsfEndpointResponse call(String method, String path, String query, Map<String, Object> body) {
@@ -190,8 +190,8 @@ class SsfTransmitterEndpointsTests {
 
     @Test
     void metadataAndKeysNeedNoCredentials() {
-        SsfEndpointResponse response = this.endpoints
-            .handle(new SsfEndpointRequest("GET", "/.well-known/ssf-configuration/tenants/one", Map.of(), null, null));
+        SsfEndpointResponse response = this.endpoints.handle(new SsfEndpointRequest("GET",
+                URI.create("https://transmitter.example/.well-known/ssf-configuration/tenants/one"), null, null));
         assertThat(response.status()).isEqualTo(200);
         assertThat(response.headers()).containsEntry("Content-Type", "application/json");
         Map<String, Object> claims = json(response);

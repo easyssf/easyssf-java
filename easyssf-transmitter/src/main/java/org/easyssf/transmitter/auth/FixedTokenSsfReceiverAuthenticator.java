@@ -6,7 +6,8 @@ import java.security.MessageDigest;
 import org.easyssf.core.support.SsfAssert;
 
 /**
- * Knows one receiver by one bearer token (RFC 6750, section 2.1).
+ * Knows one receiver by one bearer token (RFC 6750, section 2.1), at whichever
+ * transmitter it is asked for.
  */
 public class FixedTokenSsfReceiverAuthenticator implements SsfReceiverAuthenticator {
 
@@ -28,7 +29,7 @@ public class FixedTokenSsfReceiverAuthenticator implements SsfReceiverAuthentica
     }
 
     @Override
-    public Result authenticate(String authorizationHeader) {
+    public Result authenticate(String issuer, String authorizationHeader) {
         if (authorizationHeader == null || authorizationHeader.isBlank()) {
             return Result.missing();
         }

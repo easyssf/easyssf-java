@@ -3,6 +3,7 @@ package org.easyssf.transmitter;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
 import javax.net.ssl.SSLContext;
@@ -66,10 +67,12 @@ public final class TestTransmitterServer implements AutoCloseable {
                 return;
             }
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            SsfEndpointResponse response = endpoints
-                .handle(new SsfEndpointRequest(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(),
-                        SsfEndpointRequest.parseQuery(exchange.getRequestURI().getRawQuery()),
-                        exchange.getRequestHeaders().getFirst("Authorization"), body.isEmpty() ? null : body));
+            // the URL as the receiver called it: the transmitter is found by its issuer
+            String query = exchange.getRequestURI().getRawQuery();
+            URI uri = URI.create("https://" + exchange.getRequestHeaders().getFirst("Host")
+                    + exchange.getRequestURI().getRawPath() + ((query != null) ? "?" + query : ""));
+            SsfEndpointResponse response = endpoints.handle(new SsfEndpointRequest(exchange.getRequestMethod(), uri,
+                    exchange.getRequestHeaders().getFirst("Authorization"), body.isEmpty() ? null : body));
             response.headers().forEach(exchange.getResponseHeaders()::set);
             if (response.body() == null) {
                 exchange.sendResponseHeaders(response.status(), -1);

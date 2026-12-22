@@ -21,9 +21,9 @@ import org.slf4j.LoggerFactory;
  * <p>
  * A SET leaves the queue when the receiver accepted it, and when the receiver refused it,
  * as it would refuse it again. When the receiver cannot be reached the SET stays and
- * {@link #drain(String) draining} stops; it is tried again the next time something
- * happens on the stream. There is no timer and no backoff: that is the business of a
- * transactional outbox.
+ * {@link #drain(String, String) draining} stops; it is tried again the next time
+ * something happens on the stream. There is no timer and no backoff: that is the business
+ * of a transactional outbox.
  */
 public class SsfPushDelivery {
 
@@ -41,7 +41,7 @@ public class SsfPushDelivery {
      * one drain per stream at a time keeps the order; locks rather than synchronized,
      * which pins virtual threads before JDK 24
      */
-    private final Map<String, ReentrantLock> draining = new ConcurrentHashMap<>();
+    private final Map<Stream, ReentrantLock> draining = new ConcurrentHashMap<>();
 
     public SsfPushDelivery(SsfStreamStore streamStore, SsfEventQueue eventQueue, SsfSetPusher pusher,
             Executor executor) {
@@ -59,9 +59,9 @@ public class SsfPushDelivery {
      * Pushes what waits for the stream, on the executor. Does nothing for a stream that
      * is polled, paused, disabled or gone.
      */
-    public void drain(String streamId) {
+    public void drain(String issuer, String streamId) {
         try {
-            this.executor.execute(() -> drainNow(streamId));
+            this.executor.execute(() -> drainNow(issuer, streamId));
         }
         catch (RejectedExecutionException ex) {
             logger.debug("Not pushing to stream " + streamId + ": the transmitter is closing");
@@ -71,15 +71,16 @@ public class SsfPushDelivery {
     /**
      * Forgets a stream that was deleted.
      */
-    public void forget(String streamId) {
-        this.draining.remove(streamId);
+    public void forget(String issuer, String streamId) {
+        this.draining.remove(new Stream(issuer, streamId));
     }
 
-    void drainNow(String streamId) {
-        ReentrantLock lock = this.draining.computeIfAbsent(streamId, (id) -> new ReentrantLock());
+    void drainNow(String issuer, String streamId) {
+        ReentrantLock lock = this.draining.computeIfAbsent(new Stream(issuer, streamId),
+                (stream) -> new ReentrantLock());
         lock.lock();
         try {
-            while (pushNext(streamId)) {
+            while (pushNext(issuer, streamId)) {
                 // until the queue is empty or the receiver cannot be reached
             }
         }
@@ -94,14 +95,14 @@ public class SsfPushDelivery {
     /**
      * @return whether there may be more to push
      */
-    private boolean pushNext(String streamId) {
+    private boolean pushNext(String issuer, String streamId) {
         // read anew for every SET: the stream may have been paused or changed meanwhile
-        SsfEventStream stream = this.streamStore.find(streamId).orElse(null);
+        SsfEventStream stream = this.streamStore.find(issuer, streamId).orElse(null);
         if (stream == null || !stream.isPush() || !stream.isEnabled()) {
             return false;
         }
         URI endpoint = stream.configuration().deliveryEndpointUrl();
-        Map<String, String> next = this.eventQueue.peek(streamId, 1);
+        Map<String, String> next = this.eventQueue.peek(issuer, streamId, 1);
         if (endpoint == null || next.isEmpty()) {
             return false;
         }
@@ -109,12 +110,12 @@ public class SsfPushDelivery {
         SsfSetPusher.Result result = this.pusher.push(endpoint, stream.pushAuthorizationHeader(), set.getValue());
         switch (result.outcome()) {
             case ACCEPTED -> {
-                this.eventQueue.acknowledge(streamId, List.of(set.getKey()));
+                this.eventQueue.acknowledge(issuer, streamId, List.of(set.getKey()));
                 logger.debug("Pushed SET " + set.getKey() + " to stream " + streamId);
                 return true;
             }
             case REFUSED -> {
-                this.eventQueue.acknowledge(streamId, List.of(set.getKey()));
+                this.eventQueue.acknowledge(issuer, streamId, List.of(set.getKey()));
                 logger.warn("The receiver of stream " + streamId + " refused SET " + set.getKey() + " with "
                         + result.error() + ((result.description() != null) ? ": " + result.description() : "")
                         + "; it is not sent again");
@@ -126,6 +127,9 @@ public class SsfPushDelivery {
                 return false;
             }
         }
+    }
+
+    private record Stream(String issuer, String streamId) {
     }
 
 }
