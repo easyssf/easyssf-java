@@ -57,6 +57,13 @@ public abstract class AbstractReceiverConformanceTest {
      */
     public static final String RECEIVER_PRIVATE_KEY = "tls/receiver-key.pem";
 
+    /**
+     * The setting for the push URL the suite is to deliver to, when the default of
+     * {@code https://<host as seen from the suite>:<receiver port>/ssf/push} does not
+     * fit.
+     */
+    public static final String RECEIVER_PUSH_URL = "cts.receiver.push-url";
+
     private static final Logger logger = LoggerFactory.getLogger(AbstractReceiverConformanceTest.class);
 
     private static final String DELIVERY_MODE_VARIANT = "ssf_delivery_mode";
@@ -83,7 +90,7 @@ public abstract class AbstractReceiverConformanceTest {
      * @return the port the receiver under test listens on
      */
     public static int receiverPort() {
-        return ConformanceSettings.receiverPort();
+        return ConformanceSettings.systemUnderTestPort();
     }
 
     /**
@@ -91,7 +98,8 @@ public abstract class AbstractReceiverConformanceTest {
      * under test
      */
     public static URI receiverPushUrl(ConformanceSuite suite) {
-        return ConformanceSettings.receiverPushUrl()
+        return ConformanceSettings.get(RECEIVER_PUSH_URL)
+            .map(URI::create)
             .orElseGet(() -> URI.create("https://" + suite.systemUnderTestHost() + ":" + receiverPort() + "/ssf/push"));
     }
 

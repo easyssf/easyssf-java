@@ -2,7 +2,6 @@ package org.easyssf.test.conformance;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
@@ -15,8 +14,6 @@ import java.util.List;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 
-import org.easyssf.receiver.http.JdkSsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.Testcontainers;
@@ -93,7 +90,7 @@ public final class ConformanceSuite implements AutoCloseable {
         // the containers reach the system under test on the Docker host, which has to be
         // set
         // up before they start
-        Testcontainers.exposeHostPorts(ConformanceSettings.receiverPort());
+        Testcontainers.exposeHostPorts(ConformanceSettings.systemUnderTestPort());
         logger.info("Starting conformance suite {} at {}", ConformanceSettings.suiteImage(), baseUri);
 
         Network network = Network.newNetwork();
@@ -170,17 +167,12 @@ public final class ConformanceSuite implements AutoCloseable {
     }
 
     /**
-     * @return an HTTP client for the receiver under test that trusts the suite's TLS
-     * certificate, for calling the transmitter the suite emulates
+     * @return an SSL context that trusts the TLS certificate of the suite and nothing
+     * else, for whatever of the system under test calls the suite: a receiver the
+     * transmitter the suite emulates, a transmitter the push endpoint of the suite
      */
-    public SsfHttpClient httpClient() {
-        HttpClient client = HttpClient.newBuilder()
-            .sslContext(sslContextTrusting(this.certificate))
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
-        JdkSsfHttpClient httpClient = new JdkSsfHttpClient(client, Duration.ofSeconds(30));
-        httpClient.setUserAgent("easyssf-receiver-conformance");
-        return httpClient;
+    public SSLContext sslContext() {
+        return sslContextTrusting(this.certificate);
     }
 
     /**

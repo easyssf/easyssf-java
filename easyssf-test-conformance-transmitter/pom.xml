@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.easyssf</groupId>
+        <artifactId>easyssf-parent</artifactId>
+        <version>0.10.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>easyssf-test-conformance-transmitter</artifactId>
+    <name>easyssf-test-conformance-transmitter</name>
+    <description>Runs the OpenID conformance suite's SSF transmitter test plans against a transmitter under test; not published while the transmitter is a proof of concept</description>
+
+    <properties>
+        <automatic.module.name>org.easyssf.test.conformance.transmitter</automatic.module.name>
+        <!-- published together with transmitter support, see easyssf-transmitter -->
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-test-conformance</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!-- the plan tests are JUnit tests that the test class of a transmitter extends -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+        </dependency>
+    </dependencies>
+
+</project>

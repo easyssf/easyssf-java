@@ -114,7 +114,7 @@ jobs:
         run: ./mvnw spotless:check
 
       - name: Build and test the framework-free modules
-        run: ./mvnw install -pl easyssf-core,easyssf-test,easyssf-receiver,easyssf-receiver-jdbc,easyssf-test-conformance
+        run: ./mvnw install -pl easyssf-core,easyssf-test,easyssf-receiver,easyssf-receiver-jdbc,easyssf-test-conformance,easyssf-test-conformance-receiver
 
       - name: Hand the jars to the jobs behind
         uses: actions/upload-artifact@v7

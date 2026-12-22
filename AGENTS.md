@@ -24,12 +24,14 @@ Maven multi-module build, Java 21, group id `org.easyssf`. Modules, in dependenc
 | `easyssf-test` | `TestTransmitter`, an in-process transmitter that signs and delivers SETs | core, Nimbus |
 | `easyssf-receiver` | The receiver without a framework: verification, de-duplication, push and poll, stream management, handlers for revocation, session termination and SCIM | core, Nimbus JOSE + JWT, SLF4J; Micrometer optional |
 | `easyssf-receiver-jdbc` | The JDBC stores (processed SETs, revocations) in plain SQL | receiver |
-| `easyssf-test-conformance` | Testcontainers harness that runs the OpenID conformance suite's receiver plans against any receiver | receiver, Testcontainers, JUnit |
+| `easyssf-test-conformance` | Starts the OpenID conformance suite with Testcontainers and drives its plans through its API; knows neither role | Testcontainers |
+| `easyssf-test-conformance-receiver` | The suite's receiver plans against any receiver: the scenarios a receiver plays and the plan tests a framework's test class extends | test-conformance, receiver, JUnit |
+| `easyssf-test-conformance-transmitter` | The suite's transmitter plans against any transmitter; not published while the transmitter is a proof of concept | test-conformance, core, JUnit |
 | `easyssf-transmitter` | A minimal transmitter in memory: metadata, stream management, verification, poll and push delivery; a proof of concept for the types of core (#55), not published | core, Nimbus JOSE + JWT, SLF4J |
 | `easyssf-receiver-spring-boot-autoconfigure` | Properties, auto-configuration, push endpoint, resource server and OIDC client integration | receiver, Spring Boot 4.2, Spring Security 7.2 |
 | `easyssf-receiver-spring-boot-starter` | Only the dependency and a `package-info.java` | autoconfigure |
 | `easyssf-receiver-spring-boot-examples` | Resource server and OIDC client against Keycloak, SCIM provisioning against a demo transmitter; not published | starter |
-| `easyssf-receiver-spring-boot-conformance-tests` | The Spring Boot receiver under test and the four plan tests, not published | starter, test-conformance |
+| `easyssf-receiver-spring-boot-conformance-tests` | The Spring Boot receiver under test and the four plan tests, not published | starter, test-conformance-receiver |
 
 The Spring Boot modules are the reference integration; the receiver library is what other
 frameworks build on. New protocol behaviour goes into `easyssf-receiver`, new vocabulary into

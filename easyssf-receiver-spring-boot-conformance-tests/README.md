@@ -11,7 +11,7 @@ The module consists of
   signing keys under the same issuer, so every test run gets a fresh receiver assembled from
   `easyssf-receiver` (see `ConformanceRun`): token, verifier, de-duplication and stream are per run.
 - the **automated conformance tests**: four classes of a few lines that run the plans of
-  [`easyssf-test-conformance`](../easyssf-test-conformance) against that application. The library
+  [`easyssf-test-conformance-receiver`](../easyssf-test-conformance-receiver) against that application. The library
   starts the suite, creates the test plans, runs every module and asserts the result the suite reports,
   and holds the scenarios the receiver plays, so a receiver in another framework runs the same plans
   by extending the same test, see [Automated tests](#automated-tests). The receiver can also be run by hand against a suite, see
@@ -46,10 +46,10 @@ The output of Maven is kept in `target/conformance-tests.log`. The script runs M
 
 | Test | Plan | Variant | Suite configuration |
 |---|---|---|---|
-| `Ssf10PushReceiverConformanceTest` | `openid-ssf-receiver-test-plan` | `ssf_delivery_mode=push` | `easyssf-test-conformance/src/main/resources/suite-config/receiver-ssf1.0-push.json` |
-| `Ssf10PollReceiverConformanceTest` | `openid-ssf-receiver-test-plan` | `ssf_delivery_mode=poll` | `easyssf-test-conformance/src/main/resources/suite-config/receiver-ssf1.0-poll.json` |
-| `CaepInterop10PushReceiverConformanceTest` | `openid-ssf-receiver-caep-test-plan` | `ssf_delivery_mode=push` | `easyssf-test-conformance/src/main/resources/suite-config/receiver-ssf1.0-caepiop1.0-push.json` |
-| `CaepInterop10PollReceiverConformanceTest` | `openid-ssf-receiver-caep-test-plan` | `ssf_delivery_mode=poll` | `easyssf-test-conformance/src/main/resources/suite-config/receiver-ssf1.0-caepiop1.0-poll.json` |
+| `Ssf10PushReceiverConformanceTest` | `openid-ssf-receiver-test-plan` | `ssf_delivery_mode=push` | `easyssf-test-conformance-receiver/src/main/resources/suite-config/receiver-ssf1.0-push.json` |
+| `Ssf10PollReceiverConformanceTest` | `openid-ssf-receiver-test-plan` | `ssf_delivery_mode=poll` | `easyssf-test-conformance-receiver/src/main/resources/suite-config/receiver-ssf1.0-poll.json` |
+| `CaepInterop10PushReceiverConformanceTest` | `openid-ssf-receiver-caep-test-plan` | `ssf_delivery_mode=push` | `easyssf-test-conformance-receiver/src/main/resources/suite-config/receiver-ssf1.0-caepiop1.0-push.json` |
+| `CaepInterop10PollReceiverConformanceTest` | `openid-ssf-receiver-caep-test-plan` | `ssf_delivery_mode=poll` | `easyssf-test-conformance-receiver/src/main/resources/suite-config/receiver-ssf1.0-caepiop1.0-poll.json` |
 
 All plans use `ssf_auth_mode=dynamic` and `client_auth_type=client_secret_basic`. A test class names its `ConformancePlan`, the library
 creates it in the suite and runs one parameterized test per module of the plan, so the modules
@@ -117,7 +117,7 @@ suite. The run configuration `Conformance tests (master image)` expects such an 
    valid certificate remove `cts.transmitter.ssl-bundle` and set `verify-hostname` to `true`.
 
 3. **Test plan in the suite** — create a plan with the configuration of the variant you want to run
-   (`suite-config/` in [`easyssf-test-conformance`](../easyssf-test-conformance/src/main/resources/suite-config)), and start the application with the run configuration of the same name
+   (`suite-config/` in [`easyssf-test-conformance-receiver`](../easyssf-test-conformance-receiver/src/main/resources/suite-config)), and start the application with the run configuration of the same name
    (`.run/`), which points it at the alias of that configuration:
 
    | Configuration | Plan | Variants | Run configuration |

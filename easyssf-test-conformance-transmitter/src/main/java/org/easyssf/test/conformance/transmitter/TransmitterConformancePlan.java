@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.conformance;
+package org.easyssf.test.conformance.transmitter;
 
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -12,7 +12,7 @@ import org.easyssf.core.SsfDeliveryMethod;
  * and find the transmitter metadata from the issuer
  * ({@code ssf_server_metadata=discovery}).
  */
-enum TransmitterConformancePlan {
+public enum TransmitterConformancePlan {
 
     SSF_1_0_POLL("openid-ssf-transmitter-test-plan", SsfDeliveryMethod.POLL, "default"),
 
@@ -42,19 +42,19 @@ enum TransmitterConformancePlan {
         this.variant = Map.copyOf(variant);
     }
 
-    String planName() {
+    public String planName() {
         return this.planName;
     }
 
-    SsfDeliveryMethod deliveryMethod() {
+    public SsfDeliveryMethod deliveryMethod() {
         return this.deliveryMethod;
     }
 
-    Map<String, String> variant() {
+    public Map<String, String> variant() {
         return this.variant;
     }
 
-    boolean isCaepInterop() {
+    public boolean isCaepInterop() {
         return !this.variant.containsKey("ssf_profile");
     }
 

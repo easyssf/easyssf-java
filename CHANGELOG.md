@@ -64,6 +64,15 @@ The notable changes of every release. The section of a version is the text of it
   they are not events. This one reaches event handlers: a handler that declares a `SsfSubject`
   (from `eventContext.subject()`) or builds identifiers in a test changes the import. Nothing but
   the package changed.
+- **The receiver plans of the conformance harness are in `easyssf-test-conformance-receiver`.**
+  `easyssf-test-conformance` keeps what starts and drives the suite (`ConformanceSuite`,
+  `ConformanceApiClient`, `ConformanceSettings`, `ConformanceModuleResult`, the TLS material) and no
+  longer depends on `easyssf-receiver`. A project that extends `AbstractReceiverConformanceTest`
+  depends on `easyssf-test-conformance-receiver` instead; the packages are unchanged. In the base
+  module `ConformanceSettings.receiverPort()` is `systemUnderTestPort()` (the setting
+  `cts.receiver.port` is still read, `cts.system-under-test.port` is its new name),
+  `receiverPushUrl()` moved to `AbstractReceiverConformanceTest`, and `ConformanceSuite.httpClient()`
+  is replaced by `ConformanceSuite.sslContext()`.
 
 ### Added
 

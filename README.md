@@ -43,7 +43,9 @@ easyssf 0.8.0.
 | [`easyssf-receiver-spring-boot-starter`](easyssf-receiver-spring-boot-starter/README.md) | The receiver for Spring Boot 4.2 (Spring Security 7.2, servlet stack): configuration properties, auto-configuration, push endpoint, resource server and OIDC client integration. | `easyssf-receiver`, Spring Boot |
 | `easyssf-test` | Test support: a transmitter that signs and delivers SETs, for the tests of your receiver, see [Testing your receiver](#testing-your-receiver). | `easyssf-core`, Nimbus JOSE + JWT |
 | [`easyssf-receiver-spring-boot-examples`](easyssf-receiver-spring-boot-examples) | Example resource server and OIDC client with a Keycloak setup, and a SCIM provisioning example. | |
-| `easyssf-test-conformance` | Runs the OpenID conformance suite's SSF receiver test plans against a receiver under test, in any framework: the suite started with Testcontainers, the scenarios the receiver plays, and the plan tests a framework's test class extends. | `easyssf-receiver`, Testcontainers, JUnit |
+| `easyssf-test-conformance` | Starts the OpenID conformance suite with Testcontainers and drives its test plans; the base of the two modules below. | Testcontainers |
+| `easyssf-test-conformance-receiver` | Runs the suite's SSF receiver test plans against a receiver under test, in any framework: the scenarios the receiver plays, and the plan tests a framework's test class extends. | `easyssf-test-conformance`, `easyssf-receiver`, JUnit |
+| `easyssf-test-conformance-transmitter` | Runs the suite's SSF transmitter test plans against a transmitter under test. Not published yet. | `easyssf-test-conformance`, JUnit |
 | [`easyssf-receiver-spring-boot-conformance-tests`](easyssf-receiver-spring-boot-conformance-tests) | The Spring Boot receiver under test and the four plan tests for it. | |
 | [`easyssf-transmitter`](easyssf-transmitter) | A minimal transmitter that keeps everything in memory, with poll and push delivery. A proof of concept, not published. | `easyssf-core`, Nimbus JOSE + JWT, SLF4J |
 

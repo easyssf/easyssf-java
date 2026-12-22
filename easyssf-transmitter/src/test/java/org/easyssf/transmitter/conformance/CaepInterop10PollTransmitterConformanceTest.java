@@ -1,6 +1,8 @@
 package org.easyssf.transmitter.conformance;
 
-class CaepInterop10PollTransmitterConformanceTest extends AbstractTransmitterConformanceTest {
+import org.easyssf.test.conformance.transmitter.TransmitterConformancePlan;
+
+class CaepInterop10PollTransmitterConformanceTest extends EasyssfTransmitterConformanceTest {
 
     @Override
     protected TransmitterConformancePlan plan() {

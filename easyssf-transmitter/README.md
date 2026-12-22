@@ -134,7 +134,8 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
   transmitter over https, has it verified and gets an event, polled and pushed.
 - `org.easyssf.transmitter.conformance`: the transmitter plans of the
   [OpenID conformance suite](https://gitlab.com/openid/conformance-suite), which plays the
-  receiver, started by [`easyssf-test-conformance`](../easyssf-test-conformance). Four classes,
+  receiver, through [`easyssf-test-conformance-transmitter`](../easyssf-test-conformance-transmitter),
+  whose `AbstractTransmitterConformanceTest` any transmitter can extend. Four classes,
   one per plan and delivery method: `openid-ssf-transmitter-caep-test-plan` and
   `openid-ssf-transmitter-test-plan`, each polled and pushed, with a fixed access token
   (`ssf_auth_mode=static`). Tagged `conformance`, skipped by the normal build.

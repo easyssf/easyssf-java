@@ -1,6 +1,5 @@
 package org.easyssf.test.conformance;
 
-import java.net.URI;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -24,17 +23,17 @@ public final class ConformanceSettings {
     static final String SUITE_PORT = "cts.suite.port";
 
     /**
-     * The port the receiver under test listens on. Fixed, as the suite reaches it by its
-     * push URL.
+     * The port the system under test listens on, a receiver or a transmitter. Fixed, as
+     * the suite reaches it on the Docker host and the port has to be exposed to its
+     * containers before they start.
      */
-    static final String RECEIVER_PORT = "cts.receiver.port";
+    static final String SYSTEM_UNDER_TEST_PORT = "cts.system-under-test.port";
 
     /**
-     * The push URL the suite is to deliver to, when the default of
-     * {@code https://<host as seen from the suite>:<receiver port>/ssf/push} does not
-     * fit.
+     * The name the port of the system under test had while the harness knew receivers
+     * only; still read.
      */
-    static final String RECEIVER_PUSH_URL = "cts.receiver.push-url";
+    static final String RECEIVER_PORT = "cts.receiver.port";
 
     /**
      * The suite release the default images are: release-v5.3.5 of 2026-11-24, pinned by
@@ -59,7 +58,7 @@ public final class ConformanceSettings {
 
     static final int DEFAULT_SUITE_PORT = 18443;
 
-    static final int DEFAULT_RECEIVER_PORT = 9444;
+    static final int DEFAULT_SYSTEM_UNDER_TEST_PORT = 9444;
 
     private ConformanceSettings() {
     }
@@ -80,15 +79,21 @@ public final class ConformanceSettings {
         return get(SUITE_PORT).map(Integer::parseInt).orElse(DEFAULT_SUITE_PORT);
     }
 
-    public static int receiverPort() {
-        return get(RECEIVER_PORT).map(Integer::parseInt).orElse(DEFAULT_RECEIVER_PORT);
+    /**
+     * @return the port the system under test listens on, the one the suite can reach
+     */
+    public static int systemUnderTestPort() {
+        return get(SYSTEM_UNDER_TEST_PORT).or(() -> get(RECEIVER_PORT))
+            .map(Integer::parseInt)
+            .orElse(DEFAULT_SYSTEM_UNDER_TEST_PORT);
     }
 
-    public static Optional<URI> receiverPushUrl() {
-        return get(RECEIVER_PUSH_URL).map(URI::create);
-    }
-
-    static Optional<String> get(String property) {
+    /**
+     * @param property the name of a setting, e.g. {@code cts.suite.port}
+     * @return the system property of that name or, if there is none, the environment
+     * variable ({@code CTS_SUITE_PORT})
+     */
+    public static Optional<String> get(String property) {
         String value = System.getProperty(property);
         if (value == null || value.isBlank()) {
             value = System.getenv(property.toUpperCase(Locale.ROOT).replace('.', '_').replace('-', '_'));

@@ -50,6 +50,8 @@
         <module>easyssf-receiver</module>
         <module>easyssf-receiver-jdbc</module>
         <module>easyssf-test-conformance</module>
+        <module>easyssf-test-conformance-receiver</module>
+        <module>easyssf-test-conformance-transmitter</module>
         <module>easyssf-transmitter</module>
         <module>easyssf-receiver-spring-boot-autoconfigure</module>
         <module>easyssf-receiver-spring-boot-starter</module>
@@ -121,6 +123,16 @@
             <dependency>
                 <groupId>org.easyssf</groupId>
                 <artifactId>easyssf-test-conformance</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.easyssf</groupId>
+                <artifactId>easyssf-test-conformance-receiver</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.easyssf</groupId>
+                <artifactId>easyssf-test-conformance-transmitter</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

@@ -55,7 +55,7 @@
         </dependency>
         <dependency>
             <groupId>org.easyssf</groupId>
-            <artifactId>easyssf-test-conformance</artifactId>
+            <artifactId>easyssf-test-conformance-transmitter</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

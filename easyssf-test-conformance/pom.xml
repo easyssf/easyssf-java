@@ -11,17 +11,13 @@
 
     <artifactId>easyssf-test-conformance</artifactId>
     <name>easyssf-test-conformance</name>
-    <description>Runs the OpenID conformance suite's SSF receiver test plans against a receiver built on easyssf, in any framework</description>
+    <description>Starts the OpenID conformance suite with Testcontainers and drives its test plans; the base of the receiver and transmitter conformance tests</description>
 
     <properties>
         <automatic.module.name>org.easyssf.test.conformance</automatic.module.name>
     </properties>
 
     <dependencies>
-        <dependency>
-            <groupId>org.easyssf</groupId>
-            <artifactId>easyssf-receiver</artifactId>
-        </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
@@ -33,30 +29,6 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers</artifactId>
-        </dependency>
-        <!-- the plan tests are JUnit tests that a framework's test class extends -->
-        <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.assertj</groupId>
-            <artifactId>assertj-core</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.awaitility</groupId>
-            <artifactId>awaitility</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.easyssf</groupId>
-            <artifactId>easyssf-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>ch.qos.logback</groupId>
-            <artifactId>logback-classic</artifactId>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 
