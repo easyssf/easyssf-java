@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 import jakarta.servlet.http.HttpSessionBindingEvent;
 import jakarta.servlet.http.HttpSessionEvent;
 
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -30,12 +30,12 @@ import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.aliases;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.aliases;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
 
 /**
  * The sessions an event terminates, with the index of the terminator and without: the

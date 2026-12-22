@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.awaitility.Awaitility.await;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
 
 class SsfPollerTests {
 

@@ -2,7 +2,7 @@ package org.easyssf.receiver.session;
 
 import java.util.Set;
 
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 
 /**
  * Terminates the local sessions of a subject. Implement it if sessions are not kept by

@@ -1,4 +1,4 @@
-package org.easyssf.core.event;
+package org.easyssf.core.subject;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;

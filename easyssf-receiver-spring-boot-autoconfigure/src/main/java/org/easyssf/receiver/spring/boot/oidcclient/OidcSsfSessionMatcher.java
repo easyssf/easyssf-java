@@ -3,7 +3,7 @@ package org.easyssf.receiver.spring.boot.oidcclient;
 import java.util.Map;
 import java.util.Set;
 
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;
 import org.springframework.security.core.Authentication;

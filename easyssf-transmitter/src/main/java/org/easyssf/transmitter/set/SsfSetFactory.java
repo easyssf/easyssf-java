@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.event.SubjectCompatibilityMode;
+import org.easyssf.core.subject.SubjectCompatibilityMode;
 import org.easyssf.core.support.SsfAssert;
 
 /**

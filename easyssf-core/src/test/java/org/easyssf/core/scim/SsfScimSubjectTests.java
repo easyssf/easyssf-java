@@ -3,15 +3,15 @@ package org.easyssf.core.scim;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.easyssf.core.event.SsfSubject;
-import org.easyssf.core.event.SsfSubjectIdentifier;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifier;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
 
 class SsfScimSubjectTests {
 

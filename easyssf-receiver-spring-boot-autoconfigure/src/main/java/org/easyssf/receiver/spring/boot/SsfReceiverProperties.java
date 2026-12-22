@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;

@@ -8,16 +8,16 @@ import java.util.Set;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
 
 class SsfSessionTerminationEventHandlerTests {
 

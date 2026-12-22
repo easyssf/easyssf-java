@@ -16,8 +16,8 @@ import jakarta.servlet.http.HttpSessionEvent;
 import jakarta.servlet.http.HttpSessionIdListener;
 import jakarta.servlet.http.HttpSessionListener;
 
-import org.easyssf.core.event.SsfSubject;
-import org.easyssf.core.event.SsfSubjectIdentifier;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifier;
 import org.easyssf.receiver.session.SsfSessionTerminator;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;

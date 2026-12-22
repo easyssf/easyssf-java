@@ -18,7 +18,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import org.easyssf.core.event.SsfEventToken;
-import org.easyssf.core.event.SubjectCompatibilityMode;
+import org.easyssf.core.subject.SubjectCompatibilityMode;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.http.SsfHttpClient;

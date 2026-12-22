@@ -11,7 +11,7 @@ import java.util.Set;
 import org.easyssf.core.event.SsfEventTimestamps;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 
 /**
  * A verified {@link SsfEventToken} together with convenient, alias-aware access to its

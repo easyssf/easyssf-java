@@ -22,8 +22,8 @@ import org.junit.jupiter.api.Test;
 import com.nimbusds.jwt.JWTClaimsSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
 
 class SsfScimEventHandlerTests {
 

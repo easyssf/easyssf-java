@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -15,11 +15,11 @@ import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
 
 class OidcSsfSessionMatcherTests {
 

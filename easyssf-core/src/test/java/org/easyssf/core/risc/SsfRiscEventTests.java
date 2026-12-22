@@ -10,7 +10,7 @@ import org.easyssf.core.event.SsfEventTypes;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
 
 class SsfRiscEventTests {
 

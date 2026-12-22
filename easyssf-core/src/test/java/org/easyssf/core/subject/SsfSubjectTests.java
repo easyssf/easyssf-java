@@ -1,4 +1,4 @@
-package org.easyssf.core.event;
+package org.easyssf.core.subject;
 
 import java.util.HashMap;
 import java.util.List;
@@ -8,16 +8,16 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.account;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.aliases;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.did;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.phoneNumber;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.uri;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.account;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.aliases;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.did;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.phoneNumber;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.uri;
 
 class SsfSubjectTests {
 

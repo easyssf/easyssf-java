@@ -10,5 +10,6 @@ module org.easyssf.core {
     exports org.easyssf.core.risc;
     exports org.easyssf.core.scim;
     exports org.easyssf.core.stream;
+    exports org.easyssf.core.subject;
     exports org.easyssf.core.support;
 }

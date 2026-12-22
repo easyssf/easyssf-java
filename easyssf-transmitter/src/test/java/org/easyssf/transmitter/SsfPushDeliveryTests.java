@@ -4,12 +4,12 @@ import java.net.URI;
 import java.util.List;
 
 import org.easyssf.core.caep.SsfCaepEvent;
-import org.easyssf.core.event.SsfSubject;
-import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.delivery.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.SsfSetPusher.Result;
 import org.easyssf.transmitter.http.DefaultSsfTransmitterMetadataProvider;

@@ -6,7 +6,7 @@ import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 

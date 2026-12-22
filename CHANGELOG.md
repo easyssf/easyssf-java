@@ -59,6 +59,11 @@ The notable changes of every release. The section of a version is the text of it
   `SsfTransmitterUnavailableException` keep their names. An application with a
   `SsfTransmitterCustomizer` bean renames the type; the Quarkus extension renames its uses of
   `SsfTransmitter` and `SsfTransmitters`.
+- **The subject types moved to `org.easyssf.core.subject`:** `SsfSubject`, `SsfSubjectIdentifier`,
+  `SsfSubjectIdentifiers` and `SubjectCompatibilityMode` were in `org.easyssf.core.event`, where
+  they are not events. This one reaches event handlers: a handler that declares a `SsfSubject`
+  (from `eventContext.subject()`) or builds identifiers in a test changes the import. Nothing but
+  the package changed.
 
 ### Added
 

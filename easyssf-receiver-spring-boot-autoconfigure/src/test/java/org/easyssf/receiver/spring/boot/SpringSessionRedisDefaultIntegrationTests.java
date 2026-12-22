@@ -13,7 +13,7 @@ import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.SessionRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
 
 /**
  * The sessions of Spring Session in Redis with the repository Spring Boot configures by

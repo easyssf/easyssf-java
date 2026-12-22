@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Set;
 
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.event.SsfSubject;
-import org.easyssf.core.event.SsfSubjectIdentifier;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifier;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.event.SsfEventHandler;

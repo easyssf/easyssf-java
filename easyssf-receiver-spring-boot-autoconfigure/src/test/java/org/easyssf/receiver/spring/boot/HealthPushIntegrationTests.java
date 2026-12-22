@@ -19,7 +19,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import com.nimbusds.jwt.JWTClaimsSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
 
 /**
  * The health indicator of a receiver with PUSH delivery: unknown until the first SET
