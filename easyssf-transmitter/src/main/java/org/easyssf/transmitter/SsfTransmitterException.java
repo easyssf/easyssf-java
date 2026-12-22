@@ -1,0 +1,54 @@
+package org.easyssf.transmitter;
+
+/**
+ * A request of a receiver the transmitter refuses.
+ */
+public class SsfTransmitterException extends RuntimeException {
+
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * Why a request is refused, with the HTTP status the stream management API answers
+     * with (SSF 1.0, section 8.1).
+     */
+    public enum Reason {
+
+        /**
+         * The request cannot be parsed or is otherwise invalid.
+         */
+        INVALID_REQUEST(400),
+
+        /**
+         * There is no such stream, or it is not a stream of this receiver.
+         */
+        NOT_FOUND(404),
+
+        /**
+         * The receiver has a stream already (SSF 1.0, section 8.1.1.1).
+         */
+        CONFLICT(409);
+
+        private final int status;
+
+        Reason(int status) {
+            this.status = status;
+        }
+
+        public int status() {
+            return this.status;
+        }
+
+    }
+
+    private final Reason reason;
+
+    public SsfTransmitterException(Reason reason, String message) {
+        super(message);
+        this.reason = reason;
+    }
+
+    public Reason getReason() {
+        return this.reason;
+    }
+
+}

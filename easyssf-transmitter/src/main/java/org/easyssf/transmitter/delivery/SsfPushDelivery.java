@@ -1,0 +1,131 @@
+package org.easyssf.transmitter.delivery;
+
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfStreamStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Pushes what waits in the {@link SsfEventQueue queue} of a stream to its receiver (RFC
+ * 8935), one SET per request and in the order they were queued.
+ *
+ * <p>
+ * A SET leaves the queue when the receiver accepted it, and when the receiver refused it,
+ * as it would refuse it again. When the receiver cannot be reached the SET stays and
+ * {@link #drain(String) draining} stops; it is tried again the next time something
+ * happens on the stream. There is no timer and no backoff: that is the business of a
+ * transactional outbox.
+ */
+public class SsfPushDelivery {
+
+    private static final Logger logger = LoggerFactory.getLogger(SsfPushDelivery.class);
+
+    private final SsfStreamStore streamStore;
+
+    private final SsfEventQueue eventQueue;
+
+    private final SsfSetPusher pusher;
+
+    private final Executor executor;
+
+    /**
+     * one drain per stream at a time keeps the order; locks rather than synchronized,
+     * which pins virtual threads before JDK 24
+     */
+    private final Map<String, ReentrantLock> draining = new ConcurrentHashMap<>();
+
+    public SsfPushDelivery(SsfStreamStore streamStore, SsfEventQueue eventQueue, SsfSetPusher pusher,
+            Executor executor) {
+        SsfAssert.notNull(streamStore, "streamStore must not be null");
+        SsfAssert.notNull(eventQueue, "eventQueue must not be null");
+        SsfAssert.notNull(pusher, "pusher must not be null");
+        SsfAssert.notNull(executor, "executor must not be null");
+        this.streamStore = streamStore;
+        this.eventQueue = eventQueue;
+        this.pusher = pusher;
+        this.executor = executor;
+    }
+
+    /**
+     * Pushes what waits for the stream, on the executor. Does nothing for a stream that
+     * is polled, paused, disabled or gone.
+     */
+    public void drain(String streamId) {
+        try {
+            this.executor.execute(() -> drainNow(streamId));
+        }
+        catch (RejectedExecutionException ex) {
+            logger.debug("Not pushing to stream " + streamId + ": the transmitter is closing");
+        }
+    }
+
+    /**
+     * Forgets a stream that was deleted.
+     */
+    public void forget(String streamId) {
+        this.draining.remove(streamId);
+    }
+
+    void drainNow(String streamId) {
+        ReentrantLock lock = this.draining.computeIfAbsent(streamId, (id) -> new ReentrantLock());
+        lock.lock();
+        try {
+            while (pushNext(streamId)) {
+                // until the queue is empty or the receiver cannot be reached
+            }
+        }
+        catch (RuntimeException ex) {
+            logger.warn("Pushing to stream " + streamId + " failed", ex);
+        }
+        finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * @return whether there may be more to push
+     */
+    private boolean pushNext(String streamId) {
+        // read anew for every SET: the stream may have been paused or changed meanwhile
+        SsfEventStream stream = this.streamStore.find(streamId).orElse(null);
+        if (stream == null || !stream.isPush() || !stream.isEnabled()) {
+            return false;
+        }
+        URI endpoint = stream.configuration().deliveryEndpointUrl();
+        Map<String, String> next = this.eventQueue.peek(streamId, 1);
+        if (endpoint == null || next.isEmpty()) {
+            return false;
+        }
+        Map.Entry<String, String> set = next.entrySet().iterator().next();
+        SsfSetPusher.Result result = this.pusher.push(endpoint, stream.pushAuthorizationHeader(), set.getValue());
+        switch (result.outcome()) {
+            case ACCEPTED -> {
+                this.eventQueue.acknowledge(streamId, List.of(set.getKey()));
+                logger.debug("Pushed SET " + set.getKey() + " to stream " + streamId);
+                return true;
+            }
+            case REFUSED -> {
+                this.eventQueue.acknowledge(streamId, List.of(set.getKey()));
+                logger.warn("The receiver of stream " + streamId + " refused SET " + set.getKey() + " with "
+                        + result.error() + ((result.description() != null) ? ": " + result.description() : "")
+                        + "; it is not sent again");
+                return true;
+            }
+            default -> {
+                logger.warn("Could not push SET " + set.getKey() + " to stream " + streamId + " (" + result.error()
+                        + "); it stays queued");
+                return false;
+            }
+        }
+    }
+
+}

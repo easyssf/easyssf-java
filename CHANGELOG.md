@@ -62,6 +62,13 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- **A minimal transmitter, not published.** The module
+  [`easyssf-transmitter`](easyssf-transmitter) is a proof of concept for
+  [#55](https://github.com/easyssf/easyssf-java/issues/55): transmitter metadata, stream management,
+  verification, and poll and push delivery of signed SETs, everything in memory. It exists to use
+  the types of `easyssf-core` from the producing side before 1.0 and passes the transmitter plans
+  of the OpenID conformance suite. It is built with the project and not released to Maven Central;
+  nothing published changes.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

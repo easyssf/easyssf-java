@@ -33,9 +33,9 @@ to submit the change under the project's license. The CI checks it for every com
   jar's artifact has no parent, no imported BOM and every version resolved, so consumers do not see the
   build structure of this repository. The generated `.flattened-pom.xml` files are ignored by git and
   removed by `./mvnw clean`. The parent POM itself is not published.
-- **Java modules**: `easyssf-core`, `easyssf-test`, `easyssf-receiver` and `easyssf-receiver-jdbc`
-  are explicit modules (`module-info.java`, names `org.easyssf.core`, `org.easyssf.test`,
-  `org.easyssf.receiver`, `org.easyssf.receiver.jdbc`); Micrometer is `requires static`. The Spring
+- **Java modules**: `easyssf-core`, `easyssf-test`, `easyssf-receiver`, `easyssf-receiver-jdbc` and
+  `easyssf-transmitter` are explicit modules (`module-info.java`, names `org.easyssf.core`,
+  `org.easyssf.test`, `org.easyssf.receiver`, `org.easyssf.receiver.jdbc`, `org.easyssf.transmitter`); Micrometer is `requires static`. The Spring
   Boot modules and the conformance harness are automatic modules, named by the `Automatic-Module-Name`
   manifest entry, which every module sets through the `automatic.module.name` property. A new
   package in an explicit module needs an `exports` line. Surefire runs the tests of the explicit
@@ -123,8 +123,8 @@ Releases go to [Maven Central](https://central.sonatype.com) under the namespace
 `release` profile of the root POM builds what Central requires: sources and javadoc jars, GPG
 signatures for every file, and `deploy` uploads the whole build as one deployment through the
 [`central-publishing-maven-plugin`](https://central.sonatype.org/publish/publish-portal-maven/),
-which waits until Central has validated and published it. The parent POM, the examples and the
-conformance tests (`maven.deploy.skip`) are built but not published.
+which waits until Central has validated and published it. The parent POM, the examples, the
+conformance tests and `easyssf-transmitter` (`maven.deploy.skip`) are built but not published.
 
 The workflow needs four repository secrets: `CENTRAL_USERNAME` and `CENTRAL_PASSWORD`, a user token
 generated on the portal (account menu, "Generate User Token"), and `GPG_PRIVATE_KEY` and

@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.easyssf</groupId>
+        <artifactId>easyssf-parent</artifactId>
+        <version>0.10.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>easyssf-transmitter</artifactId>
+    <name>easyssf-transmitter</name>
+    <description>A minimal, in-memory Shared Signals Framework transmitter; a proof of concept, not published</description>
+
+    <properties>
+        <automatic.module.name>org.easyssf.transmitter</automatic.module.name>
+        <!-- a proof of concept for the shared types of easyssf-core, see README.md -->
+        <maven.deploy.skip>true</maven.deploy.skip>
+        <!-- the tests against the OpenID conformance suite need Docker, see README.md -->
+        <conformance.groups/>
+        <conformance.excludedGroups>conformance</conformance.excludedGroups>
+        <!-- the tests serve the endpoints with the HTTP server of the JDK, which the module does not read -->
+        <test.add-reads>--add-reads org.easyssf.transmitter=jdk.httpserver</test.add-reads>
+        <!-- the test packages, opened to JUnit when the IDE runs the tests (profile "ide" of the root POM) -->
+        <ide.test.add-opens>
+            ${test.add-reads}
+            --add-opens org.easyssf.transmitter/org.easyssf.transmitter=org.junit.platform.commons
+            --add-opens org.easyssf.transmitter/org.easyssf.transmitter.conformance=org.junit.platform.commons
+        </ide.test.add-opens>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <!-- the receiver the transmitter is tested against, and the harness of the conformance suite -->
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-receiver</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-test-conformance</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <groups>${conformance.groups}</groups>
+                    <excludedGroups>${conformance.excludedGroups}</excludedGroups>
+                    <!-- the suite runs one module at a time, and they take a while -->
+                    <forkedProcessTimeoutInSeconds>5400</forkedProcessTimeoutInSeconds>
+                    <argLine>${test.add-reads}</argLine>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <!-- the tests serve the endpoints with the HTTP server of the JDK -->
+                        <id>default-testCompile</id>
+                        <configuration>
+                            <compilerArgs>
+                                <arg>--add-modules</arg>
+                                <arg>jdk.httpserver</arg>
+                                <arg>--add-reads</arg>
+                                <arg>org.easyssf.transmitter=jdk.httpserver</arg>
+                            </compilerArgs>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <profile>
+            <!-- in the IDE the argLine of the root POM's "ide" profile applies, which the one above would hide -->
+            <id>ide</id>
+            <activation>
+                <property>
+                    <name>idea.version</name>
+                </property>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <argLine>${ide.test.add-opens}</argLine>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <!-- runs only the tests against the OpenID conformance suite:
+                 ./mvnw -pl easyssf-transmitter -am -Pconformance verify -->
+            <id>conformance</id>
+            <properties>
+                <conformance.groups>conformance</conformance.groups>
+                <conformance.excludedGroups/>
+            </properties>
+        </profile>
+    </profiles>
+
+</project>

@@ -1,0 +1,427 @@
+package org.easyssf.transmitter;
+
+import java.net.URI;
+import java.text.ParseException;
+import java.util.List;
+import java.util.Map;
+
+import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
+import org.easyssf.core.metadata.SsfTransmitterMetadata;
+import org.easyssf.core.risc.SsfRiscEvent;
+import org.easyssf.core.scim.SsfScimEvent;
+import org.easyssf.core.scim.SsfScimSubject;
+import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.stream.SsfStreamStatus;
+import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
+import org.easyssf.transmitter.http.DefaultSsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.http.SsfEndpointRequest;
+import org.easyssf.transmitter.http.SsfEndpointResponse;
+import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import com.nimbusds.jose.util.JSONArrayUtils;
+import com.nimbusds.jose.util.JSONObjectUtils;
+import com.nimbusds.jwt.SignedJWT;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The stream management API and the poll endpoint, without HTTP.
+ */
+class SsfTransmitterEndpointsTests {
+
+    private static final String ISSUER = "https://transmitter.example/tenants/one";
+
+    private static final String BEARER = "Bearer token";
+
+    private static final NimbusSsfSetSigner signer = NimbusSsfSetSigner.generate();
+
+    private static final SsfSubject USER = SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com"));
+
+    private final DefaultSsfTransmitterMetadataProvider metadataProvider = new DefaultSsfTransmitterMetadataProvider(
+            ISSUER);
+
+    private final SsfTransmitter transmitter = new SsfTransmitter(this.metadataProvider, signer);
+
+    private final SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(this.transmitter,
+            new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+
+    @AfterEach
+    void close() {
+        this.transmitter.close();
+    }
+
+    private SsfEndpointResponse call(String method, String path, String query, String authorization, String body) {
+        return this.endpoints.handle(new SsfEndpointRequest(method, "/tenants/one" + path,
+                SsfEndpointRequest.parseQuery(query), authorization, body));
+    }
+
+    private SsfEndpointResponse call(String method, String path, String query, Map<String, Object> body) {
+        return call(method, path, query, BEARER, (body != null) ? JSONObjectUtils.toJSONString(body) : null);
+    }
+
+    private static Map<String, Object> json(SsfEndpointResponse response) {
+        try {
+            return JSONObjectUtils.parse(response.body());
+        }
+        catch (ParseException ex) {
+            throw new AssertionError("not a JSON object: " + response.body(), ex);
+        }
+    }
+
+    private SsfStreamConfiguration createPollStream() {
+        SsfEndpointResponse created = call("POST", "/streams", null,
+                Map.of("events_requested",
+                        List.of(SsfEventTypes.CAEP_SESSION_REVOKED, SsfEventTypes.RISC_ACCOUNT_DISABLED,
+                                SsfEventTypes.SCIM_PROV_DEACTIVATE),
+                        "delivery", Map.of("method", SsfDeliveryMethod.POLL.uri())));
+        assertThat(created.status()).isEqualTo(201);
+        return SsfStreamConfiguration.from(json(created));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, String> poll(SsfStreamConfiguration stream, Map<String, Object> request) {
+        SsfEndpointResponse response = call("POST", "/poll/" + stream.streamId(), null, request);
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(json(response)).containsOnlyKeys("sets", "moreAvailable");
+        return (Map<String, String>) json(response).get("sets");
+    }
+
+    @Test
+    void requestWithoutCredentialsIsChallenged() {
+        SsfEndpointResponse response = call("GET", "/streams", null, null, null);
+        assertThat(response.status()).isEqualTo(401);
+        assertThat(response.headers()).containsEntry("WWW-Authenticate", "Bearer");
+    }
+
+    @Test
+    void requestWithAnotherTokenIsRefusedAsInvalidToken() {
+        for (String authorization : List.of("Bearer other", "Basic dG9rZW46", "Bearer")) {
+            SsfEndpointResponse response = call("POST", "/streams", null, authorization, "{}");
+            assertThat(response.status()).as(authorization).isEqualTo(401);
+            assertThat(response.headers()).containsEntry("WWW-Authenticate", "Bearer error=\"invalid_token\"");
+        }
+    }
+
+    @Test
+    void tokenInTheQueryIsNotAccepted() {
+        assertThat(call("GET", "/streams", "access_token=token", null, null).status()).isEqualTo(401);
+    }
+
+    @Test
+    void pollEndpointNeedsTheToken() {
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(call("POST", "/poll/" + stream.streamId(), null, null, "{}").status()).isEqualTo(401);
+        assertThat(call("POST", "/poll/" + stream.streamId(), null, "Bearer other", "{}").status()).isEqualTo(401);
+    }
+
+    @Test
+    void credentialsAreCheckedBeforeTheBody() {
+        assertThat(call("PATCH", "/streams", null, "Bearer other", ";{ broken").status()).isEqualTo(401);
+    }
+
+    @Test
+    void bodyThatIsNotJsonIsRefused() {
+        for (String method : List.of("POST", "PATCH", "PUT")) {
+            assertThat(call(method, "/streams", null, BEARER, ";{ broken").status()).as(method).isEqualTo(400);
+        }
+        assertThat(call("POST", "/verify", null, BEARER, "{\"stream_id\": ").status()).isEqualTo(400);
+        assertThat(call("POST", "/streams", null, BEARER, null).status()).isEqualTo(400);
+    }
+
+    @Test
+    void unknownStreamIsNotFound() {
+        Map<String, Object> unknown = Map.of("stream_id", "unknown");
+        assertThat(call("GET", "/streams", "stream_id=unknown", null).status()).isEqualTo(404);
+        assertThat(call("DELETE", "/streams", "stream_id=unknown", null).status()).isEqualTo(404);
+        assertThat(call("PATCH", "/streams", null, unknown).status()).isEqualTo(404);
+        assertThat(call("PUT", "/streams", null, unknown).status()).isEqualTo(404);
+        assertThat(call("GET", "/status", "stream_id=unknown", null).status()).isEqualTo(404);
+        assertThat(call("POST", "/verify", null, unknown).status()).isEqualTo(404);
+        assertThat(call("POST", "/poll/unknown", null, Map.of()).status()).isEqualTo(404);
+    }
+
+    @Test
+    void streamOfAnotherReceiverIsNotFound() {
+        SsfStreamConfiguration other = this.transmitter.createStream("other", SsfStreamRequest.poll(List.of(), null));
+        assertThat(call("GET", "/streams", "stream_id=" + other.streamId(), null).status()).isEqualTo(404);
+        assertThat(call("DELETE", "/streams", "stream_id=" + other.streamId(), null).status()).isEqualTo(404);
+        assertThat(call("GET", "/streams", null, null).body()).isEqualTo("[]");
+    }
+
+    @Test
+    void secondStreamOfAReceiverIsRefused() {
+        createPollStream();
+        assertThat(call("POST", "/streams", null, Map.of()).status()).isEqualTo(409);
+    }
+
+    @Test
+    void pushEndpointHasToBeHttps() {
+        for (Object endpoint : List.of("http://receiver.example/push", "receiver.example", "", 1)) {
+            SsfEndpointResponse response = call("POST", "/streams", null,
+                    Map.of("delivery", Map.of("method", SsfDeliveryMethod.PUSH.uri(), "endpoint_url", endpoint)));
+            assertThat(response.status()).as(String.valueOf(endpoint)).isEqualTo(400);
+        }
+        assertThat(call("GET", "/streams", null, null).body()).isEqualTo("[]");
+    }
+
+    @Test
+    void deliveryMethodHasToBeSupported() {
+        assertThat(call("POST", "/streams", null, Map.of("delivery", Map.of("method", "urn:example:carrier-pigeon")))
+            .status()).isEqualTo(400);
+        this.metadataProvider.setDeliveryMethods(List.of(SsfDeliveryMethod.PUSH));
+        assertThat(call("POST", "/streams", null, Map.of()).status()).isEqualTo(400);
+    }
+
+    @Test
+    void membersOfTheWrongTypeAreRefused() {
+        assertThat(call("POST", "/streams", null, Map.of("events_requested", "CaepSessionRevoked")).status())
+            .isEqualTo(400);
+        assertThat(call("POST", "/streams", null, Map.of("description", 1)).status()).isEqualTo(400);
+        assertThat(call("POST", "/streams", null, Map.of("delivery", "poll")).status()).isEqualTo(400);
+    }
+
+    @Test
+    void metadataAndKeysNeedNoCredentials() {
+        SsfEndpointResponse response = this.endpoints
+            .handle(new SsfEndpointRequest("GET", "/.well-known/ssf-configuration/tenants/one", Map.of(), null, null));
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.headers()).containsEntry("Content-Type", "application/json");
+        Map<String, Object> claims = json(response);
+        SsfTransmitterMetadata metadata = new SsfTransmitterMetadata((String) claims.get("issuer"), null, claims);
+        assertThat(metadata.issuer()).isEqualTo(ISSUER);
+        assertThat(metadata.specVersion()).isEqualTo(SsfTransmitterMetadata.SPEC_VERSION_1_0);
+        assertThat(metadata.deliveryMethodsSupported()).containsExactly(SsfDeliveryMethod.PUSH.uri(),
+                SsfDeliveryMethod.POLL.uri());
+        assertThat(metadata.configurationEndpoint()).hasToString(ISSUER + "/streams");
+        assertThat(metadata.statusEndpoint()).hasToString(ISSUER + "/status");
+        assertThat(metadata.verificationEndpoint()).hasToString(ISSUER + "/verify");
+        assertThat(metadata.defaultSubjects()).isEqualTo("ALL");
+        assertThat(metadata.authorizationSchemes()).containsExactly(Map.of("spec_urn", "urn:ietf:rfc:6750"));
+
+        SsfEndpointResponse keys = call("GET", "/jwks", null, null, null);
+        assertThat(keys.status()).isEqualTo(200);
+        assertThat(json(keys)).containsKey("keys");
+    }
+
+    @Test
+    void streamIsPolledWhenItNamesNoDelivery() {
+        SsfEndpointResponse created = call("POST", "/streams", null, Map.of("description", "test"));
+        assertThat(created.status()).isEqualTo(201);
+        SsfStreamConfiguration stream = SsfStreamConfiguration.from(json(created));
+        assertThat(stream.streamId()).isNotBlank();
+        assertThat(stream.issuer()).isEqualTo(ISSUER);
+        assertThat(stream.audience()).containsExactly("receiver");
+        assertThat(stream.deliveryMethod()).isEqualTo(SsfDeliveryMethod.POLL.uri());
+        assertThat(stream.deliveryEndpointUrl()).hasToString(ISSUER + "/poll/" + stream.streamId());
+        assertThat(stream.description()).isEqualTo("test");
+        // nothing in particular was asked for
+        assertThat(stream.claims()).doesNotContainKey("events_requested");
+        assertThat(stream.eventsDelivered()).isEqualTo(stream.eventsSupported()).isNotEmpty();
+    }
+
+    @Test
+    void eventTypesTheTransmitterDoesNotKnowAreLeftOut() {
+        this.transmitter.setEventsSupported(List.of("CaepSessionRevoked", "CaepCredentialChange"));
+        SsfStreamConfiguration stream = SsfStreamConfiguration.from(json(call("POST", "/streams", null, Map
+            .of("events_requested", List.of(SsfEventTypes.CAEP_SESSION_REVOKED, "https://example.com/unknown")))));
+        assertThat(stream.eventsSupported()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED,
+                SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+        assertThat(stream.eventsRequested()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED,
+                "https://example.com/unknown");
+        assertThat(stream.eventsDelivered()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED);
+    }
+
+    @Test
+    void pushStreamKeepsItsAuthorizationHeaderToItself() {
+        SsfEndpointResponse created = call("POST", "/streams", null,
+                SsfStreamRequest.push(URI.create("https://receiver.example/push"), "Bearer secret", List.of(), null)
+                    .claims());
+        assertThat(created.status()).isEqualTo(201);
+        assertThat(created.body()).doesNotContain("secret");
+        SsfStreamConfiguration stream = SsfStreamConfiguration.from(json(created));
+        assertThat(stream.deliveryMethod()).isEqualTo(SsfDeliveryMethod.PUSH.uri());
+        assertThat(stream.deliveryEndpointUrl()).hasToString("https://receiver.example/push");
+        assertThat(call("POST", "/poll/" + stream.streamId(), null, Map.of()).status()).isEqualTo(404);
+    }
+
+    @Test
+    void streamsAreListedReadAndDeleted() throws Exception {
+        assertThat(call("GET", "/streams", null, null).body()).isEqualTo("[]");
+        SsfStreamConfiguration stream = createPollStream();
+
+        assertThat(JSONArrayUtils.parse(call("GET", "/streams", null, null).body())).hasSize(1);
+        SsfEndpointResponse read = call("GET", "/streams", "stream_id=" + stream.streamId(), null);
+        assertThat(read.status()).isEqualTo(200);
+        assertThat(json(read)).isEqualTo(stream.claims());
+
+        SsfEndpointResponse deleted = call("DELETE", "/streams", "stream_id=" + stream.streamId(), null);
+        assertThat(deleted.status()).isEqualTo(204);
+        assertThat(deleted.body()).isNull();
+        assertThat(call("DELETE", "/streams", "stream_id=" + stream.streamId(), null).status()).isEqualTo(404);
+        assertThat(call("GET", "/streams", null, null).body()).isEqualTo("[]");
+    }
+
+    @Test
+    void updateChangesOnlyWhatItNames() {
+        SsfStreamConfiguration stream = createPollStream();
+        SsfEndpointResponse updated = call("PATCH", "/streams", null,
+                Map.of("stream_id", stream.streamId(), "description", "updated"));
+        assertThat(updated.status()).isEqualTo(200);
+        SsfStreamConfiguration changed = SsfStreamConfiguration.from(json(updated));
+        assertThat(changed.description()).isEqualTo("updated");
+        assertThat(changed.eventsRequested()).isEqualTo(stream.eventsRequested());
+        assertThat(changed.eventsDelivered()).isEqualTo(stream.eventsDelivered());
+        assertThat(changed.deliveryEndpointUrl()).isEqualTo(stream.deliveryEndpointUrl());
+    }
+
+    @Test
+    void replaceRemovesWhatItLeavesOut() {
+        SsfStreamConfiguration stream = createPollStream();
+        call("PATCH", "/streams", null, Map.of("stream_id", stream.streamId(), "description", "updated"));
+        SsfEndpointResponse replaced = call("PUT", "/streams", null,
+                Map.of("stream_id", stream.streamId(), "events_requested", List.of(SsfEventTypes.CAEP_SESSION_REVOKED),
+                        "delivery", Map.of("method", SsfDeliveryMethod.POLL.uri())));
+        assertThat(replaced.status()).isEqualTo(200);
+        SsfStreamConfiguration changed = SsfStreamConfiguration.from(json(replaced));
+        assertThat(changed.claims()).doesNotContainKey("description");
+        assertThat(changed.eventsRequested()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED);
+        assertThat(changed.eventsDelivered()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED);
+        assertThat(changed.streamId()).isEqualTo(stream.streamId());
+    }
+
+    @Test
+    void updateWithAnotherIssuerIsRefused() {
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(
+                call("PATCH", "/streams", null, Map.of("stream_id", stream.streamId(), "iss", "https://other.example"))
+                    .status())
+            .isEqualTo(400);
+        // what the transmitter supplied may come back as it was
+        assertThat(call("PUT", "/streams", null, stream.claims()).status()).isEqualTo(200);
+    }
+
+    @Test
+    void statusIsReadAndSet() {
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(json(call("GET", "/status", "stream_id=" + stream.streamId(), null)))
+            .isEqualTo(Map.of("stream_id", stream.streamId(), "status", SsfStreamStatus.ENABLED));
+        for (String status : List.of(SsfStreamStatus.PAUSED, SsfStreamStatus.DISABLED, SsfStreamStatus.ENABLED)) {
+            SsfEndpointResponse updated = call("POST", "/status", "stream_id=" + stream.streamId(),
+                    Map.of("stream_id", stream.streamId(), "status", status, "reason", "test"));
+            assertThat(updated.status()).isEqualTo(200);
+            assertThat(json(updated))
+                .isEqualTo(Map.of("stream_id", stream.streamId(), "status", status, "reason", "test"));
+        }
+        assertThat(call("POST", "/status", null, Map.of("stream_id", stream.streamId(), "status", "sleeping")).status())
+            .isEqualTo(400);
+    }
+
+    @Test
+    void verificationEventIsAboutTheStreamAndEchoesTheState() throws Exception {
+        SsfStreamConfiguration stream = createPollStream();
+        SsfEndpointResponse requested = call("POST", "/verify", null,
+                Map.of("stream_id", stream.streamId(), "state", "abc"));
+        assertThat(requested.status()).isEqualTo(204);
+        assertThat(requested.body()).isNull();
+
+        Map<String, String> sets = poll(stream, Map.of("maxEvents", 10, "returnImmediately", true));
+        assertThat(sets).hasSize(1);
+        Map<String, Object> claims = SignedJWT.parse(sets.values().iterator().next()).getJWTClaimsSet().getClaims();
+        assertThat(sets).containsOnlyKeys((String) claims.get("jti"));
+        assertThat(claims.get("iss")).isEqualTo(ISSUER);
+        assertThat(claims.get("txn")).asString().isNotBlank();
+        assertThat(claims.get("aud")).isEqualTo(List.of("receiver"));
+        // SSF 1.0, section 8.1.4.1
+        assertThat(claims.get("sub_id")).isEqualTo(Map.of("format", "opaque", "id", stream.streamId()));
+        assertThat(claims.get("events"))
+            .isEqualTo(Map.of(SsfEventTypes.SSF_STREAM_VERIFICATION, Map.of("state", "abc")));
+    }
+
+    @Test
+    void setsStayUntilTheyAreAcknowledged() {
+        SsfStreamConfiguration stream = createPollStream();
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        this.transmitter.publish(SsfRiscEvent.of("RiscAccountDisabled", Map.of("reason", "hijacking")), USER);
+        this.transmitter.publish(SsfScimEvent.of(SsfEventTypes.SCIM_PROV_DEACTIVATE,
+                SsfScimSubject.from(SsfSubject.from(SsfSubjectIdentifiers.scim("/Users/1"))), null));
+
+        assertThat(poll(stream, Map.of("maxEvents", 0))).isEmpty();
+        Map<String, String> first = poll(stream, Map.of("maxEvents", 2));
+        assertThat(first).hasSize(2);
+        assertThat(json(call("POST", "/poll/" + stream.streamId(), null, Map.of("maxEvents", 2))).get("moreAvailable"))
+            .isEqualTo(true);
+        // not acknowledged, so offered again
+        assertThat(poll(stream, Map.of("maxEvents", 2))).isEqualTo(first);
+
+        Map<String, String> second = poll(stream, Map.of("ack", List.copyOf(first.keySet())));
+        assertThat(second).hasSize(1).doesNotContainKeys(first.keySet().toArray(String[]::new));
+        // a SET the receiver reports an error for is not offered again either
+        Map<String, Object> errors = Map.of(second.keySet().iterator().next(),
+                Map.of("err", "invalid_request", "description", "test"));
+        assertThat(poll(stream, Map.of("maxEvents", 0, "setErrs", errors, "ack", List.of("unknown")))).isEmpty();
+        assertThat(poll(stream, Map.of("returnImmediately", false))).isEmpty();
+    }
+
+    @Test
+    void eventTheStreamDoesNotDeliverIsNotQueued() {
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepCredentialChange", null), USER)).isEmpty();
+        assertThat(poll(stream, Map.of())).isEmpty();
+    }
+
+    @Test
+    void pausedStreamHoldsItsEvents() {
+        SsfStreamConfiguration stream = createPollStream();
+        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        assertThat(call("POST", "/verify", null, Map.of("stream_id", stream.streamId())).status()).isEqualTo(204);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        assertThat(poll(stream, Map.of())).isEmpty();
+
+        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(poll(stream, Map.of())).hasSize(2);
+    }
+
+    @Test
+    void disabledStreamDropsItsEvents() {
+        SsfStreamConfiguration stream = createPollStream();
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+        assertThat(call("POST", "/verify", null, Map.of("stream_id", stream.streamId())).status()).isEqualTo(204);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
+        assertThat(poll(stream, Map.of())).isEmpty();
+
+        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(poll(stream, Map.of())).isEmpty();
+    }
+
+    @Test
+    void streamGetsOnlyItsSubjectsWhenThatIsTheDefault() {
+        this.metadataProvider.setDefaultSubjects(SsfTransmitterMetadataProvider.DEFAULT_SUBJECTS_NONE);
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
+
+        Map<String, Object> subject = Map.of("stream_id", stream.streamId(), "subject", USER.raw(), "verified", true);
+        assertThat(call("POST", "/subjects:add", null, subject).status()).isEqualTo(200);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        // a complex subject with that user
+        SsfSubject session = SsfSubject
+            .from(SsfSubjectIdentifiers.complex(USER.raw(), SsfSubjectIdentifiers.opaque("session-1")));
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), session)).hasSize(1);
+        SsfSubject other = SsfSubject.from(SsfSubjectIdentifiers.email("other@example.com"));
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), other)).isEmpty();
+
+        assertThat(call("POST", "/subjects:remove", null, subject).status()).isEqualTo(204);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
+        assertThat(call("POST", "/subjects:add", null, Map.of("stream_id", stream.streamId(), "subject", Map.of()))
+            .status()).isEqualTo(400);
+    }
+
+}

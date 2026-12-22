@@ -1,0 +1,57 @@
+package org.easyssf.transmitter.delivery;
+
+import java.net.URI;
+
+/**
+ * Sends one SET to the push endpoint of a receiver (RFC 8935, section 2).
+ */
+public interface SsfSetPusher {
+
+    /**
+     * @param endpoint the push endpoint of the receiver
+     * @param authorizationHeader the {@code Authorization} header the receiver asked for
+     * (SSF 1.0, section 6.1.1), {@code null} to send none
+     * @param encodedSet the SET in JWS compact serialization
+     * @return what became of it; does not throw for a receiver that cannot be reached
+     */
+    Result push(URI endpoint, String authorizationHeader, String encodedSet);
+
+    /**
+     * What became of a push.
+     */
+    enum Outcome {
+
+        /**
+         * The receiver took the SET (RFC 8935, section 2.2).
+         */
+        ACCEPTED,
+
+        /**
+         * The receiver answered with an error (RFC 8935, section 2.3): it would refuse
+         * the same SET again.
+         */
+        REFUSED,
+
+        /**
+         * The receiver could not be reached or failed: the SET is worth another try.
+         */
+        FAILED
+
+    }
+
+    /**
+     * @param outcome what became of the push
+     * @param status the HTTP status of the receiver, 0 if there was no response
+     * @param error the {@code err} of the receiver (RFC 8935, section 2.4) or what went
+     * wrong, {@code null} if the SET was accepted
+     * @param description the {@code description} of the receiver, may be {@code null}
+     */
+    record Result(Outcome outcome, int status, String error, String description) {
+
+        public static Result accepted(int status) {
+            return new Result(Outcome.ACCEPTED, status, null, null);
+        }
+
+    }
+
+}

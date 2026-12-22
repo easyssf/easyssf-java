@@ -45,6 +45,7 @@ easyssf 0.8.0.
 | [`easyssf-receiver-spring-boot-examples`](easyssf-receiver-spring-boot-examples) | Example resource server and OIDC client with a Keycloak setup, and a SCIM provisioning example. | |
 | `easyssf-test-conformance` | Runs the OpenID conformance suite's SSF receiver test plans against a receiver under test, in any framework: the suite started with Testcontainers, the scenarios the receiver plays, and the plan tests a framework's test class extends. | `easyssf-receiver`, Testcontainers, JUnit |
 | [`easyssf-receiver-spring-boot-conformance-tests`](easyssf-receiver-spring-boot-conformance-tests) | The Spring Boot receiver under test and the four plan tests for it. | |
+| [`easyssf-transmitter`](easyssf-transmitter) | A minimal transmitter that keeps everything in memory, with poll and push delivery. A proof of concept, not published. | `easyssf-core`, Nimbus JOSE + JWT, SLF4J |
 
 ## What it does
 

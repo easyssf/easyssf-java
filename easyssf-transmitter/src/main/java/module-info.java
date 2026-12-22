@@ -1,0 +1,19 @@
+/**
+ * A minimal, framework-free SSF transmitter: transmitter metadata, stream management,
+ * verification, and poll and push delivery of signed SETs, everything in memory. A proof
+ * of concept that uses the types of {@code easyssf-core} from the producing side; not
+ * published.
+ */
+module org.easyssf.transmitter {
+    requires transitive org.easyssf.core;
+    requires com.nimbusds.jose.jwt;
+    requires org.slf4j;
+    requires java.net.http;
+
+    exports org.easyssf.transmitter;
+    exports org.easyssf.transmitter.auth;
+    exports org.easyssf.transmitter.delivery;
+    exports org.easyssf.transmitter.http;
+    exports org.easyssf.transmitter.set;
+    exports org.easyssf.transmitter.stream;
+}

@@ -50,6 +50,7 @@
         <module>easyssf-receiver</module>
         <module>easyssf-receiver-jdbc</module>
         <module>easyssf-test-conformance</module>
+        <module>easyssf-transmitter</module>
         <module>easyssf-receiver-spring-boot-autoconfigure</module>
         <module>easyssf-receiver-spring-boot-starter</module>
         <module>easyssf-receiver-spring-boot-examples</module>
