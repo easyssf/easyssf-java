@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.http;
+package org.easyssf.transmitter.metadata;
 
 import java.net.URI;
 import java.util.Collection;
@@ -11,11 +11,10 @@ import java.util.Set;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.SsfTransmitterMetadataProvider;
 
 /**
- * The metadata of a transmitter whose endpoints are the ones of
- * {@link SsfTransmitterEndpoints}, below its issuer.
+ * The metadata of a transmitter whose endpoints are at the
+ * {@link SsfTransmitterEndpointPaths default paths} below its issuer.
  */
 public class DefaultSsfTransmitterMetadataProvider implements SsfTransmitterMetadataProvider {
 
@@ -73,7 +72,7 @@ public class DefaultSsfTransmitterMetadataProvider implements SsfTransmitterMeta
     @Override
     public URI getPollEndpoint(String streamId) {
         SsfAssert.hasText(streamId, "streamId must not be empty");
-        return URI.create(this.issuer + SsfTransmitterEndpoints.POLL_PATH + "/" + streamId);
+        return URI.create(this.issuer + SsfTransmitterEndpointPaths.POLL_PATH + "/" + streamId);
     }
 
     @Override
@@ -81,17 +80,17 @@ public class DefaultSsfTransmitterMetadataProvider implements SsfTransmitterMeta
         Map<String, Object> claims = new LinkedHashMap<>();
         claims.put("spec_version", SsfTransmitterMetadata.SPEC_VERSION_1_0);
         claims.put("issuer", this.issuer);
-        claims.put("jwks_uri", this.issuer + SsfTransmitterEndpoints.JWKS_PATH);
+        claims.put("jwks_uri", this.issuer + SsfTransmitterEndpointPaths.JWKS_PATH);
         claims.put("delivery_methods_supported", this.deliveryMethods.stream().map(SsfDeliveryMethod::uri).toList());
-        claims.put("configuration_endpoint", this.issuer + SsfTransmitterEndpoints.CONFIGURATION_PATH);
-        claims.put("status_endpoint", this.issuer + SsfTransmitterEndpoints.STATUS_PATH);
-        claims.put("add_subject_endpoint", this.issuer + SsfTransmitterEndpoints.ADD_SUBJECT_PATH);
-        claims.put("remove_subject_endpoint", this.issuer + SsfTransmitterEndpoints.REMOVE_SUBJECT_PATH);
-        claims.put("verification_endpoint", this.issuer + SsfTransmitterEndpoints.VERIFICATION_PATH);
+        claims.put("configuration_endpoint", this.issuer + SsfTransmitterEndpointPaths.CONFIGURATION_PATH);
+        claims.put("status_endpoint", this.issuer + SsfTransmitterEndpointPaths.STATUS_PATH);
+        claims.put("add_subject_endpoint", this.issuer + SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH);
+        claims.put("remove_subject_endpoint", this.issuer + SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH);
+        claims.put("verification_endpoint", this.issuer + SsfTransmitterEndpointPaths.VERIFICATION_PATH);
         claims.put("authorization_schemes",
                 this.authorizationSchemes.stream().map((scheme) -> Map.of("spec_urn", scheme)).toList());
         claims.put("default_subjects", this.defaultSubjects);
-        return new SsfTransmitterMetadata(this.issuer, URI.create(this.issuer + SsfTransmitterEndpoints.JWKS_PATH),
+        return new SsfTransmitterMetadata(this.issuer, URI.create(this.issuer + SsfTransmitterEndpointPaths.JWKS_PATH),
                 claims);
     }
 

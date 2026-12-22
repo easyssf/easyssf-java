@@ -1,4 +1,4 @@
-package org.easyssf.transmitter;
+package org.easyssf.transmitter.metadata;
 
 import java.net.URI;
 

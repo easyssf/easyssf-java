@@ -82,7 +82,7 @@ transmitters.forIssuer(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfEventQueue`, in memory | The SETs of each stream that wait for delivery, by issuer | a transactional outbox |
 | `SsfSetPusher`, `JdkSsfSetPusher` | One RFC 8935 request | use another HTTP client, trust other certificates |
 | `SsfReceiverAuthenticator`, fixed token | Tells which receiver is calling which transmitter | validate OAuth 2.0 access tokens |
-| `SsfTransmitterEndpoints` | Maps HTTP requests onto the transmitter and names the endpoint paths | |
+| `SsfTransmitterEndpoints` | Maps HTTP requests onto the transmitters | |
 
 ## Delivery
 

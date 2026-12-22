@@ -35,6 +35,7 @@ import org.easyssf.transmitter.delivery.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.SsfEventQueue;
 import org.easyssf.transmitter.delivery.SsfPushDelivery;
 import org.easyssf.transmitter.delivery.SsfSetPusher;
+import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;

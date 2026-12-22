@@ -12,7 +12,7 @@ import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.delivery.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.SsfSetPusher.Result;
-import org.easyssf.transmitter.http.DefaultSsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

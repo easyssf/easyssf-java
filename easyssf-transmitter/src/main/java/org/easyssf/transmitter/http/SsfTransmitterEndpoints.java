@@ -18,6 +18,7 @@ import org.easyssf.transmitter.SsfTransmitterException;
 import org.easyssf.transmitter.SsfTransmitterException.Reason;
 import org.easyssf.transmitter.SsfTransmitters;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.metadata.SsfTransmitterEndpointPaths;
 
 import com.nimbusds.jose.util.JSONArrayUtils;
 import com.nimbusds.jose.util.JSONObjectUtils;
@@ -40,42 +41,6 @@ public class SsfTransmitterEndpoints {
      * 7.2).
      */
     public static final String WELL_KNOWN_PATH = "/.well-known/ssf-configuration";
-
-    /**
-     * Where the JWK Set is published, below the issuer.
-     */
-    public static final String JWKS_PATH = "/jwks";
-
-    /**
-     * The configuration endpoint (SSF 1.0, section 8.1.1), below the issuer.
-     */
-    public static final String CONFIGURATION_PATH = "/streams";
-
-    /**
-     * The status endpoint (SSF 1.0, section 8.1.2), below the issuer.
-     */
-    public static final String STATUS_PATH = "/status";
-
-    /**
-     * The endpoint to add a subject (SSF 1.0, section 8.1.3.2), below the issuer.
-     */
-    public static final String ADD_SUBJECT_PATH = "/subjects:add";
-
-    /**
-     * The endpoint to remove a subject (SSF 1.0, section 8.1.3.3), below the issuer.
-     */
-    public static final String REMOVE_SUBJECT_PATH = "/subjects:remove";
-
-    /**
-     * The verification endpoint (SSF 1.0, section 8.1.4.2), below the issuer.
-     */
-    public static final String VERIFICATION_PATH = "/verify";
-
-    /**
-     * The poll endpoints (RFC 8936), below the issuer; the identifier of the stream
-     * follows as a path segment.
-     */
-    public static final String POLL_PATH = "/poll";
 
     private final SsfTransmitters transmitters;
 
@@ -169,11 +134,14 @@ public class SsfTransmitterEndpoints {
             return get(request, () -> json(200, transmitter.metadata().claims()));
         }
         String endpoint = target.endpoint();
-        if (endpoint.equals(JWKS_PATH)) {
+        if (endpoint.equals(SsfTransmitterEndpointPaths.JWKS_PATH)) {
             return get(request, () -> json(200, transmitter.jwkSet()));
         }
-        boolean poll = endpoint.startsWith(POLL_PATH + "/");
-        if (!poll && !List.of(CONFIGURATION_PATH, STATUS_PATH, ADD_SUBJECT_PATH, REMOVE_SUBJECT_PATH, VERIFICATION_PATH)
+        boolean poll = endpoint.startsWith(SsfTransmitterEndpointPaths.POLL_PATH + "/");
+        if (!poll && !List
+            .of(SsfTransmitterEndpointPaths.CONFIGURATION_PATH, SsfTransmitterEndpointPaths.STATUS_PATH,
+                    SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH, SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH,
+                    SsfTransmitterEndpointPaths.VERIFICATION_PATH)
             .contains(endpoint)) {
             return error(404, "not_found", "There is no such endpoint");
         }
@@ -186,13 +154,14 @@ public class SsfTransmitterEndpoints {
         String receiver = authentication.receiver();
         try {
             if (poll) {
-                return poll(transmitter, receiver, endpoint.substring(POLL_PATH.length() + 1), request);
+                return poll(transmitter, receiver,
+                        endpoint.substring(SsfTransmitterEndpointPaths.POLL_PATH.length() + 1), request);
             }
             return switch (endpoint) {
-                case CONFIGURATION_PATH -> configuration(transmitter, receiver, request);
-                case STATUS_PATH -> status(transmitter, receiver, request);
-                case ADD_SUBJECT_PATH -> subject(transmitter, receiver, request, true);
-                case REMOVE_SUBJECT_PATH -> subject(transmitter, receiver, request, false);
+                case SsfTransmitterEndpointPaths.CONFIGURATION_PATH -> configuration(transmitter, receiver, request);
+                case SsfTransmitterEndpointPaths.STATUS_PATH -> status(transmitter, receiver, request);
+                case SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH -> subject(transmitter, receiver, request, true);
+                case SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH -> subject(transmitter, receiver, request, false);
                 default -> verification(transmitter, receiver, request);
             };
         }
