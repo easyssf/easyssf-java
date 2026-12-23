@@ -14,8 +14,8 @@ import org.easyssf.core.support.SsfAssert;
  * @param method the HTTP method
  * @param uri the URL of the request as the receiver called it, with its scheme and host:
  * the transmitter that is meant is found by its issuer, which may differ by host or by
- * path. Behind a proxy that is the URL the proxy was called with. A URI without host,
- * only a path and query, finds the transmitter by the path alone.
+ * path, and is read off this URL. Behind a proxy that is the URL the proxy was called
+ * with.
  * @param authorization the {@code Authorization} header, {@code null} if absent
  * @param body the request body, {@code null} if there is none
  */
@@ -25,6 +25,7 @@ public record SsfEndpointRequest(String method, URI uri, String authorization, S
         SsfAssert.hasText(method, "method must not be empty");
         SsfAssert.notNull(uri, "uri must not be null");
         SsfAssert.hasText(uri.getRawPath(), "uri must have a path");
+        SsfAssert.isTrue(uri.getHost() != null, "uri must have a host");
     }
 
     /**

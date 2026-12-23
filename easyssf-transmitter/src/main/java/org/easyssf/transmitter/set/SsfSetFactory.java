@@ -25,6 +25,8 @@ public class SsfSetFactory {
 
     private Supplier<String> idGenerator = () -> UUID.randomUUID().toString();
 
+    private Supplier<String> transactionIdGenerator = () -> UUID.randomUUID().toString();
+
     private SubjectCompatibilityMode subjectCompatibilityMode = SubjectCompatibilityMode.STRICT_SSF_1_0;
 
     /**
@@ -42,6 +44,32 @@ public class SsfSetFactory {
     public void setIdGenerator(Supplier<String> idGenerator) {
         SsfAssert.notNull(idGenerator, "idGenerator must not be null");
         this.idGenerator = idGenerator;
+    }
+
+    /**
+     * Sets what creates the {@code txn} of the SETs of one event, see
+     * {@link #newTransactionId()}. Random UUIDs by default.
+     */
+    public void setTransactionIdGenerator(Supplier<String> transactionIdGenerator) {
+        SsfAssert.notNull(transactionIdGenerator, "transactionIdGenerator must not be null");
+        this.transactionIdGenerator = transactionIdGenerator;
+    }
+
+    /**
+     * Creates the transaction identifier ({@code txn}, RFC 8417, section 2.2; SSF 1.0,
+     * section 4.1.9) of an event. The transmitter asks once for every event it publishes
+     * and once for every verification event; the SETs that one event becomes, one per
+     * stream, carry the same {@code txn}, which lets a receiver of several streams tell
+     * that they are about one thing.
+     *
+     * <p>
+     * An application that has an identifier of its own for what happened, a request or
+     * trace identifier, sets a {@link #setTransactionIdGenerator generator} that returns
+     * it, or overrides this method. It is called on the thread that publishes the event.
+     * @return the transaction identifier, {@code null} to send none
+     */
+    public String newTransactionId() {
+        return this.transactionIdGenerator.get();
     }
 
     /**

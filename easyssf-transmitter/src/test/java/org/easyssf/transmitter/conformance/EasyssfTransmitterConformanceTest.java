@@ -19,11 +19,11 @@ import org.easyssf.test.conformance.ConformanceApiClient.PlanModule;
 import org.easyssf.test.conformance.ConformanceSuite;
 import org.easyssf.test.conformance.transmitter.AbstractTransmitterConformanceTest;
 import org.easyssf.transmitter.SsfTransmitter;
+import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.TestTransmitterServer;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.delivery.JdkSsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
-import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.junit.jupiter.api.AfterAll;
@@ -79,24 +79,27 @@ abstract class EasyssfTransmitterConformanceTest extends AbstractTransmitterConf
         if (this.transmitter != null) {
             this.transmitter.close();
         }
-        DefaultSsfTransmitterMetadataProvider metadata = new DefaultSsfTransmitterMetadataProvider(this.issuer);
-        // CAEP Interoperability Profile 1.0, section 2.3.7; the suite authenticates with
-        // a token it was given all the same
-        metadata.setAuthorizationSchemes(List.of("urn:ietf:rfc:6749"));
-        SsfTransmitter transmitter = new SsfTransmitter(metadata, this.signer);
-        transmitter.setEventsSupported(List.of("CaepSessionRevoked", "CaepCredentialChange",
-                "CaepDeviceComplianceChange", "CaepRiskLevelChange"));
-        transmitter.setAudience((receiver) -> List.of("https://receiver.example/" + receiver));
-        // the pushes go to the suite, whose certificate is its own
-        transmitter.setPusher(new JdkSsfSetPusher(
-                HttpClient.newBuilder().sslContext(suite.sslContext()).connectTimeout(Duration.ofSeconds(10)).build()));
+        SsfTransmitterSettings settings = SsfTransmitterSettings.builder(this.issuer)
+            .eventsSupported("CaepSessionRevoked", "CaepCredentialChange", "CaepDeviceComplianceChange",
+                    "CaepRiskLevelChange")
+            // CAEP Interoperability Profile 1.0, section 2.3.7; the suite authenticates
+            // with a token it was given all the same
+            .authorizationSchemes("urn:ietf:rfc:6749")
+            .audience((receiver) -> List.of("https://receiver.example/" + receiver))
+            .build();
+        SsfTransmitter.Builder builder = SsfTransmitter.builder(settings, this.signer)
+            // the pushes go to the suite, whose certificate is its own
+            .pusher(new JdkSsfSetPusher(HttpClient.newBuilder()
+                .sslContext(suite.sslContext())
+                .connectTimeout(Duration.ofSeconds(10))
+                .build()));
         if (CAEP_INTEROP_MODULE.equals(module.name())) {
             // the module asks for a verification and then waits for the events: nobody
             // is there to trigger them, so the verification request does
-            transmitter.setVerificationListener((stream) -> publishCaepEvents(transmitter, stream));
+            builder.verificationListener((stream) -> publishCaepEvents(this.transmitter, stream));
         }
-        this.transmitter = transmitter;
-        this.server.serve(new SsfTransmitterEndpoints(transmitter,
+        this.transmitter = builder.build();
+        this.server.serve(new SsfTransmitterEndpoints(this.transmitter,
                 new FixedTokenSsfReceiverAuthenticator("conformance-suite", ACCESS_TOKEN)));
     }
 

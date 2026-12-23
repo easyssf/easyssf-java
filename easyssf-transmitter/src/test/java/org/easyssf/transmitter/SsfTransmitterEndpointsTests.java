@@ -21,10 +21,9 @@ import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
-import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
-import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.nimbusds.jose.util.JSONArrayUtils;
@@ -46,17 +45,31 @@ class SsfTransmitterEndpointsTests {
 
     private static final SsfSubject USER = SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com"));
 
-    private final DefaultSsfTransmitterMetadataProvider metadataProvider = new DefaultSsfTransmitterMetadataProvider(
-            ISSUER);
+    private SsfTransmitter transmitter;
 
-    private final SsfTransmitter transmitter = new SsfTransmitter(this.metadataProvider, signer);
+    private SsfTransmitterEndpoints endpoints;
 
-    private final SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(this.transmitter,
-            new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+    @BeforeEach
+    void setUp() {
+        use(SsfTransmitterSettings.builder(ISSUER).build());
+    }
+
+    /**
+     * A transmitter with the settings, in place of the one there is: a transmitter does
+     * not change its settings while it runs.
+     */
+    private void use(SsfTransmitterSettings settings) {
+        close();
+        this.transmitter = SsfTransmitter.builder(settings, signer).build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+    }
 
     @AfterEach
     void close() {
-        this.transmitter.close();
+        if (this.transmitter != null) {
+            this.transmitter.close();
+        }
     }
 
     private SsfEndpointResponse call(String method, String path, String query, String authorization, String body) {
@@ -151,7 +164,8 @@ class SsfTransmitterEndpointsTests {
 
     @Test
     void streamOfAnotherReceiverIsNotFound() {
-        SsfStreamConfiguration other = this.transmitter.createStream("other", SsfStreamRequest.poll(List.of(), null));
+        SsfStreamConfiguration other = this.transmitter.streamService()
+            .createStream("other", SsfStreamRequest.poll(List.of(), null));
         assertThat(call("GET", "/streams", "stream_id=" + other.streamId(), null).status()).isEqualTo(404);
         assertThat(call("DELETE", "/streams", "stream_id=" + other.streamId(), null).status()).isEqualTo(404);
         assertThat(call("GET", "/streams", null, null).body()).isEqualTo("[]");
@@ -177,7 +191,7 @@ class SsfTransmitterEndpointsTests {
     void deliveryMethodHasToBeSupported() {
         assertThat(call("POST", "/streams", null, Map.of("delivery", Map.of("method", "urn:example:carrier-pigeon")))
             .status()).isEqualTo(400);
-        this.metadataProvider.setDeliveryMethods(List.of(SsfDeliveryMethod.PUSH));
+        use(SsfTransmitterSettings.builder(ISSUER).deliveryMethods(SsfDeliveryMethod.PUSH).build());
         assertThat(call("POST", "/streams", null, Map.of()).status()).isEqualTo(400);
     }
 
@@ -230,7 +244,9 @@ class SsfTransmitterEndpointsTests {
 
     @Test
     void eventTypesTheTransmitterDoesNotKnowAreLeftOut() {
-        this.transmitter.setEventsSupported(List.of("CaepSessionRevoked", "CaepCredentialChange"));
+        use(SsfTransmitterSettings.builder(ISSUER)
+            .eventsSupported("CaepSessionRevoked", "CaepCredentialChange")
+            .build());
         SsfStreamConfiguration stream = SsfStreamConfiguration.from(json(call("POST", "/streams", null, Map
             .of("events_requested", List.of(SsfEventTypes.CAEP_SESSION_REVOKED, "https://example.com/unknown")))));
         assertThat(stream.eventsSupported()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED,
@@ -381,12 +397,12 @@ class SsfTransmitterEndpointsTests {
     @Test
     void pausedStreamHoldsItsEvents() {
         SsfStreamConfiguration stream = createPollStream();
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
         assertThat(call("POST", "/verify", null, Map.of("stream_id", stream.streamId())).status()).isEqualTo(204);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
         assertThat(poll(stream, Map.of())).isEmpty();
 
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
         assertThat(poll(stream, Map.of())).hasSize(2);
     }
 
@@ -394,18 +410,20 @@ class SsfTransmitterEndpointsTests {
     void disabledStreamDropsItsEvents() {
         SsfStreamConfiguration stream = createPollStream();
         this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
         assertThat(call("POST", "/verify", null, Map.of("stream_id", stream.streamId())).status()).isEqualTo(204);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
         assertThat(poll(stream, Map.of())).isEmpty();
 
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
         assertThat(poll(stream, Map.of())).isEmpty();
     }
 
     @Test
     void streamGetsOnlyItsSubjectsWhenThatIsTheDefault() {
-        this.metadataProvider.setDefaultSubjects(SsfTransmitterMetadataProvider.DEFAULT_SUBJECTS_NONE);
+        use(SsfTransmitterSettings.builder(ISSUER)
+            .defaultSubjects(SsfTransmitterSettings.DEFAULT_SUBJECTS_NONE)
+            .build());
         SsfStreamConfiguration stream = createPollStream();
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
 

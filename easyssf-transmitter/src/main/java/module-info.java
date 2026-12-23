@@ -17,4 +17,5 @@ module org.easyssf.transmitter {
     exports org.easyssf.transmitter.metadata;
     exports org.easyssf.transmitter.set;
     exports org.easyssf.transmitter.stream;
+    exports org.easyssf.transmitter.registry;
 }

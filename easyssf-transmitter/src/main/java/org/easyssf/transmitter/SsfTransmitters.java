@@ -1,54 +1,80 @@
 package org.easyssf.transmitter;
 
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.registry.InMemorySsfTransmitterRegistry;
+import org.easyssf.transmitter.registry.SsfTransmitterRegistrar;
+import org.easyssf.transmitter.registry.SsfTransmitterResolver;
 
 /**
- * The transmitters of an application by their issuer. Most applications have one. An
- * application with tenants has one for each: every tenant is an issuer of its own, with
- * its metadata, its signing key, the events it supports and its streams, reached under a
- * host or a path of its own (SSF 1.0, section 7.2), while the stores, the queue and what
- * pushes may be shared. Transmitters may be added and removed while the application runs.
+ * The transmitters of an application: the one object to find a transmitter by its issuer
+ * and to take transmitters in and out of service, whatever is behind it. Most
+ * applications have one transmitter. An application with tenants has one for each: every
+ * tenant is an issuer of its own, with its settings, its signing key and its streams,
+ * reached under a host or a path of its own (SSF 1.0, section 7.2), while the stores, the
+ * queue and what pushes may be shared.
+ *
+ * <p>
+ * By default the transmitters are held in memory
+ * ({@link InMemorySsfTransmitterRegistry}). An application that keeps its tenants
+ * elsewhere gives its own {@link SsfTransmitterResolver} and
+ * {@link SsfTransmitterRegistrar}, which this delegates to: one that resolves tenants
+ * from a database, one that tells the other instances of the application of a change.
  */
-public final class SsfTransmitters {
+public final class SsfTransmitters implements SsfTransmitterResolver, SsfTransmitterRegistrar {
 
-    private final Map<String, SsfTransmitter> transmitters = new ConcurrentHashMap<>();
+    private final SsfTransmitterResolver resolver;
 
+    private final SsfTransmitterRegistrar registrar;
+
+    /**
+     * Transmitters held in memory.
+     */
+    public SsfTransmitters() {
+        this(new InMemorySsfTransmitterRegistry());
+    }
+
+    private SsfTransmitters(InMemorySsfTransmitterRegistry registry) {
+        this(registry, registry);
+    }
+
+    /**
+     * @param resolver finds the transmitter with an issuer
+     * @param registrar takes transmitters in and out of service; what it registers the
+     * resolver has to find
+     */
+    public SsfTransmitters(SsfTransmitterResolver resolver, SsfTransmitterRegistrar registrar) {
+        SsfAssert.notNull(resolver, "resolver must not be null");
+        SsfAssert.notNull(registrar, "registrar must not be null");
+        this.resolver = resolver;
+        this.registrar = registrar;
+    }
+
+    /**
+     * @return the given transmitters, held in memory
+     */
     public static SsfTransmitters of(SsfTransmitter... transmitters) {
         SsfTransmitters registry = new SsfTransmitters();
         for (SsfTransmitter transmitter : transmitters) {
-            registry.add(transmitter);
+            registry.register(transmitter);
         }
         return registry;
     }
 
-    /**
-     * @throws IllegalArgumentException if there is a transmitter with that issuer already
-     */
-    public void add(SsfTransmitter transmitter) {
-        SsfAssert.notNull(transmitter, "transmitter must not be null");
-        SsfAssert.isTrue(this.transmitters.putIfAbsent(transmitter.getIssuer(), transmitter) == null,
-                "There is a transmitter with the issuer " + transmitter.getIssuer() + " already");
+    @Override
+    public void register(SsfTransmitter transmitter) {
+        this.registrar.register(transmitter);
     }
 
-    /**
-     * Removes the transmitter with the issuer; it is not closed.
-     * @return the transmitter, empty if there was none
-     */
-    public Optional<SsfTransmitter> remove(String issuer) {
-        return Optional.ofNullable((issuer != null) ? this.transmitters.remove(issuer) : null);
+    @Override
+    public Optional<SsfTransmitter> unregister(String issuer) {
+        return this.registrar.unregister(issuer);
     }
 
-    public Optional<SsfTransmitter> forIssuer(String issuer) {
-        return Optional.ofNullable((issuer != null) ? this.transmitters.get(issuer) : null);
-    }
-
-    public List<SsfTransmitter> all() {
-        return List.copyOf(this.transmitters.values());
+    @Override
+    public Optional<SsfTransmitter> resolve(String issuer) {
+        return this.resolver.resolve(issuer);
     }
 
 }

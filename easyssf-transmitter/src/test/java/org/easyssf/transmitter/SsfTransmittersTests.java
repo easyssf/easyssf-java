@@ -4,6 +4,7 @@ import java.net.URI;
 import java.text.ParseException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfEventTypes;
@@ -16,7 +17,9 @@ import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
-import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.registry.InMemorySsfTransmitterRegistry;
+import org.easyssf.transmitter.registry.SsfTransmitterRegistrar;
+import org.easyssf.transmitter.registry.SsfTransmitterResolver;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.junit.jupiter.api.AfterEach;
@@ -66,12 +69,13 @@ class SsfTransmittersTests {
             SsfTransmitters.of(this.acme, this.globex, this.initech), this.authenticator);
 
     private SsfTransmitter transmitter(String issuer, String... eventsSupported) {
-        SsfTransmitter transmitter = new SsfTransmitter(new DefaultSsfTransmitterMetadataProvider(issuer),
-                NimbusSsfSetSigner.generate());
-        transmitter.setStreamStore(this.streamStore);
-        transmitter.setEventQueue(this.eventQueue);
-        transmitter.setEventsSupported(List.of(eventsSupported));
-        return transmitter;
+        // each tenant has its settings and its key; the store and the queue are shared
+        return SsfTransmitter
+            .builder(SsfTransmitterSettings.builder(issuer).eventsSupported(eventsSupported).build(),
+                    NimbusSsfSetSigner.generate())
+            .streamStore(this.streamStore)
+            .eventQueue(this.eventQueue)
+            .build();
     }
 
     @AfterEach
@@ -205,27 +209,106 @@ class SsfTransmittersTests {
     }
 
     @Test
-    void requestWithoutHostIsRoutedByItsPath() {
-        assertThat(call("GET", "/tenants/acme/streams", "token-of-" + ACME, null).status()).isEqualTo(200);
-        assertThat(json(call("GET", "/.well-known/ssf-configuration/tenants/globex", null, null)))
-            .containsEntry("issuer", GLOBEX);
+    void requestWithoutHostIsNotARequest() {
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new SsfEndpointRequest("GET", URI.create("/tenants/acme/streams"), null, null));
     }
 
     @Test
-    void transmittersAreAddedAndRemovedWhileRunning() {
+    void hostIsNotCaseSensitiveAndThePortOfHttpsMayBeNamed() {
+        assertThat(call("GET", "https://SSF.example/tenants/acme/jwks", null, null).status()).isEqualTo(200);
+        assertThat(call("GET", "https://ssf.example:443/tenants/acme/jwks", null, null).status()).isEqualTo(200);
+        assertThat(call("GET", "https://ssf.example:8443/tenants/acme/jwks", null, null).status()).isEqualTo(404);
+    }
+
+    @Test
+    void transmitterOfATenantIsResolvedWhenItIsAskedFor() {
+        List<String> asked = new java.util.ArrayList<>();
+        SsfTransmitterResolver resolver = (issuer) -> {
+            asked.add(issuer);
+            return issuer.equals(ACME) ? Optional.of(this.acme) : Optional.empty();
+        };
+        SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(resolver, this.authenticator);
+
+        assertThat(endpoints.handle(new SsfEndpointRequest("GET", URI.create(ACME + "/jwks"), null, null)).status())
+            .isEqualTo(200);
+        assertThat(endpoints
+            .handle(new SsfEndpointRequest("GET",
+                    URI.create("https://ssf.example/.well-known/ssf-configuration/tenants/acme"), null, null))
+            .status()).isEqualTo(200);
+        assertThat(endpoints
+            .handle(new SsfEndpointRequest("POST", URI.create(ACME + "/poll/stream-1"), "Bearer token-of-" + ACME,
+                    "{}"))
+            .status()).isEqualTo(404);
+        // the issuer is read off the URL: one transmitter is asked for, not all are tried
+        assertThat(asked).containsExactly(ACME, ACME, ACME);
+
+        asked.clear();
+        assertThat(endpoints.handle(new SsfEndpointRequest("GET", URI.create(GLOBEX + "/jwks"), null, null)).status())
+            .isEqualTo(404);
+        assertThat(asked).containsExactly(GLOBEX, "https://ssf.example:443/tenants/globex");
+    }
+
+    @Test
+    void transmittersAreRegisteredAndUnregisteredWhileRunning() {
         SsfTransmitters transmitters = SsfTransmitters.of(this.acme);
-        SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitters, this.authenticator);
+        // the two sides of the registry: one puts transmitters in service, the other
+        // finds them
+        SsfTransmitterRegistrar registrar = transmitters;
+        SsfTransmitterResolver resolver = transmitters;
+        SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(resolver, this.authenticator);
         SsfEndpointRequest request = new SsfEndpointRequest("GET", URI.create(GLOBEX + "/jwks"), null, null);
         assertThat(endpoints.handle(request).status()).isEqualTo(404);
 
-        transmitters.add(this.globex);
+        registrar.register(this.globex);
         assertThat(endpoints.handle(request).status()).isEqualTo(200);
-        assertThat(transmitters.forIssuer(GLOBEX)).containsSame(this.globex);
-        assertThatIllegalArgumentException().isThrownBy(() -> transmitters.add(this.globex));
+        assertThat(transmitters.resolve(GLOBEX)).containsSame(this.globex);
+        assertThatIllegalArgumentException().isThrownBy(() -> registrar.register(this.globex));
 
-        assertThat(transmitters.remove(GLOBEX)).containsSame(this.globex);
+        assertThat(registrar.unregister(GLOBEX)).containsSame(this.globex);
+        assertThat(registrar.unregister(GLOBEX)).isEmpty();
         assertThat(endpoints.handle(request).status()).isEqualTo(404);
-        assertThat(transmitters.all()).containsExactly(this.acme);
+        assertThat(transmitters.resolve(ACME)).containsSame(this.acme);
+    }
+
+    @Test
+    void transmittersDelegateToWhatTheApplicationGivesThem() {
+        InMemorySsfTransmitterRegistry registry = new InMemorySsfTransmitterRegistry();
+        List<String> registered = new java.util.ArrayList<>();
+        SsfTransmitterRegistrar announcing = new SsfTransmitterRegistrar() {
+            @Override
+            public void register(SsfTransmitter transmitter) {
+                registry.register(transmitter);
+                registered.add("+" + transmitter.getIssuer());
+            }
+
+            @Override
+            public Optional<SsfTransmitter> unregister(String issuer) {
+                registered.add("-" + issuer);
+                return registry.unregister(issuer);
+            }
+        };
+        SsfTransmitters transmitters = new SsfTransmitters(registry, announcing);
+
+        assertThat(transmitters.resolve(ACME)).isEmpty();
+        transmitters.register(this.acme);
+        assertThat(transmitters.resolve(ACME)).containsSame(this.acme);
+        assertThat(registry.all()).containsExactly(this.acme);
+        assertThat(transmitters.unregister(ACME)).containsSame(this.acme);
+        assertThat(transmitters.resolve(ACME)).isEmpty();
+        assertThat(registered).containsExactly("+" + ACME, "-" + ACME);
+    }
+
+    @Test
+    void registryInMemoryListsWhatIsRegistered() {
+        InMemorySsfTransmitterRegistry registry = new InMemorySsfTransmitterRegistry();
+        assertThat(registry.all()).isEmpty();
+        registry.register(this.acme);
+        registry.register(this.globex);
+        assertThat(registry.all()).containsExactlyInAnyOrder(this.acme, this.globex);
+        assertThatIllegalArgumentException().isThrownBy(() -> registry.register(this.acme));
+        registry.unregister(ACME);
+        assertThat(registry.all()).containsExactly(this.globex);
     }
 
 }

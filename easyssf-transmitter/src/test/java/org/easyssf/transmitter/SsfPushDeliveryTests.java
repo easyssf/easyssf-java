@@ -2,6 +2,9 @@ package org.easyssf.transmitter;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -10,12 +13,13 @@ import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
+import org.easyssf.transmitter.delivery.SsfEventDispatcher;
 import org.easyssf.transmitter.delivery.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.SsfSetPusher.Result;
-import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.nimbusds.jwt.SignedJWT;
@@ -34,16 +38,13 @@ class SsfPushDeliveryTests {
 
     private static final SsfSubject USER = SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com"));
 
-    private final SsfTransmitter transmitter = new SsfTransmitter(
-            new DefaultSsfTransmitterMetadataProvider("https://transmitter.example"), signer);
-
     private final RecordingSetPusher pusher = new RecordingSetPusher();
 
-    @BeforeEach
-    void setUp() {
-        this.transmitter.setPusher(this.pusher);
-        this.transmitter.setPushExecutor(Runnable::run);
-    }
+    private final SsfTransmitter transmitter = SsfTransmitter
+        .builder(SsfTransmitterSettings.builder("https://transmitter.example").build(), signer)
+        .pusher(this.pusher)
+        .pushExecutor(Runnable::run)
+        .build();
 
     @AfterEach
     void close() {
@@ -51,8 +52,9 @@ class SsfPushDeliveryTests {
     }
 
     private SsfStreamConfiguration createPushStream(String authorizationHeader) {
-        return this.transmitter.createStream("receiver",
-                SsfStreamRequest.push(ENDPOINT, authorizationHeader, List.of("CaepSessionRevoked"), null));
+        return this.transmitter.streamService()
+            .createStream("receiver",
+                    SsfStreamRequest.push(ENDPOINT, authorizationHeader, List.of("CaepSessionRevoked"), null));
     }
 
     private String publish() {
@@ -66,23 +68,23 @@ class SsfPushDeliveryTests {
     @Test
     void nothingIsPushedToAPausedStream() {
         SsfStreamConfiguration stream = createPushStream(null);
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
         publish();
-        this.transmitter.requestVerification("receiver", stream.streamId(), "abc");
+        this.transmitter.streamService().requestVerification("receiver", stream.streamId(), "abc");
         assertThat(this.pusher.pushes).isEmpty();
 
         // what was held is pushed once the stream is enabled again
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
         assertThat(this.pusher.pushes).hasSize(2);
     }
 
     @Test
     void nothingIsPushedToADisabledStream() {
         SsfStreamConfiguration stream = createPushStream(null);
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
         this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
-        this.transmitter.requestVerification("receiver", stream.streamId(), "abc");
-        this.transmitter.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        this.transmitter.streamService().requestVerification("receiver", stream.streamId(), "abc");
+        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
         assertThat(this.pusher.pushes).isEmpty();
     }
 
@@ -91,7 +93,7 @@ class SsfPushDeliveryTests {
         SsfStreamConfiguration stream = createPushStream(null);
         this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
         publish();
-        this.transmitter.deleteStream("receiver", stream.streamId());
+        this.transmitter.streamService().deleteStream("receiver", stream.streamId());
         this.pusher.result = Result.accepted(202);
         createPushStream(null);
         publish();
@@ -144,13 +146,57 @@ class SsfPushDeliveryTests {
 
     @Test
     void streamThatBecomesPushedGetsWhatWaited() {
-        SsfStreamConfiguration stream = this.transmitter.createStream("receiver",
-                SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+        SsfStreamConfiguration stream = this.transmitter.streamService()
+            .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         publish();
         assertThat(this.pusher.pushes).isEmpty();
-        this.transmitter.updateStream("receiver", stream.streamId(),
-                SsfStreamRequest.builder().delivery(SsfStreamDelivery.push(ENDPOINT)).build());
+        this.transmitter.streamService()
+            .updateStream("receiver", stream.streamId(),
+                    SsfStreamRequest.builder().delivery(SsfStreamDelivery.push(ENDPOINT)).build());
         assertThat(this.pusher.pushes).hasSize(1);
+    }
+
+    @Test
+    void dispatcherOfTheApplicationIsUsedAndStaysItsOwn() {
+        InMemorySsfStreamStore streamStore = new InMemorySsfStreamStore();
+        InMemorySsfEventQueue eventQueue = new InMemorySsfEventQueue();
+        RecordingSetPusher pusher = new RecordingSetPusher();
+        List<String> dispatched = new java.util.ArrayList<>();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        SsfTransmitterSettings settings = SsfTransmitterSettings.builder("https://other.example").build();
+        // a dispatcher of the application's own: here one that notes what it dispatches
+        SsfEventDispatcher dispatcher = new SsfEventDispatcher(SsfEventDispatcher.builder(settings.issuer(), signer)
+            .streamStore(streamStore)
+            .eventQueue(eventQueue)
+            .pusher(pusher)
+            .pushExecutor(Runnable::run)) {
+            @Override
+            public List<String> dispatch(String eventType, SsfSubject subject, Map<String, Object> payload) {
+                dispatched.add(eventType);
+                return super.dispatch(eventType, subject, payload);
+            }
+        };
+        SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer)
+            .streamStore(streamStore)
+            .eventQueue(eventQueue)
+            .dispatcher(dispatcher)
+            .build();
+        try {
+            transmitter.streamService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
+            assertThat(transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+            assertThat(dispatched).hasSize(1);
+            assertThat(pusher.pushes).hasSize(1);
+
+            // closing the transmitter leaves a dispatcher it was given alone
+            transmitter.close();
+            assertThat(dispatcher.dispatch("CaepSessionRevoked", USER, null)).hasSize(1);
+            assertThat(pusher.pushes).hasSize(2);
+        }
+        finally {
+            dispatcher.close();
+            executor.shutdown();
+        }
     }
 
 }

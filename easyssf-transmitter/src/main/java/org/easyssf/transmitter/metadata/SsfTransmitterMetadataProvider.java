@@ -3,39 +3,31 @@ package org.easyssf.transmitter.metadata;
 import java.net.URI;
 
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
+import org.easyssf.transmitter.SsfTransmitterSettings;
 
 /**
- * Provides the transmitter configuration metadata (SSF 1.0, section 7.1) a transmitter
- * publishes and acts by: its issuer, where its endpoints are, the delivery methods it
- * offers and which subjects a stream gets by default. The transmitter itself knows
- * nothing of HTTP paths; an implementation belongs to whatever serves the endpoints.
+ * Makes the transmitter configuration metadata (SSF 1.0, section 7.1) a transmitter
+ * publishes out of its settings, and says where its endpoints are. The transmitter itself
+ * knows nothing of HTTP paths; an implementation belongs to whatever serves the
+ * endpoints. It keeps no state of a transmitter and may be shared by several.
  */
 public interface SsfTransmitterMetadataProvider {
 
     /**
-     * A stream gets the events of all subjects ({@code default_subjects}, SSF 1.0,
-     * section 7.1).
+     * @param settings the settings of the transmitter
+     * @return its metadata: the issuer, the endpoints, and what the settings say of
+     * delivery methods, authorization schemes and default subjects
      */
-    String DEFAULT_SUBJECTS_ALL = "ALL";
-
-    /**
-     * A stream gets the events of the subjects that were added to it.
-     */
-    String DEFAULT_SUBJECTS_NONE = "NONE";
-
-    /**
-     * @return the metadata, with an {@code issuer}; read anew whenever it is needed, so
-     * it may change while the transmitter runs
-     */
-    SsfTransmitterMetadata getMetadata();
+    SsfTransmitterMetadata getMetadata(SsfTransmitterSettings settings);
 
     /**
      * The poll endpoint (RFC 8936) of a stream, which is not part of the metadata: a
      * receiver learns it from the {@code delivery} of its stream (SSF 1.0, section
      * 6.1.2).
+     * @param settings the settings of the transmitter the stream belongs to
      * @param streamId the identifier of the stream
      * @return where the receiver polls the stream, an https URL
      */
-    URI getPollEndpoint(String streamId);
+    URI getPollEndpoint(SsfTransmitterSettings settings, String streamId);
 
 }

@@ -11,8 +11,9 @@ import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 
 /**
- * Keeps the registrations in memory, as the streams that follow each subject: they are
- * gone when the process ends, and each instance of the application has its own.
+ * Keeps the registrations in memory, as the streams that follow or leave out each
+ * subject: they are gone when the process ends, and each instance of the application has
+ * its own.
  */
 public class InMemorySsfStreamSubjectStore implements SsfStreamSubjectStore {
 
@@ -20,19 +21,21 @@ public class InMemorySsfStreamSubjectStore implements SsfStreamSubjectStore {
     private final ReentrantLock lock = new ReentrantLock();
 
     /**
-     * the identifiers of the streams a subject is registered with, by issuer and subject
+     * the streams a subject is registered with and in which way, by issuer and subject
      */
-    private final Map<Subject, Set<String>> streams = new HashMap<>();
+    private final Map<Subject, Map<String, Kind>> registrations = new HashMap<>();
 
     @Override
-    public void add(String issuer, String streamId, Map<String, Object> subject) {
+    public void register(String issuer, String streamId, Map<String, Object> subject, Kind kind) {
         SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.hasText(streamId, "streamId must not be empty");
         SsfAssert.notNull(subject, "subject must not be null");
+        SsfAssert.notNull(kind, "kind must not be null");
         this.lock.lock();
         try {
-            this.streams.computeIfAbsent(new Subject(issuer, SsfCollections.copyOf(subject)), (key) -> new HashSet<>())
-                .add(streamId);
+            this.registrations
+                .computeIfAbsent(new Subject(issuer, SsfCollections.copyOf(subject)), (key) -> new HashMap<>())
+                .put(streamId, kind);
         }
         finally {
             this.lock.unlock();
@@ -40,16 +43,16 @@ public class InMemorySsfStreamSubjectStore implements SsfStreamSubjectStore {
     }
 
     @Override
-    public boolean remove(String issuer, String streamId, Map<String, Object> subject) {
+    public boolean unregister(String issuer, String streamId, Map<String, Object> subject) {
         this.lock.lock();
         try {
             Subject key = new Subject(issuer, subject);
-            Set<String> streams = this.streams.get(key);
-            if (streams == null || !streams.remove(streamId)) {
+            Map<String, Kind> streams = this.registrations.get(key);
+            if (streams == null || streams.remove(streamId) == null) {
                 return false;
             }
             if (streams.isEmpty()) {
-                this.streams.remove(key);
+                this.registrations.remove(key);
             }
             return true;
         }
@@ -59,12 +62,17 @@ public class InMemorySsfStreamSubjectStore implements SsfStreamSubjectStore {
     }
 
     @Override
-    public Set<String> findStreams(String issuer, Collection<Map<String, Object>> subjects) {
+    public Set<String> findStreams(String issuer, Collection<Map<String, Object>> subjects, Kind kind) {
         this.lock.lock();
         try {
             Set<String> found = new HashSet<>();
             for (Map<String, Object> subject : subjects) {
-                found.addAll(this.streams.getOrDefault(new Subject(issuer, subject), Set.of()));
+                this.registrations.getOrDefault(new Subject(issuer, subject), Map.of())
+                    .forEach((streamId, registered) -> {
+                        if (registered == kind) {
+                            found.add(streamId);
+                        }
+                    });
             }
             return found;
         }
@@ -77,8 +85,8 @@ public class InMemorySsfStreamSubjectStore implements SsfStreamSubjectStore {
     public void clear(String issuer, String streamId) {
         this.lock.lock();
         try {
-            this.streams.entrySet()
-                .removeIf((entry) -> entry.getKey().issuer().equals(issuer) && entry.getValue().remove(streamId)
+            this.registrations.entrySet()
+                .removeIf((entry) -> entry.getKey().issuer().equals(issuer) && entry.getValue().remove(streamId) != null
                         && entry.getValue().isEmpty());
         }
         finally {

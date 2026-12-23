@@ -20,7 +20,10 @@ receiver authentication beyond one fixed token, a web framework. See [Limits](#l
 ## Using it
 
 ```java
-SsfTransmitter transmitter = new SsfTransmitter(new DefaultSsfTransmitterMetadataProvider("https://idp.example"), NimbusSsfSetSigner.generate());
+SsfTransmitterSettings settings = SsfTransmitterSettings.builder("https://idp.example")
+    .eventsSupported("CaepSessionRevoked", "CaepCredentialChange")
+    .build();
+SsfTransmitter transmitter = SsfTransmitter.builder(settings, NimbusSsfSetSigner.generate()).build();
 SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitter,
         new FixedTokenSsfReceiverAuthenticator("receiver", accessToken));
 
@@ -28,6 +31,12 @@ SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitter,
 transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", Map.of("reason_admin", Map.of("en", "Logged out"))),
         SsfSubject.from(SsfSubjectIdentifiers.issSub("https://idp.example", userId)));
 ```
+
+`SsfTransmitterSettings` is what makes one transmitter differ from another: its issuer, the events
+it supports, the delivery methods it offers, which subjects a stream gets by default, the audience
+of its SETs. Both the metadata it publishes and how it behaves follow from them. What a transmitter
+works with (stores, queue, pusher, executor, clock) is given to its builder; a transmitter does not
+change once it is built.
 
 `SsfTransmitterEndpoints.handle` takes a request (method, URL, `Authorization`, body) and
 returns status, headers and body; whatever serves HTTP hands it every request below the issuer and
@@ -52,34 +61,47 @@ section 7.2):
 
 ```java
 SsfTransmitters transmitters = new SsfTransmitters();
-transmitters.add(transmitterFor("https://ssf.example/tenants/acme"));
-transmitters.add(transmitterFor("https://globex.ssf.example"));
+for (SsfTransmitterSettings tenant : settingsOfTheTenants) {
+    transmitters.register(SsfTransmitter.builder(tenant, signerOf(tenant))
+        .streamStore(streamStore)       // shared
+        .subjectStore(subjectStore)
+        .eventQueue(eventQueue)
+        .build());
+}
 SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitters, authenticator);
 
-transmitters.forIssuer(issuerOf(tenant)).orElseThrow().publish(event, subject);
+transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 ```
 
 - A request goes to the transmitter whose issuer its URL is below, so `SsfEndpointRequest` takes
-  the URL as the receiver called it, with scheme and host. A URL without host is matched by its
-  path.
+  the URL as the receiver called it, with scheme and host. The issuer is read off the URL, not
+  searched for.
+- `SsfTransmitters` is the one object to find and to register transmitters. It holds them in
+  memory unless it is given the application's own `SsfTransmitterResolver` and
+  `SsfTransmitterRegistrar`: for many tenants, or tenants that come and go, a resolver that finds
+  the transmitter with an issuer when it is asked for, from a database for example.
 - The transmitters may share one stream store, one queue and one pusher. Every operation of
   `SsfStreamStore` and `SsfEventQueue` names the issuer, and a stream identifier is unique for
   its issuer only: an event published for one tenant does not reach the streams of another, and a
   receiver of one tenant cannot read a stream of another by its identifier.
 - `SsfReceiverAuthenticator` is asked with the issuer that is called: a token for one tenant is
   not a token for another, and a receiver name is unique for one transmitter only.
-- Transmitters can be added and removed while the application runs.
+- Transmitters are registered and unregistered while the application runs.
 
 ## The parts
 
 | Part | Does | Replace it to |
 |---|---|---|
-| `SsfTransmitter` | The operations of the stream management API without HTTP, and `publish` | |
-| `SsfTransmitterMetadataProvider`, default implementation | The metadata the transmitter publishes and acts by: issuer, endpoints, delivery methods, default subjects | publish other endpoint locations or more members |
+| `SsfTransmitter` | One issuer: its settings, metadata and keys, `publish`, and the poll endpoint | |
+| `SsfStreamService` | The operations of the stream management API without HTTP: streams, status, subjects, verification | |
+| `SsfEventDispatcher` | Gets an event to the streams it is for: which streams, a signed SET for each, into the queue, start of the push | |
+| `SsfTransmitterSettings` | Issuer, supported events, delivery methods, default subjects, audience: what differs between tenants | |
+| `SsfTransmitterMetadataProvider`, default implementation | Makes the metadata out of the settings and says where the endpoints are; stateless | publish other endpoint locations or more members |
 | `SsfSetSigner`, `NimbusSsfSetSigner` | Signs SETs, publishes the keys | sign in a KMS or HSM |
 | `SsfSetFactory` | The claims of a SET; `SubjectCompatibilityMode.LEGACY` for receivers of the drafts | |
 | `SsfStreamStore`, in memory | Streams with their status, when they were created and changed, and attributes of the application, by issuer | keep streams in a database |
-| `SsfStreamSubjectStore`, in memory | Which stream follows which subject, asked from the subject | keep thousands of subjects in a database, or at the user as an identity provider does |
+| `SsfStreamSubjectStore`, in memory | Which stream follows or leaves out which subject, asked from the subject | keep thousands of registrations in a database, or at the user as an identity provider does |
+| `SsfStreamEventFilter`, accepts all | Whether an event about a subject is one for a stream at all | say which receiver may learn of which subject |
 | `SsfEventQueue`, in memory | The SETs of each stream that wait for delivery, by issuer | a transactional outbox |
 | `SsfSetPusher`, `JdkSsfSetPusher` | One RFC 8935 request | use another HTTP client, trust other certificates |
 | `SsfReceiverAuthenticator`, fixed token | Tells which receiver is calling which transmitter | validate OAuth 2.0 access tokens |
@@ -113,11 +135,18 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
 - Members the transmitter supplies (`iss`, `aud`, `events_supported`, `events_delivered`) are
   ignored on create and have to match on update and replace (SSF 1.0, sections 8.1.1.3 and
   8.1.1.4).
-- Subjects only matter with `default_subjects` `NONE` in the metadata
-  (`DefaultSsfTransmitterMetadataProvider.setDefaultSubjects`), and matching is simplified: a
-  stream gets an event when it was given the subject of the event, one of the members of a
-  complex subject, or a complex subject made of some of its members. The transmitter asks the
-  subject store for exactly those, so the store compares whole subjects and never matches.
+- Subject matching is simplified. A registration counts for an event when it is about the
+  subject of the event, one of the members of a complex subject, or a complex subject made of
+  some of its members. With `default_subjects` `NONE` a stream gets the events of the subjects
+  its receiver added; with `ALL` it gets all but the ones its receiver removed (SSF 1.0, section
+  7.1). The transmitter asks the subject store for exactly those subjects, so the store compares
+  whole subjects and never matches.
+- Whether a receiver may learn of a subject at all is not decided by the library: with `ALL`
+  every stream gets the events of every subject unless an `SsfStreamEventFilter` says otherwise.
+- The event is not checked against its subject: the application has to publish a subject that
+  fits the event type and, for CAEP, one in `email` or `iss_sub` format if its receivers follow
+  the interoperability profile.
+- The `verified` member of an add-subject request is ignored.
 - No `stream-updated` event: the transmitter never changes the status of a stream by itself.
 
 ## Tests
@@ -130,7 +159,9 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
 - `SsfSetRoundTripTests`: SETs of every family, built and signed here, verified by the
   `NimbusSsfSetVerifier` of the receiver.
 - `SsfTransmitterEndpointsTests`, `SsfPushDeliveryTests`: the protocol without HTTP.
-- `SsfStreamSubjectStoreTests`: which stream gets the events of which subject.
+- `SsfStreamSubjectStoreTests`, `SsfSubjectExclusionTests`: which stream gets the events of which
+  subject, where streams follow subjects and where they leave them out.
+- `SsfStreamEventFilterTests`: what the application's filter keeps from a stream.
 - `SsfTransmittersTests`: three tenants that share their store and queue, two by path and one by
   host, and what one of them must not see of another.
 - `SsfTransmitterReceiverTests`: the receiver of `easyssf-receiver` registers its stream at the

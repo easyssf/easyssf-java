@@ -37,7 +37,6 @@ import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
 import org.easyssf.transmitter.delivery.JdkSsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
-import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,15 +91,16 @@ class SsfTransmitterReceiverTests {
         TestTlsIdentity tls = TestTlsIdentity.create(this.directory, "localhost");
 
         this.server = new TestTransmitterServer(tls.sslContext(), 0);
-        this.transmitter = new SsfTransmitter(
-                new DefaultSsfTransmitterMetadataProvider(this.server.issuer("localhost")),
-                NimbusSsfSetSigner.generate());
-        this.transmitter.setEventQueue(this.queue);
-        this.transmitter.setAudience((receiver) -> List.of("https://receiver.example"));
-        this.transmitter.setPusher(new JdkSsfSetPusher(HttpClient.newBuilder()
-            .sslContext(TestTlsIdentity.trusting(tls))
-            .connectTimeout(Duration.ofSeconds(5))
-            .build()));
+        SsfTransmitterSettings settings = SsfTransmitterSettings.builder(this.server.issuer("localhost"))
+            .audience((receiver) -> List.of("https://receiver.example"))
+            .build();
+        this.transmitter = SsfTransmitter.builder(settings, NimbusSsfSetSigner.generate())
+            .eventQueue(this.queue)
+            .pusher(new JdkSsfSetPusher(HttpClient.newBuilder()
+                .sslContext(TestTlsIdentity.trusting(tls))
+                .connectTimeout(Duration.ofSeconds(5))
+                .build()))
+            .build();
         this.server.serve(new SsfTransmitterEndpoints(this.transmitter,
                 new FixedTokenSsfReceiverAuthenticator("receiver", ACCESS_TOKEN)));
 

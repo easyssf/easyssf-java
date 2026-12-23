@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -25,7 +27,7 @@ import org.slf4j.LoggerFactory;
  * something happens on the stream. There is no timer and no backoff: that is the business
  * of a transactional outbox.
  */
-public class SsfPushDelivery {
+public class SsfPushDelivery implements AutoCloseable {
 
     private static final Logger logger = LoggerFactory.getLogger(SsfPushDelivery.class);
 
@@ -37,14 +39,33 @@ public class SsfPushDelivery {
 
     private final Executor executor;
 
+    /** whether the executor was created here and is shut down with this */
+    private final boolean ownsExecutor;
+
     /**
      * one drain per stream at a time keeps the order; locks rather than synchronized,
      * which pins virtual threads before JDK 24
      */
     private final Map<Stream, ReentrantLock> draining = new ConcurrentHashMap<>();
 
+    /**
+     * Pushes on virtual threads of its own, one per task, which {@link #close()} ends.
+     */
+    public SsfPushDelivery(SsfStreamStore streamStore, SsfEventQueue eventQueue, SsfSetPusher pusher) {
+        this(streamStore, eventQueue, pusher, Executors.newVirtualThreadPerTaskExecutor(), true);
+    }
+
+    /**
+     * @param executor the executor SETs are pushed on; it is the caller's and not closed
+     * with this
+     */
     public SsfPushDelivery(SsfStreamStore streamStore, SsfEventQueue eventQueue, SsfSetPusher pusher,
             Executor executor) {
+        this(streamStore, eventQueue, pusher, executor, false);
+    }
+
+    private SsfPushDelivery(SsfStreamStore streamStore, SsfEventQueue eventQueue, SsfSetPusher pusher,
+            Executor executor, boolean ownsExecutor) {
         SsfAssert.notNull(streamStore, "streamStore must not be null");
         SsfAssert.notNull(eventQueue, "eventQueue must not be null");
         SsfAssert.notNull(pusher, "pusher must not be null");
@@ -53,6 +74,18 @@ public class SsfPushDelivery {
         this.eventQueue = eventQueue;
         this.pusher = pusher;
         this.executor = executor;
+        this.ownsExecutor = ownsExecutor;
+    }
+
+    /**
+     * Stops pushing: the executor is shut down if it is this delivery's own. What waits
+     * for delivery stays in the queue.
+     */
+    @Override
+    public void close() {
+        if (this.ownsExecutor && this.executor instanceof ExecutorService own) {
+            own.shutdown();
+        }
     }
 
     /**
