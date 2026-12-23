@@ -1,6 +1,7 @@
 package org.easyssf.transmitter;
 
 import java.net.URI;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -41,6 +42,7 @@ import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfStreamMetadata;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.slf4j.Logger;
@@ -92,6 +94,8 @@ public class SsfTransmitter implements AutoCloseable {
     private SsfSetPusher pusher = new JdkSsfSetPusher();
 
     private SsfSetFactory setFactory = new SsfSetFactory();
+
+    private InstantSource clock = InstantSource.system();
 
     /** the executor this transmitter created and closes, {@code null} if one was set */
     private ExecutorService ownExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -163,6 +167,14 @@ public class SsfTransmitter implements AutoCloseable {
         SsfAssert.notNull(pusher, "pusher must not be null");
         this.pusher = pusher;
         wire();
+    }
+
+    /**
+     * Sets the clock the transmitter notes at a stream when it was created and changed.
+     */
+    public void setClock(InstantSource clock) {
+        SsfAssert.notNull(clock, "clock must not be null");
+        this.clock = clock;
     }
 
     public void setSetFactory(SsfSetFactory setFactory) {
@@ -259,6 +271,7 @@ public class SsfTransmitter implements AutoCloseable {
             SsfEventStream stream = SsfEventStream.builder(receiver)
                 .configuration(configuration(streamId, receiver, request))
                 .request(request)
+                .metadata(SsfStreamMetadata.createdAt(this.clock.instant()))
                 .build();
             this.streamStore.save(stream);
             logger.info("Created stream " + streamId + " of receiver " + receiver + " ("
@@ -314,6 +327,7 @@ public class SsfTransmitter implements AutoCloseable {
             changed = stream.toBuilder()
                 .configuration(configuration(stream.streamId(), receiver, supplied))
                 .request(supplied)
+                .metadata(stream.metadata().withUpdatedAt(this.clock.instant()))
                 .build();
             this.streamStore.save(changed);
         }
@@ -359,7 +373,11 @@ public class SsfTransmitter implements AutoCloseable {
         this.streams.lock();
         SsfEventStream changed;
         try {
-            changed = stream(receiver, streamId).toBuilder().status(status, reason).build();
+            SsfEventStream stream = stream(receiver, streamId);
+            changed = stream.toBuilder()
+                .status(status, reason)
+                .metadata(stream.metadata().withUpdatedAt(this.clock.instant()))
+                .build();
             this.streamStore.save(changed);
         }
         finally {

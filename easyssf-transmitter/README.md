@@ -78,7 +78,7 @@ transmitters.forIssuer(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfTransmitterMetadataProvider`, default implementation | The metadata the transmitter publishes and acts by: issuer, endpoints, delivery methods, default subjects | publish other endpoint locations or more members |
 | `SsfSetSigner`, `NimbusSsfSetSigner` | Signs SETs, publishes the keys | sign in a KMS or HSM |
 | `SsfSetFactory` | The claims of a SET; `SubjectCompatibilityMode.LEGACY` for receivers of the drafts | |
-| `SsfStreamStore`, in memory | Streams with their status and subjects, by issuer | keep streams in a database |
+| `SsfStreamStore`, in memory | Streams with their status, when they were created and changed, and attributes of the application, by issuer | keep streams in a database |
 | `SsfStreamSubjectStore`, in memory | Which stream follows which subject, asked from the subject | keep thousands of subjects in a database, or at the user as an identity provider does |
 | `SsfEventQueue`, in memory | The SETs of each stream that wait for delivery, by issuer | a transactional outbox |
 | `SsfSetPusher`, `JdkSsfSetPusher` | One RFC 8935 request | use another HTTP client, trust other certificates |

@@ -11,7 +11,8 @@ import org.easyssf.core.support.SsfAssert;
 
 /**
  * An event stream as a transmitter keeps it: its configuration, what the receiver asked
- * for and its status. The subjects of a stream, of which there may be thousands, are not
+ * for, its status, and the {@link SsfStreamMetadata metadata} only the transmitter and
+ * the application see. The subjects of a stream, of which there may be thousands, are not
  * part of it: they are in the {@link SsfStreamSubjectStore}. Immutable; a change is a new
  * stream built {@link #toBuilder() from this one}.
  */
@@ -25,18 +26,22 @@ public final class SsfEventStream {
 
     private final SsfStreamStatus status;
 
+    private final SsfStreamMetadata metadata;
+
     private SsfEventStream(Builder builder) {
         SsfAssert.hasText(builder.receiver, "receiver must not be empty");
         SsfAssert.notNull(builder.configuration, "configuration must not be null");
         SsfAssert.hasText(builder.configuration.streamId(), "configuration must have a stream_id");
         SsfAssert.hasText(builder.configuration.issuer(), "configuration must have an issuer");
         SsfAssert.notNull(builder.request, "request must not be null");
+        SsfAssert.notNull(builder.metadata, "metadata must not be null");
         this.receiver = builder.receiver;
         this.configuration = builder.configuration;
         this.request = builder.request;
         // SSF 1.0, section 8.1.2: a stream is enabled unless something else is said
         this.status = (builder.status != null) ? builder.status
                 : new SsfStreamStatus(builder.configuration.streamId(), SsfStreamStatus.ENABLED, null);
+        this.metadata = builder.metadata;
     }
 
     /**
@@ -52,7 +57,10 @@ public final class SsfEventStream {
      * @return a builder with everything of this stream, to change some of it
      */
     public Builder toBuilder() {
-        return new Builder(this.receiver).configuration(this.configuration).request(this.request).status(this.status);
+        return new Builder(this.receiver).configuration(this.configuration)
+            .request(this.request)
+            .status(this.status)
+            .metadata(this.metadata);
     }
 
     /**
@@ -82,6 +90,14 @@ public final class SsfEventStream {
      */
     public SsfStreamStatus status() {
         return this.status;
+    }
+
+    /**
+     * What the transmitter and the application note at the stream for themselves; not
+     * part of what the receiver reads.
+     */
+    public SsfStreamMetadata metadata() {
+        return this.metadata;
     }
 
     /**
@@ -118,12 +134,12 @@ public final class SsfEventStream {
     public boolean equals(Object other) {
         return other instanceof SsfEventStream stream && this.receiver.equals(stream.receiver)
                 && this.configuration.equals(stream.configuration) && this.request.equals(stream.request)
-                && this.status.equals(stream.status);
+                && this.status.equals(stream.status) && this.metadata.equals(stream.metadata);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.receiver, this.configuration, this.request, this.status);
+        return Objects.hash(this.receiver, this.configuration, this.request, this.status, this.metadata);
     }
 
     /**
@@ -132,7 +148,7 @@ public final class SsfEventStream {
     @Override
     public String toString() {
         return "SsfEventStream[receiver=" + this.receiver + ", configuration=" + this.configuration + ", status="
-                + this.status.status() + "]";
+                + this.status.status() + ", metadata=" + this.metadata + "]";
     }
 
     /**
@@ -147,6 +163,8 @@ public final class SsfEventStream {
         private SsfStreamRequest request;
 
         private SsfStreamStatus status;
+
+        private SsfStreamMetadata metadata;
 
         private Builder(String receiver) {
             this.receiver = receiver;
@@ -185,6 +203,15 @@ public final class SsfEventStream {
         public Builder status(String status, String reason) {
             SsfAssert.notNull(this.configuration, "set the configuration before the status");
             return status(new SsfStreamStatus(this.configuration.streamId(), status, reason));
+        }
+
+        /**
+         * @param metadata what the transmitter and the application note at the stream:
+         * when it was created and changed, and attributes of the application
+         */
+        public Builder metadata(SsfStreamMetadata metadata) {
+            this.metadata = metadata;
+            return this;
         }
 
         public SsfEventStream build() {
