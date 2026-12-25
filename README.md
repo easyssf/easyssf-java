@@ -48,6 +48,7 @@ easyssf 0.8.0.
 | `easyssf-test-conformance-transmitter` | Runs the suite's SSF transmitter test plans against a transmitter under test. Not published yet. | `easyssf-test-conformance`, JUnit |
 | [`easyssf-receiver-spring-boot-conformance-tests`](easyssf-receiver-spring-boot-conformance-tests) | The Spring Boot receiver under test and the four plan tests for it. | |
 | [`easyssf-transmitter`](easyssf-transmitter) | A minimal transmitter that keeps everything in memory, with poll and push delivery. A proof of concept, not published. | `easyssf-core`, Nimbus JOSE + JWT, SLF4J |
+| [`easyssf-transmitter-spring-boot-starter`](easyssf-transmitter-spring-boot-starter) | Spring Boot starter for that transmitter: properties, the endpoints in Spring MVC, Spring Security. Not published. | `easyssf-transmitter`, Spring Boot 4.2 |
 
 ## What it does
 

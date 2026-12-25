@@ -1,0 +1,608 @@
+package org.easyssf.transmitter.spring.boot;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfProfile;
+import org.easyssf.transmitter.SsfTransmitterSettings;
+import org.easyssf.transmitter.auth.SsfReceiverAccess;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.core.io.Resource;
+import org.springframework.util.unit.DataSize;
+
+/**
+ * Configuration properties for the OpenID Shared Signals Framework (SSF) transmitter of
+ * the application: one transmitter, the one with the {@link #getIssuer() issuer}. An
+ * application with a transmitter for each of its tenants declares them as beans instead.
+ */
+@ConfigurationProperties("easyssf.transmitter")
+public class SsfTransmitterProperties {
+
+    /**
+     * Whether the SSF transmitter is enabled.
+     */
+    private boolean enabled = true;
+
+    /**
+     * The issuer of the transmitter, an https URL without query and fragment: the 'iss'
+     * of its SETs and the URL its endpoints are below, as the receivers reach them.
+     * Without it the application has no transmitter of its own configuration.
+     */
+    private String issuer;
+
+    /**
+     * The event types the transmitter can deliver, as URIs or aliases such as
+     * 'CaepSessionRevoked'. Defaults to all event types easyssf knows.
+     */
+    private List<String> eventsSupported = new ArrayList<>();
+
+    /**
+     * The delivery methods a receiver may ask for.
+     */
+    private Set<SsfDeliveryMethod> deliveryMethods = EnumSet.allOf(SsfDeliveryMethod.class);
+
+    /**
+     * The versions of the protocol the transmitter speaks. With 'sse-caep' it publishes
+     * the legacy metadata at /.well-known/sse-configuration as well, and the receivers
+     * with that profile get streams and SETs of the drafts before SSF 1.0, which Apple
+     * Business Manager needs.
+     */
+    private Set<SsfProfile> profiles = EnumSet.of(SsfProfile.SSF_1_0);
+
+    /**
+     * Which subjects a new stream gets the events of: 'all' but the ones its receiver
+     * removes, or 'none' but the ones its receiver adds (SSF 1.0, section 7.1).
+     */
+    private DefaultSubjects defaultSubjects = DefaultSubjects.ALL;
+
+    /**
+     * The 'spec_urn' values of the authorization schemes the transmitter publishes in its
+     * metadata (SSF 1.0, section 7.1.1). Defaults to bearer tokens, RFC 6750.
+     */
+    private List<String> authorizationSchemes = new ArrayList<>(List.of("urn:ietf:rfc:6750"));
+
+    /**
+     * The most SETs one poll response carries.
+     */
+    private int maxPollEvents = 100;
+
+    /**
+     * The receivers that may call the transmitter, by name: with a fixed token each, or
+     * as clients of the authorization server the application is. Without any, and without
+     * an authorization server or an SsfReceiverAuthenticator bean, every request to the
+     * stream management API is answered with 401.
+     */
+    private final Map<String, Receiver> receivers = new LinkedHashMap<>();
+
+    private final Signing signing = new Signing();
+
+    private final Endpoints endpoints = new Endpoints();
+
+    private final AuthorizationServer authorizationServer = new AuthorizationServer();
+
+    private final Oauth2 oauth2 = new Oauth2();
+
+    /**
+     * Aliases for event type URIs, e.g. 'AcmeLogin: https://events.acme.example/login',
+     * usable wherever an event type is named: in 'events-supported', for a receiver, and
+     * when an event is published. They add to the built-in aliases of the SSF, CAEP and
+     * RISC event types and cannot redefine one.
+     */
+    private final Map<String, String> eventAliases = new LinkedHashMap<>();
+
+    public boolean isEnabled() {
+        return this.enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public String getIssuer() {
+        return this.issuer;
+    }
+
+    public void setIssuer(String issuer) {
+        this.issuer = issuer;
+    }
+
+    public List<String> getEventsSupported() {
+        return this.eventsSupported;
+    }
+
+    public void setEventsSupported(List<String> eventsSupported) {
+        this.eventsSupported = eventsSupported;
+    }
+
+    public Set<SsfDeliveryMethod> getDeliveryMethods() {
+        return this.deliveryMethods;
+    }
+
+    public void setDeliveryMethods(Set<SsfDeliveryMethod> deliveryMethods) {
+        this.deliveryMethods = deliveryMethods;
+    }
+
+    public Set<SsfProfile> getProfiles() {
+        return this.profiles;
+    }
+
+    public void setProfiles(Set<SsfProfile> profiles) {
+        this.profiles = profiles;
+    }
+
+    public DefaultSubjects getDefaultSubjects() {
+        return this.defaultSubjects;
+    }
+
+    public void setDefaultSubjects(DefaultSubjects defaultSubjects) {
+        this.defaultSubjects = defaultSubjects;
+    }
+
+    public List<String> getAuthorizationSchemes() {
+        return this.authorizationSchemes;
+    }
+
+    public void setAuthorizationSchemes(List<String> authorizationSchemes) {
+        this.authorizationSchemes = authorizationSchemes;
+    }
+
+    public int getMaxPollEvents() {
+        return this.maxPollEvents;
+    }
+
+    public void setMaxPollEvents(int maxPollEvents) {
+        this.maxPollEvents = maxPollEvents;
+    }
+
+    public Map<String, Receiver> getReceivers() {
+        return this.receivers;
+    }
+
+    public Signing getSigning() {
+        return this.signing;
+    }
+
+    public Endpoints getEndpoints() {
+        return this.endpoints;
+    }
+
+    public AuthorizationServer getAuthorizationServer() {
+        return this.authorizationServer;
+    }
+
+    public Oauth2 getOauth2() {
+        return this.oauth2;
+    }
+
+    public Map<String, String> getEventAliases() {
+        return this.eventAliases;
+    }
+
+    /**
+     * The value of {@code default_subjects} in the transmitter metadata.
+     */
+    public enum DefaultSubjects {
+
+        /**
+         * A stream gets the events of all subjects but the ones its receiver removed.
+         */
+        ALL(SsfTransmitterSettings.DEFAULT_SUBJECTS_ALL),
+
+        /**
+         * A stream gets the events of the subjects its receiver added.
+         */
+        NONE(SsfTransmitterSettings.DEFAULT_SUBJECTS_NONE);
+
+        private final String value;
+
+        DefaultSubjects(String value) {
+            this.value = value;
+        }
+
+        public String value() {
+            return this.value;
+        }
+
+    }
+
+    /**
+     * A receiver that may call the transmitter, known by a fixed token or, in an
+     * application that is a Spring Authorization Server, as one of its clients.
+     */
+    public static class Receiver {
+
+        /**
+         * The bearer token the receiver authenticates with (RFC 6750). It is a secret:
+         * keep it out of the sources. Without it the receiver is a client: of the
+         * authorization server the application is, or of the one of 'issuer-uri' or
+         * 'client-registration'.
+         */
+        private String accessToken;
+
+        /**
+         * The OAuth 2.0 client that is this receiver, which calls with an access token
+         * issued to it. Defaults to the name of the receiver, if it has no access token.
+         */
+        private String clientId;
+
+        /**
+         * For a receiver that is a client of another authorization server: the issuer of
+         * that authorization server, the 'iss' of the access tokens the receiver calls
+         * with. Its keys are read from its metadata unless 'jwk-set-uri' is set.
+         */
+        private String issuerUri;
+
+        /**
+         * Where the keys of the authorization server of 'issuer-uri' are, if they are not
+         * to be read from its metadata.
+         */
+        private String jwkSetUri;
+
+        /**
+         * The Spring Security client registration ('spring.security.oauth2.client.
+         * registration.<id>') that is this receiver: stands for the 'issuer-uri' and the
+         * 'jwk-set-uri' of its provider and for its 'client-id'.
+         */
+        private String clientRegistration;
+
+        /**
+         * The event types the receiver may get, as URIs or aliases, out of the ones the
+         * transmitter supports. Defaults to all of them.
+         */
+        private List<String> events = new ArrayList<>();
+
+        /**
+         * The delivery methods the receiver may ask for, out of the ones the transmitter
+         * offers. Defaults to all of them.
+         */
+        private Set<SsfDeliveryMethod> deliveryMethods = EnumSet.noneOf(SsfDeliveryMethod.class);
+
+        /**
+         * Where the transmitter may push the SETs of the receiver: URLs the push endpoint
+         * of its stream has to be, or, with '*' at the end, has to begin with, e.g.
+         * 'https://receiver.example/ssf/*'. Without any the transmitter pushes wherever
+         * the receiver says.
+         */
+        private List<String> pushEndpointUrls = new ArrayList<>();
+
+        /**
+         * The version of the protocol the receiver speaks: 'ssf-1-0', or 'sse-caep' for a
+         * receiver of the drafts before it, which the transmitter has to speak as well
+         * ('easyssf.transmitter.profiles').
+         */
+        private SsfProfile profile = SsfProfile.SSF_1_0;
+
+        /**
+         * The 'aud' of the SETs for the receiver. Defaults to its name.
+         */
+        private List<String> audience = new ArrayList<>();
+
+        /**
+         * What the receiver may do: 'manage' everything, or 'read' the configuration and
+         * the status of its streams and poll them. For a client of the authorization
+         * server this is the most its access tokens allow, whatever their scopes.
+         */
+        private SsfReceiverAccess access = SsfReceiverAccess.MANAGE;
+
+        public String getAccessToken() {
+            return this.accessToken;
+        }
+
+        public void setAccessToken(String accessToken) {
+            this.accessToken = accessToken;
+        }
+
+        public String getClientId() {
+            return this.clientId;
+        }
+
+        public void setClientId(String clientId) {
+            this.clientId = clientId;
+        }
+
+        public String getIssuerUri() {
+            return this.issuerUri;
+        }
+
+        public void setIssuerUri(String issuerUri) {
+            this.issuerUri = issuerUri;
+        }
+
+        public String getJwkSetUri() {
+            return this.jwkSetUri;
+        }
+
+        public void setJwkSetUri(String jwkSetUri) {
+            this.jwkSetUri = jwkSetUri;
+        }
+
+        public String getClientRegistration() {
+            return this.clientRegistration;
+        }
+
+        public void setClientRegistration(String clientRegistration) {
+            this.clientRegistration = clientRegistration;
+        }
+
+        /**
+         * @return whether the receiver is a client of another authorization server than
+         * the one the application may be
+         */
+        public boolean isClientOfAnotherIssuer() {
+            return hasText(this.issuerUri) || hasText(this.clientRegistration);
+        }
+
+        private static boolean hasText(String value) {
+            return value != null && !value.isBlank();
+        }
+
+        public List<String> getEvents() {
+            return this.events;
+        }
+
+        public void setEvents(List<String> events) {
+            this.events = events;
+        }
+
+        public Set<SsfDeliveryMethod> getDeliveryMethods() {
+            return this.deliveryMethods;
+        }
+
+        public void setDeliveryMethods(Set<SsfDeliveryMethod> deliveryMethods) {
+            this.deliveryMethods = deliveryMethods;
+        }
+
+        public List<String> getPushEndpointUrls() {
+            return this.pushEndpointUrls;
+        }
+
+        public void setPushEndpointUrls(List<String> pushEndpointUrls) {
+            this.pushEndpointUrls = pushEndpointUrls;
+        }
+
+        public SsfProfile getProfile() {
+            return this.profile;
+        }
+
+        public void setProfile(SsfProfile profile) {
+            this.profile = profile;
+        }
+
+        /**
+         * @return whether the receiver is a client of the authorization server and not
+         * one with a fixed token
+         */
+        public boolean isClient() {
+            return this.accessToken == null || this.accessToken.isBlank();
+        }
+
+        public List<String> getAudience() {
+            return this.audience;
+        }
+
+        public void setAudience(List<String> audience) {
+            this.audience = audience;
+        }
+
+        public SsfReceiverAccess getAccess() {
+            return this.access;
+        }
+
+        public void setAccess(SsfReceiverAccess access) {
+            this.access = access;
+        }
+
+    }
+
+    /**
+     * The key the transmitter signs its SETs with.
+     */
+    public static class Signing {
+
+        /**
+         * The private key as a JWK (RFC 7517) in a JSON file, RSA or EC, with its 'kid'
+         * and, to sign with another algorithm than RS256 or the one of its curve, its
+         * 'alg'. Without it a key is generated when the application starts: the receivers
+         * read the new one from the JWK Set, and every instance of the application has
+         * another.
+         */
+        private Resource jwkLocation;
+
+        public Resource getJwkLocation() {
+            return this.jwkLocation;
+        }
+
+        public void setJwkLocation(Resource jwkLocation) {
+            this.jwkLocation = jwkLocation;
+        }
+
+    }
+
+    /**
+     * An application that is a Spring Authorization Server as well: its clients are the
+     * receivers of the transmitter.
+     */
+    public static class AuthorizationServer {
+
+        /**
+         * Whether the clients of the authorization server are receivers, authenticated by
+         * an access token it issued, and the transmitter signs with its key unless
+         * 'signing.jwk-location' names another.
+         */
+        private boolean enabled = true;
+
+        /**
+         * Whether only the clients that are receivers under
+         * 'easyssf.transmitter.receivers' may call the transmitter. Otherwise every
+         * client with an access token of one of the scopes is a receiver, with the
+         * settings of a receiver of its name if there is one.
+         */
+        private boolean configuredClientsOnly = false;
+
+        public boolean isEnabled() {
+            return this.enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isConfiguredClientsOnly() {
+            return this.configuredClientsOnly;
+        }
+
+        public void setConfiguredClientsOnly(boolean configuredClientsOnly) {
+            this.configuredClientsOnly = configuredClientsOnly;
+        }
+
+    }
+
+    /**
+     * What an access token has to be like that a receiver calls the transmitter with,
+     * whichever authorization server issued it: the one the application is, or the one of
+     * a receiver ('receivers.<name>.issuer-uri').
+     */
+    public static class Oauth2 {
+
+        /**
+         * The scope of an access token that allows everything: also to create, change and
+         * delete streams and to ask for verification (CAEP Interoperability Profile 1.0,
+         * section 2.7).
+         */
+        private String manageScope = "ssf.manage";
+
+        /**
+         * The scope of an access token that allows to read the configuration and the
+         * status of streams, and to poll them.
+         */
+        private String readScope = "ssf.read";
+
+        /**
+         * Whether only a token of the client itself is accepted, issued with the client
+         * credentials grant, and not one a user got for the client.
+         */
+        private boolean clientCredentialsOnly = true;
+
+        /**
+         * What the 'aud' of an access token of another authorization server has to name
+         * one of. Defaults to the issuer of the transmitter: a token has to be for the
+         * transmitter, not for any API of that authorization server.
+         */
+        private List<String> audiences = new ArrayList<>();
+
+        /**
+         * The claims the client of an access token of another authorization server is
+         * read from, the first that is there.
+         */
+        private List<String> clientIdClaims = new ArrayList<>(List.of("client_id", "azp"));
+
+        public String getManageScope() {
+            return this.manageScope;
+        }
+
+        public void setManageScope(String manageScope) {
+            this.manageScope = manageScope;
+        }
+
+        public String getReadScope() {
+            return this.readScope;
+        }
+
+        public void setReadScope(String readScope) {
+            this.readScope = readScope;
+        }
+
+        public boolean isClientCredentialsOnly() {
+            return this.clientCredentialsOnly;
+        }
+
+        public void setClientCredentialsOnly(boolean clientCredentialsOnly) {
+            this.clientCredentialsOnly = clientCredentialsOnly;
+        }
+
+        public List<String> getAudiences() {
+            return this.audiences;
+        }
+
+        public void setAudiences(List<String> audiences) {
+            this.audiences = audiences;
+        }
+
+        public List<String> getClientIdClaims() {
+            return this.clientIdClaims;
+        }
+
+        public void setClientIdClaims(List<String> clientIdClaims) {
+            this.clientIdClaims = clientIdClaims;
+        }
+
+    }
+
+    /**
+     * The HTTP endpoints of the transmitter: metadata, JWK Set, stream management and
+     * poll delivery.
+     */
+    public static class Endpoints {
+
+        /**
+         * Whether the application serves the endpoints of the transmitter with Spring
+         * MVC.
+         */
+        private boolean enabled = true;
+
+        /**
+         * The largest request body the endpoints read; a larger one is answered with 413.
+         */
+        private DataSize maxRequestSize = DataSize.ofKilobytes(256);
+
+        private final Security security = new Security();
+
+        public boolean isEnabled() {
+            return this.enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public DataSize getMaxRequestSize() {
+            return this.maxRequestSize;
+        }
+
+        public void setMaxRequestSize(DataSize maxRequestSize) {
+            this.maxRequestSize = maxRequestSize;
+        }
+
+        public Security getSecurity() {
+            return this.security;
+        }
+
+    }
+
+    /**
+     * Spring Security for the endpoints of the transmitter.
+     */
+    public static class Security {
+
+        /**
+         * Whether a security filter chain lets the requests of receivers through to the
+         * endpoints of the transmitter, which authenticate them by themselves.
+         */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return this.enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+    }
+
+}

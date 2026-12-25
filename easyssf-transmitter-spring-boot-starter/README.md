@@ -1,0 +1,312 @@
+# easyssf-transmitter-spring-boot-starter
+
+Makes a Spring Boot application an SSF transmitter. Like
+[`easyssf-transmitter`](../easyssf-transmitter), which it configures, it is a proof of concept and
+**not published**: build the project and use the snapshot from your local repository.
+
+```xml
+<dependency>
+    <groupId>org.easyssf</groupId>
+    <artifactId>easyssf-transmitter-spring-boot-starter</artifactId>
+    <version>${easyssf.version}</version>
+</dependency>
+```
+
+```yaml
+easyssf:
+  transmitter:
+    issuer: https://idp.example                 # required
+    events-supported: [CaepSessionRevoked, CaepCredentialChange]
+    signing:
+      jwk-location: file:/etc/idp/ssf-signing-key.json
+    receivers:
+      acme:
+        access-token: ${ACME_SSF_TOKEN}
+        audience: https://acme.example
+```
+
+```java
+@Service
+class Sessions {
+
+    private final SsfTransmitter transmitter;
+
+    Sessions(SsfTransmitter transmitter) {
+        this.transmitter = transmitter;
+    }
+
+    void revoke(String userId) {
+        this.transmitter.publish(
+                SsfCaepEvent.of("CaepSessionRevoked", Map.of("reason_admin", Map.of("en", "Logged out"))),
+                SsfSubject.from(SsfSubjectIdentifiers.issSub("https://idp.example", userId)));
+    }
+
+}
+```
+
+The receiver `acme` can now read `https://idp.example/.well-known/ssf-configuration`, create its
+stream with its token and gets the events, polled or pushed. What a transmitter does and leaves
+out is described in the [README of `easyssf-transmitter`](../easyssf-transmitter/README.md).
+
+## Endpoints
+
+In a Spring MVC application the endpoints of the transmitter are served below its issuer, and its
+metadata at `/.well-known/ssf-configuration` before the path of the issuer (SSF 1.0, section 7.2).
+No path is configured: a request is one for the transmitter when its URL names one of its
+endpoints, and every other request is left to the application. With the issuer
+`https://idp.example/tenants/acme`, `/tenants/acme/status` is the stream status endpoint and
+`/status` is the application's.
+
+- **The URL has to be the one the receiver called.** Behind a reverse proxy set
+  `server.forward-headers-strategy`, or the host the application sees is not the one of the
+  issuer and every request is answered by the application, with 404.
+- **A servlet context path** is part of the issuer path. The metadata is then expected at
+  `/.well-known/ssf-configuration/<context path>`, outside the application: the proxy has to
+  route it, to `/<context path>/.well-known/ssf-configuration` it cannot be, as the endpoints read
+  the issuer off the URL.
+- **With Spring Security** a filter chain of its own lets these requests through, without session
+  and CSRF protection; the rest of the application keeps its security. The endpoints authenticate
+  the receiver themselves, metadata and JWK Set are public.
+
+## Configuration
+
+| Property | Default | |
+|---|---|---|
+| `easyssf.transmitter.enabled` | `true` | Whether the transmitter is enabled. |
+| `easyssf.transmitter.issuer` | | The issuer, an https URL without query and fragment; `http` for a loopback address, see [Development without TLS](#development-without-tls). Without it there is no transmitter of the properties. |
+| `easyssf.transmitter.events-supported` | all event types easyssf knows | The event types the transmitter can deliver, as URIs or aliases. |
+| `easyssf.transmitter.delivery-methods` | `push`, `poll` | The delivery methods a receiver may ask for. |
+| `easyssf.transmitter.default-subjects` | `all` | `all`: a stream gets the events of all subjects but the ones its receiver removes. `none`: only of the ones it adds (SSF 1.0, section 7.1). |
+| `easyssf.transmitter.authorization-schemes` | `urn:ietf:rfc:6750` | The `spec_urn` values published in the metadata (SSF 1.0, section 7.1.1). |
+| `easyssf.transmitter.max-poll-events` | `100` | The most SETs one poll response carries. |
+| `easyssf.transmitter.profiles` | `ssf-1-0` | The versions of the protocol the transmitter speaks; with `sse-caep` also the legacy one, see [the legacy profile](../easyssf-transmitter/README.md#the-legacy-profile-sse). |
+| `easyssf.transmitter.receivers.<name>.access-token` | | The bearer token of the receiver (RFC 6750). Without it the receiver is a client of the authorization server the application is. |
+| `easyssf.transmitter.receivers.<name>.client-id` | the name | The OAuth 2.0 client that is this receiver. |
+| `easyssf.transmitter.receivers.<name>.issuer-uri` | | For a client of another authorization server: its issuer, the `iss` of the access tokens. |
+| `easyssf.transmitter.receivers.<name>.jwk-set-uri` | from the metadata of the issuer | Where the keys of that authorization server are. |
+| `easyssf.transmitter.receivers.<name>.client-registration` | | A Spring Security client registration that stands for `issuer-uri`, `jwk-set-uri` and `client-id`. |
+| `easyssf.transmitter.receivers.<name>.events` | all supported | The event types the receiver may get. |
+| `easyssf.transmitter.receivers.<name>.delivery-methods` | all offered | The delivery methods the receiver may ask for. |
+| `easyssf.transmitter.receivers.<name>.push-endpoint-urls` | any https URL | Where the transmitter may push its SETs: exact URLs, or URLs with `*` at the end, e.g. `https://receiver.example/ssf/*`. |
+| `easyssf.transmitter.receivers.<name>.audience` | the name | The `aud` of the SETs for the receiver. |
+| `easyssf.transmitter.receivers.<name>.access` | `manage` | The most the receiver may do: `manage` everything, or `read`, see [What a receiver may do](#what-a-receiver-may-do). |
+| `easyssf.transmitter.receivers.<name>.profile` | `ssf-1-0` | The version of the protocol the receiver speaks. |
+| `easyssf.transmitter.signing.jwk-location` | a key generated at startup | The private signing key as a JWK in a JSON file, RSA or EC. |
+| `easyssf.transmitter.endpoints.enabled` | `true` | Whether the application serves the endpoints with Spring MVC. |
+| `easyssf.transmitter.endpoints.max-request-size` | `256KB` | The largest request body the endpoints read; a larger one is answered with 413. |
+| `easyssf.transmitter.endpoints.security.enabled` | `true` | Whether a security filter chain lets receivers through to the endpoints. |
+| `easyssf.transmitter.authorization-server.enabled` | `true` | In an application that is a Spring Authorization Server: whether its clients are receivers and its key signs the SETs. |
+| `easyssf.transmitter.authorization-server.configured-clients-only` | `false` | Whether only the clients that are receivers under `receivers.*` may call the transmitter. |
+| `easyssf.transmitter.oauth2.manage-scope` | `ssf.manage` | The scope of an access token that allows everything. |
+| `easyssf.transmitter.oauth2.read-scope` | `ssf.read` | The scope of an access token that allows reading the configuration and status of streams, and polling. |
+| `easyssf.transmitter.oauth2.client-credentials-only` | `true` | Whether only a token of the client itself is accepted, not one a user got for the client. |
+| `easyssf.transmitter.oauth2.audiences` | the issuer of the transmitter | What the `aud` of an access token of another authorization server has to name one of. |
+| `easyssf.transmitter.oauth2.client-id-claims` | `client_id`, `azp` | The claims the client of such a token is read from, the first that is there. |
+| `easyssf.transmitter.event-aliases.<alias>` | | Aliases for event type URIs of the application, usable wherever an event type is named. |
+
+Without `signing.jwk-location` the key is generated for the run and a warning is logged: every
+start and every instance has another key, which is fine for development only.
+
+## With Spring Authorization Server
+
+An application that is a [Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/overview.html)
+is a transmitter with its issuer alone:
+
+```yaml
+easyssf:
+  transmitter:
+    issuer: ${spring.security.oauth2.authorizationserver.issuer}
+    authorization-schemes: urn:ietf:rfc:6749
+```
+
+- **Its clients are the receivers.** A receiver calls the transmitter with an access token the
+  authorization server issued to it. A client becomes a receiver with settings of its own by
+  being named under `receivers.*`, without an access token:
+
+  ```yaml
+  easyssf:
+    transmitter:
+      receivers:
+        acme-client:                      # the identifier of the client, or any name with 'client-id'
+          events: CaepSessionRevoked
+          push-endpoint-urls: https://acme.example/ssf/*
+      authorization-server:
+        configured-clients-only: true     # a client that is not named is no receiver
+  ```
+
+  A client that is not named is a receiver of its client identifier with what the transmitter
+  offers everybody, unless `configured-clients-only` is set. A receiver that names a client the
+  authorization server does not have stops the application at startup. Receivers with a fixed
+  token work next to them.
+- **How the client authenticates is the business of the token endpoint.** The transmitter sees
+  the access token only, so every method the authorization server offers works: a client secret
+  in the header or the body, `client_secret_jwt`, `private_key_jwt`, a client certificate.
+- **The scopes of the token say what it allows**, `ssf.manage` or `ssf.read`, see
+  [What a receiver may do](#what-a-receiver-may-do). A token of the authorization server with
+  neither is answered with 403.
+- **The token has to be the client's own**, from the client credentials grant. A token a user
+  got for the client, with the authorization code grant, is refused even with the scope
+  (`oauth2.client-credentials-only`).
+- **A token bound to its holder is accepted from that holder only.** One bound to a client
+  certificate (RFC 8705, `cnf.x5t#S256`) needs that certificate in the TLS handshake of the
+  request; one bound to a key (DPoP, RFC 9449, `cnf.jkt`) needs the `DPoP` authorization scheme
+  and a proof for the method, the URL and the token, which is accepted once. A token bound in
+  another way is refused. The certificate is the one the servlet container saw: where a proxy
+  ends TLS, a certificate-bound token is refused.
+- **Tokens are looked up** in the `OAuth2AuthorizationService` if the application declares one
+  as a bean, which knows opaque and revoked tokens. Without that bean, as with the defaults of
+  Spring Boot, access tokens have to be JWTs and are verified with the `JwtDecoder` of the
+  authorization server; a revoked JWT is then accepted until it expires.
+- **SETs are signed with the first RSA or EC key** of the `JWKSource` of the authorization
+  server, so a receiver that trusts its ID tokens has one key to trust.
+  `signing.jwk-location` names another.
+
+The application says when something happened by calling `SsfTransmitter.publish`.
+[`easyssf-transmitter-spring-boot-examples`](../easyssf-transmitter-spring-boot-examples) has such
+an authorization server and a client that receives its events.
+
+## Receivers of other authorization servers
+
+The application need not be an authorization server. A receiver that is a client of another one
+calls with an access token of that one, a JWT, and the transmitter verifies it as a resource
+server does. The receiver names the issuer of its tokens and its client:
+
+```yaml
+easyssf:
+  transmitter:
+    issuer: https://app.example
+    receivers:
+      acme:
+        issuer-uri: https://login.acme.example      # keys from its metadata, or jwk-set-uri
+        client-id: acme-ssf-client
+        events: CaepSessionRevoked
+```
+
+or, where the application has that client as a Spring Security client registration of its own,
+the registration, which stands for all three:
+
+```yaml
+spring.security.oauth2.client:
+  registration.acme.client-id: acme-ssf-client
+  provider.acme.issuer-uri: https://login.acme.example
+
+easyssf.transmitter.receivers.acme.client-registration: acme
+```
+
+- **Only receivers that are named are let in**: the issuer and the client of a token have to be
+  the ones of a receiver. A client identifier is unique at its issuer only; the same identifier
+  at two issuers is two receivers.
+- **The token has to be for the transmitter.** Its `aud` has to name the issuer of the
+  transmitter, or one of `oauth2.audiences`. Without that, every token the client ever got from
+  its authorization server would open the transmitter. Many authorization servers put no
+  audience into a token unless they are told to; Keycloak needs an audience mapper.
+- **The client is read from `client_id` or `azp`** (`oauth2.client-id-claims`); authorization
+  servers do not agree on the claim.
+- **Whether the client got the token for itself** cannot always be told from a JWT. It is taken
+  for the client's own if `sub` is the client, `gty` is `client-credentials`, or
+  `preferred_username` is `service-account-<client>` as Keycloak has it. For an authorization
+  server that shows it in another way, switch `oauth2.client-credentials-only` off.
+- Scopes, and tokens bound to a certificate or a key, are checked as for the clients of an
+  authorization server the application is itself.
+- The metadata of the issuer is read when its first token comes, so the application starts
+  without it. Tokens are verified offline: a revoked JWT is accepted until it expires, and opaque
+  tokens are not supported.
+
+An application adds further ways to know receivers with `SsfReceiverAuthenticatorContribution`
+beans, which are asked next to the ones above.
+
+## What a receiver may do
+
+The CAEP Interoperability Profile 1.0, section 2.7 has two scopes, and the transmitter two levels
+of access for them:
+
+| Access | Scope | Allows |
+|---|---|---|
+| `read` | `ssf.read` | Read the configuration and the status of its streams, and poll them. |
+| `manage` | `ssf.manage` | Everything: also create, change and delete streams, change their status, add and remove subjects, ask for verification. |
+
+A request that needs more than the receiver has is answered with 403 and
+`WWW-Authenticate: Bearer error="insufficient_scope"` (RFC 6750, section 3.1); credentials nobody
+knows with 401. The profile does not name the poll endpoint; it is open to `read`, as getting the
+events of its stream is what a receiver that may read is there for.
+
+A receiver of the properties may do everything unless `receivers.<name>.access` is `read`. An
+`SsfReceiverAuthenticator` of the application returns the access with the receiver,
+`Result.of(receiver, access)`, and gets the whole request to decide: method, URL, headers and the
+client certificate.
+
+## Development without TLS
+
+SSF requires https (SSF 1.0, section 7.2). A transmitter whose issuer is an `http` URL of a
+loopback address (`http://localhost:9000`) is accepted all the same, for a developer's machine:
+its endpoints are published with `http`, and it pushes to `http` URLs of loopback addresses as
+well. A transmitter with an https issuer never pushes without TLS, also not to its own machine.
+
+## Beans
+
+Every part is a bean, and a bean of the same type in the application replaces it.
+
+| Bean | Default | Replace it to |
+|---|---|---|
+| `SsfTransmitter` | built from the parts below | |
+| `SsfTransmitterSettings` | the properties | compute the settings, the audience of a receiver for example |
+| `SsfSetSigner` | the key of `signing.jwk-location`, or the one of the authorization server | sign in a KMS or HSM |
+| `SsfReceiverAuthenticator` | the tokens of `receivers.*`, the clients of the authorization server the application is, the clients of other authorization servers, and every `SsfReceiverAuthenticatorContribution` | authenticate receivers in a way of its own |
+| `SsfStreamStore`, `SsfStreamSubjectStore`, `SsfEventQueue` | in memory | keep streams, subject registrations and undelivered SETs in a database |
+| `SsfSetPusher` | the HTTP client of the JDK | trust other certificates, use another client |
+| `SsfReceiverRegistrationStore` | in memory, with the receivers of `receivers.*` | keep receivers in a database, register them while the application runs |
+| `SsfPollService` | answers at once from the queue | hold poll requests, count what is fetched |
+| `SseTransmitterMetadataProvider` | derived from the metadata of SSF 1.0 | publish other legacy metadata |
+| `SsfTransmitterMetadataProvider`, `SsfSetFactory`, `SsfStreamEventFilter` | the ones of the library | publish other endpoints, change the claims of a SET, say which receiver may learn of which subject |
+| `SsfTransmitterCustomizer` | none | set what has no bean: a listener for verification requests, the executor of the pushes |
+| `SsfTransmitters` | every `SsfTransmitter` bean | |
+| `SsfTransmitterEndpoints`, `SsfTransmitterMvcEndpoints` | | |
+
+## Several transmitters, one per tenant
+
+The properties describe one transmitter. An application with tenants has a transmitter for each,
+in one of two ways:
+
+- **`SsfTransmitter` beans**, built with the shared store beans, for tenants that are known when
+  the application starts. All of them are in the `SsfTransmitters` bean, where further ones are
+  registered and unregistered while the application runs.
+- **A `SsfTransmitterResolver` bean**, for tenants that are kept elsewhere, in a database for
+  example. It takes the place of `SsfTransmitters` and is asked with the issuer of every request,
+  so it should cache.
+
+```java
+@Bean
+SsfTransmitter acme(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfEventQueue queue) {
+    return SsfTransmitter.builder(SsfTransmitterSettings.builder("https://idp.example/tenants/acme").build(), acmeSigner())
+        .streamStore(streams)
+        .subjectStore(subjects)
+        .eventQueue(queue)
+        .build();
+}
+```
+
+Either way the application declares its **`SsfReceiverAuthenticator`**, which is asked with the
+issuer that is called and answers for the receivers of that tenant.
+`SsfReceiverAuthenticator.forIssuer` binds an authenticator to one issuer and `anyOf` puts
+several together. The receivers of the properties, and the clients of an authorization server,
+are the receivers of the transmitter of the properties only: where the application has several
+transmitters and no authenticator of its own, nobody is authenticated, as a receiver of one tenant
+must not become a receiver of all.
+
+A tenant that leaves takes its streams along with `transmitter.streamManagementService().deleteStreams()`
+before it is unregistered and closed.
+
+No path and no security rule is added per tenant: a request is one for a transmitter when its URL
+is below the issuer of one that is known at that moment.
+[`example-multi-tenant-transmitter`](../easyssf-transmitter-spring-boot-examples#several-tenants)
+shows tenants that are added and removed while the application runs.
+
+## What is not there yet
+
+- Opaque access tokens of other authorization servers (token introspection).
+- An instance of the event types per transmitter: aliases are registered for the whole
+  application.
+- Stores in a database; the starter of the receiver has JDBC stores, this one has none.
+- A signing key in PEM format or from an SSL bundle, and key rotation.
+- Health and metrics.
+- WebFlux.

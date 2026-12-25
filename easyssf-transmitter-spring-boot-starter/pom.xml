@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.easyssf</groupId>
+        <artifactId>easyssf-parent</artifactId>
+        <version>0.10.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>easyssf-transmitter-spring-boot-starter</artifactId>
+    <name>easyssf-transmitter-spring-boot-starter</name>
+    <description>Starter that turns a Spring Boot application into a Shared Signals Framework transmitter; a proof of concept, not published</description>
+
+    <properties>
+        <automatic.module.name>org.easyssf.transmitter.spring.boot.starter</automatic.module.name>
+        <!-- not published while the transmitter is a proof of concept, see ../easyssf-transmitter/README.md -->
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-transmitter-spring-boot-autoconfigure</artifactId>
+        </dependency>
+    </dependencies>
+
+</project>

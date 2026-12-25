@@ -124,7 +124,8 @@ Releases go to [Maven Central](https://central.sonatype.com) under the namespace
 signatures for every file, and `deploy` uploads the whole build as one deployment through the
 [`central-publishing-maven-plugin`](https://central.sonatype.org/publish/publish-portal-maven/),
 which waits until Central has validated and published it. The parent POM, the examples, the
-conformance tests and `easyssf-transmitter` (`maven.deploy.skip`) are built but not published.
+conformance tests and the `easyssf-transmitter` modules (`maven.deploy.skip`) are built but not
+published.
 
 The workflow needs four repository secrets: `CENTRAL_USERNAME` and `CENTRAL_PASSWORD`, a user token
 generated on the portal (account menu, "Generate User Token"), and `GPG_PRIVATE_KEY` and

@@ -1,0 +1,569 @@
+package org.easyssf.transmitter.spring.boot.autoconfigure;
+
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.transmitter.SsfTransmitter;
+import org.easyssf.transmitter.SsfTransmitterSettings;
+import org.easyssf.transmitter.SsfTransmitters;
+import org.easyssf.transmitter.auth.SsfReceiverAccess;
+import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
+import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.set.SsfSetSigner;
+import org.easyssf.transmitter.spring.boot.SsfReceiverAuthenticatorContribution;
+import org.easyssf.transmitter.spring.boot.SsfTransmitterCustomizer;
+import org.easyssf.transmitter.spring.boot.web.SsfTransmitterMvcEndpoints;
+import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
+import org.easyssf.transmitter.stream.SsfStreamStore;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
+import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.client.InMemoryRegisteredClientRepository;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
+
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class SsfTransmitterAutoConfigurationTests {
+
+    private static final String ISSUER = "https://idp.example/tenants/acme";
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner().withConfiguration(AutoConfigurations
+        .of(SsfTransmitterAutoConfiguration.class, SsfTransmitterEndpointsAutoConfiguration.class));
+
+    private final ApplicationContextRunner authorizationServer = new ApplicationContextRunner()
+        .withConfiguration(AutoConfigurations.of(SsfTransmitterAuthorizationServerAutoConfiguration.class,
+                SsfTransmitterAutoConfiguration.class))
+        .withUserConfiguration(AuthorizationServer.class);
+
+    private final ApplicationContextRunner clientOfOtherIssuers = new ApplicationContextRunner()
+        .withConfiguration(AutoConfigurations.of(SsfTransmitterOAuth2AutoConfiguration.class,
+                SsfTransmitterAutoConfiguration.class))
+        .withUserConfiguration(OAuth2Client.class);
+
+    @Test
+    void refusesAnIssuerThatIsNoHttpsUrl() {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=http://idp.example").run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                .hasMessageContaining("easyssf.transmitter.issuer");
+        });
+    }
+
+    @Test
+    void refusesAReceiverWithoutAccessToken() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.audience=https://acme.example")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.access-token");
+            });
+    }
+
+    @Test
+    void refusesAReceiverThatIsAClientOfAnAuthorizationServerThatHasNoSuchClient() {
+        this.authorizationServer
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.client-id=no-such-client")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.client-id");
+            });
+    }
+
+    @Test
+    void refusesTwoReceiversThatAreTheSameClient() {
+        this.authorizationServer
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.client-id=client-1",
+                    "easyssf.transmitter.receivers.other.client-id=client-1")
+            .run((context) -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void refusesAReceiverWithATokenThatIsAClientAsWell() {
+        this.authorizationServer
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.client-id=client-1",
+                    "easyssf.transmitter.receivers.acme.access-token=secret")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.access-token");
+            });
+    }
+
+    @Test
+    void clientsOfTheAuthorizationServerAreReceiversWithTheirOwnSettings() {
+        this.authorizationServer
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.events-supported=CaepSessionRevoked,CaepCredentialChange",
+                    // named after its client
+                    "easyssf.transmitter.receivers.client-1.events=CaepCredentialChange",
+                    "easyssf.transmitter.receivers.client-1.delivery-methods=poll",
+                    "easyssf.transmitter.receivers.client-1.audience=https://one.example",
+                    // named otherwise
+                    "easyssf.transmitter.receivers.acme.client-id=client-2",
+                    "easyssf.transmitter.receivers.acme.access=read",
+                    // and one with a token next to them
+                    "easyssf.transmitter.receivers.fixed.access-token=secret")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                SsfReceiverRegistration one = transmitter.receiverRegistration("client-1").orElseThrow();
+                assertThat(one.clientId()).hasValue("client-1");
+                assertThat(one.events()).hasValue(List.of(SsfEventTypes.resolve("CaepCredentialChange")));
+                assertThat(one.deliveryMethods()).hasValue(Set.of(SsfDeliveryMethod.POLL));
+                assertThat(one.audience()).containsExactly("https://one.example");
+                SsfReceiverRegistration two = transmitter.receiverRegistration("acme").orElseThrow();
+                assertThat(two.clientId()).hasValue("client-2");
+                assertThat(two.events()).isEmpty();
+                assertThat(two.deliveryMethods()).isEmpty();
+                assertThat(transmitter.receiverRegistration("fixed").orElseThrow().clientId()).isEmpty();
+                // found from the client as well, which is what authenticates a request
+                // does
+                assertThat(context.getBean(SsfReceiverRegistrationStore.class).findByClientId(ISSUER, "client-2"))
+                    .map(SsfReceiverRegistration::name)
+                    .hasValue("acme");
+
+                OAuth2AuthorizationService authorizations = context.getBean(OAuth2AuthorizationService.class);
+                RegisteredClientRepository clients = context.getBean(RegisteredClientRepository.class);
+                issue(authorizations, clients.findByClientId("client-2"), "token-2");
+                issue(authorizations, clients.findByClientId("client-3"), "token-3");
+                SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+                SsfReceiverAuthenticator.Result acme = authenticator.authenticate(ISSUER, "Bearer token-2");
+                assertThat(acme.receiver()).isEqualTo("acme");
+                assertThat(acme.access()).isEqualTo(SsfReceiverAccess.READ);
+                // a client nothing is said about is a receiver of its own name
+                SsfReceiverAuthenticator.Result other = authenticator.authenticate(ISSUER, "Bearer token-3");
+                assertThat(other.receiver()).isEqualTo("client-3");
+                assertThat(other.access()).isEqualTo(SsfReceiverAccess.MANAGE);
+                assertThat(authenticator.authenticate(ISSUER, "Bearer secret").receiver()).isEqualTo("fixed");
+            });
+    }
+
+    @Test
+    void onlyConfiguredClientsAreReceiversWhereThatIsAsked() {
+        this.authorizationServer
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.client-1.events=CaepCredentialChange",
+                    "easyssf.transmitter.authorization-server.configured-clients-only=true")
+            .run((context) -> {
+                OAuth2AuthorizationService authorizations = context.getBean(OAuth2AuthorizationService.class);
+                RegisteredClientRepository clients = context.getBean(RegisteredClientRepository.class);
+                issue(authorizations, clients.findByClientId("client-1"), "token-1");
+                issue(authorizations, clients.findByClientId("client-3"), "token-3");
+                SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+                assertThat(authenticator.authenticate(ISSUER, "Bearer token-3").access())
+                    .isEqualTo(SsfReceiverAccess.NONE);
+                assertThat(authenticator.authenticate(ISSUER, "Bearer token-1").access())
+                    .isEqualTo(SsfReceiverAccess.MANAGE);
+            });
+    }
+
+    @Test
+    void refusesAReceiverOfAClientRegistrationThatIsNotThere() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.client-registration=no-such-registration")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.client-registration");
+            });
+    }
+
+    @Test
+    void refusesAReceiverWithATokenAndAnIssuer() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.access-token=secret",
+                    "easyssf.transmitter.receivers.acme.issuer-uri=https://login.acme.example")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                // and does not show the token
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.access-token")
+                    .message()
+                    .doesNotContain("'secret'");
+            });
+    }
+
+    @Test
+    void refusesAnEventAliasThatRedefinesOne() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.event-aliases.CaepSessionRevoked=https://events.example/other")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.transmitter.event-aliases.CaepSessionRevoked");
+            });
+    }
+
+    @Test
+    void eventTypesOfTheApplicationAreNamedByTheirAliases() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.event-aliases.AcmeDoorOpened=https://events.acme.example/door-opened",
+                    "easyssf.transmitter.events-supported=CaepSessionRevoked,AcmeDoorOpened",
+                    "easyssf.transmitter.receivers.fixed.access-token=secret",
+                    "easyssf.transmitter.receivers.fixed.events=AcmeDoorOpened")
+            .run((context) -> {
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                assertThat(transmitter.getSettings().eventsSupported()).containsExactly(
+                        SsfEventTypes.resolve("CaepSessionRevoked"), "https://events.acme.example/door-opened");
+                assertThat(transmitter.receiverRegistration("fixed").orElseThrow().events())
+                    .hasValue(List.of("https://events.acme.example/door-opened"));
+            });
+    }
+
+    @Test
+    void clientsOfOtherAuthorizationServersAreReceivers() {
+        this.clientOfOtherIssuers.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                // named by issuer and client
+                "easyssf.transmitter.receivers.acme.issuer-uri=https://login.acme.example",
+                "easyssf.transmitter.receivers.acme.jwk-set-uri=https://login.acme.example/keys",
+                "easyssf.transmitter.receivers.acme.client-id=acme-ssf",
+                "easyssf.transmitter.receivers.acme.events=CaepSessionRevoked",
+                // named by a client registration of the application
+                "easyssf.transmitter.receivers.globex.client-registration=globex",
+                "easyssf.transmitter.receivers.fixed.access-token=secret")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                SsfReceiverRegistration acme = transmitter.receiverRegistration("acme").orElseThrow();
+                assertThat(acme.events()).hasValue(List.of(SsfEventTypes.resolve("CaepSessionRevoked")));
+                // not found by its client identifier, which is unique at its issuer only
+                assertThat(acme.clientId()).isEmpty();
+                assertThat(context.getBeansOfType(SsfReceiverAuthenticatorContribution.class)).hasSize(1);
+                SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+                // no token of theirs here, but the others still work and nothing else
+                // does
+                assertThat(authenticator.authenticate(ISSUER, "Bearer secret").receiver()).isEqualTo("fixed");
+                assertThat(authenticator.authenticate(ISSUER, "Bearer not-a-jwt").refused()).isTrue();
+            });
+    }
+
+    @Test
+    void refusesASigningKeyThatIsNoJwk(@TempDir Path directory) throws Exception {
+        Path key = Files.writeString(directory.resolve("key.json"), "-----BEGIN PRIVATE KEY-----");
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.signing.jwk-location=file:" + key)
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.transmitter.signing.jwk-location");
+            });
+    }
+
+    @Test
+    void authenticatesNobodyWithoutReceivers() {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER).run((context) -> {
+            SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+            assertThat(authenticator.authenticate(ISSUER, null).isAuthenticated()).isFalse();
+            assertThat(authenticator.authenticate(ISSUER, "Bearer anything").refused()).isTrue();
+        });
+    }
+
+    @Test
+    void receiversOfThePropertiesAreNobodysWhereTheApplicationHasSeveralTransmitters() {
+        this.runner.withUserConfiguration(Tenants.class)
+            .withPropertyValues("easyssf.transmitter.receivers.acme.access-token=secret")
+            .run((context) -> {
+                SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+                assertThat(authenticator.authenticate("https://idp.example/tenants/one", "Bearer secret").refused())
+                    .isTrue();
+                assertThat(authenticator.authenticate("https://idp.example/tenants/two", "Bearer secret").refused())
+                    .isTrue();
+            });
+    }
+
+    @Test
+    void hasNoTransmitterWithoutIssuer() {
+        this.runner.run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(SsfTransmitter.class);
+            assertThat(context).doesNotHaveBean(SsfSetSigner.class);
+            // transmitters may be registered while the application runs
+            assertThat(context).hasSingleBean(SsfTransmitters.class);
+            assertThat(context).hasSingleBean(SsfTransmitterEndpoints.class);
+        });
+    }
+
+    @Test
+    void isSwitchedOff() {
+        this.runner.withPropertyValues("easyssf.transmitter.enabled=false", "easyssf.transmitter.issuer=" + ISSUER)
+            .run((context) -> {
+                assertThat(context).doesNotHaveBean(SsfTransmitter.class);
+                assertThat(context).doesNotHaveBean(SsfTransmitterEndpoints.class);
+            });
+    }
+
+    @Test
+    void buildsTheTransmitterOfTheProperties() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.events-supported=CaepSessionRevoked,CaepCredentialChange",
+                    "easyssf.transmitter.delivery-methods=poll", "easyssf.transmitter.default-subjects=none",
+                    "easyssf.transmitter.authorization-schemes=urn:ietf:rfc:6749",
+                    "easyssf.transmitter.max-poll-events=7", "easyssf.transmitter.receivers.acme.access-token=secret",
+                    "easyssf.transmitter.receivers.acme.audience=https://acme.example",
+                    "easyssf.transmitter.receivers.other.access-token=other-secret")
+            .run((context) -> {
+                SsfTransmitterSettings settings = context.getBean(SsfTransmitter.class).getSettings();
+                assertThat(settings.issuer()).isEqualTo(ISSUER);
+                assertThat(settings.eventsSupported()).containsExactly(SsfEventTypes.resolve("CaepSessionRevoked"),
+                        SsfEventTypes.resolve("CaepCredentialChange"));
+                assertThat(settings.deliveryMethods()).containsExactly(SsfDeliveryMethod.POLL);
+                assertThat(settings.deliversRegisteredSubjectsOnly()).isTrue();
+                assertThat(settings.authorizationSchemes()).containsExactly("urn:ietf:rfc:6749");
+                assertThat(settings.maxPollEvents()).isEqualTo(7);
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                assertThat(transmitter.receiverRegistration("acme").orElseThrow().audience())
+                    .containsExactly("https://acme.example");
+                assertThat(transmitter.receiverRegistration("acme").orElseThrow().clientId()).isEmpty();
+                assertThat(transmitter.receiverRegistration("other").orElseThrow().audience()).isEmpty();
+                assertThat(settings.audience("other")).containsExactly("other");
+
+                SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+                assertThat(authenticator.authenticate(ISSUER, "Bearer secret").receiver()).isEqualTo("acme");
+                assertThat(authenticator.authenticate(ISSUER, "Bearer other-secret").receiver()).isEqualTo("other");
+                assertThat(authenticator.authenticate(ISSUER, "Bearer wrong").refused()).isTrue();
+                // the receivers of the properties are the ones of this transmitter
+                assertThat(authenticator.authenticate("https://idp.example/tenants/other", "Bearer secret").refused())
+                    .isTrue();
+
+                assertThat(context.getBean(SsfTransmitters.class).resolve(ISSUER))
+                    .containsSame(context.getBean(SsfTransmitter.class));
+            });
+    }
+
+    @Test
+    void signsWithTheConfiguredKey(@TempDir Path directory) throws Exception {
+        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("transmitter-key").generate();
+        Path file = Files.writeString(directory.resolve("key.json"), key.toJSONString());
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.signing.jwk-location=file:" + file)
+            .run((context) -> {
+                String jwkSet = context.getBean(SsfTransmitter.class).jwkSet().toString();
+                assertThat(jwkSet).contains("transmitter-key").doesNotContain(key.getD().toString());
+            });
+    }
+
+    @Test
+    void backsOffForThePartsOfTheApplication() {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER)
+            .withUserConfiguration(OwnParts.class)
+            .run((context) -> {
+                assertThat(context).hasSingleBean(SsfStreamStore.class);
+                assertThat(context).hasSingleBean(SsfSetSigner.class);
+                assertThat(context.getBean(SsfTransmitter.class).jwkSet())
+                    .isEqualTo(context.getBean(SsfSetSigner.class).jwkSet());
+                assertThat(OwnParts.customized.get()).isNotNull();
+            });
+    }
+
+    @Test
+    void buildsTheTransmitterOfTheSettingsOfTheApplication() {
+        this.runner.withUserConfiguration(OwnSettings.class).run((context) -> {
+            assertThat(context.getBean(SsfTransmitter.class).getIssuer()).isEqualTo("https://own.example");
+        });
+    }
+
+    @Test
+    void findsEveryTransmitterOfTheApplication() {
+        this.runner.withUserConfiguration(Tenants.class).run((context) -> {
+            assertThat(context.getBeansOfType(SsfTransmitter.class)).hasSize(2);
+            SsfTransmitters transmitters = context.getBean(SsfTransmitters.class);
+            assertThat(transmitters.resolve("https://idp.example/tenants/one")).isPresent();
+            assertThat(transmitters.resolve("https://idp.example/tenants/two")).isPresent();
+            assertThat(transmitters.resolve("https://idp.example/tenants/three")).isEmpty();
+        });
+    }
+
+    @Test
+    void servesTheEndpointsInAServletApplicationOnly() {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER)
+            .run((context) -> assertThat(context).doesNotHaveBean(SsfTransmitterMvcEndpoints.class));
+        new WebApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(SsfTransmitterAutoConfiguration.class,
+                    SsfTransmitterEndpointsAutoConfiguration.class))
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER)
+            .run((context) -> {
+                assertThat(context).hasSingleBean(SsfTransmitterMvcEndpoints.class);
+                assertThat(context.getBean(SsfTransmitterEndpoints.class)
+                    .handles(URI.create("https://idp.example/tenants/acme/streams"))).isTrue();
+            });
+        new WebApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(SsfTransmitterAutoConfiguration.class,
+                    SsfTransmitterEndpointsAutoConfiguration.class))
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER, "easyssf.transmitter.endpoints.enabled=false")
+            .run((context) -> assertThat(context).doesNotHaveBean(SsfTransmitterMvcEndpoints.class));
+    }
+
+    private static void issue(OAuth2AuthorizationService authorizations, RegisteredClient client, String value) {
+        Instant now = Instant.now();
+        authorizations.save(OAuth2Authorization.withRegisteredClient(client)
+            .id("authorization-" + value)
+            .principalName(client.getClientId())
+            .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+            .token(new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, value, now, now.plusSeconds(60),
+                    Set.of("ssf.manage")))
+            .build());
+    }
+
+    /**
+     * What makes an application an authorization server for the starter: its clients, and
+     * here the tokens it issued as well.
+     */
+    @Configuration(proxyBeanMethods = false)
+    static class AuthorizationServer {
+
+        @Bean
+        RegisteredClientRepository clients() {
+            return new InMemoryRegisteredClientRepository(client("client-1"), client("client-2"), client("client-3"));
+        }
+
+        @Bean
+        OAuth2AuthorizationService authorizations() {
+            return new InMemoryOAuth2AuthorizationService();
+        }
+
+        @Bean
+        SsfSetSigner signer() {
+            return NimbusSsfSetSigner.generate();
+        }
+
+        private static RegisteredClient client(String clientId) {
+            return RegisteredClient.withId("id-of-" + clientId)
+                .clientId(clientId)
+                .clientSecret("{noop}secret-of-" + clientId)
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .scope("ssf.manage")
+                .scope("ssf.read")
+                .build();
+        }
+
+    }
+
+    /**
+     * An application that is a client of another authorization server, as one with
+     * {@code spring.security.oauth2.client.*} is.
+     */
+    @Configuration(proxyBeanMethods = false)
+    static class OAuth2Client {
+
+        @Bean
+        ClientRegistrationRepository clientRegistrations() {
+            return new InMemoryClientRegistrationRepository(ClientRegistration.withRegistrationId("globex")
+                .clientId("globex-ssf")
+                .clientSecret("secret")
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .tokenUri("https://login.globex.example/token")
+                .issuerUri("https://login.globex.example")
+                .jwkSetUri("https://login.globex.example/keys")
+                .build());
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OwnParts {
+
+        static final AtomicReference<SsfTransmitter.Builder> customized = new AtomicReference<>();
+
+        @Bean
+        SsfStreamStore ownStreamStore() {
+            return new InMemorySsfStreamStore();
+        }
+
+        @Bean
+        SsfSetSigner ownSigner() {
+            return NimbusSsfSetSigner.generate();
+        }
+
+        @Bean
+        SsfTransmitterCustomizer customizer() {
+            return customized::set;
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OwnSettings {
+
+        @Bean
+        SsfTransmitterSettings ownSettings() {
+            return SsfTransmitterSettings.builder("https://own.example").build();
+        }
+
+        @Bean
+        SsfSetSigner ownSigner() {
+            return NimbusSsfSetSigner.generate();
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class Tenants {
+
+        @Bean
+        SsfTransmitter one(SsfStreamStore streamStore) {
+            return tenant("one", streamStore);
+        }
+
+        @Bean
+        SsfTransmitter two(SsfStreamStore streamStore) {
+            return tenant("two", streamStore);
+        }
+
+        private static SsfTransmitter tenant(String name, SsfStreamStore streamStore) {
+            return SsfTransmitter
+                .builder(SsfTransmitterSettings.builder("https://idp.example/tenants/" + name)
+                    .eventsSupported(List.of("CaepSessionRevoked"))
+                    .build(), NimbusSsfSetSigner.generate())
+                .streamStore(streamStore)
+                .build();
+        }
+
+    }
+
+}
