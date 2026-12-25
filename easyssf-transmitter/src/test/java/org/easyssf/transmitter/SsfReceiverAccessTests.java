@@ -15,6 +15,7 @@ import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 

@@ -22,6 +22,7 @@ module org.easyssf.transmitter {
     exports org.easyssf.transmitter.outbox;
     exports org.easyssf.transmitter.receiver;
     exports org.easyssf.transmitter.set;
+    exports org.easyssf.transmitter.settings;
     exports org.easyssf.transmitter.stream;
     exports org.easyssf.transmitter.registry;
 }

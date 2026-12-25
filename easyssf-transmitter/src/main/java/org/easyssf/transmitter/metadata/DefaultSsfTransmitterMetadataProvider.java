@@ -7,7 +7,7 @@ import java.util.Map;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.SsfTransmitterSettings;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 
 /**
  * The metadata of a transmitter whose endpoints are at the

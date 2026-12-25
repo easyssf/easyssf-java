@@ -1,4 +1,4 @@
-package org.easyssf.transmitter;
+package org.easyssf.transmitter.settings;
 
 import java.net.URI;
 import java.util.Collection;

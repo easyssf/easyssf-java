@@ -1,11 +1,9 @@
-package org.easyssf.transmitter;
+package org.easyssf.transmitter.registry;
 
 import java.util.Optional;
 
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.registry.InMemorySsfTransmitterRegistry;
-import org.easyssf.transmitter.registry.SsfTransmitterRegistrar;
-import org.easyssf.transmitter.registry.SsfTransmitterResolver;
+import org.easyssf.transmitter.SsfTransmitter;
 
 /**
  * The transmitters of an application: the one object to find a transmitter by its issuer

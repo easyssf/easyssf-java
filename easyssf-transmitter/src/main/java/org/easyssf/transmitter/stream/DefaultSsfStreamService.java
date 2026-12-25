@@ -22,12 +22,10 @@ import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUris;
-import org.easyssf.transmitter.SsfTransmitterException;
-import org.easyssf.transmitter.SsfTransmitterException.Reason;
-import org.easyssf.transmitter.SsfTransmitterSettings;
-import org.easyssf.transmitter.delivery.SsfEventDispatcher;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
+import org.easyssf.transmitter.stream.SsfTransmitterException.Reason;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,7 +34,7 @@ import org.slf4j.LoggerFactory;
  * transmitter: keeps the streams in a {@link SsfStreamStore} and the subjects of each in
  * a {@link SsfStreamSubjectStore}, limits what a receiver may have by its
  * {@link org.easyssf.transmitter.receiver.SsfReceiverRegistration}, and tells the
- * {@link org.easyssf.transmitter.delivery.SsfEventDispatcher} when a stream changes.
+ * {@link SsfStreamDispatch dispatcher} when a stream changes.
  */
 public class DefaultSsfStreamService implements SsfStreamManagementService, SsfStreamReaderService {
 
@@ -58,7 +56,7 @@ public class DefaultSsfStreamService implements SsfStreamManagementService, SsfS
 
     private final SsfStreamSubjectStore subjectStore;
 
-    private final SsfEventDispatcher dispatcher;
+    private final SsfStreamDispatch dispatcher;
 
     private final Function<String, URI> pollEndpoint;
 
@@ -82,7 +80,7 @@ public class DefaultSsfStreamService implements SsfStreamManagementService, SsfS
      */
     public DefaultSsfStreamService(SsfTransmitterSettings settings, SsfStreamStore streamStore,
             SsfStreamSubjectStore subjectStore, SsfReceiverRegistrationStore receiverRegistrations,
-            SsfEventDispatcher dispatcher, Function<String, URI> pollEndpoint, InstantSource clock,
+            SsfStreamDispatch dispatcher, Function<String, URI> pollEndpoint, InstantSource clock,
             Consumer<SsfEventStream> verificationListener) {
         this.settings = settings;
         this.receiverRegistrations = receiverRegistrations;

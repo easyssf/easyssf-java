@@ -14,7 +14,6 @@ import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
-import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
@@ -22,6 +21,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 

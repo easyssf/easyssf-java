@@ -25,6 +25,7 @@ import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

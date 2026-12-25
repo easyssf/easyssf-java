@@ -5,7 +5,6 @@ import java.util.Map;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
-import org.easyssf.transmitter.SsfTransmitterException;
 
 /**
  * The stream management of a transmitter (SSF 1.0, section 8.1) without HTTP, as far as

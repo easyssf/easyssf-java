@@ -3,7 +3,6 @@ package org.easyssf.transmitter.registry;
 import java.util.Optional;
 
 import org.easyssf.transmitter.SsfTransmitter;
-import org.easyssf.transmitter.SsfTransmitters;
 
 /**
  * Finds the transmitter with an issuer. An application with one transmitter, or a handful

@@ -18,8 +18,8 @@ public interface SsfPollService {
      * @param request the poll request: {@code maxEvents}, {@code returnImmediately},
      * {@code ack}, {@code setErrs}; {@code null} for an empty one
      * @return the poll response: {@code sets} and {@code moreAvailable}
-     * @throws org.easyssf.transmitter.SsfTransmitterException if the receiver has no such
-     * stream, the stream is not polled or the request is not one
+     * @throws org.easyssf.transmitter.stream.SsfTransmitterException if the receiver has
+     * no such stream, the stream is not polled or the request is not one
      */
     Map<String, Object> poll(String receiver, String streamId, Map<String, Object> request);
 

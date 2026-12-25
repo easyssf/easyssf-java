@@ -33,6 +33,7 @@ import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.DefaultSsfStreamService;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
@@ -59,8 +60,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>
  * A transmitter is one issuer. An application with tenants has one per tenant, see
- * {@link SsfTransmitters}; they may share their store, outbox and pusher, as everything a
- * transmitter keeps there is kept for its issuer.
+ * {@link org.easyssf.transmitter.registry.SsfTransmitters SsfTransmitters}; they may
+ * share their store, outbox and pusher, as everything a transmitter keeps there is kept
+ * for its issuer.
  */
 public class SsfTransmitter implements AutoCloseable {
 

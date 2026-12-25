@@ -3,7 +3,7 @@ package org.easyssf.transmitter.metadata;
 import java.net.URI;
 
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
-import org.easyssf.transmitter.SsfTransmitterSettings;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 
 /**
  * Makes the transmitter configuration metadata (SSF 1.0, section 7.1) a transmitter

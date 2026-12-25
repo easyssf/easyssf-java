@@ -1,4 +1,4 @@
-package org.easyssf.transmitter;
+package org.easyssf.transmitter.stream;
 
 /**
  * A request of a receiver the transmitter refuses.

@@ -3,7 +3,7 @@ package org.easyssf.transmitter.metadata;
 import java.util.Map;
 
 import org.easyssf.core.SsfProfile;
-import org.easyssf.transmitter.SsfTransmitterSettings;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 
 /**
  * Makes the transmitter metadata of the legacy profile, {@link SsfProfile#SSE_CAEP},

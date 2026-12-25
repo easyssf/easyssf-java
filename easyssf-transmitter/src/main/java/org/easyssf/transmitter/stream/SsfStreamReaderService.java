@@ -4,7 +4,6 @@ import java.util.List;
 
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamStatus;
-import org.easyssf.transmitter.SsfTransmitterException;
 
 /**
  * What can be read of the streams of a transmitter (SSF 1.0, sections 8.1.1.2 and

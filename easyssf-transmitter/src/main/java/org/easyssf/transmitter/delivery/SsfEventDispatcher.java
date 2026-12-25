@@ -29,6 +29,7 @@ import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfStreamDispatch;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
@@ -47,7 +48,7 @@ import org.slf4j.LoggerFactory;
  * {@link SsfStreamEventFilter} of the application accepts it. A paused stream gets the
  * SET as well; the delivery holds it until the stream is enabled.
  */
-public class SsfEventDispatcher implements AutoCloseable {
+public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private static final Logger logger = LoggerFactory.getLogger(SsfEventDispatcher.class);
 
@@ -136,6 +137,7 @@ public class SsfEventDispatcher implements AutoCloseable {
      * @return the {@code jti} of the SET that was queued, {@code null} if the stream is
      * disabled
      */
+    @Override
     public String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload) {
         SsfAssert.notNull(stream, "stream must not be null");
@@ -155,6 +157,7 @@ public class SsfEventDispatcher implements AutoCloseable {
      * dropped, as a disabled stream does not keep events for later (SSF 1.0, section
      * 8.1.2).
      */
+    @Override
     public void streamChanged(SsfEventStream stream) {
         this.delivery.streamChanged(stream);
     }
@@ -162,6 +165,7 @@ public class SsfEventDispatcher implements AutoCloseable {
     /**
      * Tells the delivery that a stream was deleted: what waits for it is dropped.
      */
+    @Override
     public void streamDeleted(SsfEventStream stream) {
         this.delivery.streamDeleted(stream);
     }

@@ -3,7 +3,6 @@ package org.easyssf.transmitter.registry;
 import java.util.Optional;
 
 import org.easyssf.transmitter.SsfTransmitter;
-import org.easyssf.transmitter.SsfTransmitters;
 
 /**
  * Takes transmitters in and out of service while the application runs: when a tenant is

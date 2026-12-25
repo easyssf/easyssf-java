@@ -8,7 +8,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import jakarta.annotation.PreDestroy;
 
 import org.easyssf.transmitter.SsfTransmitter;
-import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
@@ -16,6 +15,7 @@ import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.registry.SsfTransmitterResolver;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.slf4j.Logger;

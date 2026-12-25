@@ -6,6 +6,7 @@ import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

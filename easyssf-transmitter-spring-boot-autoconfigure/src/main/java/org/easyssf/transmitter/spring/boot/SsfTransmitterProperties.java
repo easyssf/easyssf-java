@@ -10,11 +10,11 @@ import java.util.Set;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
-import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.core.io.Resource;
 import org.springframework.util.unit.DataSize;

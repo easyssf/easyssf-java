@@ -7,16 +7,16 @@ import java.util.Map;
 import java.util.Set;
 
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.SsfTransmitterException;
-import org.easyssf.transmitter.SsfTransmitterException.Reason;
-import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamReaderService;
+import org.easyssf.transmitter.stream.SsfTransmitterException;
+import org.easyssf.transmitter.stream.SsfTransmitterException.Reason;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

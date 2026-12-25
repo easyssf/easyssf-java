@@ -27,6 +27,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxOutcome;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

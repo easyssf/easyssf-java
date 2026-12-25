@@ -6,7 +6,7 @@ import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.SsfTransmitterSettings;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 
 /**
  * The legacy metadata as the metadata of SSF 1.0 without what the drafts did not have:

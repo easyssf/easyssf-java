@@ -7,7 +7,6 @@ import java.util.stream.Stream;
 
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.SsfTransmitter;
-import org.easyssf.transmitter.SsfTransmitters;
 
 /**
  * Holds transmitters in memory by their issuer: the {@link SsfTransmitterResolver} and

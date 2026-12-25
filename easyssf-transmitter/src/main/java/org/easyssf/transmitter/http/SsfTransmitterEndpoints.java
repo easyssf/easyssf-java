@@ -16,15 +16,15 @@ import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.SsfTransmitter;
-import org.easyssf.transmitter.SsfTransmitterException;
-import org.easyssf.transmitter.SsfTransmitterException.Reason;
-import org.easyssf.transmitter.SsfTransmitters;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterEndpointPaths;
 import org.easyssf.transmitter.registry.SsfTransmitterResolver;
+import org.easyssf.transmitter.registry.SsfTransmitters;
+import org.easyssf.transmitter.stream.SsfTransmitterException;
+import org.easyssf.transmitter.stream.SsfTransmitterException.Reason;
 
 import com.nimbusds.jose.util.JSONArrayUtils;
 import com.nimbusds.jose.util.JSONObjectUtils;
