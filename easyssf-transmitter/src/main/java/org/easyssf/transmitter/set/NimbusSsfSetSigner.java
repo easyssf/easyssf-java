@@ -1,5 +1,9 @@
 package org.easyssf.transmitter.set;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -13,6 +17,8 @@ import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.factories.DefaultJWSSignerFactory;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -20,7 +26,22 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jose.util.JSONObjectUtils;
 
 /**
- * Signs SETs with a key held in memory.
+ * Signs SETs with a key held in memory, and publishes that key and others.
+ *
+ * <p>
+ * <b>Changing the key.</b> A SET is signed when it is queued and may wait for days before
+ * it is delivered, and a receiver looks the key of a SET up by its {@code kid} in the JWK
+ * Set. So a key that no longer signs has to stay published until the SETs signed with it
+ * are gone: delivered or given up, which is the time entries may wait in the outbox, plus
+ * the time a receiver takes to verify what it was handed. {@link #rotate(JWK)} starts
+ * signing with a new key and keeps the one before published; {@link #retire(String)}
+ * takes a key out of the JWK Set when that time is over. A key can also be published
+ * before it signs, so that receivers that keep the JWK Set for a while have it in time:
+ * give it as one of the other keys, and rotate to it later.
+ *
+ * <p>
+ * The keys are those of this object: several instances of an application change keys by
+ * being given the same new set of keys, not by one of them calling {@code rotate}.
  */
 public class NimbusSsfSetSigner implements SsfSetSigner {
 
@@ -29,11 +50,8 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
      */
     public static final String SECEVENT_JWT_TYPE = "secevent+jwt";
 
-    private final JWK key;
-
-    private final JWSAlgorithm algorithm;
-
-    private final JWSSigner signer;
+    /** the key that signs and the keys that are published, replaced as a whole */
+    private volatile Keys keys;
 
     /**
      * Signs with RS256, the algorithm the CAEP Interoperability Profile 1.0 requires
@@ -49,18 +67,19 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
      * @param algorithm the algorithm to sign with, one the key supports
      */
     public NimbusSsfSetSigner(JWK key, JWSAlgorithm algorithm) {
-        SsfAssert.notNull(key, "key must not be null");
-        SsfAssert.notNull(algorithm, "algorithm must not be null");
-        SsfAssert.isTrue(key.isPrivate(), "key must be a private key");
-        SsfAssert.hasText(key.getKeyID(), "key must have a key id");
-        this.key = key;
-        this.algorithm = algorithm;
-        try {
-            this.signer = new DefaultJWSSignerFactory().createJWSSigner(key, algorithm);
-        }
-        catch (JOSEException ex) {
-            throw new IllegalArgumentException("The key cannot sign with " + algorithm, ex);
-        }
+        this(key, algorithm, List.of());
+    }
+
+    /**
+     * @param key the private key that signs, with a key id
+     * @param algorithm the algorithm to sign with, one the key supports
+     * @param otherKeys keys that are published and do not sign, each with a key id: keys
+     * that signed before, whose SETs may still be on their way, and a key that is going
+     * to sign. Only their public parts are kept
+     */
+    public NimbusSsfSetSigner(JWK key, JWSAlgorithm algorithm, Collection<? extends JWK> otherKeys) {
+        SsfAssert.notNull(otherKeys, "otherKeys must not be null");
+        this.keys = keys(key, algorithm, otherKeys);
     }
 
     /**
@@ -68,23 +87,133 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
      * tests and examples.
      */
     public static NimbusSsfSetSigner generate() {
+        return new NimbusSsfSetSigner(generateKey());
+    }
+
+    /**
+     * A signer for a set of keys: the first private key signs, with
+     * {@linkplain #algorithmOf(JWK) its algorithm}, and all keys are published. That is
+     * the form in which several instances of an application are given the same keys, and
+     * in which a key is changed for all of them: a new set with the new key first and the
+     * key before still in it.
+     * @param jwkSet the keys, each with a key id; one of them at least a private key
+     */
+    public static NimbusSsfSetSigner of(JWKSet jwkSet) {
+        SsfAssert.notNull(jwkSet, "jwkSet must not be null");
+        JWK signing = jwkSet.getKeys()
+            .stream()
+            .filter(JWK::isPrivate)
+            .findFirst()
+            .orElseThrow(() -> new IllegalArgumentException("The JWK Set has no private key to sign with"));
+        List<JWK> others = jwkSet.getKeys().stream().filter((key) -> key != signing).toList();
+        return new NimbusSsfSetSigner(signing, algorithmOf(signing), others);
+    }
+
+    /**
+     * @return a new RSA key of 2048 bits with a random key id
+     */
+    public static RSAKey generateKey() {
         try {
-            return new NimbusSsfSetSigner(new RSAKeyGenerator(2048).keyID(UUID.randomUUID().toString()).generate());
+            return new RSAKeyGenerator(2048).keyID(UUID.randomUUID().toString()).generate();
         }
         catch (JOSEException ex) {
             throw new IllegalStateException("Could not generate a signing key", ex);
         }
     }
 
+    /**
+     * The algorithm a key signs with when nothing else is said: the {@code alg} of the
+     * key if it has one, else the algorithm of its curve for an EC key and RS256, which
+     * the CAEP Interoperability Profile 1.0 requires (section 2.6), for an RSA key.
+     */
+    public static JWSAlgorithm algorithmOf(JWK key) {
+        SsfAssert.notNull(key, "key must not be null");
+        if (key.getAlgorithm() != null) {
+            return JWSAlgorithm.parse(key.getAlgorithm().getName());
+        }
+        if (key instanceof ECKey ecKey) {
+            Curve curve = ecKey.getCurve();
+            if (Curve.P_384.equals(curve)) {
+                return JWSAlgorithm.ES384;
+            }
+            return Curve.P_521.equals(curve) ? JWSAlgorithm.ES512 : JWSAlgorithm.ES256;
+        }
+        return JWSAlgorithm.RS256;
+    }
+
+    /**
+     * Starts signing with another key, with {@linkplain #algorithmOf(JWK) its algorithm}.
+     * The key that signed until now stays published, see {@link #retire(String)}.
+     * @param key the private key, with a key id that no published key has, unless it is
+     * that key, published ahead
+     */
+    public void rotate(JWK key) {
+        rotate(key, algorithmOf(key));
+    }
+
+    /**
+     * Starts signing with another key. The key that signed until now stays published, see
+     * {@link #retire(String)}.
+     * @param key the private key, with a key id that no published key has, unless it is
+     * that key, published ahead
+     * @param algorithm the algorithm to sign with, one the key supports
+     */
+    public void rotate(JWK key, JWSAlgorithm algorithm) {
+        Keys current = this.keys;
+        List<JWK> others = new ArrayList<>();
+        others.add(current.signing());
+        // without the key itself, should it have been published ahead
+        current.others().stream().filter((other) -> !other.getKeyID().equals(key.getKeyID())).forEach(others::add);
+        this.keys = keys(key, algorithm, others);
+    }
+
+    /**
+     * Takes a key that does not sign out of the JWK Set: every SET signed with it was
+     * delivered or given up, and verified. A SET that is still on its way cannot be
+     * verified after that.
+     * @param keyId the key id
+     * @return whether the key was published; {@code false} also for the key that signs,
+     * which is not taken out
+     */
+    public boolean retire(String keyId) {
+        Keys current = this.keys;
+        List<JWK> others = current.others().stream().filter((other) -> !other.getKeyID().equals(keyId)).toList();
+        if (others.size() == current.others().size()) {
+            return false;
+        }
+        this.keys = new Keys(current.signing(), current.algorithm(), current.signer(), others);
+        return true;
+    }
+
+    /**
+     * @return the key id of the key that signs
+     */
+    public String keyId() {
+        return this.keys.signing().getKeyID();
+    }
+
+    /**
+     * @return the key ids of the keys in the JWK Set, the one that signs first
+     */
+    public List<String> publishedKeyIds() {
+        Keys current = this.keys;
+        List<String> keyIds = new ArrayList<>();
+        keyIds.add(current.signing().getKeyID());
+        current.others().forEach((other) -> keyIds.add(other.getKeyID()));
+        return List.copyOf(keyIds);
+    }
+
     @Override
     public String sign(Map<String, Object> claims) {
         SsfAssert.notNull(claims, "claims must not be null");
-        JWSHeader header = new JWSHeader.Builder(this.algorithm).type(new JOSEObjectType(SECEVENT_JWT_TYPE))
-            .keyID(this.key.getKeyID())
+        // the key and its signer together, also while the key is being changed
+        Keys current = this.keys;
+        JWSHeader header = new JWSHeader.Builder(current.algorithm()).type(new JOSEObjectType(SECEVENT_JWT_TYPE))
+            .keyID(current.signing().getKeyID())
             .build();
         JWSObject jws = new JWSObject(header, new Payload(JSONObjectUtils.toJSONString(claims)));
         try {
-            jws.sign(this.signer);
+            jws.sign(current.signer());
         }
         catch (JOSEException ex) {
             throw new IllegalStateException("Could not sign the SET", ex);
@@ -94,7 +223,46 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
 
     @Override
     public Map<String, Object> jwkSet() {
-        return new JWKSet(this.key.toPublicJWK()).toJSONObject();
+        Keys current = this.keys;
+        List<JWK> published = new ArrayList<>();
+        published.add(current.signing().toPublicJWK());
+        published.addAll(current.others());
+        return new JWKSet(published).toJSONObject();
+    }
+
+    private static Keys keys(JWK key, JWSAlgorithm algorithm, Collection<? extends JWK> otherKeys) {
+        SsfAssert.notNull(key, "key must not be null");
+        SsfAssert.notNull(algorithm, "algorithm must not be null");
+        SsfAssert.isTrue(key.isPrivate(), "key must be a private key");
+        SsfAssert.hasText(key.getKeyID(), "key must have a key id");
+        JWSSigner signer;
+        try {
+            signer = new DefaultJWSSignerFactory().createJWSSigner(key, algorithm);
+        }
+        catch (JOSEException ex) {
+            throw new IllegalArgumentException("The key cannot sign with " + algorithm, ex);
+        }
+        // by key id: a receiver finds the key of a SET by it, so it has to name one key
+        Map<String, JWK> others = new LinkedHashMap<>();
+        for (JWK other : otherKeys) {
+            SsfAssert.notNull(other, "a published key must not be null");
+            SsfAssert.hasText(other.getKeyID(), "a published key must have a key id");
+            JWK published = other.toPublicJWK();
+            SsfAssert.notNull(published, "a published key must have a public part");
+            SsfAssert.isTrue(
+                    !other.getKeyID().equals(key.getKeyID()) && others.put(other.getKeyID(), published) == null,
+                    "Two keys have the key id " + other.getKeyID());
+        }
+        return new Keys(key, algorithm, signer, List.copyOf(others.values()));
+    }
+
+    /**
+     * @param signing the private key that signs
+     * @param algorithm the algorithm it signs with
+     * @param signer signs with it
+     * @param others the public keys that are published besides
+     */
+    private record Keys(JWK signing, JWSAlgorithm algorithm, JWSSigner signer, List<JWK> others) {
     }
 
 }

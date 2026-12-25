@@ -60,10 +60,8 @@ import org.springframework.core.io.Resource;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.StringUtils;
 
-import com.nimbusds.jose.JWSAlgorithm;
-import com.nimbusds.jose.jwk.Curve;
-import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
 
 /**
  * {@link AutoConfiguration Auto-configuration} for the parts of the SSF transmitter that
@@ -333,14 +331,41 @@ public final class SsfTransmitterAutoConfiguration {
     @ConditionalOnMissingBean(SsfSetSigner.class)
     @ConditionalOnProperty(ISSUER_PROPERTY)
     NimbusSsfSetSigner ssfSetSigner(SsfTransmitterProperties properties) {
-        Resource location = properties.getSigning().getJwkLocation();
-        if (location == null) {
-            logger.warn("The SSF transmitter signs with a key generated for this run, as "
-                    + "easyssf.transmitter.signing.jwk-location is not set: fine for development, but every "
-                    + "instance and every start has another key");
-            return NimbusSsfSetSigner.generate();
+        NimbusSsfSetSigner configured = signer(properties);
+        if (configured != null) {
+            return configured;
         }
-        return signer(location);
+        logger.warn("The SSF transmitter signs with a key generated for this run, as neither "
+                + "easyssf.transmitter.signing.jwk-location nor jwk-set-location is set: fine for development, "
+                + "but every instance and every start has another key");
+        return NimbusSsfSetSigner.generate();
+    }
+
+    /**
+     * A signer with the key or the keys of the properties.
+     * @return the signer, {@code null} if the properties name no key
+     */
+    static NimbusSsfSetSigner signer(SsfTransmitterProperties properties) {
+        Resource key = properties.getSigning().getJwkLocation();
+        Resource keys = properties.getSigning().getJwkSetLocation();
+        if (key != null && keys != null) {
+            throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.signing.jwk-set-location", keys,
+                    "Set either jwk-location, for one key, or jwk-set-location, for several, not both");
+        }
+        if (keys != null) {
+            try (InputStream input = keys.getInputStream()) {
+                NimbusSsfSetSigner signer = NimbusSsfSetSigner
+                    .of(JWKSet.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)));
+                logger.info("The SSF transmitter signs with the key " + signer.keyId() + " and publishes "
+                        + signer.publishedKeyIds());
+                return signer;
+            }
+            catch (IOException | ParseException | IllegalArgumentException ex) {
+                throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.signing.jwk-set-location",
+                        keys, "The signing keys could not be read: " + ex.getMessage());
+            }
+        }
+        return (key != null) ? signer(key) : null;
     }
 
     /**
@@ -349,7 +374,7 @@ public final class SsfTransmitterAutoConfiguration {
     static NimbusSsfSetSigner signer(Resource location) {
         try (InputStream input = location.getInputStream()) {
             JWK key = JWK.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-            return new NimbusSsfSetSigner(key, algorithm(key));
+            return new NimbusSsfSetSigner(key, NimbusSsfSetSigner.algorithmOf(key));
         }
         catch (IOException | ParseException | IllegalArgumentException ex) {
             throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.signing.jwk-location", location,
@@ -418,24 +443,6 @@ public final class SsfTransmitterAutoConfiguration {
     SsfTransmitterEndpoints ssfTransmitterEndpoints(SsfTransmitterResolver transmitters,
             SsfReceiverAuthenticator authenticator) {
         return new SsfTransmitterEndpoints(transmitters, authenticator);
-    }
-
-    /**
-     * The algorithm the key names, or the one that goes with its type: RS256 for RSA, the
-     * one of its curve for EC (RFC 7518, section 3.1).
-     */
-    static JWSAlgorithm algorithm(JWK key) {
-        if (key.getAlgorithm() != null) {
-            return JWSAlgorithm.parse(key.getAlgorithm().getName());
-        }
-        if (key instanceof ECKey ecKey) {
-            Curve curve = ecKey.getCurve();
-            if (Curve.P_384.equals(curve)) {
-                return JWSAlgorithm.ES384;
-            }
-            return Curve.P_521.equals(curve) ? JWSAlgorithm.ES512 : JWSAlgorithm.ES256;
-        }
-        return JWSAlgorithm.RS256;
     }
 
 }

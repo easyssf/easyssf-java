@@ -128,8 +128,9 @@ public final class SsfTransmitterAuthorizationServerAutoConfiguration {
     @ConditionalOnBean(JWKSource.class)
     @ConditionalOnProperty("easyssf.transmitter.issuer")
     NimbusSsfSetSigner ssfSetSigner(SsfTransmitterProperties properties, JWKSource<SecurityContext> jwkSource) {
-        if (properties.getSigning().getJwkLocation() != null) {
-            return SsfTransmitterAutoConfiguration.signer(properties.getSigning().getJwkLocation());
+        NimbusSsfSetSigner configured = SsfTransmitterAutoConfiguration.signer(properties);
+        if (configured != null) {
+            return configured;
         }
         JWKSelector signingKeys = new JWKSelector(
                 new JWKMatcher.Builder().privateOnly(true).keyTypes(KeyType.RSA, KeyType.EC).build());
@@ -141,7 +142,7 @@ public final class SsfTransmitterAuthorizationServerAutoConfiguration {
                 .orElseThrow(() -> new IllegalStateException(
                         "The authorization server has no RSA or EC key to sign with: set "
                                 + "easyssf.transmitter.signing.jwk-location or declare an SsfSetSigner"));
-            return new NimbusSsfSetSigner(key, SsfTransmitterAutoConfiguration.algorithm(key));
+            return new NimbusSsfSetSigner(key, NimbusSsfSetSigner.algorithmOf(key));
         }
         catch (KeySourceException ex) {
             throw new IllegalStateException("The signing keys of the authorization server could not be read", ex);

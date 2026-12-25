@@ -435,12 +435,28 @@ public class SsfTransmitterProperties {
          */
         private Resource jwkLocation;
 
+        /**
+         * The keys as a JWK Set (RFC 7517, section 5) in a JSON file, in place of
+         * 'jwk-location': the first private key signs, and all keys are published. To
+         * change the key, put the new one first and leave the one before in the set until
+         * the SETs signed with it are delivered; all instances get the same file.
+         */
+        private Resource jwkSetLocation;
+
         public Resource getJwkLocation() {
             return this.jwkLocation;
         }
 
         public void setJwkLocation(Resource jwkLocation) {
             this.jwkLocation = jwkLocation;
+        }
+
+        public Resource getJwkSetLocation() {
+            return this.jwkSetLocation;
+        }
+
+        public void setJwkSetLocation(Resource jwkSetLocation) {
+            this.jwkSetLocation = jwkSetLocation;
         }
 
     }

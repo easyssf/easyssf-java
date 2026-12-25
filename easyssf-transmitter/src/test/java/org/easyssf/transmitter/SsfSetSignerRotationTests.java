@@ -1,0 +1,124 @@
+package org.easyssf.transmitter;
+
+import java.util.List;
+import java.util.Map;
+
+import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.junit.jupiter.api.Test;
+
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import com.nimbusds.jwt.SignedJWT;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+/**
+ * Changing the key SETs are signed with: a SET is verified with the key its {@code kid}
+ * names in the JWK Set, also when another key signs by now.
+ */
+class SsfSetSignerRotationTests {
+
+    private static final Map<String, Object> CLAIMS = Map.of("iss", "https://transmitter.example", "jti", "1");
+
+    /**
+     * Verifies a SET as a receiver does: with the key of the JWK Set that its header
+     * names.
+     */
+    private static boolean verifies(NimbusSsfSetSigner signer, String encodedSet) throws Exception {
+        SignedJWT set = SignedJWT.parse(encodedSet);
+        JWK key = JWKSet.parse(signer.jwkSet()).getKeyByKeyId(set.getHeader().getKeyID());
+        if (key == null) {
+            return false;
+        }
+        return (key instanceof ECKey ecKey) ? set.verify(new ECDSAVerifier(ecKey))
+                : set.verify(new RSASSAVerifier((RSAKey) key));
+    }
+
+    @Test
+    void keysWithoutAKeyIdOrWithTheSameOneAreRefused() throws Exception {
+        RSAKey first = NimbusSsfSetSigner.generateKey();
+        RSAKey sameId = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).keyID(first.getKeyID()).generate();
+        RSAKey noId = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).generate();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new NimbusSsfSetSigner(first, JWSAlgorithm.RS256, List.of(sameId)));
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new NimbusSsfSetSigner(first, JWSAlgorithm.RS256, List.of(noId)));
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new NimbusSsfSetSigner(first).rotate(first.toPublicJWK()));
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.of(new JWKSet(first.toPublicJWK())));
+    }
+
+    @Test
+    void privateKeysAreNeverPublished() throws Exception {
+        RSAKey first = NimbusSsfSetSigner.generateKey();
+        RSAKey second = NimbusSsfSetSigner.generateKey();
+        NimbusSsfSetSigner signer = new NimbusSsfSetSigner(first, JWSAlgorithm.RS256, List.of(second));
+        signer.rotate(NimbusSsfSetSigner.generateKey());
+        assertThat(JWKSet.parse(signer.jwkSet()).getKeys()).hasSize(3).noneMatch(JWK::isPrivate);
+    }
+
+    @Test
+    void setSignedBeforeTheKeyChangedIsStillVerified() throws Exception {
+        RSAKey first = NimbusSsfSetSigner.generateKey();
+        NimbusSsfSetSigner signer = new NimbusSsfSetSigner(first);
+        String old = signer.sign(CLAIMS);
+        assertThat(SignedJWT.parse(old).getHeader().getKeyID()).isEqualTo(first.getKeyID());
+
+        RSAKey second = NimbusSsfSetSigner.generateKey();
+        signer.rotate(second);
+        String recent = signer.sign(CLAIMS);
+        assertThat(signer.keyId()).isEqualTo(second.getKeyID());
+        assertThat(SignedJWT.parse(recent).getHeader().getKeyID()).isEqualTo(second.getKeyID());
+        assertThat(signer.publishedKeyIds()).containsExactly(second.getKeyID(), first.getKeyID());
+        // a SET that waited in the outbox while the key changed
+        assertThat(verifies(signer, old)).isTrue();
+        assertThat(verifies(signer, recent)).isTrue();
+
+        // retired when its SETs are gone: from then on it verifies nothing
+        assertThat(signer.retire(first.getKeyID())).isTrue();
+        assertThat(signer.retire(first.getKeyID())).isFalse();
+        assertThat(verifies(signer, old)).isFalse();
+        assertThat(verifies(signer, recent)).isTrue();
+        // the key that signs stays
+        assertThat(signer.retire(second.getKeyID())).isFalse();
+        assertThat(verifies(signer, signer.sign(CLAIMS))).isTrue();
+    }
+
+    @Test
+    void keyIsPublishedBeforeItSignsAndMayBeOfAnotherKind() throws Exception {
+        RSAKey first = NimbusSsfSetSigner.generateKey();
+        ECKey next = new ECKeyGenerator(Curve.P_384).keyID("next").generate();
+        NimbusSsfSetSigner signer = new NimbusSsfSetSigner(first, JWSAlgorithm.RS256, List.of(next));
+        assertThat(signer.publishedKeyIds()).containsExactly(first.getKeyID(), "next");
+
+        signer.rotate(next);
+        String set = signer.sign(CLAIMS);
+        assertThat(SignedJWT.parse(set).getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.ES384);
+        // listed once, now as the key that signs
+        assertThat(signer.publishedKeyIds()).containsExactly("next", first.getKeyID());
+        assertThat(verifies(signer, set)).isTrue();
+    }
+
+    @Test
+    void firstPrivateKeyOfAJwkSetSignsAndAllArePublished() throws Exception {
+        RSAKey retired = NimbusSsfSetSigner.generateKey();
+        RSAKey current = NimbusSsfSetSigner.generateKey();
+        // as a file for all instances: the key before as its public part, the current
+        // one with its private part
+        NimbusSsfSetSigner signer = NimbusSsfSetSigner.of(new JWKSet(List.of(retired.toPublicJWK(), current)));
+        assertThat(signer.keyId()).isEqualTo(current.getKeyID());
+        assertThat(signer.publishedKeyIds()).containsExactly(current.getKeyID(), retired.getKeyID());
+        assertThat(verifies(signer, signer.sign(CLAIMS))).isTrue();
+        // and a SET of the key before, signed by another instance
+        assertThat(verifies(signer, new NimbusSsfSetSigner(retired).sign(CLAIMS))).isTrue();
+    }
+
+}

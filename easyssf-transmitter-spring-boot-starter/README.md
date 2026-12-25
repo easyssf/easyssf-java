@@ -92,6 +92,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.receivers.<name>.access` | `manage` | The most the receiver may do: `manage` everything, or `read`, see [What a receiver may do](#what-a-receiver-may-do). |
 | `easyssf.transmitter.receivers.<name>.profile` | `ssf-1-0` | The version of the protocol the receiver speaks. |
 | `easyssf.transmitter.signing.jwk-location` | a key generated at startup | The private signing key as a JWK in a JSON file, RSA or EC. |
+| `easyssf.transmitter.signing.jwk-set-location` | | Several keys as a JWK Set in a JSON file, in place of `jwk-location`: the first private key signs, all keys are published. See [Changing the signing key](#changing-the-signing-key). |
 | `easyssf.transmitter.endpoints.enabled` | `true` | Whether the application serves the endpoints with Spring MVC. |
 | `easyssf.transmitter.endpoints.max-request-size` | `256KB` | The largest request body the endpoints read; a larger one is answered with 413. |
 | `easyssf.transmitter.endpoints.security.enabled` | `true` | Whether a security filter chain lets receivers through to the endpoints. |
@@ -190,6 +191,24 @@ metrics. `management.health.easyssf-transmitter.enabled=false` switches it off.
 **Several instances**: with the outbox in the database one instance at a time delivers, in turns.
 `outbox.parallel=true` lets all of them deliver at once, each to streams of its own; see
 [Several nodes that deliver at the same time](../easyssf-transmitter-jdbc/README.md#several-nodes-that-deliver-at-the-same-time).
+
+## Changing the signing key
+
+A SET is signed when it is queued and may be delivered days later, and a receiver finds its key by
+`kid` in the JWK Set. A key that no longer signs therefore stays published until the SETs signed
+with it are delivered or given up (`outbox.pending-max-age`, three days). With
+`signing.jwk-set-location` all instances get the same keys from one file, and the key is changed
+in three deployments:
+
+1. Add the new key to the set, after the current one: it is published and does not sign yet, so
+   receivers that keep the JWK Set for a while have it in time. Only its public part is needed.
+2. Put the new key first, with its private part: it signs. Leave the key before in the set; its
+   public part is enough.
+3. When the SETs of the key before are gone, take it out.
+
+An application that holds its key elsewhere declares a `SsfSetSigner` bean; `NimbusSsfSetSigner`
+has `rotate` and `retire` for changing the key of one instance while it runs. With Spring
+Authorization Server the key of the authorization server signs, and changing it is its business.
 
 ## With Spring Authorization Server
 
@@ -395,5 +414,5 @@ shows tenants that are added and removed while the application runs.
 - Opaque access tokens of other authorization servers (token introspection).
 - An instance of the event types per transmitter: aliases are registered for the whole
   application.
-- A signing key in PEM format or from an SSL bundle, and key rotation.
+- A signing key in PEM format or from an SSL bundle.
 - WebFlux.

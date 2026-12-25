@@ -244,6 +244,21 @@ long entries may wait and are kept. A polled SET nobody fetched is given up afte
 - **Change data capture.** `SsfOutboxSetDelivery.builder(...).pushDrainerEnabled(false)` writes the
   entries and pushes nothing; something else reads the table and carries them on.
 
+## Changing the signing key
+
+A SET is signed when it is queued and may wait for days, and a receiver finds the key of a SET by
+its `kid` in the JWK Set. So a key that no longer signs stays published until the SETs signed with
+it are delivered or given up. `NimbusSsfSetSigner` signs with one key and publishes others:
+
+```java
+NimbusSsfSetSigner signer = new NimbusSsfSetSigner(current, JWSAlgorithm.RS256, List.of(next));
+signer.rotate(next);            // next signs; current stays in the JWK Set
+signer.retire(current.getKeyID());   // when its SETs are gone
+```
+
+`NimbusSsfSetSigner.of(jwkSet)` takes a set of keys in which the first private key signs: the form
+in which several instances get the same keys, and change them together.
+
 ## Limits
 
 - **One stream per receiver.** A second `POST` is answered with 409.
