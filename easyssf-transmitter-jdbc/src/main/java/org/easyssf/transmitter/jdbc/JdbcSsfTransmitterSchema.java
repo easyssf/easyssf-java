@@ -54,6 +54,10 @@ public final class JdbcSsfTransmitterSchema {
         return validPrefix(tablePrefix) + "STREAM_SUBJECT";
     }
 
+    public static String receiverTable(String tablePrefix) {
+        return validPrefix(tablePrefix) + "RECEIVER";
+    }
+
     private static String validPrefix(String tablePrefix) {
         // the prefix becomes part of the SQL: letters, digits and underscores only
         SsfAssert.isTrue(tablePrefix != null && TABLE_PREFIX.matcher(tablePrefix).matches(),

@@ -6,10 +6,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfProfile;
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.transmitter.auth.SsfReceiverAccess;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamMetadata;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore.Kind;
@@ -205,6 +210,80 @@ class JdbcSsfStreamStoresTests {
     }
 
     @Test
+    void receiverIsFoundByNameAndByClientAndReadAsItWasStored() {
+        JdbcSsfReceiverRegistrationStore receivers = new JdbcSsfReceiverRegistrationStore(this.jdbc);
+        assertThat(receivers.findByName(ISSUER, "acme")).isEmpty();
+        assertThat(receivers.findAll(ISSUER)).isEmpty();
+        assertThat(receivers.delete(ISSUER, "acme")).isFalse();
+
+        receivers.save(ISSUER,
+                SsfReceiverRegistration.builder("acme")
+                    .clientId("acme-client")
+                    .description("The receiver of Acme")
+                    .audience("https://acme.example")
+                    .events("CaepSessionRevoked", "CaepCredentialChange")
+                    .deliveryMethods(SsfDeliveryMethod.PUSH)
+                    .access(SsfReceiverAccess.READ)
+                    .pushEndpointPatterns("https://acme.example/ssf/*")
+                    .profile(SsfProfile.SSE_CAEP)
+                    .attributes(Map.of("tenant", "acme", "limits", Map.of("streams", 1)))
+                    .build());
+        receivers.save(ISSUER, SsfReceiverRegistration.builder("plain").build());
+
+        SsfReceiverRegistration read = receivers.findByName(ISSUER, "acme").orElseThrow();
+        assertThat(read.name()).isEqualTo("acme");
+        assertThat(read.clientId()).contains("acme-client");
+        assertThat(read.description()).contains("The receiver of Acme");
+        assertThat(read.audience()).containsExactly("https://acme.example");
+        assertThat(read.events().orElseThrow()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED,
+                SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+        assertThat(read.deliveryMethods().orElseThrow()).containsExactly(SsfDeliveryMethod.PUSH);
+        assertThat(read.access()).isEqualTo(SsfReceiverAccess.READ);
+        assertThat(read.pushEndpointPatterns()).containsExactly("https://acme.example/ssf/*");
+        assertThat(read.profile()).isEqualTo(SsfProfile.SSE_CAEP);
+        assertThat(read.attributes().get("tenant")).isEqualTo("acme");
+        assertThat(receivers.findByClientId(ISSUER, "acme-client").orElseThrow().name()).isEqualTo("acme");
+        assertThat(receivers.findByClientId(ISSUER, "ACME-CLIENT")).isEmpty();
+
+        // what a registration leaves open stays open
+        SsfReceiverRegistration plain = receivers.findByName(ISSUER, "plain").orElseThrow();
+        assertThat(plain.clientId()).isEmpty();
+        assertThat(plain.events()).isEmpty();
+        assertThat(plain.deliveryMethods()).isEmpty();
+        assertThat(plain.access()).isEqualTo(SsfReceiverRegistration.builder("x").build().access());
+        assertThat(receivers.findAll(ISSUER)).extracting(SsfReceiverRegistration::name)
+            .containsExactly("acme", "plain");
+
+        // of one transmitter, not of another
+        assertThat(receivers.findByName(OTHER_ISSUER, "acme")).isEmpty();
+        assertThat(receivers.findByClientId(OTHER_ISSUER, "acme-client")).isEmpty();
+        assertThat(receivers.delete(ISSUER, "acme")).isTrue();
+        assertThat(receivers.findByClientId(ISSUER, "acme-client")).isEmpty();
+    }
+
+    @Test
+    void clientIsOneReceiverOfATransmitter() {
+        JdbcSsfReceiverRegistrationStore receivers = new JdbcSsfReceiverRegistrationStore(this.jdbc);
+        receivers.save(ISSUER, SsfReceiverRegistration.builder("acme").clientId("client").build());
+        assertThatIllegalArgumentException()
+            .isThrownBy(
+                    () -> receivers.save(ISSUER, SsfReceiverRegistration.builder("other").clientId("client").build()))
+            .withMessageContaining("acme");
+        // the same receiver again, with another client, and the client at another
+        // transmitter
+        receivers.save(ISSUER, SsfReceiverRegistration.builder("acme").clientId("client").description("again").build());
+        receivers.save(ISSUER, SsfReceiverRegistration.builder("acme").clientId("new-client").build());
+        receivers.save(ISSUER, SsfReceiverRegistration.builder("other").clientId("client").build());
+        receivers.save(OTHER_ISSUER, SsfReceiverRegistration.builder("third").clientId("client").build());
+        assertThat(receivers.findByClientId(ISSUER, "client").orElseThrow().name()).isEqualTo("other");
+        assertThat(receivers.findByClientId(ISSUER, "new-client").orElseThrow().name()).isEqualTo("acme");
+        // several receivers without a client are no clash
+        receivers.save(ISSUER, SsfReceiverRegistration.builder("no-client-1").build());
+        receivers.save(ISSUER, SsfReceiverRegistration.builder("no-client-2").build());
+        assertThat(receivers.findAll(ISSUER)).hasSize(4);
+    }
+
+    @Test
     void tablePrefixThatIsNotANameIsRefused() {
         assertThatIllegalArgumentException().isThrownBy(() -> JdbcSsfTransmitterSchema.outboxTable("X; DROP TABLE Y"));
         assertThatIllegalArgumentException().isThrownBy(() -> JdbcSsfTransmitterSchema.statements(""));
@@ -215,7 +294,7 @@ class JdbcSsfStreamStoresTests {
         // the default ones are there already
         assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "EASYSSF_")).isEmpty();
         assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "APP_")).containsExactly("APP_OUTBOX",
-                "APP_OUTBOX_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT");
+                "APP_OUTBOX_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER");
         JdbcSsfStreamStore own = new JdbcSsfStreamStore(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
                 "APP_");
         own.save(stream(ISSUER, "s1", "alice"));

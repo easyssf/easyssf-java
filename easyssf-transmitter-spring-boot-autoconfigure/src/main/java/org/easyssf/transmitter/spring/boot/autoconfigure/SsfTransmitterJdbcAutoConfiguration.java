@@ -5,8 +5,10 @@ import javax.sql.DataSource;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfReceiverRegistrationStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamSubjectStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfTransmitterSchema;
@@ -14,6 +16,7 @@ import org.easyssf.transmitter.jdbc.SsfJdbcDialect;
 import org.easyssf.transmitter.jdbc.SsfJdbcOperations;
 import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.jdbc.JdbcTemplateSsfJdbcOperations;
 import org.easyssf.transmitter.stream.SsfStreamStore;
@@ -74,7 +77,8 @@ public final class SsfTransmitterJdbcAutoConfiguration {
             for (String table : List.of(JdbcSsfTransmitterSchema.outboxTable(tablePrefix),
                     JdbcSsfTransmitterSchema.outboxLockTable(tablePrefix),
                     JdbcSsfTransmitterSchema.streamTable(tablePrefix),
-                    JdbcSsfTransmitterSchema.streamSubjectTable(tablePrefix))) {
+                    JdbcSsfTransmitterSchema.streamSubjectTable(tablePrefix),
+                    JdbcSsfTransmitterSchema.receiverTable(tablePrefix))) {
                 if (!operations.tableExists(table)) {
                     throw new IllegalStateException("The table " + table + " of the SSF transmitter is missing: "
                             + "create it with the script " + JdbcSsfTransmitterSchema.SCHEMA_RESOURCE
@@ -106,6 +110,20 @@ public final class SsfTransmitterJdbcAutoConfiguration {
     JdbcSsfOutboxStore jdbcSsfOutboxStore(SsfTransmitterDatabase database) {
         return new JdbcSsfOutboxStore(database.operations(), database.dialect(), database.tablePrefix(),
                 java.time.InstantSource.system());
+    }
+
+    /**
+     * The receivers in the database, with the ones of the configuration written there.
+     */
+    @Bean
+    @ConditionalOnMissingBean(SsfReceiverRegistrationStore.class)
+    @ConditionalOnBooleanProperty(name = "easyssf.transmitter.jdbc.store-receivers")
+    JdbcSsfReceiverRegistrationStore jdbcSsfReceiverRegistrationStore(SsfTransmitterDatabase database,
+            SsfTransmitterProperties properties, ObjectProvider<SsfTransmitterSettings> settings) {
+        JdbcSsfReceiverRegistrationStore store = new JdbcSsfReceiverRegistrationStore(database.operations(),
+                database.dialect(), database.tablePrefix());
+        SsfTransmitterAutoConfiguration.registerConfigured(store, properties, settings);
+        return store;
     }
 
     /**

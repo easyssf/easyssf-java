@@ -270,6 +270,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfOutboxSettings pushSettings;
 
+        private SsfOutboxSettings pollSettings;
+
         private SsfOutboxListener outboxListener;
 
         private SsfOutboxLock outboxLock;
@@ -378,6 +380,18 @@ public class SsfTransmitter implements AutoCloseable {
         public Builder pushSettings(SsfOutboxSettings pushSettings) {
             SsfAssert.notNull(pushSettings, "pushSettings must not be null");
             this.pushSettings = pushSettings;
+            return this;
+        }
+
+        /**
+         * @param pollSettings how long SETs wait in the outbox for their receiver to
+         * fetch them, and how long they are kept after that.
+         * {@code SsfOutboxSettings.builder(SsfOutboxKinds.POLL)} starts from the defaults
+         * of a drainer, which are those of pushed SETs
+         */
+        public Builder pollSettings(SsfOutboxSettings pollSettings) {
+            SsfAssert.notNull(pollSettings, "pollSettings must not be null");
+            this.pollSettings = pollSettings;
             return this;
         }
 
@@ -525,6 +539,9 @@ public class SsfTransmitter implements AutoCloseable {
             }
             if (this.pushSettings != null) {
                 dispatcher.pushSettings(this.pushSettings);
+            }
+            if (this.pollSettings != null) {
+                dispatcher.pollSettings(this.pollSettings);
             }
             if (this.outboxListener != null) {
                 dispatcher.outboxListener(this.outboxListener);

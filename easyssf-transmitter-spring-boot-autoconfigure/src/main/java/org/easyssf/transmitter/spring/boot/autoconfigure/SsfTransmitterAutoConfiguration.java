@@ -139,12 +139,21 @@ public final class SsfTransmitterAutoConfiguration {
     SsfReceiverRegistrationStore ssfReceiverRegistrationStore(SsfTransmitterProperties properties,
             ObjectProvider<SsfTransmitterSettings> settings) {
         SsfReceiverRegistrationStore store = new InMemorySsfReceiverRegistrationStore();
+        registerConfigured(store, properties, settings);
+        return store;
+    }
+
+    /**
+     * Registers the receivers of the configuration for the transmitter of the
+     * application, in whatever store there is.
+     */
+    static void registerConfigured(SsfReceiverRegistrationStore store, SsfTransmitterProperties properties,
+            ObjectProvider<SsfTransmitterSettings> settings) {
         SsfTransmitterSettings transmitter = settings.getIfUnique();
         if (transmitter != null) {
             properties.getReceivers()
                 .forEach((name, receiver) -> register(store, transmitter.issuer(), name, receiver));
         }
-        return store;
     }
 
     private static void register(SsfReceiverRegistrationStore store, String issuer, String name,
@@ -380,6 +389,7 @@ public final class SsfTransmitterAutoConfiguration {
         outboxLock.ifAvailable(builder::outboxLock);
         metrics.ifAvailable(builder::metrics);
         builder.pushSettings(properties.getOutbox().toPushSettings());
+        builder.pollSettings(properties.getOutbox().toPollSettings());
         SsfOutboxListener[] listeners = outboxListeners.orderedStream().toArray(SsfOutboxListener[]::new);
         if (listeners.length > 0) {
             builder.outboxListener(SsfOutboxListener.composite(listeners));

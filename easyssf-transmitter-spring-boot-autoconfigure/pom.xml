@@ -80,6 +80,13 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Health indicator -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-health</artifactId>
+            <optional>true</optional>
+        </dependency>
+
         <!-- Stores backed by the database of the application -->
         <dependency>
             <groupId>org.springframework</groupId>

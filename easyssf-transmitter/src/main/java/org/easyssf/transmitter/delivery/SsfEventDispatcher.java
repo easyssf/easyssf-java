@@ -283,6 +283,8 @@ public class SsfEventDispatcher implements AutoCloseable {
 
         private SsfOutboxSettings pushSettings;
 
+        private SsfOutboxSettings pollSettings;
+
         private SsfOutboxListener outboxListener;
 
         private SsfOutboxLock outboxLock;
@@ -355,6 +357,16 @@ public class SsfEventDispatcher implements AutoCloseable {
         public Builder pushSettings(SsfOutboxSettings pushSettings) {
             SsfAssert.notNull(pushSettings, "pushSettings must not be null");
             this.pushSettings = pushSettings;
+            return this;
+        }
+
+        /**
+         * @param pollSettings how long SETs wait in the outbox to be fetched and how long
+         * they are kept
+         */
+        public Builder pollSettings(SsfOutboxSettings pollSettings) {
+            SsfAssert.notNull(pollSettings, "pollSettings must not be null");
+            this.pollSettings = pollSettings;
             return this;
         }
 
@@ -442,6 +454,9 @@ public class SsfEventDispatcher implements AutoCloseable {
                 .metrics(this.metrics);
             if (this.pushSettings != null) {
                 outbox.pushSettings(this.pushSettings);
+            }
+            if (this.pollSettings != null) {
+                outbox.pollSettings(this.pollSettings);
             }
             if (this.outboxListener != null) {
                 outbox.listener(this.outboxListener);

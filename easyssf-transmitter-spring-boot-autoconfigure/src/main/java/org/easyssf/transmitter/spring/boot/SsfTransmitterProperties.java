@@ -587,6 +587,21 @@ public class SsfTransmitterProperties {
          */
         private String tablePrefix = "EASYSSF_";
 
+        /**
+         * Whether the receivers are kept in the database as well, so that receivers
+         * registered while the application runs are known to all its instances. The
+         * receivers of the configuration are written there on startup.
+         */
+        private boolean storeReceivers = false;
+
+        public boolean isStoreReceivers() {
+            return this.storeReceivers;
+        }
+
+        public void setStoreReceivers(boolean storeReceivers) {
+            this.storeReceivers = storeReceivers;
+        }
+
         public boolean isEnabled() {
             return this.enabled;
         }
@@ -694,6 +709,15 @@ public class SsfTransmitterProperties {
          */
         private Duration deadLetterRetention = Duration.ofDays(7);
 
+        /**
+         * Whether the instances of the application deliver at the same time, each to
+         * streams of its own, rather than one after another under a lock. For an outbox
+         * in a database and more SETs than one instance pushes.
+         */
+        private boolean parallel = false;
+
+        private final Poll poll = new Poll();
+
         public Duration getInterval() {
             return this.interval;
         }
@@ -774,11 +798,24 @@ public class SsfTransmitterProperties {
             this.deadLetterRetention = deadLetterRetention;
         }
 
+        public boolean isParallel() {
+            return this.parallel;
+        }
+
+        public void setParallel(boolean parallel) {
+            this.parallel = parallel;
+        }
+
+        public Poll getPoll() {
+            return this.poll;
+        }
+
         /**
          * @return the settings of the drainer that pushes
          */
         public SsfOutboxSettings toPushSettings() {
             return SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
+                .parallel(this.parallel)
                 .interval(this.interval)
                 .batchSize(this.batchSize)
                 .backoff(new SsfOutboxBackoff(this.maxAttempts, this.backoff))
@@ -789,6 +826,80 @@ public class SsfTransmitterProperties {
                 .deliveredRetention(this.deliveredRetention)
                 .deadLetterRetention(this.deadLetterRetention)
                 .build();
+        }
+
+        /**
+         * @return the settings of the drainer that keeps the SETs that are fetched tidy
+         */
+        public SsfOutboxSettings toPollSettings() {
+            return SsfOutboxSettings.builder(SsfOutboxKinds.POLL)
+                .parallel(this.parallel)
+                .interval(this.poll.getCleanupInterval())
+                .batchSize(this.batchSize)
+                .pendingMaxAge(this.poll.getPendingMaxAge())
+                .deliveredRetention(this.poll.getDeliveredRetention())
+                .deadLetterRetention(this.poll.getDeadLetterRetention())
+                .build();
+        }
+
+        /**
+         * The SETs that wait for their receiver to fetch them (poll delivery).
+         */
+        public static class Poll {
+
+            /**
+             * How long a SET may wait to be fetched before it is given up.
+             */
+            private Duration pendingMaxAge = Duration.ofDays(7);
+
+            /**
+             * How long an acknowledged SET is kept, so that it is not queued twice.
+             */
+            private Duration deliveredRetention = Duration.ofHours(1);
+
+            /**
+             * How long a SET that was given up or that the receiver reported an error for
+             * is kept.
+             */
+            private Duration deadLetterRetention = Duration.ofDays(14);
+
+            /**
+             * How often SETs that waited too long are given up and settled ones removed.
+             */
+            private Duration cleanupInterval = Duration.ofMinutes(1);
+
+            public Duration getPendingMaxAge() {
+                return this.pendingMaxAge;
+            }
+
+            public void setPendingMaxAge(Duration pendingMaxAge) {
+                this.pendingMaxAge = pendingMaxAge;
+            }
+
+            public Duration getDeliveredRetention() {
+                return this.deliveredRetention;
+            }
+
+            public void setDeliveredRetention(Duration deliveredRetention) {
+                this.deliveredRetention = deliveredRetention;
+            }
+
+            public Duration getDeadLetterRetention() {
+                return this.deadLetterRetention;
+            }
+
+            public void setDeadLetterRetention(Duration deadLetterRetention) {
+                this.deadLetterRetention = deadLetterRetention;
+            }
+
+            public Duration getCleanupInterval() {
+                return this.cleanupInterval;
+            }
+
+            public void setCleanupInterval(Duration cleanupInterval) {
+                this.cleanupInterval = cleanupInterval;
+            }
+
         }
 
     }
@@ -804,12 +915,26 @@ public class SsfTransmitterProperties {
          */
         private boolean enabled = true;
 
+        /**
+         * For how long the gauge of the outbox answers with what it read last, so that a
+         * registry that is scraped often does not query the outbox every time.
+         */
+        private Duration outboxCountsMaxAge = Duration.ofSeconds(10);
+
         public boolean isEnabled() {
             return this.enabled;
         }
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        public Duration getOutboxCountsMaxAge() {
+            return this.outboxCountsMaxAge;
+        }
+
+        public void setOutboxCountsMaxAge(Duration outboxCountsMaxAge) {
+            this.outboxCountsMaxAge = outboxCountsMaxAge;
         }
 
     }

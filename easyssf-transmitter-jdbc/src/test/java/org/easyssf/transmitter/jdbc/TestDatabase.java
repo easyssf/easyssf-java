@@ -25,7 +25,8 @@ enum TestDatabase {
     H2, POSTGRESQL, MYSQL, MARIADB;
 
     private static final List<String> TABLES = List.of("EASYSSF_OUTBOX", "EASYSSF_OUTBOX_LOCK", "EASYSSF_STREAM",
-            "EASYSSF_STREAM_SUBJECT", "APP_OUTBOX", "APP_OUTBOX_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT");
+            "EASYSSF_STREAM_SUBJECT", "EASYSSF_RECEIVER", "APP_OUTBOX", "APP_OUTBOX_LOCK", "APP_STREAM",
+            "APP_STREAM_SUBJECT", "APP_RECEIVER");
 
     private JdbcDatabaseContainer<?> container;
 

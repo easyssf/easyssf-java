@@ -28,8 +28,9 @@ SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer)
 | `JdbcSsfStreamStore` | `EASYSSF_STREAM` | The streams: configuration and request as JSON, status, receiver, times, attributes |
 | `JdbcSsfStreamSubjectStore` | `EASYSSF_STREAM_SUBJECT` | A row for every subject a stream follows or leaves out |
 
-The receiver registrations have no store here yet; they stay in memory or in a store of the
-application.
+| `JdbcSsfReceiverRegistrationStore` | `EASYSSF_RECEIVER` | What the transmitter knows of each receiver, as JSON; no credentials |
+
+The builder takes the last one with `receiverRegistrationStore(...)`.
 
 ## The schema
 
@@ -142,6 +143,6 @@ that reads `EASYSSF_OUTBOX` into a topic, for example.
 - `SsfOutboxStoreContract` has six drainers claim at the same time and checks that no stream is
   ever with two of them and every SET is delivered once; on the three databases that is the test
   of the `SKIP LOCKED` statements.
-- `JdbcSsfStreamStoresTests`: streams, subjects and the schema.
+- `JdbcSsfStreamStoresTests`: streams, subjects, receivers and the schema.
 - `JdbcSsfTransmitterTests`: a transmitter on the stores, across a restart and with a second node.
 - The classes named after a database run the same tests there.

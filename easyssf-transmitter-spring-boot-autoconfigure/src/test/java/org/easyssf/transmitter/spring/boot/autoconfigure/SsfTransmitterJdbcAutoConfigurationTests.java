@@ -12,6 +12,7 @@ import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfReceiverRegistrationStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamSubjectStore;
 import org.easyssf.transmitter.jdbc.SsfJdbcDialect;
@@ -20,11 +21,16 @@ import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
+import org.easyssf.transmitter.spring.boot.health.SsfTransmitterHealthIndicator;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -167,6 +173,94 @@ class SsfTransmitterJdbcAutoConfigurationTests {
                 .gauge()
                 .value()).isEqualTo(1);
         });
+    }
+
+    @Test
+    void receiversAreKeptInTheDatabaseWhenAskedFor() {
+        this.runner.run((context) -> assertThat(context.getBean(SsfReceiverRegistrationStore.class))
+            .isInstanceOf(InMemorySsfReceiverRegistrationStore.class));
+        this.runner
+            .withPropertyValues("easyssf.transmitter.jdbc.store-receivers=true",
+                    "easyssf.transmitter.receivers.acme.events=CaepSessionRevoked")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfReceiverRegistrationStore receivers = context.getBean(SsfReceiverRegistrationStore.class);
+                assertThat(receivers).isInstanceOf(JdbcSsfReceiverRegistrationStore.class);
+                // the receiver of the configuration is written there
+                assertThat(receivers.findByName(ISSUER, "acme").orElseThrow().events().orElseThrow()).hasSize(1);
+                assertThat(context.getBean(JdbcTemplate.class)
+                    .queryForObject("SELECT COUNT(*) FROM EASYSSF_RECEIVER", Integer.class)).isEqualTo(1);
+            });
+    }
+
+    @Test
+    void polledSetsAreKeptAsThePropertiesSayAndInstancesMayDeliverAtTheSameTime() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.outbox.parallel=true",
+                    "easyssf.transmitter.outbox.poll.pending-max-age=2d",
+                    "easyssf.transmitter.outbox.poll.dead-letter-retention=3d")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                var outbox = context.getBean(org.easyssf.transmitter.spring.boot.SsfTransmitterProperties.class)
+                    .getOutbox();
+                assertThat(outbox.toPushSettings().parallel()).isTrue();
+                assertThat(outbox.toPollSettings().kind()).isEqualTo("ssf-poll");
+                assertThat(outbox.toPollSettings().pendingMaxAge()).isEqualTo(java.time.Duration.ofDays(2));
+                assertThat(outbox.toPollSettings().deadLetterRetention()).isEqualTo(java.time.Duration.ofDays(3));
+                // and a SET still reaches its receiver
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                SsfStreamConfiguration stream = polledStream(transmitter);
+                transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+                assertThat((Map<?, ?>) transmitter.pollService().poll("acme", stream.streamId(), Map.of()).get("sets"))
+                    .hasSize(1);
+            });
+    }
+
+    @Test
+    void transmitterIsHealthyWhileItsOutboxCanBeRead() {
+        this.runner.withConfiguration(AutoConfigurations.of(SsfTransmitterHealthAutoConfiguration.class))
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                Health health = context.getBean(SsfTransmitterHealthIndicator.class).health();
+                assertThat(health.getStatus()).isEqualTo(Status.UP);
+                // what waits in the outbox is a matter of the metrics
+                assertThat(health.getDetails()).isEmpty();
+            });
+    }
+
+    @Test
+    void transmitterIsDownWhenItsOutboxCannotBeReadAndTheAnswerIsKeptForAWhile() {
+        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean broken = new java.util.concurrent.atomic.AtomicBoolean(true);
+        SsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public java.util.Optional<org.easyssf.transmitter.outbox.SsfOutboxEntry> find(String id) {
+                asked.incrementAndGet();
+                if (broken.get()) {
+                    throw new IllegalStateException("no database");
+                }
+                return super.find(id);
+            }
+        };
+        SsfTransmitterHealthIndicator kept = new SsfTransmitterHealthIndicator(outbox, java.time.Duration.ofMinutes(1));
+        assertThat(kept.health().getStatus()).isEqualTo(Status.DOWN);
+        broken.set(false);
+        // asked again and again, the outbox is asked once
+        assertThat(kept.health().getStatus()).isEqualTo(Status.DOWN);
+        assertThat(kept.health().getStatus()).isEqualTo(Status.DOWN);
+        assertThat(asked).hasValue(1);
+
+        SsfTransmitterHealthIndicator fresh = new SsfTransmitterHealthIndicator(outbox, java.time.Duration.ZERO);
+        assertThat(fresh.health().getStatus()).isEqualTo(Status.UP);
+        assertThat(fresh.health().getStatus()).isEqualTo(Status.UP);
+        assertThat(asked).hasValue(3);
+    }
+
+    @Test
+    void healthIndicatorCanBeSwitchedOff() {
+        this.runner.withConfiguration(AutoConfigurations.of(SsfTransmitterHealthAutoConfiguration.class))
+            .withPropertyValues("management.health.easyssf-transmitter.enabled=false")
+            .run((context) -> assertThat(context).doesNotHaveBean(SsfTransmitterHealthIndicator.class));
     }
 
     @Test
