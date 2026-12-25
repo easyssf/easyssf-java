@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 

@@ -5,6 +5,7 @@ import javax.sql.DataSource;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
@@ -13,7 +14,6 @@ import org.easyssf.transmitter.jdbc.JdbcSsfStreamStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamSubjectStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfTransmitterSchema;
 import org.easyssf.transmitter.jdbc.SsfJdbcDialect;
-import org.easyssf.transmitter.jdbc.SsfJdbcOperations;
 import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;

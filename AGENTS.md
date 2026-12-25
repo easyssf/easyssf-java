@@ -20,7 +20,7 @@ Maven multi-module build, Java 21, group id `org.easyssf`. Modules, in dependenc
 
 | Module | Holds | Depends on |
 |---|---|---|
-| `easyssf-core` | The vocabulary: SETs, subjects, event types, stream configuration, transmitter metadata, as immutable value objects | JDK only |
+| `easyssf-core` | The vocabulary: SETs, subjects, event types, stream configuration, transmitter metadata, as immutable value objects; and `org.easyssf.core.jdbc`, the access to a database the JDBC stores of both sides are built on | JDK only |
 | `easyssf-test` | `TestTransmitter`, an in-process transmitter that signs and delivers SETs | core, Nimbus |
 | `easyssf-receiver` | The receiver without a framework: verification, de-duplication, push and poll, stream management, handlers for revocation, session termination and SCIM | core, Nimbus JOSE + JWT, SLF4J; Micrometer optional |
 | `easyssf-receiver-jdbc` | The JDBC stores (processed SETs, revocations) in plain SQL | receiver |

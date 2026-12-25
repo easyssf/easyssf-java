@@ -3,10 +3,10 @@ package org.easyssf.receiver.spring.boot.jdbc;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.receiver.jdbc.JdbcSsfJtiDedupStore;
 import org.easyssf.receiver.jdbc.JdbcSsfSchema;
-import org.easyssf.receiver.jdbc.SsfJdbcDuplicateKeyException;
-import org.easyssf.receiver.jdbc.SsfJdbcOperations;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;

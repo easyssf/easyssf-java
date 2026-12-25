@@ -1,4 +1,4 @@
-package org.easyssf.receiver.jdbc;
+package org.easyssf.core.jdbc;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;

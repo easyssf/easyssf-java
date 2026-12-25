@@ -9,6 +9,7 @@ import java.util.Map;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;

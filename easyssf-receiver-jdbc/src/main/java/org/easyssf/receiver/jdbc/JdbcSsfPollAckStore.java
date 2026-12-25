@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
+import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.poll.SsfPendingAck;

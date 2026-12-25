@@ -6,6 +6,8 @@ import java.util.Locale;
 import java.util.UUID;
 import javax.sql.DataSource;
 
+import org.easyssf.core.jdbc.DataSourceSsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Assumptions;
 import org.mariadb.jdbc.MariaDbDataSource;

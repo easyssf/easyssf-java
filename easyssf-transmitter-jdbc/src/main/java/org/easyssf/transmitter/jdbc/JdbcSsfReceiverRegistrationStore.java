@@ -11,6 +11,8 @@ import java.util.Optional;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
+import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;

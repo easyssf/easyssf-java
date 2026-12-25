@@ -18,6 +18,10 @@ keep it that way.
   specification gets a constant and alias in `SsfEventTypes`, a kind, accessors for its claims and
   an `onXxx` method in the receiver's handler.
 - `module-info.java` exports every package; add the line for a new one.
+- `org.easyssf.core.jdbc` is not vocabulary: it is the five types the JDBC stores of receivers and
+  transmitters run their SQL through, here because core is the module both sides share. It is the
+  only package that needs `java.sql`, which the module names as `requires static transitive`.
+  Nothing else in core may use it, and no store or SQL belongs here.
 - Tests: `SsfValueObjectsTests` checks immutability of the records, each type has `<Type>Tests`.
 - An event of any family implements `SsfEvent` (type, alias, payload, `initiator()`). The
   families are packages next to `org.easyssf.core.event`, as in the receiver: `caep`, `risc`

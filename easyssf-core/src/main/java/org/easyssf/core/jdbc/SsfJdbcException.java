@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.jdbc;
+package org.easyssf.core.jdbc;
 
 /**
  * A statement of a store failed.

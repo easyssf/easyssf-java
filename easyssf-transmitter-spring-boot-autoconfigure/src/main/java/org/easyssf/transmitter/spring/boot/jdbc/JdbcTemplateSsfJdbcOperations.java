@@ -3,10 +3,10 @@ package org.easyssf.transmitter.spring.boot.jdbc;
 import java.sql.PreparedStatement;
 import java.util.List;
 
-import org.easyssf.transmitter.jdbc.SsfJdbcDuplicateKeyException;
-import org.easyssf.transmitter.jdbc.SsfJdbcException;
-import org.easyssf.transmitter.jdbc.SsfJdbcOperations;
-import org.easyssf.transmitter.jdbc.SsfJdbcRowMapper;
+import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcRowMapper;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.BadSqlGrammarException;

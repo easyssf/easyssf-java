@@ -3,6 +3,8 @@ package org.easyssf.receiver.jdbc;
 import java.sql.SQLException;
 import java.util.List;
 
+import org.easyssf.core.jdbc.DataSourceSsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;

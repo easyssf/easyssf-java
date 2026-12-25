@@ -1,4 +1,4 @@
-package org.easyssf.receiver.jdbc;
+package org.easyssf.core.jdbc;
 
 /**
  * An insert violated a unique constraint: the row exists already.

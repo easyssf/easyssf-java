@@ -3,6 +3,8 @@ package org.easyssf.transmitter.jdbc;
 import java.time.Duration;
 import java.util.List;
 
+import org.easyssf.core.jdbc.SsfJdbcException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.transmitter.contract.SsfOutboxStoreContract;
 import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;

@@ -29,6 +29,13 @@ The notable changes of every release. The section of a version is the text of it
   literally and contains U+0000 or exceeds 255 Java UTF-16 code units. Reapply affected
   revocations before accepting traffic. A disposable test installation can start with empty
   tables if losing revocations, pending acknowledgements and replay history is acceptable.
+- **The access of the JDBC stores to a database is in `easyssf-core`.** `SsfJdbcOperations`,
+  `SsfJdbcRowMapper`, `SsfJdbcException`, `SsfJdbcDuplicateKeyException` and
+  `DataSourceSsfJdbcOperations` moved from `org.easyssf.receiver.jdbc` to `org.easyssf.core.jdbc`,
+  where the stores of a transmitter use them as well. Code that implements `SsfJdbcOperations` or
+  creates a `DataSourceSsfJdbcOperations` needs the new import; nothing else about them changed.
+  `easyssf-core` names `java.sql` for that package alone (`requires static transitive`): an
+  application that does not use it does not need the module.
 - **What a receiver asks of a stream is a type of its own, `SsfStreamRequest`.** Until now
   `SsfStreamConfiguration` was both the request of a receiver and the answer of a transmitter.
   For code that manages streams:

@@ -1,4 +1,4 @@
-package org.easyssf.receiver.jdbc;
+package org.easyssf.core.jdbc;
 
 import java.util.List;
 
@@ -61,8 +61,8 @@ public interface SsfJdbcOperations {
     /**
      * The name of the database as its JDBC driver reports it
      * ({@code DatabaseMetaData.getDatabaseProductName()}), {@code MySQL} or
-     * {@code PostgreSQL} for instance. {@link JdbcSsfSchema} takes it to choose the
-     * statements only one database needs.
+     * {@code PostgreSQL} for instance. The stores take it to choose the statements and
+     * the schema script that differ between databases.
      * @return the name, or {@code null} if it is not known, which this default returns
      */
     default String databaseProductName() {

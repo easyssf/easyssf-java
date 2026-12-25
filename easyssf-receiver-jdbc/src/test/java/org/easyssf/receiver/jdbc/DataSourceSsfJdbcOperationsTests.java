@@ -2,6 +2,10 @@ package org.easyssf.receiver.jdbc;
 
 import java.util.UUID;
 
+import org.easyssf.core.jdbc.DataSourceSsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 

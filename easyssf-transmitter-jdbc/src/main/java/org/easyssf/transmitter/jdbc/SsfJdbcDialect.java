@@ -3,6 +3,8 @@ package org.easyssf.transmitter.jdbc;
 import java.util.List;
 import java.util.Locale;
 
+import org.easyssf.core.jdbc.SsfJdbcOperations;
+
 /**
  * What differs between databases in the SQL of the stores: two statements, of which only
  * one is needed.

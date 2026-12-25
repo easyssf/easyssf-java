@@ -12,6 +12,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
+import org.easyssf.core.jdbc.SsfJdbcException;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcRowMapper;
 import org.easyssf.receiver.poll.SsfPendingAck;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
 import org.junit.jupiter.api.Assumptions;

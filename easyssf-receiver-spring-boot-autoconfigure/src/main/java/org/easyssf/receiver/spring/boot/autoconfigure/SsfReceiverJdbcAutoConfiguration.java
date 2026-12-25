@@ -4,12 +4,12 @@ import javax.sql.DataSource;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.receiver.jdbc.JdbcSsfExpiringStore;
 import org.easyssf.receiver.jdbc.JdbcSsfJtiDedupStore;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.jdbc.JdbcSsfSchema;
 import org.easyssf.receiver.jdbc.JdbcSsfTokenRevocationStore;
-import org.easyssf.receiver.jdbc.SsfJdbcOperations;
 import org.easyssf.receiver.poll.SsfPollAckStore;
 import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
