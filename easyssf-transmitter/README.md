@@ -229,7 +229,9 @@ long entries may wait and are kept. A polled SET nobody fetched is given up afte
 
 - **A database.** An `SsfOutboxStore` on a database keeps the SETs across restarts, and, with
   `enqueue` taking part in the transaction of the application, queues an event if and only if what
-  caused it was stored. Several nodes then drain one outbox and need an `SsfOutboxLock` they share.
+  caused it was stored. Several nodes then drain one outbox: one at a time under an `SsfOutboxLock`
+  they share, or all at once with `SsfOutboxSettings.parallel`, each claiming the oldest due SET
+  of streams that have nothing under way.
   `SsfOutboxStoreContract` in the tests is what a store has to pass.
   [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) is that store, for PostgreSQL, MySQL
   and MariaDB.

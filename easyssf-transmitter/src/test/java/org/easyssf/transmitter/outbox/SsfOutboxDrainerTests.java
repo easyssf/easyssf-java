@@ -260,6 +260,58 @@ class SsfOutboxDrainerTests {
     }
 
     @Test
+    void parallelDrainerDeliversAllOfAnOwnerInOrderAndWithoutTheLock() {
+        enqueue(ALICE, "a1");
+        enqueue(BOB, "b1");
+        enqueue(ALICE, "a2");
+        enqueue(ALICE, "a3");
+        SsfOutboxLock taken = new SsfOutboxLock() {
+            @Override
+            public boolean tryAcquire(String name, String holder, Duration lease) {
+                return false;
+            }
+
+            @Override
+            public void release(String name, String holder) {
+            }
+        };
+        SsfOutboxDrainer drainer = SsfOutboxDrainer.builder(settings().parallel(true).build(), this.store)
+            .handler(this.handler)
+            .lock(taken)
+            .clock(this.clock)
+            .build();
+        SsfOutboxTickSummary summary = drainer.tick();
+        assertThat(summary.ran()).isTrue();
+        assertThat(summary.delivered()).isEqualTo(4);
+        // round by round: the oldest entry of each owner
+        assertThat(this.attempted).containsExactly("a1", "b1", "a2", "a3");
+    }
+
+    @Test
+    void parallelDrainerTriesADestinationThatFailsOncePerTick() {
+        enqueue(ALICE, "a1");
+        SsfOutboxEntry second = enqueue(ALICE, "a2");
+        enqueue(BOB, "b1");
+        enqueue(BOB, "b2");
+        this.delivery = (entry) -> entry.owner().equals("alice") ? SsfOutboxResult.retry("down")
+                : SsfOutboxResult.delivered();
+        SsfOutboxTickSummary summary = drainer(settings().parallel(true).build()).tick();
+        assertThat(this.attempted).containsExactly("a1", "b1", "b2");
+        assertThat(summary.retried()).isEqualTo(1);
+        assertThat(stored(second).attempts()).isZero();
+        assertThat(stored(second).claimToken()).isNull();
+    }
+
+    @Test
+    void parallelDrainerStopsAtItsBatchSize() {
+        for (int i = 1; i <= 5; i++) {
+            enqueue(ALICE, "a" + i);
+        }
+        assertThat(drainer(settings().parallel(true).batchSize(3).build()).tick().delivered()).isEqualTo(3);
+        assertThat(this.attempted).containsExactly("a1", "a2", "a3");
+    }
+
+    @Test
     void entriesThatWaitedTooLongAreGivenUpAndSettledOnesRemoved() {
         SsfOutboxEntry delivered = enqueue(ALICE, "a1");
         SsfOutboxDrainer drainer = drainer(settings().pendingMaxAge(Duration.ofDays(1))

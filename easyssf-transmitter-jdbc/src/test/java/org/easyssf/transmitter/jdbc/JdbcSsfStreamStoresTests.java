@@ -226,9 +226,14 @@ class JdbcSsfStreamStoresTests {
     @Test
     void dialectIsChosenByTheNameOfTheDatabase() {
         assertThat(SsfJdbcDialect.of("PostgreSQL")).isSameAs(SsfJdbcDialect.POSTGRESQL);
+        assertThat(SsfJdbcDialect.of("MySQL")).isSameAs(SsfJdbcDialect.MYSQL);
+        assertThat(SsfJdbcDialect.of("MariaDB")).isSameAs(SsfJdbcDialect.MYSQL);
         // not INSERT IGNORE, which stores a value that does not fit cut off
-        assertThat(SsfJdbcDialect.of("MySQL")).isSameAs(SsfJdbcDialect.STANDARD);
-        assertThat(SsfJdbcDialect.of("MariaDB")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.MYSQL.insertIgnoringDuplicates("T", List.of("A", "B"), List.of("A")))
+            .isEqualTo("INSERT INTO T (A, B) VALUES (?, ?)");
+        assertThat(SsfJdbcDialect.STANDARD.claimSkippingLocked("T", "SELECT o.ID FROM T o", 5)).isNull();
+        assertThat(SsfJdbcDialect.POSTGRESQL.claimSkippingLocked("T", "SELECT o.ID FROM T o", 5)).isEqualTo(
+                "UPDATE T SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN (SELECT o.ID FROM T o LIMIT 5 FOR UPDATE OF o SKIP LOCKED)");
         assertThat(SsfJdbcDialect.of("Oracle")).isSameAs(SsfJdbcDialect.STANDARD);
         assertThat(SsfJdbcDialect.of("Microsoft SQL Server")).isSameAs(SsfJdbcDialect.STANDARD);
         assertThat(SsfJdbcDialect.of("H2")).isSameAs(SsfJdbcDialect.STANDARD);

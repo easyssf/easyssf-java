@@ -115,8 +115,23 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
                     due.computeIfAbsent(entry.ownedBy(), (owner) -> new ArrayList<>()).add(entry);
                 }
             }
-            List<SsfOutboxEntry> chosen = (claim.perOwnerLimit() > 0)
-                    ? ownerByOwner(due, claim.limit(), claim.perOwnerLimit()) : oldest(due, claim.limit());
+            List<SsfOutboxEntry> chosen;
+            if (claim.headsOnly()) {
+                // of every owner its oldest due entry, and nothing of an owner with an
+                // entry under way, whoever has it
+                Set<SsfOutboxOwner> underWay = new HashSet<>();
+                for (SsfOutboxEntry entry : this.entries.values()) {
+                    if (isClaimed(entry, now)) {
+                        underWay.add(entry.ownedBy());
+                    }
+                }
+                due.keySet().removeIf((owner) -> underWay.contains(owner) || claim.excludedOwners().contains(owner));
+                chosen = due.values().stream().map((entries) -> entries.get(0)).limit(claim.limit()).toList();
+            }
+            else {
+                chosen = (claim.perOwnerLimit() > 0) ? ownerByOwner(due, claim.limit(), claim.perOwnerLimit())
+                        : oldest(due, claim.limit());
+            }
             List<SsfOutboxEntry> claimed = new ArrayList<>();
             for (SsfOutboxEntry entry : chosen) {
                 SsfOutboxEntry held = entry.toBuilder().claim(claim.token(), now.plus(claim.lease())).build();

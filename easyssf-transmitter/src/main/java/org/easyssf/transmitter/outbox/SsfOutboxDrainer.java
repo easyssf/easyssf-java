@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,6 +59,16 @@ import org.slf4j.LoggerFactory;
  * run out they are due again. Delivery is at least once.
  *
  * <p>
+ * With {@link SsfOutboxSettings#parallel()} the drainers of several nodes work at the
+ * same time and take no lock. A tick then goes in rounds: it claims the oldest due entry
+ * of each owner that has nothing under way, delivers these, and claims again, until
+ * nothing is left, the batch size is reached or the budget is used up. An owner is with
+ * one drainer at a time because only its oldest entry can be claimed and nothing of it
+ * while that is under way. One case escapes this: when an entry that was put off becomes
+ * due while another entry of its owner is being claimed elsewhere, two drainers may
+ * deliver to that owner at once, for that one entry.
+ *
+ * <p>
  * A drainer without a handler only does the housekeeping: for entries a receiver fetches
  * (RFC 8936), which nobody pushes.
  *
@@ -68,6 +80,11 @@ import org.slf4j.LoggerFactory;
 public class SsfOutboxDrainer implements AutoCloseable {
 
     private static final Logger logger = LoggerFactory.getLogger(SsfOutboxDrainer.class);
+
+    /**
+     * more owners than this that fail in one tick end the tick: a claim names them all
+     */
+    private static final int MAX_EXCLUDED_OWNERS = 500;
 
     private final SsfOutboxSettings settings;
 
@@ -226,7 +243,8 @@ public class SsfOutboxDrainer implements AutoCloseable {
 
     private SsfOutboxTickSummary runTick() {
         String kind = this.settings.kind();
-        if (this.closed || !this.lock.tryAcquire(this.lockName, this.holder, this.settings.claimLease())) {
+        boolean locked = !this.settings.parallel();
+        if (this.closed || (locked && !this.lock.tryAcquire(this.lockName, this.holder, this.settings.claimLease()))) {
             return SsfOutboxTickSummary.skipped(kind);
         }
         try {
@@ -234,7 +252,12 @@ public class SsfOutboxDrainer implements AutoCloseable {
             tell((listener) -> listener.onTickStart(kind));
             Counters counters = new Counters();
             if (this.handler != null) {
-                deliver(counters);
+                if (this.settings.parallel()) {
+                    deliverInRounds(counters);
+                }
+                else {
+                    deliver(counters);
+                }
             }
             int expired = expire();
             int purged = purge();
@@ -246,7 +269,38 @@ public class SsfOutboxDrainer implements AutoCloseable {
             return summary;
         }
         finally {
-            this.lock.release(this.lockName, this.holder);
+            if (locked) {
+                this.lock.release(this.lockName, this.holder);
+            }
+        }
+    }
+
+    /**
+     * The tick of a drainer that works next to others: round after round, the oldest due
+     * entry of each owner.
+     */
+    private void deliverInRounds(Counters counters) {
+        String token = UUID.randomUUID().toString();
+        Instant deadline = (this.settings.tickBudget() != null) ? this.clock.instant().plus(this.settings.tickBudget())
+                : null;
+        AtomicBoolean first = new AtomicBoolean(true);
+        // the owners a delivery failed for or was put off: once per tick is enough
+        Set<SsfOutboxOwner> tried = ConcurrentHashMap.newKeySet();
+        int remaining = this.settings.batchSize();
+        while (remaining > 0 && !this.closed && tried.size() < MAX_EXCLUDED_OWNERS
+                && (first.get() || deadline == null || this.clock.instant().isBefore(deadline))) {
+            List<SsfOutboxEntry> heads = this.store.claimDue(SsfOutboxClaim.heads(this.settings.kind(),
+                    this.settings.issuer(), token, this.settings.claimLease(), remaining, tried));
+            if (heads.isEmpty()) {
+                return;
+            }
+            counters.claimed.addAndGet(heads.size());
+            remaining -= heads.size();
+            inParallel(heads.stream().map(List::of).toList(), (entries) -> {
+                if (deliver(entries, token, deadline, first, counters)) {
+                    tried.add(entries.get(0).ownedBy());
+                }
+            });
         }
     }
 
@@ -265,18 +319,25 @@ public class SsfOutboxDrainer implements AutoCloseable {
         Instant deadline = (this.settings.tickBudget() != null) ? this.clock.instant().plus(this.settings.tickBudget())
                 : null;
         AtomicBoolean first = new AtomicBoolean(true);
+        inParallel(List.copyOf(owners.values()), (entries) -> deliver(entries, token, deadline, first, counters));
+    }
+
+    /**
+     * Delivers to several owners, to as many at the same time as the settings allow.
+     */
+    private void inParallel(List<List<SsfOutboxEntry>> owners, Consumer<List<SsfOutboxEntry>> delivery) {
         int workers = Math.min(this.settings.deliveryConcurrency(), owners.size());
         if (workers <= 1) {
-            owners.values().forEach((entries) -> deliver(entries, token, deadline, first, counters));
+            owners.forEach(delivery);
             return;
         }
         Semaphore permits = new Semaphore(workers);
         try (ExecutorService delivering = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (List<SsfOutboxEntry> entries : owners.values()) {
+            for (List<SsfOutboxEntry> entries : owners) {
                 delivering.execute(() -> {
                     permits.acquireUninterruptibly();
                     try {
-                        deliver(entries, token, deadline, first, counters);
+                        delivery.accept(entries);
                     }
                     catch (RuntimeException ex) {
                         logger.warn("Draining " + this.settings.kind() + " failed for an owner", ex);
@@ -293,8 +354,10 @@ public class SsfOutboxDrainer implements AutoCloseable {
 
     /**
      * Delivers what the tick holds for one owner, in order.
+     * @return whether a delivery failed or was put off, after which the owner is left
+     * alone for the rest of the tick
      */
-    private void deliver(List<SsfOutboxEntry> entries, String token, Instant deadline, AtomicBoolean first,
+    private boolean deliver(List<SsfOutboxEntry> entries, String token, Instant deadline, AtomicBoolean first,
             Counters counters) {
         List<String> untouched = new ArrayList<>();
         boolean stopped = false;
@@ -315,6 +378,7 @@ public class SsfOutboxDrainer implements AutoCloseable {
         if (!untouched.isEmpty()) {
             counters.released.addAndGet(this.store.releaseClaims(untouched, token));
         }
+        return stopped;
     }
 
     private SsfOutboxResult execute(SsfOutboxEntry entry) {

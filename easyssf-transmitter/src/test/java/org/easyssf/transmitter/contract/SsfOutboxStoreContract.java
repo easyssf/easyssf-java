@@ -3,6 +3,12 @@ package org.easyssf.transmitter.contract;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.easyssf.transmitter.outbox.SsfOutboxClaim;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
@@ -194,6 +200,123 @@ public abstract class SsfOutboxStoreContract {
     public void claimOfAKindLeavesTheEntriesOfOthers() {
         enqueue(ALICE.withKind(SsfOutboxKinds.POLL), "p1");
         assertThat(claim("t1", 10)).isEmpty();
+    }
+
+    protected List<SsfOutboxEntry> claimHeads(String token, int limit, SsfOutboxOwner... excluded) {
+        return this.store
+            .claimDue(SsfOutboxClaim.heads(SsfOutboxKinds.PUSH, null, token, LEASE, limit, Set.of(excluded)));
+    }
+
+    @Test
+    public void headsOnlyClaimTakesTheOldestDueEntryOfEachOwner() {
+        SsfOutboxEntry first = enqueue(ALICE, "a1");
+        enqueue(ALICE, "a2");
+        enqueue(BOB, "b1");
+        assertThat(correlationIds(claimHeads("t1", 10))).containsExactly("a1", "b1");
+        // nothing of an owner that has an entry under way, whoever asks
+        assertThat(claimHeads("t2", 10)).isEmpty();
+        assertThat(claimHeads("t1", 10)).isEmpty();
+
+        this.store.markDelivered(first.id(), "t1");
+        assertThat(correlationIds(claimHeads("t2", 10))).containsExactly("a2");
+    }
+
+    @Test
+    public void headOfAnOwnerIsItsOldestEntryThatIsDue() {
+        SsfOutboxEntry failed = enqueue(ALICE, "a1");
+        enqueue(ALICE, "a2");
+        claimHeads("t1", 10);
+        this.store.recordFailure(failed.id(), "t1", this.clock.instant().plusSeconds(60), "down");
+        // the entry that waits for its next attempt does not hold the others back
+        List<SsfOutboxEntry> next = claimHeads("t2", 10);
+        assertThat(correlationIds(next)).containsExactly("a2");
+        this.store.markDelivered(next.get(0).id(), "t2");
+        this.clock.advance(Duration.ofSeconds(60));
+        assertThat(correlationIds(claimHeads("t3", 10))).containsExactly("a1");
+    }
+
+    @Test
+    public void headsOnlyClaimLeavesTheOwnersItIsToldToAndKeepsToItsLimit() {
+        enqueue(ALICE, "a1");
+        enqueue(BOB, "b1");
+        enqueue(new SsfOutboxOwner(SsfOutboxKinds.PUSH, ISSUER, "carol"), "c1");
+        assertThat(correlationIds(claimHeads("t1", 1, ALICE))).containsExactly("b1");
+        assertThat(correlationIds(claimHeads("t2", 10, ALICE))).containsExactly("c1");
+        assertThat(correlationIds(claimHeads("t3", 10))).containsExactly("a1");
+    }
+
+    @Test
+    public void headsOnlyClaimForAnIssuerLeavesTheEntriesOfOthers() {
+        enqueue(ALICE, "a1");
+        enqueue(new SsfOutboxOwner(SsfOutboxKinds.PUSH, "https://other.example", "alice"), "o1");
+        assertThat(correlationIds(
+                this.store.claimDue(SsfOutboxClaim.heads(SsfOutboxKinds.PUSH, ISSUER, "t1", LEASE, 10, Set.of()))))
+            .containsExactly("a1");
+    }
+
+    /**
+     * Drainers that work at the same time: every entry is delivered once, and no owner is
+     * with two of them at once.
+     */
+    @Test
+    public void manyHeadsOnlyClaimsAtOnceNeverShareAnOwnerOrAnEntry() throws Exception {
+        int owners = 12;
+        int entriesPerOwner = 3;
+        for (int entry = 0; entry < entriesPerOwner; entry++) {
+            for (int owner = 0; owner < owners; owner++) {
+                enqueue(new SsfOutboxOwner(SsfOutboxKinds.PUSH, ISSUER, "owner-" + owner),
+                        "set-" + owner + "-" + entry);
+            }
+        }
+        Set<SsfOutboxOwner> underWay = ConcurrentHashMap.newKeySet();
+        List<String> delivered = new CopyOnWriteArrayList<>();
+        List<String> violations = new CopyOnWriteArrayList<>();
+        int drainers = 6;
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(drainers)) {
+            for (int drainer = 0; drainer < drainers; drainer++) {
+                int number = drainer;
+                executor.execute(() -> {
+                    try {
+                        start.await();
+                        // a few empty rounds in a row: the others are done as well
+                        for (int idle = 0, round = 0; idle < 20 && round < 2000; round++) {
+                            String token = "drainer-" + number + "-" + round;
+                            List<SsfOutboxEntry> heads = this.store
+                                .claimDue(SsfOutboxClaim.heads(SsfOutboxKinds.PUSH, null, token, LEASE, 4, Set.of()));
+                            idle = heads.isEmpty() ? idle + 1 : 0;
+                            for (SsfOutboxEntry head : heads) {
+                                if (!underWay.add(head.ownedBy())) {
+                                    violations.add("two drainers at " + head.owner());
+                                }
+                            }
+                            for (SsfOutboxEntry head : heads) {
+                                delivered.add(head.correlationId());
+                                // gone from the set before the claim ends
+                                underWay.remove(head.ownedBy());
+                                if (this.store.markDelivered(head.id(), token).isEmpty()) {
+                                    violations.add("lost " + head.correlationId());
+                                }
+                            }
+                            if (heads.isEmpty()) {
+                                Thread.sleep(5);
+                            }
+                        }
+                    }
+                    catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    catch (RuntimeException ex) {
+                        violations.add(ex.toString());
+                    }
+                });
+            }
+            start.countDown();
+        }
+        assertThat(violations).isEmpty();
+        assertThat(delivered).hasSize(owners * entriesPerOwner).doesNotHaveDuplicates();
+        assertThat(this.store.countByStatus(SsfOutboxKinds.PUSH, ISSUER))
+            .containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, (long) owners * entriesPerOwner));
     }
 
     @Test

@@ -143,6 +143,9 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     @Override
     public List<SsfOutboxEntry> claimDue(SsfOutboxClaim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
+        if (claim.headsOnly()) {
+            return claimHeads(claim);
+        }
         long now = now();
         // the owners another tick delivers to right now
         Set<String> busy = new HashSet<>(this.jdbc.query(
@@ -176,6 +179,74 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
                             + " AND STATUS = 'PENDING' AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)",
                     claim.token(), until, entry.id(), now) == 1) {
                 claimed.add(entry.toBuilder().claim(claim.token(), Instant.ofEpochMilli(until)).build());
+            }
+        }
+        return claimed;
+    }
+
+    /**
+     * Claims the oldest due entry of each owner that has nothing under way. In one
+     * statement that passes over rows another claim is taking, where the database can;
+     * otherwise by reading the candidates and taking them one by one, of which only one
+     * of two claims succeeds for each.
+     */
+    private List<SsfOutboxEntry> claimHeads(SsfOutboxClaim claim) {
+        long now = now();
+        long until = now + claim.lease().toMillis();
+        List<Object> args = new ArrayList<>(List.of(claim.kind(), now, now));
+        StringBuilder candidates = new StringBuilder("SELECT o.ID FROM " + this.table + " o WHERE o.KIND = ?"
+                + " AND o.STATUS = 'PENDING' AND o.NEXT_ATTEMPT_AT <= ?"
+                + " AND (o.CLAIM_TOKEN IS NULL OR o.CLAIMED_UNTIL <= ?)");
+        if (claim.issuer() != null) {
+            candidates.append(" AND o.ISSUER_KEY = ?");
+            args.add(SsfJdbcKeys.of(claim.issuer()));
+        }
+        if (!claim.excludedOwners().isEmpty()) {
+            candidates.append(" AND o.OWNER_KEY NOT IN (")
+                .append(String.join(", ", claim.excludedOwners().stream().map((owner) -> "?").toList()))
+                .append(")");
+            claim.excludedOwners().forEach((owner) -> args.add(ownerKey(owner)));
+        }
+        // nothing of an owner that has an entry under way, and of the others the oldest
+        // due entry only: no older one that is due as well
+        candidates.append(" AND NOT EXISTS (SELECT 1 FROM " + this.table + " b WHERE b.KIND = o.KIND"
+                + " AND b.OWNER_KEY = o.OWNER_KEY AND b.STATUS = 'PENDING' AND ((b.CLAIM_TOKEN IS NOT NULL"
+                + " AND b.CLAIMED_UNTIL > ?) OR (b.NEXT_ATTEMPT_AT <= ? AND (b.CREATED_AT < o.CREATED_AT"
+                + " OR (b.CREATED_AT = o.CREATED_AT AND b.ID < o.ID))))) ORDER BY o.CREATED_AT, o.ID");
+        args.add(now);
+        args.add(now);
+
+        String statement = this.dialect.claimSkippingLocked(this.table, candidates.toString(), claim.limit());
+        if (statement != null) {
+            List<Object> all = new ArrayList<>(List.of(claim.token(), until));
+            all.addAll(args);
+            int taken;
+            try {
+                taken = this.jdbc.update(statement, all.toArray());
+            }
+            catch (SsfJdbcException ex) {
+                // two claims that wait for each other: the database ends one of them,
+                // which claims with its next round
+                return List.of();
+            }
+            if (taken == 0) {
+                return List.of();
+            }
+            // the entries of this claim, not what the tick may still hold of an earlier
+            // one: those have another end of their lease, or are settled by now
+            return this.jdbc.query(
+                    SELECT + this.table + " WHERE KIND = ? AND CLAIM_TOKEN = ? AND CLAIMED_UNTIL = ?"
+                            + " AND STATUS = 'PENDING' ORDER BY CREATED_AT, ID",
+                    JdbcSsfOutboxStore::entry, claim.kind(), claim.token(), until);
+        }
+        List<SsfOutboxEntry> claimed = new ArrayList<>();
+        for (String id : this.jdbc.query(candidates.toString(), claim.limit(), (row) -> row.getString(1),
+                args.toArray())) {
+            if (this.jdbc.update(
+                    "UPDATE " + this.table + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID = ?"
+                            + " AND STATUS = 'PENDING' AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)",
+                    claim.token(), until, id, now) == 1) {
+                find(id).ifPresent(claimed::add);
             }
         }
         return claimed;

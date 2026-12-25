@@ -57,6 +57,12 @@ public interface SsfOutboxStore {
      * not held by a claim that is still valid. No entry is claimed of an owner one of
      * whose entries another tick holds, so that the entries of an owner are delivered by
      * one tick at a time.
+     *
+     * <p>
+     * A claim for {@linkplain SsfOutboxClaim#headsOnly() heads only} takes the oldest due
+     * entry of each owner, and nothing of an owner that has an entry under a valid claim,
+     * whoever made it. Such a claim has to be safe to make from many places at once: an
+     * entry is claimed by one of them only.
      * @param claim what to claim and for how long
      * @return the entries, each carrying the token; those of one owner oldest first
      */

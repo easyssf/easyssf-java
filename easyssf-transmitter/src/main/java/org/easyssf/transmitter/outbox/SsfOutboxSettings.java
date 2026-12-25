@@ -28,6 +28,8 @@ public final class SsfOutboxSettings {
 
     private final int deliveryConcurrency;
 
+    private final boolean parallel;
+
     private final Duration pendingMaxAge;
 
     private final Duration deliveredRetention;
@@ -46,6 +48,7 @@ public final class SsfOutboxSettings {
         this.tickBudget = builder.tickBudget;
         this.perOwnerBatchSize = builder.perOwnerBatchSize;
         this.deliveryConcurrency = builder.deliveryConcurrency;
+        this.parallel = builder.parallel;
         this.pendingMaxAge = builder.pendingMaxAge;
         this.deliveredRetention = builder.deliveredRetention;
         this.deadLetterRetention = builder.deadLetterRetention;
@@ -68,6 +71,7 @@ public final class SsfOutboxSettings {
             .tickBudget(this.tickBudget)
             .perOwnerBatchSize(this.perOwnerBatchSize)
             .deliveryConcurrency(this.deliveryConcurrency)
+            .parallel(this.parallel)
             .pendingMaxAge(this.pendingMaxAge)
             .deliveredRetention(this.deliveredRetention)
             .deadLetterRetention(this.deadLetterRetention);
@@ -139,6 +143,15 @@ public final class SsfOutboxSettings {
     }
 
     /**
+     * @return whether several drainers of these entries work at the same time, each on
+     * owners of its own, rather than one after another under a lock; see
+     * {@link SsfOutboxDrainer}
+     */
+    public boolean parallel() {
+        return this.parallel;
+    }
+
+    /**
      * @return how long an entry may wait before it is given up, {@code null} for ever
      */
     public Duration pendingMaxAge() {
@@ -182,6 +195,8 @@ public final class SsfOutboxSettings {
         private int perOwnerBatchSize;
 
         private int deliveryConcurrency = 1;
+
+        private boolean parallel;
 
         private Duration pendingMaxAge = Duration.ofDays(3);
 
@@ -262,6 +277,16 @@ public final class SsfOutboxSettings {
         public Builder deliveryConcurrency(int deliveryConcurrency) {
             SsfAssert.isTrue(deliveryConcurrency > 0, "deliveryConcurrency must be positive");
             this.deliveryConcurrency = deliveryConcurrency;
+            return this;
+        }
+
+        /**
+         * @param parallel {@code false} by default: one drainer at a time, under the
+         * lock. {@code true} lets the drainers of several nodes deliver at the same time,
+         * each to owners of its own and without a lock
+         */
+        public Builder parallel(boolean parallel) {
+            this.parallel = parallel;
             return this;
         }
 

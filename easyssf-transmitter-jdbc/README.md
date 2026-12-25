@@ -69,6 +69,29 @@ themselves. The store opens no transaction and holds no lock between two stateme
   that dies leaves it when the time is over. The nodes compare that time with their own clocks,
   which have to agree to within a fraction of the lease (five minutes by default).
 
+### Several nodes that deliver at the same time
+
+With the lock one node delivers at a time, which is simple and enough for a moderate number of
+SETs. `SsfOutboxSettings.builder(SsfOutboxKinds.PUSH).parallel(true)` lets every node deliver,
+each to streams of its own, and takes no lock. A node then claims in rounds: of every stream that
+has nothing under way, its oldest due SET, in one statement that passes over the rows another node
+is taking right now:
+
+```sql
+UPDATE EASYSSF_OUTBOX SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ?
+ WHERE ID IN (SELECT o.ID FROM EASYSSF_OUTBOX o WHERE ... ORDER BY o.CREATED_AT, o.ID
+              LIMIT 100 FOR UPDATE OF o SKIP LOCKED)
+```
+
+PostgreSQL, MySQL 8 and MariaDB 10.6 or newer do this. On another database the store reads the
+candidates and takes them one by one, which is as safe and wastes work when many nodes go for the
+same SETs.
+
+A stream is with one node at a time, because only its oldest SET can be claimed and nothing of it
+while that is under way. One case escapes: when a SET that was put off becomes due at the moment
+another SET of its stream is being claimed elsewhere, two nodes may push to that stream at once,
+that one time. Nothing is lost or sent twice by it. With the lock this cannot happen.
+
 ### The transaction of the application
 
 `DataSourceSsfJdbcOperations` takes a connection for every statement. With a plain `DataSource`
@@ -83,7 +106,9 @@ Only queueing is meant to take part in such a transaction. The drainer runs on t
 
 ### Other databases
 
-`SsfJdbcDialect` has one method, the insert that does nothing when the row is there already. Most
+`SsfJdbcDialect` has two statements. The claim with `SKIP LOCKED` above is optional: a dialect
+without it makes the store claim in two steps. The other is the insert that does nothing when the
+row is there already. Most
 databases need nothing special for it: they refuse a duplicate and undo that one statement, which
 the stores take for "there already". That is the `STANDARD` dialect, a plain `INSERT`. PostgreSQL
 gives up the whole transaction of the caller on a refused statement and gets
@@ -114,6 +139,9 @@ that reads `EASYSSF_OUTBOX` into a topic, for example.
 - `JdbcSsfOutboxStoreTests` extends `SsfOutboxStoreContract` of `easyssf-transmitter`, what every
   outbox store has to do, and adds what a table brings: identifiers that differ in case only, an
   issuer of any length, an error longer than its column, and the lock.
+- `SsfOutboxStoreContract` has six drainers claim at the same time and checks that no stream is
+  ever with two of them and every SET is delivered once; on the three databases that is the test
+  of the `SKIP LOCKED` statements.
 - `JdbcSsfStreamStoresTests`: streams, subjects and the schema.
 - `JdbcSsfTransmitterTests`: a transmitter on the stores, across a restart and with a second node.
 - The classes named after a database run the same tests there.
