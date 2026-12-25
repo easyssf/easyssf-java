@@ -1,0 +1,144 @@
+package org.easyssf.transmitter.spring.boot.autoconfigure;
+
+import java.util.List;
+import javax.sql.DataSource;
+
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
+import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfStreamStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfStreamSubjectStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfTransmitterSchema;
+import org.easyssf.transmitter.jdbc.SsfJdbcDialect;
+import org.easyssf.transmitter.jdbc.SsfJdbcOperations;
+import org.easyssf.transmitter.outbox.SsfOutboxLock;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
+import org.easyssf.transmitter.spring.boot.jdbc.JdbcTemplateSsfJdbcOperations;
+import org.easyssf.transmitter.stream.SsfStreamStore;
+import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigureOrder;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.jdbc.EmbeddedDatabaseConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
+import org.springframework.jdbc.core.JdbcOperations;
+
+/**
+ * {@link AutoConfiguration Auto-configuration} that keeps the state of the transmitter in
+ * the database of the application, if it has a single {@link JdbcOperations}
+ * (JdbcTemplate): the streams, their subjects and the outbox the SETs are delivered from.
+ * All instances of the application then share the streams and deliver from one outbox,
+ * and an event published in a transaction is queued with it.
+ *
+ * <p>
+ * It is processed before the auto-configuration that falls back to the stores that keep
+ * everything in memory.
+ */
+@AutoConfiguration(before = SsfTransmitterAutoConfiguration.class,
+        afterName = { "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
+                "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration" })
+@AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
+@ConditionalOnClass({ JdbcOperations.class, EmbeddedDatabaseConnection.class, JdbcSsfOutboxStore.class })
+@ConditionalOnSingleCandidate(JdbcOperations.class)
+@ConditionalOnBooleanProperty(name = { "easyssf.transmitter.enabled", "easyssf.transmitter.jdbc.enabled" },
+        matchIfMissing = true)
+@EnableConfigurationProperties(SsfTransmitterProperties.class)
+public final class SsfTransmitterJdbcAutoConfiguration {
+
+    private static final Log logger = LogFactory.getLog(SsfTransmitterJdbcAutoConfiguration.class);
+
+    /**
+     * The database of the transmitter, with its tables in place: created if the
+     * properties say so, otherwise required.
+     */
+    @Bean
+    SsfTransmitterDatabase ssfTransmitterDatabase(JdbcOperations jdbc, ObjectProvider<DataSource> dataSource,
+            ObjectProvider<SsfJdbcDialect> dialect, SsfTransmitterProperties properties) {
+        SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
+        String tablePrefix = properties.getJdbc().getTablePrefix();
+        if (createTables(properties, dataSource)) {
+            List<String> created = JdbcSsfTransmitterSchema.createTables(operations, tablePrefix);
+            if (!created.isEmpty()) {
+                logger.info("Created the tables of the SSF transmitter: " + created);
+            }
+        }
+        else {
+            for (String table : List.of(JdbcSsfTransmitterSchema.outboxTable(tablePrefix),
+                    JdbcSsfTransmitterSchema.outboxLockTable(tablePrefix),
+                    JdbcSsfTransmitterSchema.streamTable(tablePrefix),
+                    JdbcSsfTransmitterSchema.streamSubjectTable(tablePrefix))) {
+                if (!operations.tableExists(table)) {
+                    throw new IllegalStateException("The table " + table + " of the SSF transmitter is missing: "
+                            + "create it with the script " + JdbcSsfTransmitterSchema.SCHEMA_RESOURCE
+                            + ", set easyssf.transmitter.jdbc.initialize-schema=always to have it created on "
+                            + "startup, or set easyssf.transmitter.jdbc.enabled=false to keep the state of the "
+                            + "transmitter in memory");
+                }
+            }
+        }
+        logger.info("Streams and undelivered SETs of the SSF transmitter are kept in the tables " + tablePrefix + "*");
+        return new SsfTransmitterDatabase(operations,
+                dialect.getIfAvailable(() -> SsfJdbcDialect.of(operations.databaseProductName())), tablePrefix);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SsfStreamStore.class)
+    JdbcSsfStreamStore jdbcSsfStreamStore(SsfTransmitterDatabase database) {
+        return new JdbcSsfStreamStore(database.operations(), database.dialect(), database.tablePrefix());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SsfStreamSubjectStore.class)
+    JdbcSsfStreamSubjectStore jdbcSsfStreamSubjectStore(SsfTransmitterDatabase database) {
+        return new JdbcSsfStreamSubjectStore(database.operations(), database.dialect(), database.tablePrefix());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SsfOutboxStore.class)
+    JdbcSsfOutboxStore jdbcSsfOutboxStore(SsfTransmitterDatabase database) {
+        return new JdbcSsfOutboxStore(database.operations(), database.dialect(), database.tablePrefix(),
+                java.time.InstantSource.system());
+    }
+
+    /**
+     * The lock the instances of the application share, so that one of them at a time
+     * claims what is due.
+     */
+    @Bean
+    @ConditionalOnMissingBean(SsfOutboxLock.class)
+    JdbcSsfOutboxLock jdbcSsfOutboxLock(SsfTransmitterDatabase database) {
+        return new JdbcSsfOutboxLock(database.operations(), database.dialect(), database.tablePrefix(),
+                java.time.InstantSource.system());
+    }
+
+    private static boolean createTables(SsfTransmitterProperties properties, ObjectProvider<DataSource> dataSource) {
+        return switch (properties.getJdbc().getInitializeSchema()) {
+            case ALWAYS -> true;
+            case NEVER -> false;
+            case EMBEDDED -> {
+                DataSource unique = dataSource.getIfUnique();
+                yield unique != null && EmbeddedDatabaseConnection.isEmbedded(unique);
+            }
+        };
+    }
+
+    /**
+     * What the JDBC stores of the transmitter are built on.
+     *
+     * @param operations runs the SQL, on the JdbcTemplate of the application
+     * @param dialect the SQL of the database: the {@link SsfJdbcDialect} bean of the
+     * application, or the one for the database
+     * @param tablePrefix the prefix of the table names
+     */
+    record SsfTransmitterDatabase(SsfJdbcOperations operations, SsfJdbcDialect dialect, String tablePrefix) {
+    }
+
+}

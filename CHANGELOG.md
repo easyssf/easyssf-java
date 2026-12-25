@@ -102,6 +102,13 @@ The notable changes of every release. The section of a version is the text of it
   may be pushed to, and the legacy profile `SSE_CAEP` for receivers of the drafts.
   A receiver can also be a client of another authorization server than the application, named by
   issuer and client or by a Spring Security client registration.
+  SETs are delivered through an outbox: a failed push is tried again with a backoff, a receiver
+  that answers `Retry-After` is waited for, and a SET that cannot be delivered is given up and
+  kept for a while. [`easyssf-transmitter-jdbc`](easyssf-transmitter-jdbc), not published, keeps
+  the outbox, the streams and their subjects in PostgreSQL, MySQL or MariaDB, so that a transmitter
+  survives a restart, runs on several instances, and queues an event in the transaction of what
+  caused it; the starter uses it when the application has a `JdbcTemplate`. The transmitter is
+  measured with Micrometer (`easyssf.transmitter.*`).
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.spring.boot;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -11,6 +12,9 @@ import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
 import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
+import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.core.io.Resource;
 import org.springframework.util.unit.DataSize;
@@ -82,6 +86,12 @@ public class SsfTransmitterProperties {
     private final Signing signing = new Signing();
 
     private final Endpoints endpoints = new Endpoints();
+
+    private final Jdbc jdbc = new Jdbc();
+
+    private final Outbox outbox = new Outbox();
+
+    private final Metrics metrics = new Metrics();
 
     private final AuthorizationServer authorizationServer = new AuthorizationServer();
 
@@ -169,6 +179,18 @@ public class SsfTransmitterProperties {
 
     public Endpoints getEndpoints() {
         return this.endpoints;
+    }
+
+    public Jdbc getJdbc() {
+        return this.jdbc;
+    }
+
+    public Outbox getOutbox() {
+        return this.outbox;
+    }
+
+    public Metrics getMetrics() {
+        return this.metrics;
     }
 
     public AuthorizationServer getAuthorizationServer() {
@@ -539,6 +561,255 @@ public class SsfTransmitterProperties {
 
         public void setClientIdClaims(List<String> clientIdClaims) {
             this.clientIdClaims = clientIdClaims;
+        }
+
+    }
+
+    /**
+     * Where the state of the transmitter is kept.
+     */
+    public static class Jdbc {
+
+        /**
+         * Whether streams, their subjects and undelivered SETs are kept in the database
+         * if the application has a JdbcTemplate. Otherwise they are kept in memory.
+         */
+        private boolean enabled = true;
+
+        /**
+         * When to create the tables if they do not exist: 'embedded' for embedded
+         * databases only, 'always' or 'never'.
+         */
+        private InitializeSchema initializeSchema = InitializeSchema.EMBEDDED;
+
+        /**
+         * Prefix of the names of the tables.
+         */
+        private String tablePrefix = "EASYSSF_";
+
+        public boolean isEnabled() {
+            return this.enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public InitializeSchema getInitializeSchema() {
+            return this.initializeSchema;
+        }
+
+        public void setInitializeSchema(InitializeSchema initializeSchema) {
+            this.initializeSchema = initializeSchema;
+        }
+
+        public String getTablePrefix() {
+            return this.tablePrefix;
+        }
+
+        public void setTablePrefix(String tablePrefix) {
+            this.tablePrefix = tablePrefix;
+        }
+
+        /**
+         * When the tables of the transmitter are created.
+         */
+        public enum InitializeSchema {
+
+            /**
+             * Only in an embedded database.
+             */
+            EMBEDDED,
+
+            /**
+             * Whenever they do not exist.
+             */
+            ALWAYS,
+
+            /**
+             * Never: they are created with the schema script.
+             */
+            NEVER
+
+        }
+
+    }
+
+    /**
+     * How SETs that are pushed are delivered from the outbox.
+     */
+    public static class Outbox {
+
+        /**
+         * How often the outbox is looked through for SETs that are due again. A SET is
+         * pushed at once when it is published, whatever this says.
+         */
+        private Duration interval = Duration.ofSeconds(5);
+
+        /**
+         * How many SETs are taken from the outbox at a time.
+         */
+        private int batchSize = 100;
+
+        /**
+         * How often a SET is pushed before it is given up.
+         */
+        private int maxAttempts = SsfOutboxBackoff.DEFAULT.maxAttempts();
+
+        /**
+         * How long to wait after the first failed push of a SET, after the second, and so
+         * on; the last one repeats.
+         */
+        private List<Duration> backoff = SsfOutboxBackoff.DEFAULT.delays();
+
+        /**
+         * How long an instance may hold the SETs it took before another instance takes
+         * them; longer than the slowest push.
+         */
+        private Duration claimLease = Duration.ofMinutes(5);
+
+        /**
+         * How many SETs of one stream are taken before those of the next, so that one
+         * stream cannot fill a batch; 0 for the oldest SETs whatever their stream.
+         */
+        private int perStreamBatchSize = 0;
+
+        /**
+         * To how many streams SETs are pushed at the same time.
+         */
+        private int deliveryConcurrency = 1;
+
+        /**
+         * How long a SET may wait before it is given up; longer than the backoff takes.
+         */
+        private Duration pendingMaxAge = Duration.ofDays(3);
+
+        /**
+         * How long a delivered SET is kept, so that it is not queued twice.
+         */
+        private Duration deliveredRetention = Duration.ofHours(1);
+
+        /**
+         * How long a SET that was given up is kept.
+         */
+        private Duration deadLetterRetention = Duration.ofDays(7);
+
+        public Duration getInterval() {
+            return this.interval;
+        }
+
+        public void setInterval(Duration interval) {
+            this.interval = interval;
+        }
+
+        public int getBatchSize() {
+            return this.batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public int getMaxAttempts() {
+            return this.maxAttempts;
+        }
+
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+
+        public List<Duration> getBackoff() {
+            return this.backoff;
+        }
+
+        public void setBackoff(List<Duration> backoff) {
+            this.backoff = backoff;
+        }
+
+        public Duration getClaimLease() {
+            return this.claimLease;
+        }
+
+        public void setClaimLease(Duration claimLease) {
+            this.claimLease = claimLease;
+        }
+
+        public int getPerStreamBatchSize() {
+            return this.perStreamBatchSize;
+        }
+
+        public void setPerStreamBatchSize(int perStreamBatchSize) {
+            this.perStreamBatchSize = perStreamBatchSize;
+        }
+
+        public int getDeliveryConcurrency() {
+            return this.deliveryConcurrency;
+        }
+
+        public void setDeliveryConcurrency(int deliveryConcurrency) {
+            this.deliveryConcurrency = deliveryConcurrency;
+        }
+
+        public Duration getPendingMaxAge() {
+            return this.pendingMaxAge;
+        }
+
+        public void setPendingMaxAge(Duration pendingMaxAge) {
+            this.pendingMaxAge = pendingMaxAge;
+        }
+
+        public Duration getDeliveredRetention() {
+            return this.deliveredRetention;
+        }
+
+        public void setDeliveredRetention(Duration deliveredRetention) {
+            this.deliveredRetention = deliveredRetention;
+        }
+
+        public Duration getDeadLetterRetention() {
+            return this.deadLetterRetention;
+        }
+
+        public void setDeadLetterRetention(Duration deadLetterRetention) {
+            this.deadLetterRetention = deadLetterRetention;
+        }
+
+        /**
+         * @return the settings of the drainer that pushes
+         */
+        public SsfOutboxSettings toPushSettings() {
+            return SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
+                .interval(this.interval)
+                .batchSize(this.batchSize)
+                .backoff(new SsfOutboxBackoff(this.maxAttempts, this.backoff))
+                .claimLease(this.claimLease)
+                .perOwnerBatchSize(this.perStreamBatchSize)
+                .deliveryConcurrency(this.deliveryConcurrency)
+                .pendingMaxAge(this.pendingMaxAge)
+                .deliveredRetention(this.deliveredRetention)
+                .deadLetterRetention(this.deadLetterRetention)
+                .build();
+        }
+
+    }
+
+    /**
+     * Whether the transmitter is measured.
+     */
+    public static class Metrics {
+
+        /**
+         * Whether SETs, pushes, polls and the outbox are recorded with Micrometer, if the
+         * application has a MeterRegistry.
+         */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return this.enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
 
     }

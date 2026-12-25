@@ -95,6 +95,20 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.endpoints.enabled` | `true` | Whether the application serves the endpoints with Spring MVC. |
 | `easyssf.transmitter.endpoints.max-request-size` | `256KB` | The largest request body the endpoints read; a larger one is answered with 413. |
 | `easyssf.transmitter.endpoints.security.enabled` | `true` | Whether a security filter chain lets receivers through to the endpoints. |
+| `easyssf.transmitter.jdbc.enabled` | `true` | Whether streams, their subjects and undelivered SETs are kept in the database if the application has a `JdbcTemplate`. Otherwise in memory. |
+| `easyssf.transmitter.jdbc.initialize-schema` | `embedded` | When the tables are created if they do not exist: `embedded` for embedded databases only, `always` or `never`. |
+| `easyssf.transmitter.jdbc.table-prefix` | `EASYSSF_` | The prefix of the table names. |
+| `easyssf.transmitter.outbox.interval` | `5s` | How often the outbox is looked through for SETs that are due again. A SET is pushed at once when it is published. |
+| `easyssf.transmitter.outbox.batch-size` | `100` | How many SETs are taken from the outbox at a time. |
+| `easyssf.transmitter.outbox.max-attempts` | `8` | How often a SET is pushed before it is given up. |
+| `easyssf.transmitter.outbox.backoff` | `1s,5s,30s,2m,10m,1h,6h,24h` | How long to wait after the first failed push of a SET, after the second, and so on. |
+| `easyssf.transmitter.outbox.claim-lease` | `5m` | How long an instance may hold the SETs it took before another instance takes them. |
+| `easyssf.transmitter.outbox.per-stream-batch-size` | `0` | How many SETs of one stream are taken before those of the next; 0 for the oldest SETs whatever their stream. |
+| `easyssf.transmitter.outbox.delivery-concurrency` | `1` | To how many streams SETs are pushed at the same time. |
+| `easyssf.transmitter.outbox.pending-max-age` | `3d` | How long a SET may wait before it is given up. |
+| `easyssf.transmitter.outbox.delivered-retention` | `1h` | How long a delivered SET is kept, so that it is not queued twice. |
+| `easyssf.transmitter.outbox.dead-letter-retention` | `7d` | How long a SET that was given up is kept. |
+| `easyssf.transmitter.metrics.enabled` | `true` | Whether the transmitter is measured with Micrometer if the application has a `MeterRegistry`. |
 | `easyssf.transmitter.authorization-server.enabled` | `true` | In an application that is a Spring Authorization Server: whether its clients are receivers and its key signs the SETs. |
 | `easyssf.transmitter.authorization-server.configured-clients-only` | `false` | Whether only the clients that are receivers under `receivers.*` may call the transmitter. |
 | `easyssf.transmitter.oauth2.manage-scope` | `ssf.manage` | The scope of an access token that allows everything. |
@@ -106,6 +120,54 @@ endpoints, and every other request is left to the application. With the issuer
 
 Without `signing.jwk-location` the key is generated for the run and a warning is logged: every
 start and every instance has another key, which is fine for development only.
+
+## Delivery, the database and metrics
+
+A SET is written into an outbox and pushed from there, at once and again after a failure, see
+[Delivery](../easyssf-transmitter/README.md#delivery) for what happens to it. `outbox.*` sets how
+often and for how long.
+
+**In memory** by default: streams and SETs that were not delivered are gone with the process.
+
+**In the database of the application** as soon as it has a `JdbcTemplate`
+(`spring-boot-starter-jdbc` and a data source): streams, their subjects and the outbox are kept in
+the tables of [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc), and all instances of the
+application share them. An embedded database gets the tables on startup; for any other, run
+`schema.sql` of that module or set `jdbc.initialize-schema=always`. The instances take turns at
+delivering through a lock in the database.
+
+The stores run on the `JdbcTemplate`, so they take part in the transactions of the application:
+
+```java
+@Transactional
+public void disable(String userId) {
+    users.disable(userId);                                   // the change
+    transmitter.publish(SsfRiscEvent.of("RiscAccountDisabled", null), subjectOf(userId));
+}                                                            // one commit for both
+```
+
+The event is queued if and only if the change is stored. It is pushed after the commit, by the
+next look through the outbox, which is up to `outbox.interval` later; outside of a transaction it
+is pushed at once.
+
+A `SsfJdbcDialect` bean replaces the SQL that differs between databases, and a bean of a store
+replaces that store. The receivers of `receivers.*` are not kept in the database.
+
+**Metrics** are recorded as soon as the application has a `MeterRegistry` (the actuator):
+
+| Meter | Counts | Tags besides `transmitter` |
+|---|---|---|
+| `easyssf.transmitter.events` | SETs made for a stream | `receiver`, `delivery`, `event` |
+| `easyssf.transmitter.events.suppressed` | events a stream did not get | `receiver`, `reason`: `stream_disabled`, `event_not_requested`, `subject`, `filter` |
+| `easyssf.transmitter.push` (timer) | push requests and how long receivers took | `receiver`, `outcome`: `delivered`, `refused`, `deferred`, `retry`, `orphaned` |
+| `easyssf.transmitter.dead.letters` | SETs that were given up | `receiver`, `delivery`, `cause`: `attempts_exhausted`, `handler`, `orphaned`, `pending_max_age` |
+| `easyssf.transmitter.poll.requests`, `.poll.served`, `.poll.acknowledged`, `.poll.rejected` | poll requests and the SETs they fetched, acknowledged and reported an error for | `receiver` |
+| `easyssf.transmitter.verifications` | verification events | `receiver` |
+| `easyssf.transmitter.outbox.entries` (gauge) | entries of the outbox right now | `delivery`, `status`: `pending`, `held`, `delivered`, `dead_letter` |
+
+`transmitter` is the issuer and `receiver` the name of the receiver, so the number of series grows
+with the receivers. A rising `outbox.entries{status="pending"}` or any `dead.letters` is what to
+put an alarm on.
 
 ## With Spring Authorization Server
 
@@ -252,10 +314,15 @@ Every part is a bean, and a bean of the same type in the application replaces it
 | `SsfTransmitterSettings` | the properties | compute the settings, the audience of a receiver for example |
 | `SsfSetSigner` | the key of `signing.jwk-location`, or the one of the authorization server | sign in a KMS or HSM |
 | `SsfReceiverAuthenticator` | the tokens of `receivers.*`, the clients of the authorization server the application is, the clients of other authorization servers, and every `SsfReceiverAuthenticatorContribution` | authenticate receivers in a way of its own |
-| `SsfStreamStore`, `SsfStreamSubjectStore`, `SsfOutboxStore` | in memory | keep streams, subject registrations and undelivered SETs in a database |
+| `SsfStreamStore`, `SsfStreamSubjectStore`, `SsfOutboxStore` | in the database if the application has a `JdbcTemplate`, else in memory | keep them elsewhere |
+| `SsfOutboxLock` | a row in the database, with the JDBC stores | another lock the instances share |
+| `SsfJdbcDialect` | chosen by the name of the database | other SQL for the insert that ignores a duplicate |
+| `SsfTransmitterMetrics` | Micrometer, if there is a `MeterRegistry` | record in another way |
 | `SsfSetPusher` | the HTTP client of the JDK | trust other certificates, use another client |
+| `SsfSetDelivery` | the outbox, pushed from with retries and a backoff | deliver through a message broker |
+| `SsfOutboxListener` | none; every bean is told | count what was delivered, tried again and given up |
 | `SsfReceiverRegistrationStore` | in memory, with the receivers of `receivers.*` | keep receivers in a database, register them while the application runs |
-| `SsfPollService` | answers at once from the queue | hold poll requests, count what is fetched |
+| `SsfPollService` | answers at once from the outbox | hold poll requests, count what is fetched |
 | `SseTransmitterMetadataProvider` | derived from the metadata of SSF 1.0 | publish other legacy metadata |
 | `SsfTransmitterMetadataProvider`, `SsfSetFactory`, `SsfStreamEventFilter` | the ones of the library | publish other endpoints, change the claims of a SET, say which receiver may learn of which subject |
 | `SsfTransmitterCustomizer` | none | set what has no bean: a listener for verification requests, the executor of the pushes |
@@ -276,11 +343,11 @@ in one of two ways:
 
 ```java
 @Bean
-SsfTransmitter acme(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfOutboxStore queue) {
+SsfTransmitter acme(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfOutboxStore outbox) {
     return SsfTransmitter.builder(SsfTransmitterSettings.builder("https://idp.example/tenants/acme").build(), acmeSigner())
         .streamStore(streams)
         .subjectStore(subjects)
-        .outboxStore(queue)
+        .outboxStore(outbox)
         .build();
 }
 ```
@@ -306,7 +373,8 @@ shows tenants that are added and removed while the application runs.
 - Opaque access tokens of other authorization servers (token introspection).
 - An instance of the event types per transmitter: aliases are registered for the whole
   application.
-- Stores in a database; the starter of the receiver has JDBC stores, this one has none.
+- A store for the receivers in the database, and properties for the SETs that wait to be fetched
+  (they are given up after a week).
 - A signing key in PEM format or from an SSL bundle, and key rotation.
-- Health and metrics.
+- A health indicator.
 - WebFlux.

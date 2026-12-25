@@ -1,5 +1,7 @@
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterAuthorizationServerAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterOAuth2AutoConfiguration
+org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterJdbcAutoConfiguration
+org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterMetricsAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterEndpointsAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterEndpointsSecurityAutoConfiguration

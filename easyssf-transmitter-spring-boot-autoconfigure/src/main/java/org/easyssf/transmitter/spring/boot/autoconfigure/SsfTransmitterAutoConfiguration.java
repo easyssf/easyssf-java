@@ -16,13 +16,17 @@ import org.easyssf.transmitter.SsfTransmitters;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.delivery.SsfSetDelivery;
 import org.easyssf.transmitter.delivery.poll.SsfPollService;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxListener;
+import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
@@ -357,7 +361,10 @@ public final class SsfTransmitterAutoConfiguration {
             ObjectProvider<SsfTransmitterMetadataProvider> metadataProvider,
             ObjectProvider<SseTransmitterMetadataProvider> sseMetadataProvider,
             ObjectProvider<SsfPollService> pollService, ObjectProvider<SsfSetFactory> setFactory,
-            ObjectProvider<SsfStreamEventFilter> eventFilter, ObjectProvider<SsfTransmitterCustomizer> customizers) {
+            ObjectProvider<SsfStreamEventFilter> eventFilter, ObjectProvider<SsfSetDelivery> delivery,
+            ObjectProvider<SsfOutboxListener> outboxListeners, ObjectProvider<SsfOutboxLock> outboxLock,
+            ObjectProvider<SsfTransmitterMetrics> metrics, SsfTransmitterProperties properties,
+            ObjectProvider<SsfTransmitterCustomizer> customizers) {
         SsfTransmitter.Builder builder = SsfTransmitter.builder(settings, signer)
             .streamStore(streamStore)
             .subjectStore(subjectStore)
@@ -369,6 +376,14 @@ public final class SsfTransmitterAutoConfiguration {
         pollService.ifAvailable(builder::pollService);
         setFactory.ifAvailable(builder::setFactory);
         eventFilter.ifAvailable(builder::eventFilter);
+        delivery.ifAvailable(builder::delivery);
+        outboxLock.ifAvailable(builder::outboxLock);
+        metrics.ifAvailable(builder::metrics);
+        builder.pushSettings(properties.getOutbox().toPushSettings());
+        SsfOutboxListener[] listeners = outboxListeners.orderedStream().toArray(SsfOutboxListener[]::new);
+        if (listeners.length > 0) {
+            builder.outboxListener(SsfOutboxListener.composite(listeners));
+        }
         customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
         logger.info("SSF transmitter " + settings.issuer() + " delivers by " + settings.deliveryMethods());
         return builder.build();

@@ -27,12 +27,13 @@ Maven multi-module build, Java 21, group id `org.easyssf`. Modules, in dependenc
 | `easyssf-test-conformance` | Starts the OpenID conformance suite with Testcontainers and drives its plans through its API; knows neither role | Testcontainers |
 | `easyssf-test-conformance-receiver` | The suite's receiver plans against any receiver: the scenarios a receiver plays and the plan tests a framework's test class extends | test-conformance, receiver, JUnit |
 | `easyssf-test-conformance-transmitter` | The suite's transmitter plans against any transmitter; not published while the transmitter is a proof of concept | test-conformance, core, JUnit |
-| `easyssf-transmitter` | A minimal transmitter in memory: metadata, stream management, verification, poll and push delivery; a proof of concept for the types of core (#55), not published | core, Nimbus JOSE + JWT, SLF4J |
+| `easyssf-transmitter` | A minimal transmitter in memory: metadata, stream management, verification, and poll and push delivery through an outbox; a proof of concept for the types of core (#55), not published | core, Nimbus JOSE + JWT, SLF4J |
+| `easyssf-transmitter-jdbc` | The JDBC stores of the transmitter in plain SQL: the outbox with its lock, streams and their subjects; not published | transmitter |
 | `easyssf-receiver-spring-boot-autoconfigure` | Properties, auto-configuration, push endpoint, resource server and OIDC client integration | receiver, Spring Boot 4.2, Spring Security 7.2 |
 | `easyssf-receiver-spring-boot-starter` | Only the dependency and a `package-info.java` | autoconfigure |
 | `easyssf-receiver-spring-boot-examples` | Resource server and OIDC client against Keycloak, SCIM provisioning against a demo transmitter; not published | starter |
 | `easyssf-receiver-spring-boot-conformance-tests` | The Spring Boot receiver under test and the four plan tests, not published | starter, test-conformance-receiver |
-| `easyssf-transmitter-spring-boot-autoconfigure` | Properties, auto-configuration, the endpoints of the transmitter in Spring MVC and their security filter chain, Spring Authorization Server as the transmitter; not published | transmitter, Spring Boot 4.2, Spring Security 7.2 |
+| `easyssf-transmitter-spring-boot-autoconfigure` | Properties, auto-configuration, the endpoints of the transmitter in Spring MVC and their security filter chain, Spring Authorization Server as the transmitter, the JDBC stores and metrics; not published | transmitter, transmitter-jdbc, Spring Boot 4.2, Spring Security 7.2 |
 | `easyssf-transmitter-spring-boot-starter` | Only the dependency and a `package-info.java`; not published | transmitter autoconfigure |
 | `easyssf-transmitter-spring-boot-examples` | A Spring Authorization Server as the transmitter and an OAuth 2.0 client that receives its events, and an application with a transmitter per tenant; not published | transmitter starter, receiver starter |
 | `easyssf-transmitter-spring-boot-conformance-tests` | The Spring Boot transmitter under test and the four plan tests, not published | transmitter starter, test-conformance-transmitter |
@@ -72,7 +73,8 @@ pins a released version. Consequences for a change here:
 - `-o` (offline) is fine for everything but dependency updates; `-q` keeps the output short, then
   check `target/surefire-reports/*.xml` for `failures="0"` and `errors="0"`.
 - Three test groups are excluded from the normal build and need Docker: the `database` tag of
-  `easyssf-receiver-jdbc` (PostgreSQL and MySQL, `-Pdatabase-tests`), the `redis` tag of
+  `easyssf-receiver-jdbc` and `easyssf-transmitter-jdbc` (PostgreSQL, MySQL and MariaDB,
+  `-Pdatabase-tests`), the `redis` tag of
   `easyssf-receiver-spring-boot-autoconfigure` (Spring Session on Redis, `-Predis-tests`) and the
   `conformance` tag of the conformance tests (`-Pconformance`, minutes per plan). Run them only when
   a change touches the stores, the termination of sessions or the conformance harness, and say so.
@@ -111,7 +113,8 @@ pins a released version. Consequences for a change here:
   documented in the README.
 - **Handlers are idempotent** and a SET that any handler fails on is delivered again. State that
   must survive a restart belongs in a store interface with an in-memory and a JDBC implementation.
-- **Java modules.** `core`, `test`, `receiver` and `receiver-jdbc` have a `module-info.java`; a new
+- **Java modules.** `core`, `test`, `receiver`, `receiver-jdbc`, `transmitter` and
+  `transmitter-jdbc` have a `module-info.java`; a new
   package needs an `exports` line or the dependants do not compile, and a new test package needs
   an `--add-opens` line in the module's `ide.test.add-opens` property or the IDE cannot run its
   tests (Maven can, see CONTRIBUTING.md). Micrometer stays `requires static`.

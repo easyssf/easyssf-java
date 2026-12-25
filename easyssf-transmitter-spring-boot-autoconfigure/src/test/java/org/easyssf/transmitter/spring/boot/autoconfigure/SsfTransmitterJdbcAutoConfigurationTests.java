@@ -1,0 +1,202 @@
+package org.easyssf.transmitter.spring.boot.autoconfigure;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.transmitter.SsfTransmitter;
+import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
+import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfStreamStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfStreamSubjectStore;
+import org.easyssf.transmitter.jdbc.SsfJdbcDialect;
+import org.easyssf.transmitter.metrics.MicrometerSsfTransmitterMetrics;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxLock;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
+import org.easyssf.transmitter.stream.SsfStreamStore;
+import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The transmitter in an application with a database, and with a meter registry.
+ */
+class SsfTransmitterJdbcAutoConfigurationTests {
+
+    private static final String ISSUER = "https://transmitter.example";
+
+    private static final SsfSubject USER = SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com"));
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+        .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
+                SsfTransmitterJdbcAutoConfiguration.class, SsfTransmitterMetricsAutoConfiguration.class,
+                SsfTransmitterAutoConfiguration.class))
+        .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                "easyssf.transmitter.receivers.acme.access-token=secret",
+                "spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+
+    private static SsfStreamConfiguration polledStream(SsfTransmitter transmitter) {
+        return transmitter.streamManagementService()
+            .createStream("acme", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+    }
+
+    @Test
+    void statePersistsInTheDatabaseOfTheApplication() {
+        this.runner.run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(SsfStreamStore.class)).isInstanceOf(JdbcSsfStreamStore.class);
+            assertThat(context.getBean(SsfStreamSubjectStore.class)).isInstanceOf(JdbcSsfStreamSubjectStore.class);
+            assertThat(context.getBean(SsfOutboxStore.class)).isInstanceOf(JdbcSsfOutboxStore.class);
+            assertThat(context.getBean(SsfOutboxLock.class)).isInstanceOf(JdbcSsfOutboxLock.class);
+
+            SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+            polledStream(transmitter);
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+            // an embedded database gets its tables on startup
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM EASYSSF_STREAM", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT STATUS FROM EASYSSF_OUTBOX", String.class)).isEqualTo("PENDING");
+        });
+    }
+
+    @Test
+    void stateStaysInMemoryWhenTheDatabaseIsNotToBeUsed() {
+        this.runner.withPropertyValues("easyssf.transmitter.jdbc.enabled=false").run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(SsfStreamStore.class)).isInstanceOf(InMemorySsfStreamStore.class);
+            assertThat(context.getBean(SsfOutboxStore.class)).isInstanceOf(InMemorySsfOutboxStore.class);
+            assertThat(context).doesNotHaveBean(SsfOutboxLock.class);
+        });
+    }
+
+    @Test
+    void missingTablesStopTheApplicationWithAHint() {
+        this.runner.withPropertyValues("easyssf.transmitter.jdbc.initialize-schema=never").run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .hasMessageContaining("EASYSSF_OUTBOX")
+                .hasMessageContaining("easyssf.transmitter.jdbc.initialize-schema=always");
+        });
+    }
+
+    @Test
+    void tablesGetThePrefixOfTheApplication() {
+        this.runner.withPropertyValues("easyssf.transmitter.jdbc.table-prefix=APP_").run((context) -> {
+            assertThat(context).hasNotFailed();
+            polledStream(context.getBean(SsfTransmitter.class));
+            assertThat(context.getBean(JdbcTemplate.class)
+                .queryForObject("SELECT COUNT(*) FROM APP_STREAM", Integer.class)).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void storeAndDialectOfTheApplicationAreUsed() {
+        this.runner.withUserConfiguration(OwnDialectAndStreamStore.class).run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(SsfStreamStore.class)).isInstanceOf(InMemorySsfStreamStore.class);
+            assertThat(context.getBean(SsfOutboxStore.class)).isInstanceOf(JdbcSsfOutboxStore.class);
+            SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+            polledStream(transmitter);
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            assertThat(OwnDialectAndStreamStore.inserts).contains("EASYSSF_OUTBOX");
+        });
+    }
+
+    @Test
+    void outboxIsDrainedAsThePropertiesSay() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.outbox.max-attempts=3", "easyssf.transmitter.outbox.backoff=2s,1m",
+                    "easyssf.transmitter.outbox.batch-size=25", "easyssf.transmitter.outbox.pending-max-age=2h")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                var settings = context.getBean(org.easyssf.transmitter.spring.boot.SsfTransmitterProperties.class)
+                    .getOutbox()
+                    .toPushSettings();
+                assertThat(settings.batchSize()).isEqualTo(25);
+                assertThat(settings.backoff().maxAttempts()).isEqualTo(3);
+                assertThat(settings.backoff().delays()).containsExactly(java.time.Duration.ofSeconds(2),
+                        java.time.Duration.ofMinutes(1));
+                assertThat(settings.pendingMaxAge()).isEqualTo(java.time.Duration.ofHours(2));
+            });
+    }
+
+    @Test
+    void transmitterIsMeasuredWhenThereIsAMeterRegistry() {
+        this.runner.withBean(MeterRegistry.class, SimpleMeterRegistry::new).run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(SsfTransmitterMetrics.class))
+                .isInstanceOf(MicrometerSsfTransmitterMetrics.class);
+            SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+            SsfStreamConfiguration stream = polledStream(transmitter);
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            transmitter.pollService().poll("acme", stream.streamId(), Map.of());
+
+            MeterRegistry registry = context.getBean(MeterRegistry.class);
+            assertThat(registry.get("easyssf.transmitter.events")
+                .tag("transmitter", ISSUER)
+                .tag("receiver", "acme")
+                .tag("delivery", "poll")
+                .tag("event", "CaepSessionRevoked")
+                .counter()
+                .count()).isEqualTo(1);
+            assertThat(registry.get("easyssf.transmitter.poll.served").tag("receiver", "acme").counter().count())
+                .isEqualTo(1);
+            // read from the table
+            assertThat(registry.get("easyssf.transmitter.outbox.entries")
+                .tag("delivery", "poll")
+                .tag("status", "pending")
+                .gauge()
+                .value()).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void transmitterIsNotMeasuredWhenMetricsAreOff() {
+        this.runner.withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+            .withPropertyValues("easyssf.transmitter.metrics.enabled=false")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).doesNotHaveBean(SsfTransmitterMetrics.class);
+            });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OwnDialectAndStreamStore {
+
+        static final List<String> inserts = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Bean
+        SsfStreamStore streamStore() {
+            return new InMemorySsfStreamStore();
+        }
+
+        @Bean
+        SsfJdbcDialect dialect() {
+            return (table, columns, keyColumns) -> {
+                inserts.add(table);
+                return SsfJdbcDialect.STANDARD.insertIgnoringDuplicates(table, columns, keyColumns);
+            };
+        }
+
+    }
+
+}
