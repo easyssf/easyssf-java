@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.easyssf</groupId>
+        <artifactId>easyssf-parent</artifactId>
+        <version>0.10.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>easyssf-transmitter-spring-boot-conformance-tests</artifactId>
+    <name>easyssf-transmitter-spring-boot-conformance-tests</name>
+    <description>The Spring Boot transmitter under test for the OpenID Foundation conformance suite's SSF transmitter tests</description>
+
+    <properties>
+        <automatic.module.name>org.easyssf.conformance.transmitter.spring</automatic.module.name>
+        <maven.deploy.skip>true</maven.deploy.skip>
+        <!-- the tests against the OpenID conformance suite need Docker, see README.md -->
+        <conformance.groups/>
+        <conformance.excludedGroups>conformance</conformance.excludedGroups>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-transmitter-spring-boot-starter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.easyssf</groupId>
+            <artifactId>easyssf-test-conformance-transmitter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- the application under test is secured, as an application with a transmitter would be -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <!-- nothing here mocks; without Mockito on the class path it does not attach itself -->
+                <exclusion>
+                    <groupId>org.mockito</groupId>
+                    <artifactId>mockito-core</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.mockito</groupId>
+                    <artifactId>mockito-junit-jupiter</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <groups>${conformance.groups}</groups>
+                    <excludedGroups>${conformance.excludedGroups}</excludedGroups>
+                    <!-- the suite runs one module at a time, and they take a while -->
+                    <forkedProcessTimeoutInSeconds>5400</forkedProcessTimeoutInSeconds>
+                    <!-- nothing but the plans of the suite is here, which the normal build leaves out -->
+                    <failIfNoTests>false</failIfNoTests>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <profile>
+            <!-- runs the tests against the OpenID conformance suite:
+                 ./mvnw -pl easyssf-transmitter-spring-boot-conformance-tests -am -Pconformance verify -->
+            <id>conformance</id>
+            <properties>
+                <conformance.groups>conformance</conformance.groups>
+                <conformance.excludedGroups/>
+            </properties>
+        </profile>
+    </profiles>
+
+</project>
