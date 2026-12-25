@@ -1,6 +1,7 @@
 # Examples
 
-A [Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/overview.html)
+An application that is an SSF transmitter and nothing else; a
+[Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/overview.html)
 that is an SSF transmitter, and a web application that logs users in with it and ends their
 sessions when it says so; and an application with a transmitter for each of its tenants. No
 Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
@@ -8,6 +9,7 @@ they show.
 
 | | Port | |
 |---|---|---|
+| [`example-transmitter/`](example-transmitter) | 9003 | The place to start: a Spring Boot application with the starter, one receiver and a database. Stands on its own, see [Just a transmitter](#just-a-transmitter). |
 | [`example-authorization-server/`](example-authorization-server) | 9000 | Spring Authorization Server with [`easyssf-transmitter-spring-boot-starter`](../easyssf-transmitter-spring-boot-starter). Tells its clients when a session ends and when a password changes. |
 | [`example-oauth2-client/`](example-oauth2-client) | 9001 | Web application with Spring Security OAuth 2.0 Client and [`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter). Ends the local session on those events. |
 | [`example-multi-tenant-transmitter/`](example-multi-tenant-transmitter) | 9002 | One application, a transmitter for each tenant, added and removed while it runs. Stands on its own, see [Several tenants](#several-tenants). |
@@ -18,6 +20,60 @@ they show.
     │                                        └── client credentials, creates its stream ──▶│
     └── logout, password change ─────────────────────────────────▶ example-authorization-server
 ```
+
+## Just a transmitter
+
+`example-transmitter` is what the starter makes of an application without anything else: an issuer,
+the events it supports and one receiver under `easyssf.transmitter` in
+[`application.yaml`](example-transmitter/src/main/resources/application.yaml), and one class,
+[`EventController`](example-transmitter/src/main/java/org/easyssf/examples/transmitter/EventController.java),
+which stands for whatever in an application knows that something happened to a user and calls
+`SsfTransmitter.publish`. Because the application has a `JdbcTemplate`, streams and SETs that were
+not delivered are kept in its database, a file of H2 under `target`; because it has the actuator,
+the transmitter has a health indicator and metrics.
+
+```sh
+cd easyssf && ./mvnw -q -o -pl easyssf-transmitter-spring-boot-examples/example-transmitter -am install -DskipTests
+java -jar easyssf-transmitter-spring-boot-examples/example-transmitter/target/example-transmitter-*.jar
+```
+
+A receiver finds the transmitter, creates a stream it will poll, and fetches what happens:
+
+```sh
+T=http://localhost:9003
+curl -s $T/.well-known/ssf-configuration | jq '{issuer, configuration_endpoint, delivery_methods_supported}'
+
+# the receiver "demo" of the configuration, with its token
+STREAM=$(curl -s -X POST $T/streams -H 'Authorization: Bearer demo-token' -H 'Content-Type: application/json' \
+  -d '{"delivery":{"method":"urn:ietf:rfc:8936"},"events_requested":["https://schemas.openid.net/secevent/caep/event-type/session-revoked"]}')
+POLL=$(echo "$STREAM" | jq -r .delivery.endpoint_url)
+
+# something happens to a user
+curl -s -X POST $T/users/alice/revoke-sessions | jq
+
+# the receiver fetches the SET and looks into it
+SETS=$(curl -s -X POST "$POLL" -H 'Authorization: Bearer demo-token' -H 'Content-Type: application/json' -d '{}')
+echo "$SETS" | jq -r '.sets[]' | cut -d. -f2 | jq -R 'gsub("-";"+") | gsub("_";"/") | @base64d | fromjson'
+
+# and acknowledges it
+JTI=$(echo "$SETS" | jq -r '.sets | keys[0]')
+curl -s -X POST "$POLL" -H 'Authorization: Bearer demo-token' -H 'Content-Type: application/json' \
+  -d "{\"ack\":[\"$JTI\"]}" | jq
+```
+
+What the application says about its transmitter:
+
+```sh
+curl -s $T/actuator/health | jq .components.easyssfTransmitter
+curl -s "$T/actuator/metrics/easyssf.transmitter.events" | jq '.measurements, .availableTags'
+curl -s "$T/actuator/metrics/easyssf.transmitter.outbox.entries?tag=delivery:poll&tag=status:delivered" | jq .measurements
+```
+
+Stop the application and start it again: the stream is still there
+(`curl -s $T/streams -H 'Authorization: Bearer demo-token' | jq`), and so is a SET that was not
+fetched yet. For a stream that is pushed to, give `delivery` the method `urn:ietf:rfc:8935` and an
+`endpoint_url`; the transmitter pushes to `http` only on a loopback address, and tries a push that
+failed again after 2 s, 10 s and a minute, as `outbox.*` says.
 
 ## Authorization server and client
 

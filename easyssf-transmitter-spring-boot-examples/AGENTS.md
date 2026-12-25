@@ -6,6 +6,10 @@ port 9001), and an application with a transmitter per tenant that stands on its 
 (`example-multi-tenant-transmitter`, port 9002). Not published. The README walks through running
 them.
 
+- `example-transmitter` (port 9003) is the simplest thing the starter makes: configuration and
+  one controller that publishes. Keep it without Spring Security and without anything the other
+  examples show. `ExampleTransmitterApplicationTests` is the walk through its README section;
+  change the two together.
 - The client contains no SSF code, only configuration; keep it that way. A feature that needs
   code there is a feature the receiver starter is missing.
 - The authorization server has one class of SSF code, `SecurityEvents`: when to publish which

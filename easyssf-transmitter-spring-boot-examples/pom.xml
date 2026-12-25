@@ -13,6 +13,7 @@
     <packaging>pom</packaging>
 
     <modules>
+        <module>example-transmitter</module>
         <module>example-authorization-server</module>
         <module>example-oauth2-client</module>
         <module>example-multi-tenant-transmitter</module>

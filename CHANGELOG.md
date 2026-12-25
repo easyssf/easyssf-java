@@ -107,8 +107,11 @@ The notable changes of every release. The section of a version is the text of it
   kept for a while. [`easyssf-transmitter-jdbc`](easyssf-transmitter-jdbc), not published, keeps
   the outbox, the streams and their subjects in PostgreSQL, MySQL or MariaDB, so that a transmitter
   survives a restart, runs on several instances, and queues an event in the transaction of what
-  caused it; the starter uses it when the application has a `JdbcTemplate`. The transmitter is
-  measured with Micrometer (`easyssf.transmitter.*`).
+  caused it; the starter uses it when the application has a `JdbcTemplate`. Several instances
+  deliver in turns, or at the same time with `easyssf.transmitter.outbox.parallel`. The transmitter
+  is measured with Micrometer (`easyssf.transmitter.*`) and has a health indicator.
+  [`example-transmitter`](easyssf-transmitter-spring-boot-examples/example-transmitter) is an
+  application that is a transmitter and nothing else.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the
