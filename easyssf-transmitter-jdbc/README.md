@@ -1,0 +1,119 @@
+# easyssf-transmitter-jdbc
+
+The stores of [`easyssf-transmitter`](../easyssf-transmitter) on a database, in plain SQL and
+without a framework: the outbox with its lock, the streams and the subjects of the streams. Like the
+transmitter it is a proof of concept and **not published**.
+
+With these stores a transmitter survives a restart, several nodes share its streams and deliver
+from one outbox, and an event is queued in the transaction of what caused it.
+
+## Using it
+
+```java
+SsfJdbcOperations jdbc = new DataSourceSsfJdbcOperations(dataSource);
+JdbcSsfTransmitterSchema.createTables(jdbc, "EASYSSF_");   // or run schema.sql with a migration tool
+
+SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer)
+    .streamStore(new JdbcSsfStreamStore(jdbc))
+    .subjectStore(new JdbcSsfStreamSubjectStore(jdbc))
+    .outboxStore(new JdbcSsfOutboxStore(jdbc))
+    .outboxLock(new JdbcSsfOutboxLock(jdbc))
+    .build();
+```
+
+| Store | Table | Holds |
+|---|---|---|
+| `JdbcSsfOutboxStore` | `EASYSSF_OUTBOX` | The SETs that wait for delivery and what became of them |
+| `JdbcSsfOutboxLock` | `EASYSSF_OUTBOX_LOCK` | Which node drains the pushed SETs right now |
+| `JdbcSsfStreamStore` | `EASYSSF_STREAM` | The streams: configuration and request as JSON, status, receiver, times, attributes |
+| `JdbcSsfStreamSubjectStore` | `EASYSSF_STREAM_SUBJECT` | A row for every subject a stream follows or leaves out |
+
+The receiver registrations have no store here yet; they stay in memory or in a store of the
+application.
+
+## The schema
+
+[`schema.sql`](src/main/resources/org/easyssf/transmitter/jdbc/schema.sql) is one script for
+PostgreSQL, MySQL, MariaDB and H2. `JdbcSsfTransmitterSchema.createTables` runs it for the tables
+that do not exist; `statements(prefix)` gives the statements for a migration tool. The table names
+start with `EASYSSF_`, or with a prefix every store is given.
+
+- **Keys are hashes.** Everything that is looked up is looked up by a `_KEY` column, the SHA-256 of
+  what it stands for. An issuer is a URL of any length, a subject a JSON object, and the default
+  collations of MySQL and MariaDB compare without regard to case, which a `jti` or a receiver name
+  must not be compared by. The readable columns next to the keys are for whoever looks at the
+  tables.
+- **Times are numbers.** Milliseconds since the epoch in the outbox, where entries are ordered by
+  them; seconds for the streams.
+- **`EASYSSF_STREAM.REQUEST` holds credentials.** What a receiver asked for includes the
+  `authorization_header` the transmitter sends with its pushes. Protect the table like one that
+  holds secrets.
+- **`PAYLOAD` is `TEXT`,** which holds 64 KB on MySQL and MariaDB. A SET is far smaller unless an
+  event carries a large document; an installation that expects such events makes the column
+  `MEDIUMTEXT`.
+
+## How the outbox works on a table
+
+Every method of `JdbcSsfOutboxStore` is one statement, or a few that are each complete by
+themselves. The store opens no transaction and holds no lock between two statements.
+
+- **Queueing** is an insert that does nothing when the stream has an entry with that `jti` already.
+  This is the one statement that differs between databases, see below.
+- **Claiming** reads the due entries and takes each with an update that names what the row has to
+  look like (`PENDING`, not claimed or the claim run out). Of two nodes that try the same row one
+  succeeds.
+- **Settling** (delivered, failed, put off, given up) is an update that names the token of the
+  tick: a result for an entry that was taken over, held or discarded meanwhile changes nothing.
+- **The lock** keeps two nodes from reading the due entries at the same instant, which is what
+  keeps the SETs of a stream with one node at a time. It is a row with a holder and a time; a node
+  that dies leaves it when the time is over. The nodes compare that time with their own clocks,
+  which have to agree to within a fraction of the lease (five minutes by default).
+
+### The transaction of the application
+
+`DataSourceSsfJdbcOperations` takes a connection for every statement. With a plain `DataSource`
+that is a transaction per statement: an event is queued when `publish` returns, whatever becomes
+of the transaction around it. To queue the event **if and only if** the change that caused it was
+stored, give the stores an `SsfJdbcOperations` that runs on the connection of that transaction: a
+`DataSource` that is aware of transactions (JTA, or Spring's `TransactionAwareDataSourceProxy`),
+or an implementation over the template of a framework. Then `publish` inside a transaction writes
+the outbox rows in it, and the push happens after the commit, when the next tick finds them.
+
+Only queueing is meant to take part in such a transaction. The drainer runs on threads of its own.
+
+### Other databases
+
+`SsfJdbcDialect` has one method, the insert that does nothing when the row is there already. Most
+databases need nothing special for it: they refuse a duplicate and undo that one statement, which
+the stores take for "there already". That is the `STANDARD` dialect, a plain `INSERT`. PostgreSQL
+gives up the whole transaction of the caller on a refused statement and gets
+`ON CONFLICT DO NOTHING`. The dialect is chosen by the name the JDBC driver reports; an application
+with other wishes implements the interface and passes it to the constructors of the stores, or
+declares it as a bean with the Spring Boot starter.
+
+MySQL and MariaDB use the plain `INSERT` on purpose. Their `INSERT IGNORE` ignores more than
+duplicates: it stores a value that does not fit its column cut off and only warns, and a SET that
+is cut off must not be stored.
+
+Oracle and SQL Server would work with the plain `INSERT` as well, but not with `schema.sql`, which
+uses `TEXT` and `BIGINT`. Neither has a script of its own or was tried.
+
+### Without the drainer
+
+`SsfOutboxSetDelivery.builder(streamStore).store(outboxStore).pushDrainerEnabled(false)` writes the
+pushed SETs into the table and pushes nothing. Something else carries them on: change data capture
+that reads `EASYSSF_OUTBOX` into a topic, for example.
+
+## Tests
+
+```sh
+./mvnw -o -pl easyssf-transmitter-jdbc -am test                    # on H2
+./mvnw -o -pl easyssf-transmitter-jdbc -am -Pdatabase-tests test   # PostgreSQL, MySQL, MariaDB; needs Docker
+```
+
+- `JdbcSsfOutboxStoreTests` extends `SsfOutboxStoreContract` of `easyssf-transmitter`, what every
+  outbox store has to do, and adds what a table brings: identifiers that differ in case only, an
+  issuer of any length, an error longer than its column, and the lock.
+- `JdbcSsfStreamStoresTests`: streams, subjects and the schema.
+- `JdbcSsfTransmitterTests`: a transmitter on the stores, across a restart and with a second node.
+- The classes named after a database run the same tests there.

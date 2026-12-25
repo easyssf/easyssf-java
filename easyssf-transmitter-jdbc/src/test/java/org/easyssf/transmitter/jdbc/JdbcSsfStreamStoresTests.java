@@ -1,0 +1,242 @@
+package org.easyssf.transmitter.jdbc;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.stream.SsfStreamStatus;
+import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfStreamMetadata;
+import org.easyssf.transmitter.stream.SsfStreamSubjectStore.Kind;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+/**
+ * The streams, their subjects and the schema on H2. The classes that extend this run the
+ * same on the other databases.
+ */
+class JdbcSsfStreamStoresTests {
+
+    private static final String ISSUER = "https://transmitter.example";
+
+    private static final String OTHER_ISSUER = "https://transmitter.example/tenants/other";
+
+    private SsfJdbcOperations jdbc;
+
+    private JdbcSsfStreamStore streams;
+
+    private JdbcSsfStreamSubjectStore subjects;
+
+    protected TestDatabase database() {
+        return TestDatabase.H2;
+    }
+
+    @BeforeEach
+    void createStores() {
+        this.jdbc = database().withTables();
+        this.streams = new JdbcSsfStreamStore(this.jdbc);
+        this.subjects = new JdbcSsfStreamSubjectStore(this.jdbc);
+    }
+
+    private static SsfEventStream stream(String issuer, String streamId, String receiver) {
+        SsfStreamRequest request = SsfStreamRequest.push(URI.create("https://receiver.example/push"), "Bearer s3cr3t",
+                List.of("CaepSessionRevoked"), "the stream of " + receiver);
+        Map<String, Object> configuration = new LinkedHashMap<>(request.claims());
+        configuration.put("stream_id", streamId);
+        configuration.put("iss", issuer);
+        configuration.put("aud", "https://receiver.example");
+        return SsfEventStream.builder(receiver)
+            .configuration(SsfStreamConfiguration.from(configuration))
+            .request(request)
+            .metadata(SsfStreamMetadata.createdAt(Instant.parse("2026-01-01T12:00:00Z")))
+            .build();
+    }
+
+    @Test
+    void streamThatIsNotStoredIsNotFound() {
+        assertThat(this.streams.find(ISSUER, "unknown")).isEmpty();
+        assertThat(this.streams.findAll(ISSUER)).isEmpty();
+        assertThat(this.streams.findByReceiver(ISSUER, "alice")).isEmpty();
+        assertThat(this.streams.delete(ISSUER, "unknown")).isFalse();
+    }
+
+    @Test
+    void streamOfOneIssuerIsNotThatOfAnother() {
+        this.streams.save(stream(ISSUER, "s1", "alice"));
+        assertThat(this.streams.find(OTHER_ISSUER, "s1")).isEmpty();
+        assertThat(this.streams.findAll(OTHER_ISSUER)).isEmpty();
+        assertThat(this.streams.delete(OTHER_ISSUER, "s1")).isFalse();
+        // the same identifier may be another issuer's stream
+        this.streams.save(stream(OTHER_ISSUER, "s1", "bob"));
+        assertThat(this.streams.find(ISSUER, "s1").orElseThrow().receiver()).isEqualTo("alice");
+        assertThat(this.streams.find(OTHER_ISSUER, "s1").orElseThrow().receiver()).isEqualTo("bob");
+    }
+
+    @Test
+    void identifierInAnotherSpellingIsAnotherStream() {
+        this.streams.save(stream(ISSUER, "stream-a", "alice"));
+        assertThat(this.streams.find(ISSUER, "STREAM-A")).isEmpty();
+        assertThat(this.streams.findByReceiver(ISSUER, "ALICE")).isEmpty();
+    }
+
+    @Test
+    void streamIsReadAsItWasStored() {
+        SsfEventStream stored = stream(ISSUER, "s1", "alice").toBuilder()
+            .status(SsfStreamStatus.PAUSED, "maintenance")
+            .metadata(SsfStreamMetadata.of(Instant.parse("2026-01-01T12:00:00Z"), Instant.parse("2026-02-01T12:00:00Z"),
+                    Map.of("tenant", "acme", "approved-by", "ops")))
+            .build();
+        this.streams.save(stored);
+
+        SsfEventStream read = this.streams.find(ISSUER, "s1").orElseThrow();
+        assertThat(read).isEqualTo(stored);
+        assertThat(read.issuer()).isEqualTo(ISSUER);
+        assertThat(read.isPush()).isTrue();
+        assertThat(read.isEnabled()).isFalse();
+        assertThat(read.status().reason()).isEqualTo("maintenance");
+        assertThat(read.configuration().deliveryEndpointUrl()).isEqualTo(URI.create("https://receiver.example/push"));
+        // what the transmitter sends with its pushes has to survive
+        assertThat(read.pushAuthorizationHeader()).isEqualTo("Bearer s3cr3t");
+        assertThat(read.metadata().attributes()).containsOnly(Map.entry("tenant", "acme"),
+                Map.entry("approved-by", "ops"));
+        assertThat(this.streams.findByReceiver(ISSUER, "alice")).containsExactly(stored);
+        assertThat(this.streams.findAll(ISSUER)).containsExactly(stored);
+    }
+
+    @Test
+    void streamWithoutAStatusIsEnabled() {
+        this.streams.save(stream(ISSUER, "s1", "alice"));
+        SsfEventStream read = this.streams.find(ISSUER, "s1").orElseThrow();
+        assertThat(read.isEnabled()).isTrue();
+        assertThat(read.metadata().updatedAt()).isEqualTo(read.metadata().createdAt());
+    }
+
+    @Test
+    void savingAgainReplacesTheStream() {
+        SsfEventStream first = stream(ISSUER, "s1", "alice");
+        this.streams.save(first);
+        SsfEventStream changed = first.toBuilder().status(SsfStreamStatus.DISABLED, null).build();
+        this.streams.save(changed);
+        assertThat(this.streams.findAll(ISSUER)).containsExactly(changed);
+
+        assertThat(this.streams.delete(ISSUER, "s1")).isTrue();
+        assertThat(this.streams.find(ISSUER, "s1")).isEmpty();
+    }
+
+    @Test
+    void subjectOfOneStreamIssuerOrKindIsNotThatOfAnother() {
+        Map<String, Object> user = SsfSubjectIdentifiers.email("user@example.com");
+        this.subjects.register(ISSUER, "s1", user, Kind.FOLLOWED);
+        this.subjects.register(ISSUER, "s2", user, Kind.EXCLUDED);
+        this.subjects.register(OTHER_ISSUER, "s3", user, Kind.FOLLOWED);
+        this.subjects.register(ISSUER, "s4", SsfSubjectIdentifiers.email("USER@example.com"), Kind.FOLLOWED);
+
+        assertThat(this.subjects.findStreams(ISSUER, List.of(user), Kind.FOLLOWED)).containsExactly("s1");
+        assertThat(this.subjects.findStreams(ISSUER, List.of(user), Kind.EXCLUDED)).containsExactly("s2");
+        assertThat(this.subjects.findStreams(OTHER_ISSUER, List.of(user), Kind.FOLLOWED)).containsExactly("s3");
+        assertThat(this.subjects.findStreams(ISSUER, List.of(), Kind.FOLLOWED)).isEmpty();
+        assertThat(this.subjects.findStreams(ISSUER, List.of(SsfSubjectIdentifiers.email("nobody@example.com")),
+                Kind.FOLLOWED))
+            .isEmpty();
+    }
+
+    @Test
+    void subjectIsTheSameInWhateverOrderItsMembersCome() {
+        Map<String, Object> user = new LinkedHashMap<>();
+        user.put("format", "iss_sub");
+        user.put("iss", "https://idp.example");
+        user.put("sub", "user-1");
+        Map<String, Object> reordered = new LinkedHashMap<>();
+        reordered.put("sub", "user-1");
+        reordered.put("iss", "https://idp.example");
+        reordered.put("format", "iss_sub");
+        Map<String, Object> complex = SsfSubjectIdentifiers
+            .complex(Map.of("user", user, "tenant", SsfSubjectIdentifiers.opaque("acme")));
+        Map<String, Object> complexReordered = SsfSubjectIdentifiers
+            .complex(Map.of("tenant", SsfSubjectIdentifiers.opaque("acme"), "user", reordered));
+
+        this.subjects.register(ISSUER, "s1", user, Kind.FOLLOWED);
+        this.subjects.register(ISSUER, "s2", complex, Kind.FOLLOWED);
+        assertThat(this.subjects.findStreams(ISSUER, List.of(reordered), Kind.FOLLOWED)).containsExactly("s1");
+        assertThat(this.subjects.findStreams(ISSUER, List.of(complexReordered), Kind.FOLLOWED)).containsExactly("s2");
+        assertThat(this.subjects.findStreams(ISSUER, List.of(reordered, complexReordered), Kind.FOLLOWED))
+            .containsExactlyInAnyOrder("s1", "s2");
+        assertThat(this.subjects.unregister(ISSUER, "s1", reordered)).isTrue();
+        assertThat(this.subjects.unregister(ISSUER, "s1", reordered)).isFalse();
+    }
+
+    @Test
+    void registeringAgainChangesTheKind() {
+        Map<String, Object> user = SsfSubjectIdentifiers.email("user@example.com");
+        this.subjects.register(ISSUER, "s1", user, Kind.FOLLOWED);
+        this.subjects.register(ISSUER, "s1", user, Kind.EXCLUDED);
+        assertThat(this.subjects.findStreams(ISSUER, List.of(user), Kind.FOLLOWED)).isEmpty();
+        assertThat(this.subjects.findStreams(ISSUER, List.of(user), Kind.EXCLUDED)).containsExactly("s1");
+    }
+
+    @Test
+    void manySubjectsAreAskedForAtOnce() {
+        List<Map<String, Object>> users = new java.util.ArrayList<>();
+        for (int i = 0; i < 250; i++) {
+            users.add(SsfSubjectIdentifiers.email("user-" + i + "@example.com"));
+        }
+        this.subjects.register(ISSUER, "first", users.get(0), Kind.FOLLOWED);
+        this.subjects.register(ISSUER, "last", users.get(249), Kind.FOLLOWED);
+        assertThat(this.subjects.findStreams(ISSUER, users, Kind.FOLLOWED)).containsExactlyInAnyOrder("first", "last");
+    }
+
+    @Test
+    void registrationsOfADeletedStreamAreGone() {
+        Map<String, Object> user = SsfSubjectIdentifiers.email("user@example.com");
+        this.subjects.register(ISSUER, "s1", user, Kind.FOLLOWED);
+        this.subjects.register(ISSUER, "s2", user, Kind.FOLLOWED);
+        this.subjects.register(OTHER_ISSUER, "s1", user, Kind.FOLLOWED);
+        this.subjects.clear(ISSUER, "s1");
+        assertThat(this.subjects.findStreams(ISSUER, List.of(user), Kind.FOLLOWED)).containsExactly("s2");
+        assertThat(this.subjects.findStreams(OTHER_ISSUER, List.of(user), Kind.FOLLOWED)).containsExactly("s1");
+    }
+
+    @Test
+    void tablePrefixThatIsNotANameIsRefused() {
+        assertThatIllegalArgumentException().isThrownBy(() -> JdbcSsfTransmitterSchema.outboxTable("X; DROP TABLE Y"));
+        assertThatIllegalArgumentException().isThrownBy(() -> JdbcSsfTransmitterSchema.statements(""));
+    }
+
+    @Test
+    void tablesAreCreatedOnceAndUnderThePrefixOfTheApplication() {
+        // the default ones are there already
+        assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "EASYSSF_")).isEmpty();
+        assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "APP_")).containsExactly("APP_OUTBOX",
+                "APP_OUTBOX_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT");
+        JdbcSsfStreamStore own = new JdbcSsfStreamStore(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+                "APP_");
+        own.save(stream(ISSUER, "s1", "alice"));
+        assertThat(own.findAll(ISSUER)).hasSize(1);
+        assertThat(this.streams.findAll(ISSUER)).isEmpty();
+    }
+
+    @Test
+    void dialectIsChosenByTheNameOfTheDatabase() {
+        assertThat(SsfJdbcDialect.of("PostgreSQL")).isSameAs(SsfJdbcDialect.POSTGRESQL);
+        // not INSERT IGNORE, which stores a value that does not fit cut off
+        assertThat(SsfJdbcDialect.of("MySQL")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.of("MariaDB")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.of("Oracle")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.of("Microsoft SQL Server")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.of("H2")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.of(null)).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.POSTGRESQL.insertIgnoringDuplicates("T", List.of("A", "B"), List.of("A")))
+            .isEqualTo("INSERT INTO T (A, B) VALUES (?, ?) ON CONFLICT (A) DO NOTHING");
+        assertThat(SsfJdbcDialect.STANDARD.insertIgnoringDuplicates("T", List.of("A", "B"), List.of("A")))
+            .isEqualTo("INSERT INTO T (A, B) VALUES (?, ?)");
+    }
+
+}

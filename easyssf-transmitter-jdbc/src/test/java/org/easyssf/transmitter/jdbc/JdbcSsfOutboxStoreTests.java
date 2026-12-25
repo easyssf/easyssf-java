@@ -1,0 +1,117 @@
+package org.easyssf.transmitter.jdbc;
+
+import java.time.Duration;
+import java.util.List;
+
+import org.easyssf.transmitter.contract.SsfOutboxStoreContract;
+import org.easyssf.transmitter.contract.TestClock;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxLock;
+import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxStatus;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The outbox on H2: what every outbox store has to do, and what a table adds to that. The
+ * classes that extend this run the same on the other databases.
+ */
+class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
+
+    private SsfJdbcOperations jdbc;
+
+    protected TestDatabase database() {
+        return TestDatabase.H2;
+    }
+
+    @Override
+    protected SsfOutboxStore createStore(TestClock clock) {
+        this.jdbc = database().withTables();
+        return new JdbcSsfOutboxStore(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+                JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, clock);
+    }
+
+    @Test
+    void identifiersThatDifferInCaseOnlyAreDifferentEntries() {
+        // the default collations of MySQL and MariaDB take them for the same
+        SsfOutboxEntry lower = enqueue(ALICE, "jti-a");
+        SsfOutboxEntry upper = enqueue(ALICE, "JTI-A");
+        assertThat(upper.id()).isNotEqualTo(lower.id());
+        SsfOutboxEntry other = enqueue(new SsfOutboxOwner(SsfOutboxKinds.PUSH, ISSUER, "ALICE"), "jti-a");
+        assertThat(other.id()).isNotEqualTo(lower.id());
+        assertThat(this.store.count(ALICE, SsfOutboxStatus.PENDING)).isEqualTo(2);
+        assertThat(this.store.acknowledge(ALICE, List.of("Jti-A"))).isEmpty();
+    }
+
+    @Test
+    void issuerOfAnyLengthIsKept() {
+        String issuer = "https://transmitter.example/tenants/" + "t".repeat(1500);
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.PUSH, issuer, "alice");
+        SsfOutboxEntry entry = enqueue(owner, "a1");
+        assertThat(entry.issuer()).isEqualTo(issuer);
+        assertThat(this.store.findPending(owner, 10)).hasSize(1);
+        assertThat(this.store.findPending(ALICE, 10)).isEmpty();
+    }
+
+    @Test
+    void longErrorIsCutToWhatTheColumnHolds() {
+        SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        claim("t1", 10);
+        String error = "😀".repeat(2000);
+        SsfOutboxEntry failed = this.store.recordFailure(entry.id(), "t1", this.clock.instant(), error).orElseThrow();
+        assertThat(failed.lastError()).hasSizeLessThan(600).endsWith("...");
+    }
+
+    @Test
+    void payloadIsKeptAsItIs() {
+        String payload = "eyJ" + "x".repeat(20000) + ".ä中";
+        SsfOutboxEntry entry = this.store
+            .enqueue(SsfOutboxEntry.builder(ALICE, "big", "urn:example:event", payload).metadata("{\"a\":1}").build());
+        SsfOutboxEntry read = this.store.find(entry.id()).orElseThrow();
+        assertThat(read.payload()).isEqualTo(payload);
+        assertThat(read.metadata()).isEqualTo("{\"a\":1}");
+    }
+
+    @Test
+    void payloadThatDoesNotFitItsColumnIsRefusedAndNeverCutOff() {
+        // TEXT holds 64 KB on MySQL and MariaDB and anything elsewhere
+        String payload = "x".repeat(100_000);
+        SsfOutboxEntry entry;
+        try {
+            entry = this.store.enqueue(SsfOutboxEntry.builder(ALICE, "huge", "urn:example:event", payload).build());
+        }
+        catch (SsfJdbcException ex) {
+            assertThat(this.store.count(ALICE, SsfOutboxStatus.PENDING)).isZero();
+            return;
+        }
+        assertThat(this.store.find(entry.id()).orElseThrow().payload()).isEqualTo(payload);
+    }
+
+    @Test
+    void lockIsOneNodesUntilItIsGivenBackOrRunsOut() {
+        SsfOutboxLock lock = new JdbcSsfOutboxLock(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+                JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock);
+        Duration lease = Duration.ofMinutes(5);
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-1", lease)).isTrue();
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-2", lease)).isFalse();
+        // its holder may take it again, and another lock is another lock
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-1", lease)).isTrue();
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-poll", "node-2", lease)).isTrue();
+
+        // giving back what one does not hold changes nothing
+        lock.release("easyssf-outbox:ssf-push", "node-2");
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-2", lease)).isFalse();
+        lock.release("easyssf-outbox:ssf-push", "node-1");
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-2", lease)).isTrue();
+
+        // a node that died with the lock leaves it when the lease is over
+        this.clock.advance(lease.minusSeconds(1));
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-1", lease)).isFalse();
+        this.clock.advance(Duration.ofSeconds(1));
+        assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-1", lease)).isTrue();
+    }
+
+}
