@@ -156,6 +156,9 @@ public void disable(String userId) {
 }                                                            // one commit for both
 ```
 
+The event is queued if and only if the change is stored, and it is pushed right after the commit:
+the starter gives the transmitter a hook into Spring's transactions for that
+(`SsfAfterCommitExecutor`). After a rollback there is nothing to push.
 
 A `SsfJdbcDialect` bean replaces the SQL that differs between databases, and a bean of a store
 replaces that store. The receivers stay in memory unless `jdbc.store-receivers=true`: then the

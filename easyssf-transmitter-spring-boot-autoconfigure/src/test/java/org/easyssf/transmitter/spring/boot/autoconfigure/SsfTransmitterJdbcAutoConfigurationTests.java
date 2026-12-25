@@ -1,15 +1,19 @@
 package org.easyssf.transmitter.spring.boot.autoconfigure;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.awaitility.Awaitility;
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfReceiverRegistrationStore;
@@ -23,20 +27,29 @@ import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
+import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.spring.boot.actuate.SsfTransmitterOutboxEndpoint;
 import org.easyssf.transmitter.spring.boot.health.SsfTransmitterHealthIndicator;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -46,6 +59,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The transmitter in an application with a database, and with a meter registry.
  */
+@SuppressWarnings("unchecked")
 class SsfTransmitterJdbcAutoConfigurationTests {
 
     private static final String ISSUER = "https://transmitter.example";
@@ -264,6 +278,114 @@ class SsfTransmitterJdbcAutoConfigurationTests {
     }
 
     @Test
+    void setPublishedInATransactionIsPushedRightAfterTheCommitAndNotAfterARollback() {
+        this.runner.withConfiguration(AutoConfigurations.of(DataSourceTransactionManagerAutoConfiguration.class))
+            .withUserConfiguration(RecordingPusher.class)
+            // no look through the outbox comes to help: only the commit can push
+            .withPropertyValues("easyssf.transmitter.outbox.interval=1h")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                List<String> pushed = context.getBean(RecordingPusher.class).pushed;
+                JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+                TransactionTemplate transaction = new TransactionTemplate(
+                        context.getBean(PlatformTransactionManager.class));
+                transmitter.streamManagementService()
+                    .createStream("acme", SsfStreamRequest.push(java.net.URI.create("https://receiver.example/push"),
+                            null, List.of("CaepSessionRevoked"), null));
+
+                transaction.executeWithoutResult((status) -> {
+                    transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+                    status.setRollbackOnly();
+                });
+                // rolled back: the SET was never queued, and nothing is pushed
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM EASYSSF_OUTBOX", Integer.class)).isZero();
+
+                transaction.executeWithoutResult((status) -> {
+                    transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+                    // queued with the transaction, and not pushed while it is open
+                    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM EASYSSF_OUTBOX", Integer.class)).isEqualTo(1);
+                    assertThat(pushed).isEmpty();
+                });
+                Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).until(() -> pushed.size() == 1);
+                Awaitility.await()
+                    .atMost(java.time.Duration.ofSeconds(5))
+                    .until(() -> "DELIVERED"
+                        .equals(jdbc.queryForObject("SELECT STATUS FROM EASYSSF_OUTBOX", String.class)));
+                assertThat(pushed).hasSize(1);
+            });
+    }
+
+    @Test
+    void outboxIsAnActuatorEndpointWhenTheApplicationExposesIt() {
+        ApplicationContextRunner actuator = this.runner
+            .withConfiguration(AutoConfigurations.of(SsfTransmitterActuatorAutoConfiguration.class));
+        actuator.withPropertyValues("management.endpoint.easyssfoutbox.enabled=false")
+            .run((context) -> assertThat(context).doesNotHaveBean(SsfTransmitterOutboxEndpoint.class));
+        actuator.run((context) -> {
+            assertThat(context).hasNotFailed();
+            SsfTransmitterOutboxEndpoint endpoint = context.getBean(SsfTransmitterOutboxEndpoint.class);
+            SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+            SsfStreamConfiguration stream = polledStream(transmitter);
+            String jti = transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).get(0);
+            // the receiver refuses the SET: it is given up, with its reason
+            transmitter.pollService()
+                .poll("acme", stream.streamId(), Map.of("setErrs", Map.of(jti, Map.of("err", "invalid_key"))));
+
+            Map<String, Object> poll = (Map<String, Object>) endpoint.outbox().get("poll");
+            assertThat((Map<String, Long>) poll.get("counts")).containsEntry("dead_letter", 1L)
+                .containsEntry("pending", 0L);
+            List<Map<String, Object>> deadLetters = (List<Map<String, Object>>) poll.get("deadLetters");
+            assertThat(deadLetters).singleElement().satisfies((entry) -> {
+                assertThat(entry).containsEntry("jti", jti)
+                    .containsEntry("receiver", "acme")
+                    .containsEntry("stream", stream.streamId())
+                    .containsEntry("delivery", "poll")
+                    .containsEntry("transmitter", ISSUER);
+                assertThat(String.valueOf(entry.get("lastError"))).contains("invalid_key");
+                // never the SET itself
+                assertThat(entry).doesNotContainKey("payload");
+            });
+
+            String id = (String) deadLetters.get(0).get("id");
+            assertThat(endpoint.retry(id)).containsEntry("status", "pending").containsEntry("attempts", 0);
+            assertThat((Map<?, ?>) transmitter.pollService().poll("acme", stream.streamId(), Map.of()).get("sets"))
+                .hasSize(1);
+            assertThat(endpoint.delete(id)).containsEntry("jti", jti);
+            assertThat(endpoint.entry(id)).isNull();
+            assertThat(endpoint.retry("unknown")).isNull();
+            assertThat(endpoint.delete("unknown")).isNull();
+        });
+    }
+
+    @Test
+    void firstPrivateKeyOfTheJwkSetSignsAndAllArePublished(@TempDir Path directory) throws Exception {
+        RSAKey before = NimbusSsfSetSigner.generateKey();
+        RSAKey current = NimbusSsfSetSigner.generateKey();
+        Path keys = directory.resolve("keys.json");
+        // the key before with its public part only, the current one with its private part
+        Files.writeString(keys, new JWKSet(List.of(current, before.toPublicJWK())).toString(false));
+        this.runner.withPropertyValues("easyssf.transmitter.signing.jwk-set-location=" + keys.toUri())
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                NimbusSsfSetSigner signer = context.getBean(NimbusSsfSetSigner.class);
+                assertThat(signer.keyId()).isEqualTo(current.getKeyID());
+                assertThat(signer.publishedKeyIds()).containsExactly(current.getKeyID(), before.getKeyID());
+                assertThat(JWKSet.parse(context.getBean(SsfTransmitter.class).jwkSet()).getKeys()).hasSize(2)
+                    .noneMatch(com.nimbusds.jose.jwk.JWK::isPrivate);
+            });
+        Path key = directory.resolve("key.json");
+        Files.writeString(key, current.toJSONString());
+        this.runner
+            .withPropertyValues("easyssf.transmitter.signing.jwk-set-location=" + keys.toUri(),
+                    "easyssf.transmitter.signing.jwk-location=" + key.toUri())
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("jwk-set-location");
+            });
+    }
+
+    @Test
     void transmitterIsNotMeasuredWhenMetricsAreOff() {
         this.runner.withBean(MeterRegistry.class, SimpleMeterRegistry::new)
             .withPropertyValues("easyssf.transmitter.metrics.enabled=false")
@@ -271,6 +393,19 @@ class SsfTransmitterJdbcAutoConfigurationTests {
                 assertThat(context).hasNotFailed();
                 assertThat(context).doesNotHaveBean(SsfTransmitterMetrics.class);
             });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class RecordingPusher implements SsfSetPusher {
+
+        final List<String> pushed = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public Result push(java.net.URI endpoint, String authorizationHeader, String encodedSet) {
+            this.pushed.add(encodedSet);
+            return Result.accepted(202);
+        }
+
     }
 
     @Configuration(proxyBeanMethods = false)

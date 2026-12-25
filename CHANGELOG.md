@@ -120,6 +120,10 @@ The notable changes of every release. The section of a version is the text of it
   is measured with Micrometer (`easyssf.transmitter.*`) and has a health indicator.
   [`example-transmitter`](easyssf-transmitter-spring-boot-examples/example-transmitter) is an
   application that is a transmitter and nothing else.
+  The application pauses, disables and deletes streams itself and the receiver is told with a
+  stream updated event; the outbox is there for operators, in code and as an Actuator endpoint;
+  a SET published in a transaction is pushed right after its commit; and the signing key can be
+  changed while SETs signed with the key before are still on their way.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

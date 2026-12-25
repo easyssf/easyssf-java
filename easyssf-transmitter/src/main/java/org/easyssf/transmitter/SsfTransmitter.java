@@ -300,6 +300,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfOutboxLock outboxLock;
 
+        private Executor afterCommit;
+
         private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
 
         private SsfSetPusher pusher;
@@ -441,6 +443,19 @@ public class SsfTransmitter implements AutoCloseable {
         }
 
         /**
+         * @param afterCommit runs a task when the transaction of the calling thread has
+         * committed, and at once if there is none; nothing if it is rolled back. Give it
+         * with an outbox that queues in the transaction of the application: a SET
+         * published in a transaction is then pushed right after the commit, not with the
+         * next look through the outbox
+         */
+        public Builder afterCommit(Executor afterCommit) {
+            SsfAssert.notNull(afterCommit, "afterCommit must not be null");
+            this.afterCommit = afterCommit;
+            return this;
+        }
+
+        /**
          * @param outboxLock keeps the nodes that drain one outbox from claiming at the
          * same instant. The default knows this process only; an outbox on a database that
          * several nodes share needs a lock they share
@@ -572,6 +587,9 @@ public class SsfTransmitter implements AutoCloseable {
             }
             if (this.outboxLock != null) {
                 dispatcher.outboxLock(this.outboxLock);
+            }
+            if (this.afterCommit != null) {
+                dispatcher.afterCommit(this.afterCommit);
             }
             if (this.pusher != null) {
                 dispatcher.pusher(this.pusher);

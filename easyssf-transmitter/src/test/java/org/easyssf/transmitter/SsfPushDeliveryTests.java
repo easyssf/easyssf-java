@@ -239,6 +239,28 @@ class SsfPushDeliveryTests {
     }
 
     @Test
+    void setQueuedInATransactionIsPushedWhenTheTransactionHasCommitted() {
+        List<Runnable> afterCommit = new java.util.ArrayList<>();
+        RecordingSetPusher pusher = new RecordingSetPusher();
+        try (SsfTransmitter transmitter = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder("https://other.example").build(), signer)
+            .pusher(pusher)
+            .pushExecutor(Runnable::run)
+            // stands for a transaction: what is to happen after its commit is kept
+            .afterCommit(afterCommit::add)
+            .build()) {
+            transmitter.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            // not before the commit: the SET is not there for the drainer yet
+            assertThat(pusher.pushes).isEmpty();
+            assertThat(afterCommit).hasSize(1);
+            afterCommit.forEach(Runnable::run);
+            assertThat(pusher.pushes).hasSize(1);
+        }
+    }
+
+    @Test
     void dispatcherOfTheApplicationIsUsedAndStaysItsOwn() {
         InMemorySsfStreamStore streamStore = new InMemorySsfStreamStore();
         InMemorySsfOutboxStore outboxStore = new InMemorySsfOutboxStore();

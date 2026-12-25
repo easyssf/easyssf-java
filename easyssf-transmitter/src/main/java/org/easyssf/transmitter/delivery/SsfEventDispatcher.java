@@ -294,6 +294,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private SsfOutboxLock outboxLock;
 
+        private Executor afterCommit;
+
         private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
 
         private SsfStreamEventFilter eventFilter = SsfStreamEventFilter.ACCEPT_ALL;
@@ -396,6 +398,17 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
 
         /**
+         * @param afterCommit runs a task when the transaction of the calling thread has
+         * committed, and at once if there is none: with it a SET that was queued in a
+         * transaction is pushed right after the commit
+         */
+        public Builder afterCommit(Executor afterCommit) {
+            SsfAssert.notNull(afterCommit, "afterCommit must not be null");
+            this.afterCommit = afterCommit;
+            return this;
+        }
+
+        /**
          * @param outboxLock keeps the nodes that drain one outbox from claiming at the
          * same instant; needed as soon as the outbox is a database several nodes share
          */
@@ -468,6 +481,9 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             }
             if (this.outboxLock != null) {
                 outbox.lock(this.outboxLock);
+            }
+            if (this.afterCommit != null) {
+                outbox.afterCommit(this.afterCommit);
             }
             outbox.issuer(this.issuer);
             if (this.outboxStore != null) {

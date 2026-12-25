@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -38,6 +39,7 @@ import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.spring.boot.SsfReceiverAuthenticatorContribution;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterCustomizer;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
+import org.easyssf.transmitter.spring.boot.transaction.SsfAfterCommitExecutor;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
@@ -413,6 +415,11 @@ public final class SsfTransmitterAutoConfiguration {
         delivery.ifAvailable(builder::delivery);
         outboxLock.ifAvailable(builder::outboxLock);
         metrics.ifAvailable(builder::metrics);
+        if (ClassUtils.isPresent("org.springframework.transaction.support.TransactionSynchronizationManager",
+                SsfTransmitterAutoConfiguration.class.getClassLoader())) {
+            // a SET published in a transaction is pushed when the transaction committed
+            builder.afterCommit(AfterCommit.executor());
+        }
         builder.pushSettings(properties.getOutbox().toPushSettings());
         builder.pollSettings(properties.getOutbox().toPollSettings());
         SsfOutboxListener[] listeners = outboxListeners.orderedStream().toArray(SsfOutboxListener[]::new);
@@ -443,6 +450,18 @@ public final class SsfTransmitterAutoConfiguration {
     SsfTransmitterEndpoints ssfTransmitterEndpoints(SsfTransmitterResolver transmitters,
             SsfReceiverAuthenticator authenticator) {
         return new SsfTransmitterEndpoints(transmitters, authenticator);
+    }
+
+    /**
+     * Apart from the configuration, so that the classes of Spring's transaction support
+     * are loaded only where they are there.
+     */
+    private static final class AfterCommit {
+
+        static Executor executor() {
+            return new SsfAfterCommitExecutor();
+        }
+
     }
 
 }

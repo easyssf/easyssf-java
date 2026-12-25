@@ -50,12 +50,15 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     private final SsfOutboxDrainer pollDrainer;
 
+    private final Executor afterCommit;
+
     protected SsfOutboxSetDelivery(Builder builder) {
         this.store = builder.store;
         SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
         this.pushDrainer = builder.pushDrainerEnabled ? drainer(builder, builder.pushSettings,
                 new SsfPushDeliveryHandler(builder.streamStore, pusher, builder.metrics)) : null;
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
+        this.afterCommit = builder.afterCommit;
         if (builder.started) {
             start();
         }
@@ -189,6 +192,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
      */
     private void wake() {
         if (this.pushDrainer != null) {
+            this.afterCommit.execute(this.pushDrainer::wake);
         }
     }
 
@@ -219,6 +223,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         private SsfOutboxLock lock = SsfOutboxLock.local();
 
         private SsfOutboxListener listener = SsfOutboxListener.NOOP;
+
+        private Executor afterCommit = Runnable::run;
 
         private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
 
@@ -292,6 +298,19 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         public Builder listener(SsfOutboxListener listener) {
             SsfAssert.notNull(listener, "listener must not be null");
             this.listener = listener;
+            return this;
+        }
+
+        /**
+         * @param afterCommit runs a task when the transaction of the calling thread has
+         * committed, and at once if there is none; nothing if it is rolled back. With an
+         * outbox that queues in the transaction of the application, a SET is pushed right
+         * after the commit through it rather than with the next tick. By default a task
+         * runs at once, which is right for an outbox without transactions
+         */
+        public Builder afterCommit(Executor afterCommit) {
+            SsfAssert.notNull(afterCommit, "afterCommit must not be null");
+            this.afterCommit = afterCommit;
             return this;
         }
 
