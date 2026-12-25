@@ -1,6 +1,7 @@
 package org.easyssf.transmitter.delivery.push;
 
 import java.net.URI;
+import java.time.Duration;
 
 /**
  * Sends one SET to the push endpoint of a receiver (RFC 8935, section 2).
@@ -45,11 +46,18 @@ public interface SsfSetPusher {
      * @param error the {@code err} of the receiver (RFC 8935, section 2.4) or what went
      * wrong, {@code null} if the SET was accepted
      * @param description the {@code description} of the receiver, may be {@code null}
+     * @param retryAfter for a push that failed: how long the receiver asks to wait before
+     * the next one ({@code Retry-After}, RFC 9110, section 10.2.3), {@code null} if it
+     * did not say
      */
-    record Result(Outcome outcome, int status, String error, String description) {
+    record Result(Outcome outcome, int status, String error, String description, Duration retryAfter) {
+
+        public Result(Outcome outcome, int status, String error, String description) {
+            this(outcome, status, error, description, null);
+        }
 
         public static Result accepted(int status) {
-            return new Result(Outcome.ACCEPTED, status, null, null);
+            return new Result(Outcome.ACCEPTED, status, null, null, null);
         }
 
     }

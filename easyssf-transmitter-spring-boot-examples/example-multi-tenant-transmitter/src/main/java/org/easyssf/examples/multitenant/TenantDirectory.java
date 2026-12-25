@@ -12,8 +12,8 @@ import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
-import org.easyssf.transmitter.delivery.SsfEventQueue;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.registry.SsfTransmitterResolver;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.stream.SsfStreamStore;
@@ -39,7 +39,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * The transmitters share what the starter provides for all of them: the stores of streams
- * and subject registrations, the queue of undelivered SETs, the pusher. Each of these is
+ * and subject registrations, the outbox of undelivered SETs, the pusher. Each of these is
  * asked with the issuer, so the tenants do not see each other in them. What a tenant has
  * of its own is its settings and its signing key.
  */
@@ -56,17 +56,17 @@ class TenantDirectory implements SsfTransmitterResolver, SsfReceiverAuthenticato
 
     private final SsfStreamSubjectStore subjectStore;
 
-    private final SsfEventQueue eventQueue;
+    private final SsfOutboxStore outboxStore;
 
     private final SsfSetPusher pusher;
 
     TenantDirectory(@Value("${example.base-url}") String baseUrl,
             @Value("${example.tenants:}") List<String> initialTenants, SsfStreamStore streamStore,
-            SsfStreamSubjectStore subjectStore, SsfEventQueue eventQueue, SsfSetPusher pusher) {
+            SsfStreamSubjectStore subjectStore, SsfOutboxStore outboxStore, SsfSetPusher pusher) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.streamStore = streamStore;
         this.subjectStore = subjectStore;
-        this.eventQueue = eventQueue;
+        this.outboxStore = outboxStore;
         this.pusher = pusher;
         // a token one can guess, so that the README can name it; never outside a demo
         initialTenants.forEach((name) -> add(name, name + "-token"));
@@ -90,7 +90,7 @@ class TenantDirectory implements SsfTransmitterResolver, SsfReceiverAuthenticato
                 SsfTransmitter.builder(settings, NimbusSsfSetSigner.generate())
                     .streamStore(this.streamStore)
                     .subjectStore(this.subjectStore)
-                    .eventQueue(this.eventQueue)
+                    .outboxStore(this.outboxStore)
                     .pusher(this.pusher)
                     .build(),
                 receiverToken);

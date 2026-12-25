@@ -15,7 +15,7 @@ What it does:
 - takes events of any type from the application: CAEP, RISC and SCIM Events, and with
   `SsfGenericEvent` the application's own (`publish(SsfEvent, SsfSubject)`).
 
-What it leaves out on purpose: a database, retries with backoff, several streams per receiver,
+What it leaves out on purpose: several streams per receiver,
 receiver authentication beyond one fixed token, a web framework. See [Limits](#limits).
 
 ## Using it
@@ -36,7 +36,7 @@ transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", Map.of("reason_admin",
 `SsfTransmitterSettings` is what makes one transmitter differ from another: its issuer, the events
 it supports, the delivery methods it offers, which subjects a stream gets by default, the audience
 of its SETs. Both the metadata it publishes and how it behaves follow from them. What a transmitter
-works with (stores, queue, pusher, executor, clock) is given to its builder; a transmitter does not
+works with (stores, outbox, pusher, executor, clock) is given to its builder; a transmitter does not
 change once it is built.
 
 `SsfTransmitterEndpoints.handle` takes a request (method, URL, `Authorization`, body) and
@@ -68,7 +68,7 @@ for (SsfTransmitterSettings tenant : settingsOfTheTenants) {
     transmitters.register(SsfTransmitter.builder(tenant, signerOf(tenant))
         .streamStore(streamStore)       // shared
         .subjectStore(subjectStore)
-        .eventQueue(eventQueue)
+        .outboxStore(outboxStore)
         .build());
 }
 SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitters, authenticator);
@@ -83,8 +83,8 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
   memory unless it is given the application's own `SsfTransmitterResolver` and
   `SsfTransmitterRegistrar`: for many tenants, or tenants that come and go, a resolver that finds
   the transmitter with an issuer when it is asked for, from a database for example.
-- The transmitters may share one stream store, one queue and one pusher. Every operation of
-  `SsfStreamStore` and `SsfEventQueue` names the issuer, and a stream identifier is unique for
+- The transmitters may share one stream store, one outbox and one pusher. Every operation of
+  `SsfStreamStore` and `SsfOutboxStore` names the issuer, and a stream identifier is unique for
   its issuer only: an event published for one tenant does not reach the streams of another, and a
   receiver of one tenant cannot read a stream of another by its identifier.
 - `SsfReceiverAuthenticator` is asked with the issuer that is called: a token for one tenant is
@@ -99,8 +99,9 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 |---|---|---|
 | `SsfTransmitter` | One issuer: its settings, metadata and keys, and `publish` | |
 | `SsfStreamReaderService`, `SsfStreamManagementService`, one default implementation | The operations of the stream management API without HTTP: reading configuration and status, and everything that changes a stream | |
-| `SsfPollService`, default implementation | Answers the poll requests of receivers from the queue, at once | hold requests (long polling), count what is fetched |
-| `SsfEventDispatcher` | Gets an event to the streams it is for: which streams, a signed SET for each, into the queue, start of the push | |
+| `SsfPollService`, default implementation (`delivery.poll`) | Answers the poll requests of receivers from the outbox, at once | hold requests (long polling), count what is fetched |
+| `SsfEventDispatcher` | Gets an event to the streams it is for: which streams, and a signed SET for each, handed to the delivery | |
+| `SsfSetDelivery`, `SsfOutboxSetDelivery` | Sees that a signed SET reaches its receiver; the default writes it into the outbox and pushes from there | deliver through a message broker, see [Delivery](#delivery) |
 | `SsfTransmitterSettings` | Issuer, supported events, delivery methods, default subjects, audience: what differs between tenants | |
 | `SsfTransmitterMetadataProvider`, default implementation | Makes the metadata out of the settings and says where the endpoints are; stateless | publish other endpoint locations or more members |
 | `SseTransmitterMetadataProvider`, default implementation | Makes the metadata of the legacy profile out of the one above | |
@@ -110,7 +111,12 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfStreamStore`, in memory | Streams with their status, when they were created and changed, and attributes of the application, by issuer | keep streams in a database |
 | `SsfStreamSubjectStore`, in memory | Which stream follows or leaves out which subject, asked from the subject | keep thousands of registrations in a database, or at the user as an identity provider does |
 | `SsfStreamEventFilter`, accepts all | Whether an event about a subject is one for a stream at all | say which receiver may learn of which subject |
-| `SsfEventQueue`, in memory | The SETs of each stream that wait for delivery, by issuer | a transactional outbox |
+| `SsfOutboxStore`, in memory (`outbox`) | The SETs that wait for delivery and what became of them: attempts, next attempt, last error, by issuer and stream | keep them in a database, as a transactional outbox |
+| `SsfOutboxDrainer`, `SsfOutboxSettings`, `SsfOutboxBackoff` | Claims what is due, has it delivered, records the result; gives up and tidies | change attempts, backoff, retention, batch size |
+| `SsfOutboxLock`, for one process | Keeps the drainers of several nodes from claiming at the same instant | a lock of the database or the cluster |
+| `SsfOutboxListener`, none | Is told what was delivered, tried again, put off and given up | an alarm for dead letters |
+| `SsfTransmitterMetrics`, none; `MicrometerSsfTransmitterMetrics` (`metrics`) | Is told which streams got an event and which did not, of pushes and their duration, polls, verification events and SETs that were given up; the Micrometer one adds a gauge of the outbox | record in another way |
+| `SsfPushDeliveryHandler` (`delivery.push`) | Pushes an entry of the outbox to where its stream points now | |
 | `SsfSetPusher`, `JdkSsfSetPusher` (`delivery.push`) | One RFC 8935 request | use another HTTP client, trust other certificates |
 | `SsfReceiverAuthenticator`, fixed token, `anyOf` for several, `forIssuer` for the receivers of one tenant | Tells which receiver is calling which transmitter and what it may do there (`SsfReceiverAccess`), from the request: method, URL, headers, client certificate | validate OAuth 2.0 access tokens, also ones bound to a certificate or a key |
 | `SsfTransmitterEndpoints` | Maps HTTP requests onto the transmitters | |
@@ -181,24 +187,71 @@ It has not been tried against Apple Business Manager itself.
 
 ## Delivery
 
-A SET stays in the queue of its stream until it is acknowledged: by the `ack` of a poll request, or
-by the receiver accepting the push. A SET the receiver reports an error for (`setErrs`, or an error
-response to a push) is logged and not sent again, as the receiver would refuse it again.
+A signed SET goes to an `SsfSetDelivery`. The default, `SsfOutboxSetDelivery`, writes it into the
+outbox as an entry owned by its stream, and an entry is in one of four states:
 
-Push delivery sends one SET per request, in order, on a virtual thread. When the receiver cannot be
-reached the SET stays queued and is tried again the next time something happens on the stream: an
-event, a verification request, a change of its status or configuration. **There is no timer and no
-backoff.** A receiver that was down gets what it missed with the next event, not before.
+| Status | Means |
+|---|---|
+| `PENDING` | waits to be pushed, or to be fetched with the next poll |
+| `HELD` | its stream is paused; it becomes pending when the stream is enabled again |
+| `DELIVERED` | the receiver accepted the push or acknowledged it in a poll request; kept for an hour so that the same SET is not queued twice |
+| `DEAD_LETTER` | given up: the receiver refused it (`setErrs`, or an error response to a push), every attempt failed, or it waited too long; kept for a week for whoever operates the transmitter |
 
-A paused stream keeps its events until it is enabled again; a disabled stream drops what waits and
-what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also with
-`returnImmediately: false`.
+A disabled stream drops what waits and what comes (SSF 1.0, section 8.1.2), and so does a stream
+that is deleted. Poll requests are answered at once, also with `returnImmediately: false`.
+
+### Push
+
+A drainer pushes one SET per request, the SETs of one stream in the order they were queued. It
+runs when a SET is queued and every five seconds. One tick claims the entries that are due, which
+marks them as its own for five minutes without locking anything, pushes them, and records each
+result if the entry is still its own:
+
+| The receiver | The entry |
+|---|---|
+| accepts the SET | is delivered |
+| refuses it with 400 (RFC 8935, section 2.3) | is given up, as it would be refused again |
+| answers 429 or 503 with `Retry-After` | is put off until then; no attempt is counted |
+| fails in another way, or cannot be reached | is tried again after 1 s, 5 s, 30 s, 2 min, 10 min, 1 h and 6 h, and given up after the eighth attempt |
+
+After a failure the drainer leaves the other SETs of that stream for the next tick: a receiver
+that is down is tried once per tick, not once per SET. A SET whose stream is gone or no
+longer pushed to is given up as orphaned. A SET is pushed to the endpoint its stream has when it is
+pushed. Delivery is at least once: a node that dies between the push and recording it leaves the
+entry to be pushed again when its claim has run out, and receivers ignore a `jti` they have seen.
+
+`SsfOutboxSettings` changes the numbers, per kind of entry (`ssf-push`, `ssf-poll`): batch size,
+backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch
+so that one stream cannot fill it, to how many streams a tick pushes at the same time, and how
+long entries may wait and are kept. A polled SET nobody fetched is given up after a week.
+
+### Another store, another transport
+
+- **A database.** An `SsfOutboxStore` on a database keeps the SETs across restarts, and, with
+  `enqueue` taking part in the transaction of the application, queues an event if and only if what
+  caused it was stored. Several nodes then drain one outbox and need an `SsfOutboxLock` they share.
+  `SsfOutboxStoreContract` in the tests is what a store has to pass.
+  [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) is that store, for PostgreSQL, MySQL
+  and MariaDB.
+- **A message broker.** A log such as Kafka cannot be an outbox store, which needs entries that
+  are found and changed one by one. It replaces the delivery instead: an `SsfSetDelivery` that
+  produces each SET to a topic with the receiver as its key, and consumers that push with an
+  `SsfSetPusher` and read the result with `SsfPushDeliveryHandler.resultOf`. Poll delivery needs
+  entries that are acknowledged by `jti` in any order (RFC 8936, section 2.4), so
+  `SsfSetDelivery.routing(push, poll)` keeps the outbox for polled streams.
+- **Change data capture.** `SsfOutboxSetDelivery.builder(...).pushDrainerEnabled(false)` writes the
+  entries and pushes nothing; something else reads the table and carries them on.
 
 ## Limits
 
 - **One stream per receiver.** A second `POST` is answered with 409.
-- **Everything is in memory.** Streams and undelivered SETs are gone with the process, and an event
-  is not tied to the transaction that caused it.
+- **Everything is in memory** unless the builder is given other stores: streams and undelivered
+  SETs are gone with the process, and an event is not tied to the transaction that caused it.
+  [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) has the stores for a database, but for
+  the receiver registrations.
+- **A failed push is tried again by the clock, not by the order.** A SET that failed waits for
+  its backoff while later SETs of the same stream are pushed, so SETs may arrive out of order
+  after a failure. SSF gives no order to rely on; receivers go by `toe` and `iat`.
 - **The push endpoint is a URL the receiver chooses** and the transmitter calls. Only https URLs
   are accepted. Unless the receiver is registered with `pushEndpointPatterns` there is no
   allow-list, and a receiver can make the transmitter send a request to any https host it can
@@ -236,6 +289,10 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
 - `SsfSetRoundTripTests`: SETs of every family, built and signed here, verified by the
   `NimbusSsfSetVerifier` of the receiver.
 - `SsfTransmitterEndpointsTests`, `SsfPushDeliveryTests`: the protocol without HTTP.
+- `SsfTransmitterMetricsTests`: what is counted and timed.
+- `SsfOutboxStoreContract` with `InMemorySsfOutboxStoreTests`, `SsfOutboxDrainerTests`,
+  `SsfOutboxBackoffTests`: what every outbox store has to do, and claiming, retrying, putting off,
+  giving up and tidying with a clock the test moves.
 - `SsfStreamSubjectStoreTests`, `SsfSubjectExclusionTests`: which stream gets the events of which
   subject, where streams follow subjects and where they leave them out.
 - `SsfStreamEventFilterTests`: what the application's filter keeps from a stream.
@@ -244,7 +301,7 @@ what comes (SSF 1.0, section 8.1.2). Poll requests are answered at once, also wi
   it may be pushed to.
 - `SsfLegacyProfileTests`: a receiver of the drafts and one of SSF 1.0 at the same transmitter.
 - `SsfLocalTransmitterTests`: a transmitter with an http issuer on a loopback address.
-- `SsfTransmittersTests`: three tenants that share their store and queue, two by path and one by
+- `SsfTransmittersTests`: three tenants that share their store and outbox, two by path and one by
   host, and what one of them must not see of another.
 - `SsfTransmitterReceiverTests`: the receiver of `easyssf-receiver` registers its stream at the
   transmitter over https, has it verified and gets an event, polled and pushed.

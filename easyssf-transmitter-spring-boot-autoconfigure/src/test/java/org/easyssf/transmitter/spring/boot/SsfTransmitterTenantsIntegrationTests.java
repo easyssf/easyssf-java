@@ -22,7 +22,7 @@ import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.SsfTransmitters;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
-import org.easyssf.transmitter.delivery.SsfEventQueue;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
@@ -233,13 +233,13 @@ class SsfTransmitterTenantsIntegrationTests {
         static final Map<String, SsfReceiverAuthenticator> TOKENS = new ConcurrentHashMap<>();
 
         @Bean
-        SsfTransmitter acme(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfEventQueue queue) {
-            return tenant("acme", streams, subjects, queue);
+        SsfTransmitter acme(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfOutboxStore outbox) {
+            return tenant("acme", streams, subjects, outbox);
         }
 
         @Bean
-        SsfTransmitter globex(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfEventQueue queue) {
-            return tenant("globex", streams, subjects, queue);
+        SsfTransmitter globex(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfOutboxStore outbox) {
+            return tenant("globex", streams, subjects, outbox);
         }
 
         /**
@@ -258,13 +258,13 @@ class SsfTransmitterTenantsIntegrationTests {
         }
 
         private static SsfTransmitter tenant(String name, SsfStreamStore streams, SsfStreamSubjectStore subjects,
-                SsfEventQueue queue) {
+                SsfOutboxStore outbox) {
             SsfTransmitter transmitter = SsfTransmitter
                 .builder(SsfTransmitterSettings.builder(BASE + "/tenants/" + name).build(),
                         NimbusSsfSetSigner.generate())
                 .streamStore(streams)
                 .subjectStore(subjects)
-                .eventQueue(queue)
+                .outboxStore(outbox)
                 .build();
             TOKENS.put(transmitter.getIssuer(),
                     new FixedTokenSsfReceiverAuthenticator(name + "-receiver", name + "-token"));

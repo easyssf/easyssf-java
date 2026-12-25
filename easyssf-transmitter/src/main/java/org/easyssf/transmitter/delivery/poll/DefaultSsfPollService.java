@@ -4,23 +4,32 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.SsfTransmitterException;
 import org.easyssf.transmitter.SsfTransmitterException.Reason;
 import org.easyssf.transmitter.SsfTransmitterSettings;
-import org.easyssf.transmitter.delivery.SsfEventQueue;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxStatus;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamReaderService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * {@link SsfPollService} that answers from the {@link SsfEventQueue} at once, also for
- * {@code returnImmediately: false}: long polling is optional (RFC 8936, section 2.2), and
- * this one does not hold requests. A SET the receiver reports an error for is not sent
- * again, as the receiver would refuse it again. A paused or disabled stream returns
- * nothing.
+ * {@link SsfPollService} that answers from the {@link SsfOutboxStore outbox} at once,
+ * also for {@code returnImmediately: false}: long polling is optional (RFC 8936, section
+ * 2.2), and this one does not hold requests. What the receiver acknowledges is recorded
+ * as delivered. A SET the receiver reports an error for is given up, as the receiver
+ * would refuse it again. A paused or disabled stream returns nothing.
+ *
+ * <p>
+ * It reads the entries of the kind {@link SsfOutboxKinds#POLL} that
+ * {@link org.easyssf.transmitter.delivery.SsfOutboxSetDelivery} wrote for the stream.
  */
 public class DefaultSsfPollService implements SsfPollService {
 
@@ -30,22 +39,34 @@ public class DefaultSsfPollService implements SsfPollService {
 
     private final SsfStreamReaderService streams;
 
-    private final SsfEventQueue eventQueue;
+    private final SsfOutboxStore outboxStore;
+
+    private final SsfTransmitterMetrics metrics;
 
     /**
      * @param settings the settings of the transmitter: its issuer, and the most SETs a
      * poll response carries
      * @param streams finds the stream of a receiver
-     * @param eventQueue where the SETs of the streams wait
+     * @param outboxStore where the SETs of the streams wait
      */
     public DefaultSsfPollService(SsfTransmitterSettings settings, SsfStreamReaderService streams,
-            SsfEventQueue eventQueue) {
+            SsfOutboxStore outboxStore) {
+        this(settings, streams, outboxStore, SsfTransmitterMetrics.NOOP);
+    }
+
+    /**
+     * @param metrics is told of every poll request and what it fetched and settled
+     */
+    public DefaultSsfPollService(SsfTransmitterSettings settings, SsfStreamReaderService streams,
+            SsfOutboxStore outboxStore, SsfTransmitterMetrics metrics) {
+        SsfAssert.notNull(metrics, "metrics must not be null");
+        this.metrics = metrics;
         SsfAssert.notNull(settings, "settings must not be null");
         SsfAssert.notNull(streams, "streams must not be null");
-        SsfAssert.notNull(eventQueue, "eventQueue must not be null");
+        SsfAssert.notNull(outboxStore, "outboxStore must not be null");
         this.settings = settings;
         this.streams = streams;
-        this.eventQueue = eventQueue;
+        this.outboxStore = outboxStore;
     }
 
     @Override
@@ -54,20 +75,25 @@ public class DefaultSsfPollService implements SsfPollService {
         if (stream.isPush()) {
             throw new SsfTransmitterException(Reason.NOT_FOUND, "The stream is not polled");
         }
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, this.settings.issuer(), stream.streamId());
         Map<String, Object> poll = (request != null) ? request : Map.of();
         List<String> acknowledged = strings(poll.get("ack"), "ack");
+        int settled = 0;
+        int rejected = 0;
         if (!acknowledged.isEmpty()) {
-            this.eventQueue.acknowledge(this.settings.issuer(), stream.streamId(), acknowledged);
+            settled = this.outboxStore.acknowledge(owner, acknowledged).size();
         }
         if (poll.get("setErrs") != null) {
             if (!(poll.get("setErrs") instanceof Map<?, ?> errors)) {
                 throw new SsfTransmitterException(Reason.INVALID_REQUEST, "setErrs must be an object");
             }
             // the receiver would report the same error for the same SET again
-            errors.forEach((jti, error) -> logger.warn("The receiver of stream " + stream.streamId()
-                    + " reported an error for SET " + jti + ": " + error + "; it is not sent again"));
-            this.eventQueue.acknowledge(this.settings.issuer(), stream.streamId(),
-                    errors.keySet().stream().map(String::valueOf).toList());
+            Map<String, String> reasons = new LinkedHashMap<>();
+            errors.forEach((jti, error) -> reasons.put(String.valueOf(jti), String.valueOf(error)));
+            Set<String> refused = this.outboxStore.reject(owner, reasons);
+            rejected = refused.size();
+            refused.forEach((jti) -> logger.warn("The receiver of stream " + stream.streamId()
+                    + " reported an error for SET " + jti + ": " + reasons.get(jti) + "; it is not sent again"));
         }
         int maxEvents = this.settings.maxPollEvents();
         if (poll.get("maxEvents") != null) {
@@ -76,12 +102,16 @@ public class DefaultSsfPollService implements SsfPollService {
             }
             maxEvents = Math.min(number.intValue(), this.settings.maxPollEvents());
         }
-        Map<String, String> sets = stream.isEnabled()
-                ? this.eventQueue.peek(this.settings.issuer(), stream.streamId(), maxEvents) : Map.of();
+        Map<String, String> sets = new LinkedHashMap<>();
+        if (stream.isEnabled()) {
+            this.outboxStore.findPending(owner, maxEvents)
+                .forEach((entry) -> sets.put(entry.correlationId(), entry.payload()));
+        }
+        this.metrics.polled(this.settings.issuer(), stream.receiver(), sets.size(), settled, rejected);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("sets", sets);
         response.put("moreAvailable",
-                stream.isEnabled() && this.eventQueue.size(this.settings.issuer(), stream.streamId()) > sets.size());
+                stream.isEnabled() && this.outboxStore.count(owner, SsfOutboxStatus.PENDING) > sets.size());
         return response;
     }
 

@@ -162,7 +162,7 @@ public class DefaultSsfStreamService implements SsfStreamManagementService, SsfS
             this.streamChangeLock.unlock();
         }
         logger.info((merge ? "Updated" : "Replaced") + " stream " + changed.streamId());
-        this.dispatcher.resume(changed);
+        this.dispatcher.streamChanged(changed);
         return changed.configuration();
     }
 
@@ -170,7 +170,7 @@ public class DefaultSsfStreamService implements SsfStreamManagementService, SsfS
     public void deleteStream(String receiver, String streamId) {
         SsfEventStream stream = getEventStream(receiver, streamId);
         this.streamStore.delete(this.settings.issuer(), stream.streamId());
-        this.dispatcher.discard(stream);
+        this.dispatcher.streamDeleted(stream);
         this.subjectStore.clear(this.settings.issuer(), stream.streamId());
         logger.info("Deleted stream " + stream.streamId() + " of receiver " + receiver);
     }
@@ -205,11 +205,8 @@ public class DefaultSsfStreamService implements SsfStreamManagementService, SsfS
         finally {
             this.streamChangeLock.unlock();
         }
-        if (changed.isDisabled()) {
-            this.dispatcher.discard(changed);
-        }
         logger.info("Stream " + changed.streamId() + " is " + status);
-        this.dispatcher.resume(changed);
+        this.dispatcher.streamChanged(changed);
         return changed.status();
     }
 

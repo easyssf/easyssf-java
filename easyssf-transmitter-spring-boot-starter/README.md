@@ -252,7 +252,7 @@ Every part is a bean, and a bean of the same type in the application replaces it
 | `SsfTransmitterSettings` | the properties | compute the settings, the audience of a receiver for example |
 | `SsfSetSigner` | the key of `signing.jwk-location`, or the one of the authorization server | sign in a KMS or HSM |
 | `SsfReceiverAuthenticator` | the tokens of `receivers.*`, the clients of the authorization server the application is, the clients of other authorization servers, and every `SsfReceiverAuthenticatorContribution` | authenticate receivers in a way of its own |
-| `SsfStreamStore`, `SsfStreamSubjectStore`, `SsfEventQueue` | in memory | keep streams, subject registrations and undelivered SETs in a database |
+| `SsfStreamStore`, `SsfStreamSubjectStore`, `SsfOutboxStore` | in memory | keep streams, subject registrations and undelivered SETs in a database |
 | `SsfSetPusher` | the HTTP client of the JDK | trust other certificates, use another client |
 | `SsfReceiverRegistrationStore` | in memory, with the receivers of `receivers.*` | keep receivers in a database, register them while the application runs |
 | `SsfPollService` | answers at once from the queue | hold poll requests, count what is fetched |
@@ -276,11 +276,11 @@ in one of two ways:
 
 ```java
 @Bean
-SsfTransmitter acme(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfEventQueue queue) {
+SsfTransmitter acme(SsfStreamStore streams, SsfStreamSubjectStore subjects, SsfOutboxStore queue) {
     return SsfTransmitter.builder(SsfTransmitterSettings.builder("https://idp.example/tenants/acme").build(), acmeSigner())
         .streamStore(streams)
         .subjectStore(subjects)
-        .eventQueue(queue)
+        .outboxStore(queue)
         .build();
 }
 ```

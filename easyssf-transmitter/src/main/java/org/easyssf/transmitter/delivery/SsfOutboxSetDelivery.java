@@ -1,0 +1,359 @@
+package org.easyssf.transmitter.delivery;
+
+import java.time.Duration;
+import java.time.InstantSource;
+import java.util.Locale;
+import java.util.concurrent.Executor;
+
+import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
+import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxDrainer;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxListener;
+import org.easyssf.transmitter.outbox.SsfOutboxLock;
+import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxSettings;
+import org.easyssf.transmitter.outbox.SsfOutboxStatus;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfStreamStore;
+
+/**
+ * Delivers SETs through an {@link SsfOutboxStore outbox}. A SET becomes an entry owned by
+ * its stream, of the kind {@link SsfOutboxKinds#PUSH} or {@link SsfOutboxKinds#POLL}
+ * after the delivery method of the stream. Pushed entries are delivered by a
+ * {@link SsfOutboxDrainer drainer} this owns, at once and again after a failure; polled
+ * entries wait for the receiver to fetch and acknowledge them, see
+ * {@link org.easyssf.transmitter.delivery.poll.DefaultSsfPollService}. A second drainer
+ * gives up polled entries nobody fetched in time and removes the acknowledged ones.
+ *
+ * <p>
+ * What waits for a paused stream is held and released when the stream is enabled; what
+ * waits for a disabled or deleted one is removed (SSF 1.0, section 8.1.2).
+ *
+ * <p>
+ * With {@code pushDrainerEnabled(false)} nothing is pushed from here: the entries are
+ * written and something else carries them on, change data capture on the table of the
+ * outbox for example.
+ */
+public class SsfOutboxSetDelivery implements SsfSetDelivery {
+
+    private final SsfOutboxStore store;
+
+    private final SsfOutboxDrainer pushDrainer;
+
+    private final SsfOutboxDrainer pollDrainer;
+
+    protected SsfOutboxSetDelivery(Builder builder) {
+        this.store = builder.store;
+        SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
+        this.pushDrainer = builder.pushDrainerEnabled ? drainer(builder, builder.pushSettings,
+                new SsfPushDeliveryHandler(builder.streamStore, pusher, builder.metrics)) : null;
+        this.pollDrainer = drainer(builder, builder.pollSettings, null);
+        if (builder.started) {
+            start();
+        }
+    }
+
+    private static SsfOutboxDrainer drainer(Builder builder, SsfOutboxSettings settings,
+            SsfPushDeliveryHandler handler) {
+        SsfOutboxDrainer.Builder drainer = SsfOutboxDrainer.builder(settings, builder.store)
+            .handler(handler)
+            .lock(builder.lock)
+            .listener(SsfOutboxListener.composite(builder.listener, deadLetters(builder.metrics)))
+            .clock(builder.clock);
+        if (builder.executor != null) {
+            drainer.executor(builder.executor);
+        }
+        return drainer.build();
+    }
+
+    /**
+     * Tells the metrics of every SET that is given up, pushed or polled.
+     */
+    private static SsfOutboxListener deadLetters(SsfTransmitterMetrics metrics) {
+        if (metrics == SsfTransmitterMetrics.NOOP) {
+            return SsfOutboxListener.NOOP;
+        }
+        return new SsfOutboxListener() {
+            @Override
+            public void onDeadLetter(SsfOutboxEntry entry, DeadLetterCause cause, String reason) {
+                metrics.deadLettered(entry.issuer(), entry.container(),
+                        SsfOutboxKinds.PUSH.equals(entry.kind()) ? "push" : "poll",
+                        cause.name().toLowerCase(Locale.ROOT));
+            }
+        };
+    }
+
+    /**
+     * @param streamStore where the streams are kept: a SET is pushed to where its stream
+     * points when it is pushed, not when it was queued
+     */
+    public static Builder builder(SsfStreamStore streamStore) {
+        SsfAssert.notNull(streamStore, "streamStore must not be null");
+        return new Builder(streamStore);
+    }
+
+    /**
+     * Starts the ticks that try failed pushes again and keep the outbox tidy. Without
+     * them a SET is pushed when it is queued and tried again when the next one is.
+     */
+    public void start() {
+        if (this.pushDrainer != null) {
+            this.pushDrainer.start();
+        }
+        this.pollDrainer.start();
+    }
+
+    public SsfOutboxStore store() {
+        return this.store;
+    }
+
+    /**
+     * @return the drainer that pushes, {@code null} if nothing is pushed from here
+     */
+    public SsfOutboxDrainer pushDrainer() {
+        return this.pushDrainer;
+    }
+
+    /**
+     * @return the drainer that keeps the polled entries tidy
+     */
+    public SsfOutboxDrainer pollDrainer() {
+        return this.pollDrainer;
+    }
+
+    /**
+     * @return who owns the entries of a stream: the stream itself, for the kind that is
+     * its delivery method
+     */
+    public static SsfOutboxOwner ownerOf(SsfEventStream stream) {
+        return new SsfOutboxOwner(stream.isPush() ? SsfOutboxKinds.PUSH : SsfOutboxKinds.POLL, stream.issuer(),
+                stream.streamId());
+    }
+
+    @Override
+    public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
+        SsfAssert.notNull(stream, "stream must not be null");
+        this.store.enqueue(SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
+            .container(stream.receiver())
+            .status(stream.isEnabled() ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
+            .build());
+        if (stream.isPush() && stream.isEnabled()) {
+            wake();
+        }
+    }
+
+    @Override
+    public void streamChanged(SsfEventStream stream) {
+        SsfAssert.notNull(stream, "stream must not be null");
+        if (stream.isDisabled()) {
+            streamDeleted(stream);
+            return;
+        }
+        SsfOutboxOwner owner = ownerOf(stream);
+        // what waited under the other delivery method goes the way of the stream
+        this.store.changeKind(owner.withKind(stream.isPush() ? SsfOutboxKinds.POLL : SsfOutboxKinds.PUSH),
+                owner.kind());
+        if (stream.isEnabled()) {
+            this.store.release(owner);
+            if (stream.isPush()) {
+                wake();
+            }
+        }
+        else {
+            this.store.hold(owner);
+        }
+    }
+
+    @Override
+    public void streamDeleted(SsfEventStream stream) {
+        SsfAssert.notNull(stream, "stream must not be null");
+        SsfOutboxOwner owner = ownerOf(stream);
+        this.store.discardQueued(owner.withKind(SsfOutboxKinds.PUSH));
+        this.store.discardQueued(owner.withKind(SsfOutboxKinds.POLL));
+    }
+
+    private void wake() {
+        if (this.pushDrainer != null) {
+            this.pushDrainer.wake();
+        }
+    }
+
+    @Override
+    public void close() {
+        if (this.pushDrainer != null) {
+            this.pushDrainer.close();
+        }
+        this.pollDrainer.close();
+    }
+
+    /**
+     * Builds an {@link SsfOutboxSetDelivery}. What it is not given keeps the outbox in
+     * memory and pushes with the HTTP client of the JDK.
+     */
+    public static final class Builder {
+
+        private final SsfStreamStore streamStore;
+
+        private SsfOutboxStore store;
+
+        private SsfSetPusher pusher;
+
+        private Executor executor;
+
+        private InstantSource clock = InstantSource.system();
+
+        private SsfOutboxLock lock = SsfOutboxLock.local();
+
+        private SsfOutboxListener listener = SsfOutboxListener.NOOP;
+
+        private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
+
+        private SsfOutboxSettings pushSettings = SsfOutboxSettings.builder(SsfOutboxKinds.PUSH).build();
+
+        // a receiver that fetches may be away for longer than one that is pushed to is
+        // tried, and nothing happens between two polls: a week, and a tick a minute
+        private SsfOutboxSettings pollSettings = SsfOutboxSettings.builder(SsfOutboxKinds.POLL)
+            .pendingMaxAge(Duration.ofDays(7))
+            .deadLetterRetention(Duration.ofDays(14))
+            .interval(Duration.ofMinutes(1))
+            .build();
+
+        private boolean pushDrainerEnabled = true;
+
+        private boolean started = true;
+
+        private Builder(SsfStreamStore streamStore) {
+            this.streamStore = streamStore;
+        }
+
+        /**
+         * @param store the outbox, in memory by default
+         */
+        public Builder store(SsfOutboxStore store) {
+            SsfAssert.notNull(store, "store must not be null");
+            this.store = store;
+            return this;
+        }
+
+        /**
+         * @param pusher what pushes SETs to receivers. The default trusts the certificate
+         * authorities of the JDK
+         */
+        public Builder pusher(SsfSetPusher pusher) {
+            SsfAssert.notNull(pusher, "pusher must not be null");
+            this.pusher = pusher;
+            return this;
+        }
+
+        /**
+         * @param executor what the pushes run on when a SET was queued, a virtual thread
+         * each by default. An executor that is given is not closed with the delivery
+         */
+        public Builder executor(Executor executor) {
+            SsfAssert.notNull(executor, "executor must not be null");
+            this.executor = executor;
+            return this;
+        }
+
+        /**
+         * @param clock tells the time, for a test that lets it pass. An outbox that is
+         * given has a clock of its own
+         */
+        public Builder clock(InstantSource clock) {
+            SsfAssert.notNull(clock, "clock must not be null");
+            this.clock = clock;
+            return this;
+        }
+
+        /**
+         * @param lock keeps the drainers of several nodes apart; needed as soon as the
+         * outbox is one they share
+         */
+        public Builder lock(SsfOutboxLock lock) {
+            SsfAssert.notNull(lock, "lock must not be null");
+            this.lock = lock;
+            return this;
+        }
+
+        public Builder listener(SsfOutboxListener listener) {
+            SsfAssert.notNull(listener, "listener must not be null");
+            this.listener = listener;
+            return this;
+        }
+
+        /**
+         * @param metrics is told of every push and of every SET that is given up
+         */
+        public Builder metrics(SsfTransmitterMetrics metrics) {
+            SsfAssert.notNull(metrics, "metrics must not be null");
+            this.metrics = metrics;
+            return this;
+        }
+
+        /**
+         * @param pushSettings how pushed SETs are drained: attempts, backoff, retention.
+         * Its issuer says whose entries this drains; without one, those of every issuer
+         * in the outbox, which the stream store has to know then
+         */
+        public Builder pushSettings(SsfOutboxSettings pushSettings) {
+            SsfAssert.isTrue(pushSettings != null && SsfOutboxKinds.PUSH.equals(pushSettings.kind()),
+                    "pushSettings have to be for the kind " + SsfOutboxKinds.PUSH);
+            this.pushSettings = pushSettings;
+            return this;
+        }
+
+        /**
+         * @param pollSettings how long SETs wait to be fetched and how long they are kept
+         */
+        public Builder pollSettings(SsfOutboxSettings pollSettings) {
+            SsfAssert.isTrue(pollSettings != null && SsfOutboxKinds.POLL.equals(pollSettings.kind()),
+                    "pollSettings have to be for the kind " + SsfOutboxKinds.POLL);
+            this.pollSettings = pollSettings;
+            return this;
+        }
+
+        /**
+         * Limits both drainers to the entries of one issuer: for a transmitter that
+         * shares the outbox with others and has streams of its own.
+         */
+        public Builder issuer(String issuer) {
+            this.pushSettings = this.pushSettings.toBuilder().issuer(issuer).build();
+            this.pollSettings = this.pollSettings.toBuilder().issuer(issuer).build();
+            return this;
+        }
+
+        /**
+         * @param pushDrainerEnabled {@code false} to write pushed SETs into the outbox
+         * and leave carrying them on to something else
+         */
+        public Builder pushDrainerEnabled(boolean pushDrainerEnabled) {
+            this.pushDrainerEnabled = pushDrainerEnabled;
+            return this;
+        }
+
+        /**
+         * @param started {@code false} to build the delivery without its periodic ticks;
+         * {@link SsfOutboxSetDelivery#start()} adds them
+         */
+        public Builder started(boolean started) {
+            this.started = started;
+            return this;
+        }
+
+        public SsfOutboxSetDelivery build() {
+            if (this.store == null) {
+                this.store = new InMemorySsfOutboxStore(this.clock);
+            }
+            return new SsfOutboxSetDelivery(this);
+        }
+
+    }
+
+}

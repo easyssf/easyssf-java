@@ -13,7 +13,7 @@ import org.easyssf.transmitter.registry.SsfTransmitterResolver;
  * applications have one transmitter. An application with tenants has one for each: every
  * tenant is an issuer of its own, with its settings, its signing key and its streams,
  * reached under a host or a path of its own (SSF 1.0, section 7.2), while the stores, the
- * queue and what pushes may be shared.
+ * outbox and what pushes may be shared.
  *
  * <p>
  * By default the transmitters are held in memory

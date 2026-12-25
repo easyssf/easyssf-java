@@ -34,9 +34,12 @@ import org.easyssf.receiver.stream.SsfStreamVerification;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.test.TestTlsIdentity;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
-import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,7 +75,7 @@ class SsfTransmitterReceiverTests {
 
     private SsfTransmitter transmitter;
 
-    private final InMemorySsfEventQueue queue = new InMemorySsfEventQueue();
+    private final InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore();
 
     private final List<SsfEventContext> handled = new CopyOnWriteArrayList<>();
 
@@ -95,7 +98,7 @@ class SsfTransmitterReceiverTests {
             .audience((receiver) -> List.of("https://receiver.example"))
             .build();
         this.transmitter = SsfTransmitter.builder(settings, NimbusSsfSetSigner.generate())
-            .eventQueue(this.queue)
+            .outboxStore(this.outbox)
             .pusher(new JdkSsfSetPusher(HttpClient.newBuilder()
                 .sslContext(TestTlsIdentity.trusting(tls))
                 .connectTimeout(Duration.ofSeconds(5))
@@ -157,6 +160,14 @@ class SsfTransmitterReceiverTests {
         return SsfStreamRegistrar.forManagedStream(this.streamClient, this.receiverStream, desired).register();
     }
 
+    /**
+     * @return how many SETs wait in the outbox for the receiver
+     */
+    private long waiting(String kind, SsfStreamConfiguration stream) {
+        return this.outbox.count(new SsfOutboxOwner(kind, this.transmitter.getIssuer(), stream.streamId()),
+                SsfOutboxStatus.PENDING);
+    }
+
     private List<String> handledEventTypes() {
         return this.handled.stream().flatMap((context) -> context.eventTypes().stream()).toList();
     }
@@ -169,7 +180,7 @@ class SsfTransmitterReceiverTests {
 
         await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5)).until(() -> this.handled.isEmpty());
         // the SET is not lost: it waits for the receiver to accept it
-        assertThat(this.queue.size(this.transmitter.getIssuer(), stream.streamId())).isEqualTo(1);
+        assertThat(waiting(SsfOutboxKinds.PUSH, stream)).isEqualTo(1);
     }
 
     @Test
@@ -202,7 +213,7 @@ class SsfTransmitterReceiverTests {
 
         // acknowledged with the poll that follows at the latest
         poller.pollNow();
-        assertThat(this.queue.size(this.transmitter.getIssuer(), stream.streamId())).isZero();
+        assertThat(waiting(SsfOutboxKinds.POLL, stream)).isZero();
         assertThat(this.handled).hasSize(2);
     }
 
@@ -220,8 +231,7 @@ class SsfTransmitterReceiverTests {
         await().atMost(Duration.ofSeconds(10)).until(() -> this.handled.size() == 2);
         assertThat(handledEventTypes()).containsExactly(SsfEventTypes.SSF_STREAM_VERIFICATION,
                 SsfEventTypes.CAEP_SESSION_REVOKED);
-        await().atMost(Duration.ofSeconds(5))
-            .until(() -> this.queue.size(this.transmitter.getIssuer(), stream.streamId()) == 0);
+        await().atMost(Duration.ofSeconds(5)).until(() -> waiting(SsfOutboxKinds.PUSH, stream) == 0);
     }
 
     @Test

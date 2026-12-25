@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.delivery;
 
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,9 +15,12 @@ import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifier;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
-import org.easyssf.transmitter.delivery.push.SsfPushDelivery;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.SsfOutboxListener;
+import org.easyssf.transmitter.outbox.SsfOutboxLock;
+import org.easyssf.transmitter.outbox.SsfOutboxSettings;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -33,15 +37,15 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Gets an event of a transmitter to the streams it is for: decides which streams those
- * are, makes a signed SET for each of them, puts it into the queue of the stream and, for
- * a stream that is pushed to, starts the push. It owns the push delivery of its
- * transmitter, and with it the threads that push.
+ * are, makes a signed SET for each of them and hands it to the {@link SsfSetDelivery
+ * delivery}, which sees that it reaches the receiver. A delivery the dispatcher made
+ * itself, an outbox with the threads that push from it, is closed with it.
  *
  * <p>
  * A stream gets an event when it is not disabled, delivers the event type, is not ruled
  * out by what its receiver registered about the subject (SSF 1.0, section 8.1.3) and the
  * {@link SsfStreamEventFilter} of the application accepts it. A paused stream gets the
- * SET into its queue, where it waits.
+ * SET as well; the delivery holds it until the stream is enabled.
  */
 public class SsfEventDispatcher implements AutoCloseable {
 
@@ -59,13 +63,16 @@ public class SsfEventDispatcher implements AutoCloseable {
 
     private final SsfStreamSubjectStore subjectStore;
 
-    private final SsfEventQueue eventQueue;
+    private final SsfSetDelivery delivery;
 
-    private final SsfPushDelivery pushDelivery;
+    /** whether the delivery was made here and is closed with this */
+    private final boolean ownsDelivery;
 
     private final SsfStreamEventFilter eventFilter;
 
     private final SsfReceiverRegistrationStore receiverRegistrations;
+
+    private final SsfTransmitterMetrics metrics;
 
     /**
      * For a subclass:
@@ -78,13 +85,11 @@ public class SsfEventDispatcher implements AutoCloseable {
         this.setFactory = builder.setFactory;
         this.streamStore = builder.streamStore;
         this.subjectStore = builder.subjectStore;
-        this.eventQueue = builder.eventQueue;
         this.eventFilter = builder.eventFilter;
         this.receiverRegistrations = builder.receiverRegistrationStore;
-        SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
-        this.pushDelivery = (builder.pushExecutor != null)
-                ? new SsfPushDelivery(this.streamStore, this.eventQueue, pusher, builder.pushExecutor)
-                : new SsfPushDelivery(this.streamStore, this.eventQueue, pusher);
+        this.metrics = builder.metrics;
+        this.ownsDelivery = builder.delivery == null;
+        this.delivery = (builder.delivery != null) ? builder.delivery : builder.outboxDelivery();
     }
 
     /**
@@ -137,35 +142,39 @@ public class SsfEventDispatcher implements AutoCloseable {
         if (stream.isDisabled()) {
             return null;
         }
-        return enqueue(stream, SsfEventTypes.resolve(eventType), subjectId, payload,
-                this.setFactory.newTransactionId());
-    }
-
-    /**
-     * Starts pushing what waits for a stream, if it is one that is pushed to and enabled:
-     * after it was enabled again or its delivery changed.
-     */
-    public void resume(SsfEventStream stream) {
-        if (stream.isPush() && stream.isEnabled()) {
-            this.pushDelivery.drain(this.issuer, stream.streamId());
+        String resolved = SsfEventTypes.resolve(eventType);
+        if (SsfEventTypes.SSF_STREAM_VERIFICATION.equals(resolved)) {
+            this.metrics.verificationRequested(this.issuer, stream.receiver());
         }
+        return enqueue(stream, resolved, subjectId, payload, this.setFactory.newTransactionId());
     }
 
     /**
-     * Drops what waits for a stream: it was deleted, or disabled, which does not keep
-     * events for later (SSF 1.0, section 8.1.2).
+     * Tells the delivery that the status or the delivery of a stream changed: what waits
+     * for a paused stream is held, for an enabled one delivered, and for a disabled one
+     * dropped, as a disabled stream does not keep events for later (SSF 1.0, section
+     * 8.1.2).
      */
-    public void discard(SsfEventStream stream) {
-        this.eventQueue.clear(this.issuer, stream.streamId());
-        this.pushDelivery.forget(this.issuer, stream.streamId());
+    public void streamChanged(SsfEventStream stream) {
+        this.delivery.streamChanged(stream);
     }
 
     /**
-     * Stops pushing. What waits for delivery stays in the queue.
+     * Tells the delivery that a stream was deleted: what waits for it is dropped.
+     */
+    public void streamDeleted(SsfEventStream stream) {
+        this.delivery.streamDeleted(stream);
+    }
+
+    /**
+     * Stops delivering, if the delivery is the dispatcher's own. What waits for delivery
+     * stays where it is kept.
      */
     @Override
     public void close() {
-        this.pushDelivery.close();
+        if (this.ownsDelivery) {
+            this.delivery.close();
+        }
     }
 
     /**
@@ -181,10 +190,24 @@ public class SsfEventDispatcher implements AutoCloseable {
                         : SsfStreamSubjectStore.Kind.EXCLUDED);
         List<SsfEventStream> streams = new ArrayList<>();
         for (SsfEventStream stream : this.streamStore.findAll(this.issuer)) {
-            if (!stream.isDisabled() && stream.configuration().eventsDelivered().contains(eventType)
-                    && registered.contains(stream.streamId()) == this.registeredSubjectsOnly
-                    && this.eventFilter.accepts(stream, eventType, subject)) {
+            SsfTransmitterMetrics.SuppressReason suppressed = null;
+            if (stream.isDisabled()) {
+                suppressed = SsfTransmitterMetrics.SuppressReason.STREAM_DISABLED;
+            }
+            else if (!stream.configuration().eventsDelivered().contains(eventType)) {
+                suppressed = SsfTransmitterMetrics.SuppressReason.EVENT_NOT_REQUESTED;
+            }
+            else if (registered.contains(stream.streamId()) != this.registeredSubjectsOnly) {
+                suppressed = SsfTransmitterMetrics.SuppressReason.SUBJECT;
+            }
+            else if (!this.eventFilter.accepts(stream, eventType, subject)) {
+                suppressed = SsfTransmitterMetrics.SuppressReason.FILTER;
+            }
+            if (suppressed == null) {
                 streams.add(stream);
+            }
+            else {
+                this.metrics.eventSuppressed(this.issuer, stream.receiver(), suppressed);
             }
         }
         return streams;
@@ -198,8 +221,8 @@ public class SsfEventDispatcher implements AutoCloseable {
             .orElse(SsfProfile.SSF_1_0);
         SsfEventToken token = this.setFactory.create(profile, this.issuer, stream.configuration().audience(), eventType,
                 subjectId, payload, txn);
-        this.eventQueue.enqueue(this.issuer, stream.streamId(), token.jti(), this.signer.sign(token.claims()));
-        resume(stream);
+        this.delivery.deliver(stream, token.jti(), eventType, this.signer.sign(token.claims()));
+        this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
         return token.jti();
     }
 
@@ -248,11 +271,23 @@ public class SsfEventDispatcher implements AutoCloseable {
 
         private SsfStreamSubjectStore subjectStore = new InMemorySsfStreamSubjectStore();
 
-        private SsfEventQueue eventQueue = new InMemorySsfEventQueue();
+        private SsfSetDelivery delivery;
+
+        private SsfOutboxStore outboxStore;
 
         private SsfSetPusher pusher;
 
         private Executor pushExecutor;
+
+        private InstantSource clock = InstantSource.system();
+
+        private SsfOutboxSettings pushSettings;
+
+        private SsfOutboxListener outboxListener;
+
+        private SsfOutboxLock outboxLock;
+
+        private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
 
         private SsfStreamEventFilter eventFilter = SsfStreamEventFilter.ACCEPT_ALL;
 
@@ -291,9 +326,74 @@ public class SsfEventDispatcher implements AutoCloseable {
             return this;
         }
 
-        public Builder eventQueue(SsfEventQueue eventQueue) {
-            SsfAssert.notNull(eventQueue, "eventQueue must not be null");
-            this.eventQueue = eventQueue;
+        /**
+         * @param delivery sees that the signed SETs reach their receivers, in place of
+         * the outbox the builder makes; the outbox, pusher, push executor and clock of
+         * this builder are not used then. It is the caller's and not closed with the
+         * dispatcher.
+         */
+        public Builder delivery(SsfSetDelivery delivery) {
+            SsfAssert.notNull(delivery, "delivery must not be null");
+            this.delivery = delivery;
+            return this;
+        }
+
+        /**
+         * @param outboxStore where the SETs wait for delivery, in memory by default
+         */
+        public Builder outboxStore(SsfOutboxStore outboxStore) {
+            SsfAssert.notNull(outboxStore, "outboxStore must not be null");
+            this.outboxStore = outboxStore;
+            return this;
+        }
+
+        /**
+         * @param pushSettings how pushed SETs are drained from the outbox: attempts,
+         * backoff, retention. Whatever issuer they name, the dispatcher drains the
+         * entries of its own
+         */
+        public Builder pushSettings(SsfOutboxSettings pushSettings) {
+            SsfAssert.notNull(pushSettings, "pushSettings must not be null");
+            this.pushSettings = pushSettings;
+            return this;
+        }
+
+        /**
+         * @param outboxListener is told what was delivered, tried again, put off and
+         * given up
+         */
+        public Builder outboxListener(SsfOutboxListener outboxListener) {
+            SsfAssert.notNull(outboxListener, "outboxListener must not be null");
+            this.outboxListener = outboxListener;
+            return this;
+        }
+
+        /**
+         * @param metrics is told which streams got an event and which did not, and what
+         * became of the SETs
+         */
+        public Builder metrics(SsfTransmitterMetrics metrics) {
+            SsfAssert.notNull(metrics, "metrics must not be null");
+            this.metrics = metrics;
+            return this;
+        }
+
+        /**
+         * @param outboxLock keeps the nodes that drain one outbox from claiming at the
+         * same instant; needed as soon as the outbox is a database several nodes share
+         */
+        public Builder outboxLock(SsfOutboxLock outboxLock) {
+            SsfAssert.notNull(outboxLock, "outboxLock must not be null");
+            this.outboxLock = outboxLock;
+            return this;
+        }
+
+        /**
+         * @param clock tells the delivery the time, for a test that lets it pass
+         */
+        public Builder clock(InstantSource clock) {
+            SsfAssert.notNull(clock, "clock must not be null");
+            this.clock = clock;
             return this;
         }
 
@@ -332,6 +432,34 @@ public class SsfEventDispatcher implements AutoCloseable {
             SsfAssert.notNull(eventFilter, "eventFilter must not be null");
             this.eventFilter = eventFilter;
             return this;
+        }
+
+        private SsfOutboxSetDelivery outboxDelivery() {
+            // an outbox may be shared by the transmitters of an application, each with
+            // streams of its own: this one drains what is its issuer's
+            SsfOutboxSetDelivery.Builder outbox = SsfOutboxSetDelivery.builder(this.streamStore)
+                .clock(this.clock)
+                .metrics(this.metrics);
+            if (this.pushSettings != null) {
+                outbox.pushSettings(this.pushSettings);
+            }
+            if (this.outboxListener != null) {
+                outbox.listener(this.outboxListener);
+            }
+            if (this.outboxLock != null) {
+                outbox.lock(this.outboxLock);
+            }
+            outbox.issuer(this.issuer);
+            if (this.outboxStore != null) {
+                outbox.store(this.outboxStore);
+            }
+            if (this.pusher != null) {
+                outbox.pusher(this.pusher);
+            }
+            if (this.pushExecutor != null) {
+                outbox.executor(this.pushExecutor);
+            }
+            return outbox.build();
         }
 
         public SsfEventDispatcher build() {

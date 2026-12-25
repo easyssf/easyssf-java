@@ -1,0 +1,101 @@
+package org.easyssf.transmitter.delivery;
+
+import org.easyssf.transmitter.stream.SsfEventStream;
+
+/**
+ * Takes the signed SETs of a transmitter and sees that they reach their receivers. The
+ * {@link SsfEventDispatcher dispatcher} decides which stream gets an event and signs a
+ * SET for it; from there on it is this.
+ *
+ * <p>
+ * The default is {@link SsfOutboxSetDelivery}: an outbox the SETs are pushed from (RFC
+ * 8935) and fetched from (RFC 8936). An application replaces it to deliver through what
+ * it has: a topic of Kafka with the receiver as its key and consumers that push with a
+ * {@link org.easyssf.transmitter.delivery.push.SsfSetPusher}, for example.
+ * {@link #routing(SsfSetDelivery, SsfSetDelivery)} does so for pushed streams only.
+ *
+ * <p>
+ * A replacement keeps three promises of the specification: a paused stream keeps its
+ * events and a disabled one does not get any (SSF 1.0, section 8.1.2), and nothing is
+ * delivered to a stream that was deleted. It hears about each through
+ * {@link #streamChanged(SsfEventStream)} and {@link #streamDeleted(SsfEventStream)}; one
+ * that looks at the stream when it delivers needs neither.
+ */
+public interface SsfSetDelivery extends AutoCloseable {
+
+    /**
+     * Takes a SET for a stream. Called for streams that are enabled or paused; a paused
+     * stream gets the SET when it is enabled again.
+     *
+     * <p>
+     * An implementation on a database may take part in a transaction of the caller, so
+     * that an event is delivered if and only if what caused it was stored.
+     * @param stream the stream the SET is for, with its issuer, receiver and delivery
+     * @param jti the {@code jti} of the SET, by which a receiver acknowledges it
+     * @param eventType the event type of the SET, as a URI
+     * @param encodedSet the SET in JWS compact serialization
+     */
+    void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet);
+
+    /**
+     * The status or the delivery of a stream changed: it was paused, enabled, disabled,
+     * or is pushed to where it was polled.
+     * @param stream the stream as it is now
+     */
+    void streamChanged(SsfEventStream stream);
+
+    /**
+     * A stream was deleted: what waits for it is not delivered any more.
+     * @param stream the stream as it was
+     */
+    void streamDeleted(SsfEventStream stream);
+
+    /**
+     * Stops delivering. What waits stays where it is kept.
+     */
+    @Override
+    default void close() {
+    }
+
+    /**
+     * @param push takes the SETs of streams that are pushed to
+     * @param poll takes the SETs of streams whose receiver fetches them. Acknowledging in
+     * any order (RFC 8936, section 2.4) needs entries that are found by their
+     * {@code jti}, which an outbox has and a log has not
+     * @return a delivery that hands each SET to the one of the two that is for the
+     * delivery method of its stream, and tells both about every change
+     */
+    static SsfSetDelivery routing(SsfSetDelivery push, SsfSetDelivery poll) {
+        return new SsfSetDelivery() {
+
+            @Override
+            public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
+                (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet);
+            }
+
+            @Override
+            public void streamChanged(SsfEventStream stream) {
+                push.streamChanged(stream);
+                poll.streamChanged(stream);
+            }
+
+            @Override
+            public void streamDeleted(SsfEventStream stream) {
+                push.streamDeleted(stream);
+                poll.streamDeleted(stream);
+            }
+
+            @Override
+            public void close() {
+                try {
+                    push.close();
+                }
+                finally {
+                    poll.close();
+                }
+            }
+
+        };
+    }
+
+}

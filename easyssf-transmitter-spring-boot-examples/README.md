@@ -170,7 +170,7 @@ which is the two things the starter asks with the issuer of a request:
 - `SsfReceiverAuthenticator`: which receiver **of that tenant** is calling? The token of a
   receiver of one tenant is no token at another.
 
-The transmitters share the stores, the queue and the pusher the starter provides; each of these
+The transmitters share the stores, the outbox and the pusher the starter provides; each of these
 is asked with the issuer, so the tenants do not meet in them.
 
 ```sh

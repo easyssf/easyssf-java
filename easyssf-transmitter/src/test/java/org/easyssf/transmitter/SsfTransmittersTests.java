@@ -13,10 +13,10 @@ import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
-import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.registry.InMemorySsfTransmitterRegistry;
 import org.easyssf.transmitter.registry.SsfTransmitterRegistrar;
 import org.easyssf.transmitter.registry.SsfTransmitterResolver;
@@ -48,7 +48,7 @@ class SsfTransmittersTests {
 
     private final InMemorySsfStreamStore streamStore = new InMemorySsfStreamStore();
 
-    private final InMemorySsfEventQueue eventQueue = new InMemorySsfEventQueue();
+    private final InMemorySsfOutboxStore outboxStore = new InMemorySsfOutboxStore();
 
     private final SsfTransmitter acme = transmitter(ACME, "CaepSessionRevoked");
 
@@ -69,12 +69,12 @@ class SsfTransmittersTests {
             SsfTransmitters.of(this.acme, this.globex, this.initech), this.authenticator);
 
     private SsfTransmitter transmitter(String issuer, String... eventsSupported) {
-        // each tenant has its settings and its key; the store and the queue are shared
+        // each tenant has its settings and its key; the store and the outbox are shared
         return SsfTransmitter
             .builder(SsfTransmitterSettings.builder(issuer).eventsSupported(eventsSupported).build(),
                     NimbusSsfSetSigner.generate())
             .streamStore(this.streamStore)
-            .eventQueue(this.eventQueue)
+            .outboxStore(this.outboxStore)
             .build();
     }
 

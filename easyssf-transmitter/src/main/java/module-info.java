@@ -9,6 +9,7 @@ module org.easyssf.transmitter {
     requires com.nimbusds.jose.jwt;
     requires org.slf4j;
     requires java.net.http;
+    requires static micrometer.core;
 
     exports org.easyssf.transmitter;
     exports org.easyssf.transmitter.auth;
@@ -17,6 +18,8 @@ module org.easyssf.transmitter {
     exports org.easyssf.transmitter.delivery.push;
     exports org.easyssf.transmitter.http;
     exports org.easyssf.transmitter.metadata;
+    exports org.easyssf.transmitter.metrics;
+    exports org.easyssf.transmitter.outbox;
     exports org.easyssf.transmitter.receiver;
     exports org.easyssf.transmitter.set;
     exports org.easyssf.transmitter.stream;

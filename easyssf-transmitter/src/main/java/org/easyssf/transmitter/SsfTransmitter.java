@@ -13,9 +13,8 @@ import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.scim.SsfScimEvent;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
 import org.easyssf.transmitter.delivery.SsfEventDispatcher;
-import org.easyssf.transmitter.delivery.SsfEventQueue;
+import org.easyssf.transmitter.delivery.SsfSetDelivery;
 import org.easyssf.transmitter.delivery.poll.DefaultSsfPollService;
 import org.easyssf.transmitter.delivery.poll.SsfPollService;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
@@ -23,6 +22,12 @@ import org.easyssf.transmitter.metadata.DefaultSseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxListener;
+import org.easyssf.transmitter.outbox.SsfOutboxLock;
+import org.easyssf.transmitter.outbox.SsfOutboxSettings;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -50,11 +55,11 @@ import org.slf4j.LoggerFactory;
  * API without HTTP; {@code SsfTransmitterEndpoints} maps requests onto them and says
  * where the endpoints are. A receiver has one stream, a second one is refused. Streams
  * and the SETs that wait for delivery are kept in memory unless the {@link Builder
- * builder} is given other stores and another queue.
+ * builder} is given other stores and another outbox.
  *
  * <p>
  * A transmitter is one issuer. An application with tenants has one per tenant, see
- * {@link SsfTransmitters}; they may share their store, queue and pusher, as everything a
+ * {@link SsfTransmitters}; they may share their store, outbox and pusher, as everything a
  * transmitter keeps there is kept for its issuer.
  */
 public class SsfTransmitter implements AutoCloseable {
@@ -66,8 +71,6 @@ public class SsfTransmitter implements AutoCloseable {
     private final SsfSetSigner signer;
 
     private final SsfTransmitterMetadataProvider metadataProvider;
-
-    private final SsfEventQueue eventQueue;
 
     private final SsfEventDispatcher dispatcher;
 
@@ -82,11 +85,12 @@ public class SsfTransmitter implements AutoCloseable {
 
     private final SseTransmitterMetadataProvider sseMetadataProvider;
 
+    private final SsfTransmitterMetrics metrics;
+
     private SsfTransmitter(Builder builder, SsfEventDispatcher dispatcher, boolean ownsDispatcher) {
         this.settings = builder.settings;
         this.signer = builder.signer;
         this.metadataProvider = builder.metadataProvider;
-        this.eventQueue = builder.eventQueue;
         this.dispatcher = dispatcher;
         this.ownsDispatcher = ownsDispatcher;
         this.receiverRegistrations = builder.receiverRegistrationStore;
@@ -97,7 +101,9 @@ public class SsfTransmitter implements AutoCloseable {
                 (streamId) -> this.metadataProvider.getPollEndpoint(this.settings, streamId), builder.clock,
                 builder.verificationListener);
         this.pollService = (builder.pollService != null) ? builder.pollService
-                : new DefaultSsfPollService(this.settings, this.streamService, this.eventQueue);
+                : new DefaultSsfPollService(this.settings, this.streamService, builder.outboxStore, builder.metrics);
+        this.metrics = builder.metrics;
+        this.metrics.transmitterStarted(this.settings.issuer(), builder.outboxStore);
     }
 
     /**
@@ -225,18 +231,19 @@ public class SsfTransmitter implements AutoCloseable {
     }
 
     /**
-     * Stops pushing. What waits for delivery stays in the queue.
+     * Stops pushing. What waits for delivery stays in the outbox.
      */
     @Override
     public void close() {
         if (this.ownsDispatcher) {
             this.dispatcher.close();
         }
+        this.metrics.transmitterStopped(this.settings.issuer());
     }
 
     /**
      * Builds an {@link SsfTransmitter} from its settings, its signer and what it works
-     * with. Several transmitters, one per tenant, may be given the same stores, queue,
+     * with. Several transmitters, one per tenant, may be given the same stores, outbox,
      * pusher and executor.
      */
     public static final class Builder {
@@ -257,7 +264,17 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfPollService pollService;
 
-        private SsfEventQueue eventQueue = new InMemorySsfEventQueue();
+        private SsfOutboxStore outboxStore;
+
+        private SsfSetDelivery delivery;
+
+        private SsfOutboxSettings pushSettings;
+
+        private SsfOutboxListener outboxListener;
+
+        private SsfOutboxLock outboxLock;
+
+        private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
 
         private SsfSetPusher pusher;
 
@@ -310,8 +327,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         /**
          * @param pollService answers the poll requests of receivers. By default they are
-         * answered at once from the queue of the builder; another one has to be given
-         * that queue and what finds the streams itself
+         * answered at once from the outbox of the builder; another one has to be given
+         * that outbox and what finds the streams itself
          */
         public Builder pollService(SsfPollService pollService) {
             SsfAssert.notNull(pollService, "pollService must not be null");
@@ -341,11 +358,74 @@ public class SsfTransmitter implements AutoCloseable {
         }
 
         /**
-         * @param eventQueue where the SETs wait for delivery, in memory by default
+         * @param outboxStore the outbox: where the SETs wait until they were pushed or
+         * fetched, in memory by default. One on a database makes the SETs survive the
+         * process and, queued in the transaction of what caused them, a transactional
+         * outbox
          */
-        public Builder eventQueue(SsfEventQueue eventQueue) {
-            SsfAssert.notNull(eventQueue, "eventQueue must not be null");
-            this.eventQueue = eventQueue;
+        public Builder outboxStore(SsfOutboxStore outboxStore) {
+            SsfAssert.notNull(outboxStore, "outboxStore must not be null");
+            this.outboxStore = outboxStore;
+            return this;
+        }
+
+        /**
+         * @param pushSettings how pushed SETs are drained from the outbox: how often and
+         * after what time a failed push is tried again, how long SETs may wait and are
+         * kept. {@code SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)} starts from the
+         * defaults
+         */
+        public Builder pushSettings(SsfOutboxSettings pushSettings) {
+            SsfAssert.notNull(pushSettings, "pushSettings must not be null");
+            this.pushSettings = pushSettings;
+            return this;
+        }
+
+        /**
+         * @param outboxListener is told what was delivered, tried again, put off and
+         * given up: for metrics, and an alarm about SETs that did not arrive
+         */
+        public Builder outboxListener(SsfOutboxListener outboxListener) {
+            SsfAssert.notNull(outboxListener, "outboxListener must not be null");
+            this.outboxListener = outboxListener;
+            return this;
+        }
+
+        /**
+         * @param metrics is told what the transmitter does, to count and time it; see
+         * {@link org.easyssf.transmitter.metrics.MicrometerSsfTransmitterMetrics}. A
+         * dispatcher that is given has metrics of its own
+         */
+        public Builder metrics(SsfTransmitterMetrics metrics) {
+            SsfAssert.notNull(metrics, "metrics must not be null");
+            this.metrics = metrics;
+            return this;
+        }
+
+        /**
+         * @param outboxLock keeps the nodes that drain one outbox from claiming at the
+         * same instant. The default knows this process only; an outbox on a database that
+         * several nodes share needs a lock they share
+         */
+        public Builder outboxLock(SsfOutboxLock outboxLock) {
+            SsfAssert.notNull(outboxLock, "outboxLock must not be null");
+            this.outboxLock = outboxLock;
+            return this;
+        }
+
+        /**
+         * @param delivery sees that the signed SETs reach their receivers, in place of
+         * the outbox: a topic of the application's messaging for example. The pusher and
+         * push executor of this builder are not used then, and the delivery is the
+         * caller's and not closed with the transmitter. The poll endpoint still answers
+         * from the outbox, so a delivery that takes the SETs of polled streams too comes
+         * with a {@link #pollService(SsfPollService) poll service} of its own;
+         * {@link SsfSetDelivery#routing(SsfSetDelivery, SsfSetDelivery)} replaces the
+         * delivery of pushed streams only.
+         */
+        public Builder delivery(SsfSetDelivery delivery) {
+            SsfAssert.notNull(delivery, "delivery must not be null");
+            this.delivery = delivery;
             return this;
         }
 
@@ -412,7 +492,7 @@ public class SsfTransmitter implements AutoCloseable {
         /**
          * @param dispatcher gets the events of this transmitter to its streams, in place
          * of the one the builder makes. It has to be for the issuer of the settings and
-         * work on the stream store, subject store and queue this builder is given; the
+         * work on the stream store, subject store and outbox this builder is given; the
          * pusher, push executor, SET factory and event filter of this builder are not
          * used then, the dispatcher has its own. It is the caller's and not closed with
          * the transmitter.
@@ -424,6 +504,9 @@ public class SsfTransmitter implements AutoCloseable {
         }
 
         public SsfTransmitter build() {
+            if (this.outboxStore == null) {
+                this.outboxStore = new InMemorySsfOutboxStore(this.clock);
+            }
             if (this.dispatcher != null) {
                 return new SsfTransmitter(this, this.dispatcher, false);
             }
@@ -432,9 +515,23 @@ public class SsfTransmitter implements AutoCloseable {
                 .setFactory(this.setFactory)
                 .streamStore(this.streamStore)
                 .subjectStore(this.subjectStore)
-                .eventQueue(this.eventQueue)
+                .outboxStore(this.outboxStore)
+                .metrics(this.metrics)
+                .clock(this.clock)
                 .eventFilter(this.eventFilter)
                 .receiverRegistrationStore(this.receiverRegistrationStore);
+            if (this.delivery != null) {
+                dispatcher.delivery(this.delivery);
+            }
+            if (this.pushSettings != null) {
+                dispatcher.pushSettings(this.pushSettings);
+            }
+            if (this.outboxListener != null) {
+                dispatcher.outboxListener(this.outboxListener);
+            }
+            if (this.outboxLock != null) {
+                dispatcher.outboxLock(this.outboxLock);
+            }
             if (this.pusher != null) {
                 dispatcher.pusher(this.pusher);
             }

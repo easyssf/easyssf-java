@@ -25,6 +25,8 @@
             ${test.add-reads}
             --add-opens org.easyssf.transmitter/org.easyssf.transmitter=org.junit.platform.commons
             --add-opens org.easyssf.transmitter/org.easyssf.transmitter.conformance=org.junit.platform.commons
+            --add-opens org.easyssf.transmitter/org.easyssf.transmitter.outbox=org.junit.platform.commons
+            --add-opens org.easyssf.transmitter/org.easyssf.transmitter.contract=org.junit.platform.commons
         </ide.test.add-opens>
     </properties>
 
@@ -36,6 +38,12 @@
         <dependency>
             <groupId>com.nimbusds</groupId>
             <artifactId>nimbus-jose-jwt</artifactId>
+        </dependency>
+        <!-- only needed for MicrometerSsfTransmitterMetrics -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <optional>true</optional>
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
@@ -82,6 +90,30 @@
 
     <build>
         <plugins>
+            <plugin>
+                <!-- what a store of another module has to pass, see SsfOutboxStoreContract: a package the
+                     module itself does not have, so that it does not clash with it on the class path -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>contract-tests</id>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>org/easyssf/transmitter/contract/**</include>
+                            </includes>
+                            <archive>
+                                <manifestEntries>
+                                    <Automatic-Module-Name>org.easyssf.transmitter.contract</Automatic-Module-Name>
+                                </manifestEntries>
+                            </archive>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>

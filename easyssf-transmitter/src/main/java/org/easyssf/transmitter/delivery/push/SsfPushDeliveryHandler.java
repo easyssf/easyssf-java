@@ -1,0 +1,123 @@
+package org.easyssf.transmitter.delivery.push;
+
+import java.net.URI;
+import java.time.Duration;
+
+import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.SsfOutboxDelivery;
+import org.easyssf.transmitter.outbox.SsfOutboxDeliveryHandler;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxResult;
+import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfStreamStore;
+
+/**
+ * Pushes the SETs of the outbox to their receivers (RFC 8935): the handler of the kind
+ * {@link SsfOutboxKinds#PUSH}.
+ *
+ * <p>
+ * The stream of a SET is read when the SET is pushed, so that it goes to the endpoint and
+ * with the authorization the stream has then. A SET whose stream is gone, disabled or no
+ * longer pushed to is given up as orphaned.
+ */
+public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
+
+    /**
+     * how long a SET of a paused stream is put off, should one be found pending: pausing
+     * holds what waits, so that is a SET queued while the stream was being paused
+     */
+    private static final Duration PAUSED_DELAY = Duration.ofSeconds(30);
+
+    private final SsfStreamStore streamStore;
+
+    private final SsfSetPusher pusher;
+
+    private final SsfTransmitterMetrics metrics;
+
+    public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher) {
+        this(streamStore, pusher, SsfTransmitterMetrics.NOOP);
+    }
+
+    /**
+     * @param metrics is told of every push and how long the receiver took
+     */
+    public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics) {
+        SsfAssert.notNull(streamStore, "streamStore must not be null");
+        SsfAssert.notNull(pusher, "pusher must not be null");
+        SsfAssert.notNull(metrics, "metrics must not be null");
+        this.streamStore = streamStore;
+        this.pusher = pusher;
+        this.metrics = metrics;
+    }
+
+    @Override
+    public String kind() {
+        return SsfOutboxKinds.PUSH;
+    }
+
+    @Override
+    public SsfOutboxDelivery prepare(SsfOutboxEntry entry) {
+        SsfEventStream stream = this.streamStore.find(entry.issuer(), entry.owner()).orElse(null);
+        if (stream == null || (entry.container() != null && !entry.container().equals(stream.receiver()))) {
+            return orphaned(entry, "the stream is gone");
+        }
+        if (stream.isDisabled()) {
+            return orphaned(entry, "the stream is disabled");
+        }
+        if (!stream.isPush()) {
+            return orphaned(entry, "the stream is not pushed to");
+        }
+        if (!stream.isEnabled()) {
+            return SsfOutboxDelivery.settled(SsfOutboxResult.defer(PAUSED_DELAY, "the stream is paused"));
+        }
+        URI endpoint = stream.configuration().deliveryEndpointUrl();
+        if (endpoint == null) {
+            return SsfOutboxDelivery.settled(SsfOutboxResult.deadLetter("the stream has no push endpoint"));
+        }
+        String authorizationHeader = stream.pushAuthorizationHeader();
+        String encodedSet = entry.payload();
+        String receiver = stream.receiver();
+        return () -> {
+            long started = System.nanoTime();
+            SsfSetPusher.Result push = this.pusher.push(endpoint, authorizationHeader, encodedSet);
+            this.metrics.pushed(entry.issuer(), receiver, outcomeOf(push),
+                    Duration.ofNanos(System.nanoTime() - started));
+            return resultOf(push);
+        };
+    }
+
+    private SsfOutboxDelivery orphaned(SsfOutboxEntry entry, String reason) {
+        this.metrics.pushed(entry.issuer(), entry.container(), SsfTransmitterMetrics.PushOutcome.ORPHANED,
+                Duration.ZERO);
+        return SsfOutboxDelivery.settled(SsfOutboxResult.orphaned(reason));
+    }
+
+    private static SsfTransmitterMetrics.PushOutcome outcomeOf(SsfSetPusher.Result push) {
+        return switch (push.outcome()) {
+            case ACCEPTED -> SsfTransmitterMetrics.PushOutcome.DELIVERED;
+            case REFUSED -> SsfTransmitterMetrics.PushOutcome.REFUSED;
+            default -> (push.retryAfter() != null) ? SsfTransmitterMetrics.PushOutcome.DEFERRED
+                    : SsfTransmitterMetrics.PushOutcome.RETRY;
+        };
+    }
+
+    /**
+     * What a push means for the SET in the outbox. Public for whoever pushes from
+     * somewhere else, a consumer of a topic for example, and wants the same rules.
+     */
+    public static SsfOutboxResult resultOf(SsfSetPusher.Result push) {
+        SsfAssert.notNull(push, "push must not be null");
+        return switch (push.outcome()) {
+            case ACCEPTED -> SsfOutboxResult.delivered();
+            // the receiver would refuse the same SET again (RFC 8935, section 2.3)
+            case REFUSED -> SsfOutboxResult.deadLetter("HTTP " + push.status() + " " + push.error()
+                    + ((push.description() != null) ? ": " + push.description() : ""));
+            // a receiver that asks for patience is not counted a failed attempt
+            default -> (push.retryAfter() != null) ? SsfOutboxResult.defer(push.retryAfter(), push.error())
+                    : SsfOutboxResult.retry(push.error());
+        };
+    }
+
+}

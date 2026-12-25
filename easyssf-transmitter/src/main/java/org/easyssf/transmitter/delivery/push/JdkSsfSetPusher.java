@@ -7,6 +7,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.text.ParseException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 
 import org.easyssf.core.support.SsfAssert;
@@ -22,6 +26,8 @@ public class JdkSsfSetPusher implements SsfSetPusher {
      * The media type of a pushed SET (RFC 8935, section 2.1).
      */
     public static final String CONTENT_TYPE = "application/secevent+jwt";
+
+    private static final Duration MAX_RETRY_AFTER = Duration.ofDays(1);
 
     private final HttpClient httpClient;
 
@@ -72,7 +78,7 @@ public class JdkSsfSetPusher implements SsfSetPusher {
                         (error.get("err") instanceof String err) ? err : "invalid_request",
                         (error.get("description") instanceof String description) ? description : null);
             }
-            return new Result(Outcome.FAILED, status, "HTTP " + status, null);
+            return new Result(Outcome.FAILED, status, "HTTP " + status, null, retryAfter(response));
         }
         catch (IOException ex) {
             return new Result(Outcome.FAILED, 0, ex.toString(), null);
@@ -81,6 +87,35 @@ public class JdkSsfSetPusher implements SsfSetPusher {
             Thread.currentThread().interrupt();
             return new Result(Outcome.FAILED, 0, "interrupted", null);
         }
+    }
+
+    /**
+     * What a receiver that is busy asks for (RFC 9110, section 10.2.3), with 429 or 503:
+     * a number of seconds or a date. A day at most, whatever it says.
+     */
+    private static Duration retryAfter(HttpResponse<?> response) {
+        int status = response.statusCode();
+        String value = response.headers().firstValue("Retry-After").orElse(null);
+        if ((status != 429 && status != 503) || value == null) {
+            return null;
+        }
+        Duration asked;
+        try {
+            asked = Duration.ofSeconds(Long.parseLong(value.trim()));
+        }
+        catch (NumberFormatException ex) {
+            try {
+                asked = Duration.between(Instant.now(),
+                        ZonedDateTime.parse(value.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant());
+            }
+            catch (DateTimeParseException invalid) {
+                return null;
+            }
+        }
+        if (asked.isNegative()) {
+            return Duration.ZERO;
+        }
+        return (asked.compareTo(MAX_RETRY_AFTER) > 0) ? MAX_RETRY_AFTER : asked;
     }
 
     private static Map<String, Object> parse(String body) {

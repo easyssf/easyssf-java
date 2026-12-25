@@ -16,14 +16,14 @@ import org.easyssf.transmitter.SsfTransmitters;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
-import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
-import org.easyssf.transmitter.delivery.SsfEventQueue;
 import org.easyssf.transmitter.delivery.poll.SsfPollService;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -120,8 +120,8 @@ public final class SsfTransmitterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    SsfEventQueue ssfEventQueue() {
-        return new InMemorySsfEventQueue();
+    SsfOutboxStore ssfOutboxStore() {
+        return new InMemorySsfOutboxStore();
     }
 
     /**
@@ -352,7 +352,7 @@ public final class SsfTransmitterAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnSingleCandidate(SsfTransmitterSettings.class)
     SsfTransmitter ssfTransmitter(SsfTransmitterSettings settings, SsfSetSigner signer, SsfStreamStore streamStore,
-            SsfStreamSubjectStore subjectStore, SsfEventQueue eventQueue, SsfSetPusher pusher,
+            SsfStreamSubjectStore subjectStore, SsfOutboxStore outboxStore, SsfSetPusher pusher,
             SsfReceiverRegistrationStore receiverRegistrations,
             ObjectProvider<SsfTransmitterMetadataProvider> metadataProvider,
             ObjectProvider<SseTransmitterMetadataProvider> sseMetadataProvider,
@@ -361,7 +361,7 @@ public final class SsfTransmitterAutoConfiguration {
         SsfTransmitter.Builder builder = SsfTransmitter.builder(settings, signer)
             .streamStore(streamStore)
             .subjectStore(subjectStore)
-            .eventQueue(eventQueue)
+            .outboxStore(outboxStore)
             .receiverRegistrationStore(receiverRegistrations)
             .pusher(pusher);
         metadataProvider.ifAvailable(builder::metadataProvider);

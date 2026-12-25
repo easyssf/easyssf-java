@@ -1,6 +1,7 @@
 package org.easyssf.transmitter;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -13,10 +14,18 @@ import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
-import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
+import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.delivery.SsfEventDispatcher;
+import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Result;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxOutcome;
+import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.junit.jupiter.api.AfterEach;
@@ -28,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Push delivery (RFC 8935) against a receiver that accepts, refuses and fails. The pushes
- * run on the calling thread.
+ * run on the calling thread when a SET is queued, and time passes when a test says so.
  */
 class SsfPushDeliveryTests {
 
@@ -40,11 +49,21 @@ class SsfPushDeliveryTests {
 
     private final RecordingSetPusher pusher = new RecordingSetPusher();
 
+    private final TestClock clock = new TestClock();
+
+    private final InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore(this.clock);
+
     private final SsfTransmitter transmitter = SsfTransmitter
         .builder(SsfTransmitterSettings.builder("https://transmitter.example").build(), signer)
+        .outboxStore(this.outbox)
+        .clock(this.clock)
         .pusher(this.pusher)
         .pushExecutor(Runnable::run)
         .build();
+
+    private Map<SsfOutboxStatus, Long> outboxCounts() {
+        return this.outbox.countByStatus(SsfOutboxKinds.PUSH, this.transmitter.getIssuer());
+    }
 
     @AfterEach
     void close() {
@@ -128,24 +147,82 @@ class SsfPushDeliveryTests {
         this.pusher.result = new Result(Outcome.REFUSED, 400, "invalid_request", "test");
         String refused = publish();
         this.pusher.result = Result.accepted(202);
+        this.clock.advance(Duration.ofDays(1));
         String accepted = publish();
         assertThat(this.pusher.pushes).hasSize(2);
         assertThat(jti(this.pusher.pushes.get(0))).isEqualTo(refused);
         assertThat(jti(this.pusher.pushes.get(1))).isEqualTo(accepted);
+        assertThat(outboxCounts()).containsOnly(Map.entry(SsfOutboxStatus.DEAD_LETTER, 1L),
+                Map.entry(SsfOutboxStatus.DELIVERED, 1L));
     }
 
     @Test
-    void setThatCouldNotBePushedIsSentFirstTheNextTime() throws Exception {
+    void setThatCouldNotBePushedIsTriedAgainWhenItsBackoffHasPassed() throws Exception {
         createPushStream(null);
         this.pusher.result = new Result(Outcome.FAILED, 503, "HTTP 503", null);
-        String first = publish();
+        String failed = publish();
         assertThat(this.pusher.pushes).hasSize(1);
 
+        // not before its time: the next SET does not bring it along
         this.pusher.result = Result.accepted(202);
-        String second = publish();
-        assertThat(this.pusher.pushes).hasSize(3);
-        assertThat(jti(this.pusher.pushes.get(1))).isEqualTo(first);
-        assertThat(jti(this.pusher.pushes.get(2))).isEqualTo(second);
+        String next = publish();
+        assertThat(this.pusher.pushes).hasSize(2);
+        assertThat(jti(this.pusher.pushes.get(1))).isEqualTo(next);
+
+        this.clock.advance(SsfOutboxBackoff.DEFAULT.delayAfter(1));
+        String last = publish();
+        assertThat(this.pusher.pushes).hasSize(4);
+        assertThat(jti(this.pusher.pushes.get(2))).isEqualTo(failed);
+        assertThat(jti(this.pusher.pushes.get(3))).isEqualTo(last);
+        assertThat(outboxCounts()).containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, 3L));
+    }
+
+    @Test
+    void setIsGivenUpWhenEveryAttemptFailed() {
+        createPushStream(null);
+        this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
+        publish();
+        for (int attempt = 1; attempt < SsfOutboxBackoff.DEFAULT.maxAttempts(); attempt++) {
+            this.clock.advance(SsfOutboxBackoff.DEFAULT.delayAfter(attempt));
+            // a stream that changes wakes the delivery as a SET does
+            this.transmitter.streamManagementService()
+                .updateStream("receiver",
+                        this.transmitter.streamReaderService().getStreams("receiver").get(0).streamId(),
+                        SsfStreamRequest.builder().description("attempt " + attempt).build());
+        }
+        assertThat(this.pusher.pushes).hasSize(SsfOutboxBackoff.DEFAULT.maxAttempts());
+        assertThat(outboxCounts()).containsOnly(Map.entry(SsfOutboxStatus.DEAD_LETTER, 1L));
+    }
+
+    @Test
+    void receiverThatAsksForPatienceIsNotCountedAFailedAttempt() {
+        SsfStreamConfiguration stream = createPushStream(null);
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.PUSH, this.transmitter.getIssuer(), stream.streamId());
+        this.pusher.result = new Result(Outcome.FAILED, 429, "HTTP 429", null, Duration.ofSeconds(90));
+        publish();
+        SsfOutboxEntry waiting = this.outbox.findPending(owner, 10).get(0);
+        assertThat(waiting.attempts()).isZero();
+        assertThat(waiting.nextAttemptAt()).isEqualTo(this.clock.instant().plusSeconds(90));
+        assertThat(waiting.lastError()).isEqualTo("HTTP 429");
+
+        this.pusher.result = Result.accepted(202);
+        this.clock.advance(Duration.ofSeconds(90));
+        publish();
+        assertThat(outboxCounts()).containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, 2L));
+    }
+
+    @Test
+    void setQueuedForAStreamThatIsGoneIsOrphaned() {
+        SsfStreamConfiguration stream = createPushStream(null);
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.PUSH, this.transmitter.getIssuer(), stream.streamId());
+        this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
+        publish();
+        SsfOutboxEntry entry = this.outbox.findPending(owner, 1).get(0);
+        assertThat(entry.container()).isEqualTo("receiver");
+        // the stream goes without the delivery hearing of it, as when a store is changed
+        // from outside
+        SsfPushDeliveryHandler handler = new SsfPushDeliveryHandler(new InMemorySsfStreamStore(), this.pusher);
+        assertThat(handler.prepare(entry).execute().outcome()).isEqualTo(SsfOutboxOutcome.ORPHANED);
     }
 
     @Test
@@ -163,7 +240,7 @@ class SsfPushDeliveryTests {
     @Test
     void dispatcherOfTheApplicationIsUsedAndStaysItsOwn() {
         InMemorySsfStreamStore streamStore = new InMemorySsfStreamStore();
-        InMemorySsfEventQueue eventQueue = new InMemorySsfEventQueue();
+        InMemorySsfOutboxStore outboxStore = new InMemorySsfOutboxStore();
         RecordingSetPusher pusher = new RecordingSetPusher();
         List<String> dispatched = new java.util.ArrayList<>();
         ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -171,7 +248,7 @@ class SsfPushDeliveryTests {
         // a dispatcher of the application's own: here one that notes what it dispatches
         SsfEventDispatcher dispatcher = new SsfEventDispatcher(SsfEventDispatcher.builder(settings.issuer(), signer)
             .streamStore(streamStore)
-            .eventQueue(eventQueue)
+            .outboxStore(outboxStore)
             .pusher(pusher)
             .pushExecutor(Runnable::run)) {
             @Override
@@ -182,7 +259,7 @@ class SsfPushDeliveryTests {
         };
         SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer)
             .streamStore(streamStore)
-            .eventQueue(eventQueue)
+            .outboxStore(outboxStore)
             .dispatcher(dispatcher)
             .build();
         try {
