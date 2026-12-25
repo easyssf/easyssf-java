@@ -314,7 +314,19 @@ class JdbcSsfStreamStoresTests {
         assertThat(SsfJdbcDialect.POSTGRESQL.claimSkippingLocked("T", "SELECT o.ID FROM T o", 5)).isEqualTo(
                 "UPDATE T SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN (SELECT o.ID FROM T o LIMIT 5 FOR UPDATE OF o SKIP LOCKED)");
         assertThat(SsfJdbcDialect.of("Oracle")).isSameAs(SsfJdbcDialect.STANDARD);
-        assertThat(SsfJdbcDialect.of("Microsoft SQL Server")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.of("Microsoft SQL Server")).isSameAs(SsfJdbcDialect.SQLSERVER);
+        assertThat(SsfJdbcDialect.SQLSERVER.claimSkippingLocked("T", "SELECT o.ID FROM T o WHERE o.KIND = ?", 5))
+            .isEqualTo(
+                    "UPDATE T WITH (READPAST) SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN (SELECT TOP (5) o.ID"
+                            + " FROM T o WITH (UPDLOCK, READPAST, ROWLOCK) WHERE o.KIND = ?)");
+        // a script for each family of types
+        assertThat(JdbcSsfTransmitterSchema.schemaResource("Oracle")).endsWith("schema-oracle.sql");
+        assertThat(JdbcSsfTransmitterSchema.schemaResource("Microsoft SQL Server")).endsWith("schema-sqlserver.sql");
+        assertThat(JdbcSsfTransmitterSchema.schemaResource("PostgreSQL")).endsWith("schema.sql");
+        assertThat(JdbcSsfTransmitterSchema.statements("EASYSSF_", "Oracle")).hasSize(10)
+            .anyMatch((statement) -> statement.contains("CLOB"));
+        assertThat(JdbcSsfTransmitterSchema.statements("APP_", "Microsoft SQL Server")).hasSize(10)
+            .allMatch((statement) -> !statement.contains("EASYSSF_"));
         assertThat(SsfJdbcDialect.of("H2")).isSameAs(SsfJdbcDialect.STANDARD);
         assertThat(SsfJdbcDialect.of(null)).isSameAs(SsfJdbcDialect.STANDARD);
         assertThat(SsfJdbcDialect.POSTGRESQL.insertIgnoringDuplicates("T", List.of("A", "B"), List.of("A")))

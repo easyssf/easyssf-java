@@ -35,7 +35,11 @@ The builder takes the last one with `receiverRegistrationStore(...)`.
 ## The schema
 
 [`schema.sql`](src/main/resources/org/easyssf/transmitter/jdbc/schema.sql) is one script for
-PostgreSQL, MySQL, MariaDB and H2. `JdbcSsfTransmitterSchema.createTables` runs it for the tables
+PostgreSQL, MySQL, MariaDB and H2. Oracle Database and Microsoft SQL Server name their types
+differently and have a script each, with the same tables:
+[`schema-oracle.sql`](src/main/resources/org/easyssf/transmitter/jdbc/schema-oracle.sql) and
+[`schema-sqlserver.sql`](src/main/resources/org/easyssf/transmitter/jdbc/schema-sqlserver.sql).
+The script is chosen by the name the JDBC driver reports. `JdbcSsfTransmitterSchema.createTables` runs it for the tables
 that do not exist; `statements(prefix)` gives the statements for a migration tool. The table names
 start with `EASYSSF_`, or with a prefix every store is given.
 
@@ -121,8 +125,18 @@ MySQL and MariaDB use the plain `INSERT` on purpose. Their `INSERT IGNORE` ignor
 duplicates: it stores a value that does not fit its column cut off and only warns, and a SET that
 is cut off must not be stored.
 
-Oracle and SQL Server would work with the plain `INSERT` as well, but not with `schema.sql`, which
-uses `TEXT` and `BIGINT`. Neither has a script of its own or was tried.
+| Database | Schema | Insert | Claim for nodes that deliver at the same time | Tested |
+|---|---|---|---|---|
+| PostgreSQL | `schema.sql` | `ON CONFLICT DO NOTHING` | `FOR UPDATE SKIP LOCKED` | with `-Pdatabase-tests`, 18.4 |
+| MySQL, MariaDB | `schema.sql` | plain | `FOR UPDATE SKIP LOCKED` | with `-Pdatabase-tests`, 8.4 and 11.8 |
+| H2 | `schema.sql` | plain | in two steps | with every build |
+| Oracle Database | `schema-oracle.sql` | plain | in two steps | by hand, Free 23ai |
+| Microsoft SQL Server | `schema-sqlserver.sql` | plain | `UPDLOCK, READPAST` | by hand, 2022 |
+
+On Oracle Database there is no update that passes over locked rows in one statement, so nodes that
+deliver at the same time claim in two steps there. On SQL Server the columns are `NVARCHAR` and
+`NCHAR`: `VARCHAR` holds the characters of one code page, and the JDBC driver sends text as
+Unicode, which a `VARCHAR` key would be converted for on every lookup.
 
 ### Without the drainer
 
@@ -136,6 +150,36 @@ that reads `EASYSSF_OUTBOX` into a topic, for example.
 ./mvnw -o -pl easyssf-transmitter-jdbc -am test                    # on H2
 ./mvnw -o -pl easyssf-transmitter-jdbc -am -Pdatabase-tests test   # PostgreSQL, MySQL, MariaDB; needs Docker
 ```
+
+### Oracle Database and SQL Server
+
+These two are not started by the tests and are not part of any build, the CI included: running
+them takes accepting a license, which is for whoever runs them to do. The tests named after them
+connect to a database that runs already and are skipped unless they are told where it is. Their
+JDBC drivers are test dependencies of the profile `external-database-tests` alone; no other build
+resolves them and no artifact contains them.
+
+```sh
+# a database each, to throw away afterwards; any other installation does as well
+docker run -d --name easyssf-test-oracle -p 15210:1521 -e ORACLE_PASSWORD=secret \
+  -e APP_USER=easyssf -e APP_USER_PASSWORD=easyssf gvenzl/oracle-free:23-slim-faststart
+docker run -d --name easyssf-test-mssql -p 14330:1433 -e ACCEPT_EULA=Y \
+  -e 'MSSQL_SA_PASSWORD=Easyssf-Test-123' mcr.microsoft.com/mssql/server:2022-latest
+
+./mvnw -pl easyssf-transmitter-jdbc -Pexternal-database-tests test \
+  -Deasyssf.test.oracle.url=jdbc:oracle:thin:@localhost:15210/FREEPDB1 \
+  -Deasyssf.test.oracle.user=easyssf -Deasyssf.test.oracle.password=easyssf \
+  '-Deasyssf.test.sqlserver.url=jdbc:sqlserver://localhost:14330;encrypt=true;trustServerCertificate=true' \
+  -Deasyssf.test.sqlserver.user=sa -Deasyssf.test.sqlserver.password=Easyssf-Test-123
+
+docker rm -f easyssf-test-oracle easyssf-test-mssql
+```
+
+`ACCEPT_EULA=Y` accepts the license of Microsoft for the container; read it before you type it.
+The tests drop and create the tables `EASYSSF_*` and `APP_*` of the transmitter in the schema of
+the user they are given: point them at a database that is for this.
+
+### What the tests are
 
 - `JdbcSsfOutboxStoreTests` extends `SsfOutboxStoreContract` of `easyssf-transmitter`, what every
   outbox store has to do, and adds what a table brings: identifiers that differ in case only, an

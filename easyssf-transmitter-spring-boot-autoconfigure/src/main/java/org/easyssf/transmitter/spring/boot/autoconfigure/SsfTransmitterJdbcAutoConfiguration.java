@@ -80,11 +80,12 @@ public final class SsfTransmitterJdbcAutoConfiguration {
                     JdbcSsfTransmitterSchema.streamSubjectTable(tablePrefix),
                     JdbcSsfTransmitterSchema.receiverTable(tablePrefix))) {
                 if (!operations.tableExists(table)) {
-                    throw new IllegalStateException("The table " + table + " of the SSF transmitter is missing: "
-                            + "create it with the script " + JdbcSsfTransmitterSchema.SCHEMA_RESOURCE
-                            + ", set easyssf.transmitter.jdbc.initialize-schema=always to have it created on "
-                            + "startup, or set easyssf.transmitter.jdbc.enabled=false to keep the state of the "
-                            + "transmitter in memory");
+                    throw new IllegalStateException(
+                            "The table " + table + " of the SSF transmitter is missing: " + "create it with the script "
+                                    + JdbcSsfTransmitterSchema.schemaResource(operations.databaseProductName())
+                                    + ", set easyssf.transmitter.jdbc.initialize-schema=always to have it created on "
+                                    + "startup, or set easyssf.transmitter.jdbc.enabled=false to keep the state of the "
+                                    + "transmitter in memory");
                 }
             }
         }

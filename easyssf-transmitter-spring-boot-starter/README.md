@@ -140,7 +140,9 @@ often and for how long.
 (`spring-boot-starter-jdbc` and a data source): streams, their subjects and the outbox are kept in
 the tables of [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc), and all instances of the
 application share them. An embedded database gets the tables on startup; for any other, run
-`schema.sql` of that module or set `jdbc.initialize-schema=always`. The instances take turns at
+the schema script of that module or set `jdbc.initialize-schema=always`. PostgreSQL, MySQL,
+MariaDB, Oracle Database and Microsoft SQL Server have a script; the first three are tested with
+the project, the other two by hand. The instances take turns at
 delivering through a lock in the database.
 
 The stores run on the `JdbcTemplate`, so they take part in the transactions of the application:

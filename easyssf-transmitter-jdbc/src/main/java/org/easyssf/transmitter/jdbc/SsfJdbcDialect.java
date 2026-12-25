@@ -10,9 +10,9 @@ import java.util.Locale;
  * <p>
  * <b>The insert that does nothing when the row is there already.</b> Most databases need
  * nothing special for it. They refuse a duplicate and undo that one statement, which the
- * stores take for "there already": MySQL, MariaDB, Oracle, SQL Server and H2 do, and
- * {@link #STANDARD} is for them. PostgreSQL gives up the whole transaction of the caller
- * on a refused statement and has {@link #POSTGRESQL}.
+ * stores take for "there already": MySQL, MariaDB, Oracle Database, SQL Server and H2 do,
+ * and {@link #STANDARD} is for them. PostgreSQL gives up the whole transaction of the
+ * caller on a refused statement and has {@link #POSTGRESQL}.
  *
  * <p>
  * <b>The claim that passes over locked rows</b> ({@code SKIP LOCKED}), for drainers that
@@ -76,6 +76,32 @@ public interface SsfJdbcDialect {
     };
 
     /**
+     * Microsoft SQL Server. A plain {@code INSERT}; a refused duplicate does not end the
+     * transaction of the caller. Claims with the hints of a queue: the rows to take are
+     * locked for the update and rows another claim has locked are passed over
+     * ({@code UPDLOCK, READPAST}).
+     */
+    SsfJdbcDialect SQLSERVER = new SsfJdbcDialect() {
+
+        @Override
+        public String insertIgnoringDuplicates(String table, List<String> columns, List<String> keyColumns) {
+            return insert(table, columns, "");
+        }
+
+        @Override
+        public String claimSkippingLocked(String table, String candidates, int limit) {
+            String from = "SELECT o.ID FROM " + table + " o";
+            if (!candidates.startsWith(from)) {
+                return null;
+            }
+            return "UPDATE " + table + " WITH (READPAST) SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN ("
+                    + "SELECT TOP (" + limit + ") o.ID FROM " + table + " o WITH (UPDLOCK, READPAST, ROWLOCK)"
+                    + candidates.substring(from.length()) + ")";
+        }
+
+    };
+
+    /**
      * @param table the table
      * @param columns the columns of the row, each of which gets a {@code ?}
      * @param keyColumns the columns of the unique key a duplicate violates
@@ -113,6 +139,9 @@ public interface SsfJdbcDialect {
         }
         if (name.contains("mysql") || name.contains("mariadb")) {
             return MYSQL;
+        }
+        if (name.contains("sql server")) {
+            return SQLSERVER;
         }
         return STANDARD;
     }

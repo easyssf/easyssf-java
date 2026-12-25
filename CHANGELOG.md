@@ -105,7 +105,8 @@ The notable changes of every release. The section of a version is the text of it
   SETs are delivered through an outbox: a failed push is tried again with a backoff, a receiver
   that answers `Retry-After` is waited for, and a SET that cannot be delivered is given up and
   kept for a while. [`easyssf-transmitter-jdbc`](easyssf-transmitter-jdbc), not published, keeps
-  the outbox, the streams and their subjects in PostgreSQL, MySQL or MariaDB, so that a transmitter
+  the outbox, the streams and their subjects in PostgreSQL, MySQL, MariaDB, Oracle Database or
+  Microsoft SQL Server, so that a transmitter
   survives a restart, runs on several instances, and queues an event in the transaction of what
   caused it; the starter uses it when the application has a `JdbcTemplate`. Several instances
   deliver in turns, or at the same time with `easyssf.transmitter.outbox.parallel`. The transmitter
