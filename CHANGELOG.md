@@ -157,6 +157,11 @@ The notable changes of every release. The section of a version is the text of it
   updated event, and `SsfGenericEvent` for event types easyssf has no model of.
   `SsfEvent.initiator()` gives the `initiating_entity` of an event as `SsfInitiatingEntity`;
   `SsfCaepEvent.initiatingEntity()` still returns the text, also one CAEP does not define.
+- `SsfEventContext.events()` gives the events of a SET as the types of their families, and
+  `events(SsfCaepEvent.class)` those of one; `SsfEventHandler.forEvents(type, handler)` makes a
+  handler that is called for each event of a type (`SsfTypedEventHandler`). The handlers of the
+  receiver for CAEP, RISC and SCIM events and the validation of verification events read the
+  events that way now; they behave as before.
 - `SsfProfile` in `easyssf-core` names the version of the protocol two sides speak: `SSF_1_0`,
   and `SSE_CAEP` for the drafts before it, which Apple Business Manager still uses.
   `SsfDeliveryMethod.legacyUri()` and `fromUri` know the names the drafts had for push and poll,

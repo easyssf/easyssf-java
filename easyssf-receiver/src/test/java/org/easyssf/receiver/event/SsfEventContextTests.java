@@ -4,8 +4,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfGenericEvent;
+import org.easyssf.core.risc.SsfRiscEvent;
+import org.easyssf.core.stream.SsfStreamEvent;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +29,54 @@ class SsfEventContextTests {
         assertThat(context.eventFor("CaepSessionRevoked")).containsEntry("reason", "admin");
         assertThat(context.eventFor("CaepCredentialChange")).isNull();
         assertThat(context.eventTypes()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED);
+    }
+
+    @Test
+    void eventsAreOfTheTypeOfTheirFamily() {
+        String vendorType = "https://schemas.example.org/event-type/widget-replaced";
+        Map<String, Object> events = new java.util.LinkedHashMap<>();
+        events.put(SsfEventTypes.CAEP_SESSION_REVOKED, Map.of("initiating_entity", "admin"));
+        events.put(SsfEventTypes.RISC_ACCOUNT_DISABLED, Map.of("reason", "hijacking"));
+        events.put(SsfEventTypes.SSF_STREAM_VERIFICATION, Map.of("state", "abc"));
+        events.put(vendorType, Map.of("widget", "w-1"));
+        SsfEventContext context = context(events, null);
+
+        assertThat(context.events()).extracting(SsfEvent::eventType)
+            .containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED, SsfEventTypes.RISC_ACCOUNT_DISABLED,
+                    SsfEventTypes.SSF_STREAM_VERIFICATION, vendorType);
+        assertThat(context.events().get(0)).isInstanceOf(SsfCaepEvent.class);
+        assertThat(context.events().get(1)).isInstanceOf(SsfRiscEvent.class);
+        assertThat(context.events().get(2)).isInstanceOf(SsfStreamEvent.class);
+        // an event type without a model is still an event
+        assertThat(context.events().get(3)).isInstanceOf(SsfGenericEvent.class);
+        assertThat(context.events().get(3).payload()).containsEntry("widget", "w-1");
+
+        assertThat(context.events(SsfCaepEvent.class)).singleElement()
+            .satisfies((event) -> assertThat(event.initiatingEntity()).isEqualTo("admin"));
+        assertThat(context.events(SsfStreamEvent.class)).singleElement()
+            .satisfies((event) -> assertThat(event.state()).isEqualTo("abc"));
+        assertThat(context.events(SsfGenericEvent.class)).hasSize(1);
+        assertThat(context.events(SsfEvent.class)).hasSize(4);
+        assertThat(context(Map.of(vendorType, Map.of()), null).events(SsfCaepEvent.class)).isEmpty();
+    }
+
+    @Test
+    void typedHandlerIsCalledForEveryEventOfItsTypeAndForNoOther() {
+        Map<String, Object> events = new java.util.LinkedHashMap<>();
+        events.put(SsfEventTypes.CAEP_SESSION_REVOKED, Map.of());
+        events.put(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, Map.of());
+        events.put(SsfEventTypes.RISC_ACCOUNT_DISABLED, Map.of());
+        List<String> handled = new java.util.ArrayList<>();
+        SsfEventHandler caep = SsfEventHandler.forEvents(SsfCaepEvent.class,
+                (event, eventContext) -> handled.add(event.alias() + " of " + eventContext.idempotencyKey()));
+
+        caep.handle(context(events, null));
+        assertThat(handled).containsExactly("CaepSessionRevoked of https://idp.example::jti-1",
+                "CaepCredentialChange of https://idp.example::jti-1");
+
+        handled.clear();
+        caep.handle(context(Map.of(SsfEventTypes.RISC_ACCOUNT_DISABLED, Map.of()), null));
+        assertThat(handled).isEmpty();
     }
 
     @Test

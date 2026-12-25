@@ -1,17 +1,26 @@
 package org.easyssf.receiver.event;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventTimestamps;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfGenericEvent;
+import org.easyssf.core.risc.SsfRiscEvent;
+import org.easyssf.core.scim.SsfScimEvent;
+import org.easyssf.core.stream.SsfStreamEvent;
 import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.support.SsfAssert;
 
 /**
  * A verified {@link SsfEventToken} together with convenient, alias-aware access to its
@@ -22,6 +31,9 @@ public final class SsfEventContext {
     private final SsfEventToken eventToken;
 
     private final Set<String> subjectIssuers;
+
+    /** the events as the types of their families, made when first asked for */
+    private volatile List<SsfEvent> events;
 
     /**
      * A SET of a transmitter that is responsible for its own issuer only.
@@ -79,6 +91,43 @@ public final class SsfEventContext {
      */
     public Set<String> eventTypes() {
         return Collections.unmodifiableSet(this.eventToken.events().keySet());
+    }
+
+    /**
+     * The events of the SET, each as the type of its family: {@link SsfCaepEvent},
+     * {@link SsfRiscEvent}, {@link SsfScimEvent}, {@link SsfStreamEvent} for the events
+     * about the stream itself, and {@link SsfGenericEvent} for an event type that has no
+     * model here. An event knows its type, alias and payload, and has the accessors of
+     * its family; its subject is {@link #subjectFor(String)} of its type.
+     * @return the events in the order of the SET, which is one event in most cases
+     */
+    public List<SsfEvent> events() {
+        List<SsfEvent> events = this.events;
+        if (events == null) {
+            Map<String, SsfEvent> typed = new HashMap<>();
+            SsfCaepEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
+            SsfRiscEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
+            SsfScimEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
+            SsfStreamEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
+            List<SsfEvent> all = new ArrayList<>();
+            for (SsfGenericEvent event : SsfGenericEvent.in(this.eventToken)) {
+                all.add(typed.getOrDefault(event.eventType(), event));
+            }
+            events = List.copyOf(all);
+            this.events = events;
+        }
+        return events;
+    }
+
+    /**
+     * The events of the SET that are of a type: {@code events(SsfCaepEvent.class)} for
+     * the CAEP events.
+     * @param type the type of the events, a family or {@link SsfEvent} for all
+     * @return the events of that type in the order of the SET, empty if there is none
+     */
+    public <T extends SsfEvent> List<T> events(Class<T> type) {
+        SsfAssert.notNull(type, "type must not be null");
+        return events().stream().filter(type::isInstance).map(type::cast).toList();
     }
 
     /**

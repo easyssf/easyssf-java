@@ -44,7 +44,7 @@ public abstract class SsfScimEventHandler implements SsfEventHandler {
 
     @Override
     public void handle(SsfEventContext eventContext) {
-        List<SsfScimEvent> events = SsfScimEvent.in(eventContext.eventToken());
+        List<SsfScimEvent> events = eventContext.events(SsfScimEvent.class);
         for (SsfScimEvent event : events) {
             onScimEvent(event, eventContext);
         }

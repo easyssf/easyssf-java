@@ -44,6 +44,15 @@ class SsfStreamVerificationTests {
     }
 
     @Test
+    void rejectsVerificationEventWhoseStateIsNoTextWhileARequestIsOutstanding() {
+        this.verification.newState();
+        // a state the receiver did not send is refused whatever it is made of
+        SsfEventContext numeric = new SsfEventContext(
+                token("jti-numeric", SsfEventTypes.SSF_STREAM_VERIFICATION, Map.of("state", 42), opaque(STREAM_ID)));
+        assertRejected(numeric, SsfSetVerificationException.INVALID_STATE);
+    }
+
+    @Test
     void rejectsVerificationEventWithAnotherStateThanTheRequestedOne() {
         String state = this.verification.newState();
         assertRejected(verificationEvent(STREAM_ID, "made-up"), SsfSetVerificationException.INVALID_STATE);

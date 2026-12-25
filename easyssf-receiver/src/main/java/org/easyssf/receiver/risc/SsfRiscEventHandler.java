@@ -43,7 +43,7 @@ public abstract class SsfRiscEventHandler implements SsfEventHandler {
 
     @Override
     public void handle(SsfEventContext eventContext) {
-        for (SsfRiscEvent event : SsfRiscEvent.in(eventContext.eventToken())) {
+        for (SsfRiscEvent event : eventContext.events(SsfRiscEvent.class)) {
             onRiscEvent(event, eventContext);
         }
     }

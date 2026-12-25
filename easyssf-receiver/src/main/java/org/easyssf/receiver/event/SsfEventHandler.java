@@ -1,5 +1,8 @@
 package org.easyssf.receiver.event;
 
+import org.easyssf.core.event.SsfEvent;
+import org.easyssf.core.support.SsfAssert;
+
 /**
  * Reacts to verified security events. Every handler given to the
  * {@link org.easyssf.receiver.set.SsfSetProcessor} is invoked for every SET.
@@ -21,5 +24,30 @@ public interface SsfEventHandler {
      * transmitter, which is then expected to deliver the SET again.
      */
     void handle(SsfEventContext eventContext);
+
+    /**
+     * A handler for the events of one type, which is called once for each such event of a
+     * SET and not at all for a SET without one:
+     *
+     * <pre>{@code
+     * SsfEventHandler.forEvents(SsfCaepEvent.class, (event, context) -> {
+     *     if (event.kind() == SsfCaepEventKind.SESSION_REVOKED) { ... }
+     * });
+     * }</pre>
+     * @param type the type of the events: a family, or
+     * {@link org.easyssf.core.event.SsfGenericEvent} for the event types that have no
+     * model
+     * @param handler handles each of them
+     * @see SsfEventContext#events(Class)
+     */
+    static <T extends SsfEvent> SsfEventHandler forEvents(Class<T> type, SsfTypedEventHandler<T> handler) {
+        SsfAssert.notNull(type, "type must not be null");
+        SsfAssert.notNull(handler, "handler must not be null");
+        return (eventContext) -> {
+            for (T event : eventContext.events(type)) {
+                handler.handle(event, eventContext);
+            }
+        };
+    }
 
 }

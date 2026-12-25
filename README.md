@@ -159,6 +159,23 @@ class StepUpHandler implements SsfEventHandler {
 }
 ```
 
+The events of a SET are also there as the types of their families, with an accessor for each claim
+the specification defines: `eventContext.events()` gives them all, `events(SsfCaepEvent.class)`
+those of one family. A handler for one family is written without looking through the SET:
+
+```java
+SsfEventHandler stepUp = SsfEventHandler.forEvents(SsfCaepEvent.class, (event, eventContext) -> {
+    if (event.kind() == SsfCaepEventKind.ASSURANCE_LEVEL_CHANGE) {
+        SsfSubject subject = eventContext.subjectFor(event.eventType());
+        // event.currentLevel(), event.previousLevel(), event.initiator() ...
+    }
+});
+```
+
+`SsfCaepEvent`, `SsfRiscEvent`, `SsfScimEvent` and `SsfStreamEvent` (the verification and the
+stream updated event) are the families; an event type without a model comes as `SsfGenericEvent`,
+with its type and its payload.
+
 For CAEP and RISC events there are typed handlers that spare you the claim names: `SsfCaepEventHandler`
 dispatches every CAEP event of a SET to a method per event (`onSessionRevoked`, `onCredentialChange`,
 `onAssuranceLevelChange`, `onDeviceComplianceChange`, `onRiskLevelChange`, ...) with an `SsfCaepEvent`

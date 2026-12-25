@@ -4,11 +4,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.stream.SsfStreamEvent;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.set.SsfSetVerificationException;
@@ -165,8 +167,16 @@ public class SsfStreamVerification {
             throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_REQUEST,
                     "The verification event is not about the stream of this receiver");
         }
-        Map<String, Object> event = eventContext.eventFor(SsfEventTypes.SSF_STREAM_VERIFICATION);
-        Object state = (event != null) ? event.get("state") : null;
+        // the state as it was sent, not SsfStreamEvent.state(): a state that is no text
+        // is
+        // still a state, and one the receiver did not ask for
+        Object state = eventContext.events(SsfStreamEvent.class)
+            .stream()
+            .filter(SsfStreamEvent::isVerification)
+            .map((event) -> event.payload().get("state"))
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
         forgetExpiredStates();
         if (state == null) {
             return;

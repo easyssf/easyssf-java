@@ -41,7 +41,7 @@ public abstract class SsfCaepEventHandler implements SsfEventHandler {
 
     @Override
     public void handle(SsfEventContext eventContext) {
-        for (SsfCaepEvent event : SsfCaepEvent.in(eventContext.eventToken())) {
+        for (SsfCaepEvent event : eventContext.events(SsfCaepEvent.class)) {
             onCaepEvent(event, eventContext);
         }
     }
