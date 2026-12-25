@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventTimestamps;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
@@ -30,7 +31,7 @@ import org.easyssf.core.support.SsfCollections;
  * this version does not know
  * @param payload the event payload as received
  */
-public record SsfCaepEvent(String eventType, SsfCaepEventKind kind, Map<String, Object> payload) {
+public record SsfCaepEvent(String eventType, SsfCaepEventKind kind, Map<String, Object> payload) implements SsfEvent {
 
     public SsfCaepEvent {
         SsfAssert.notNull(eventType, "eventType must not be null");

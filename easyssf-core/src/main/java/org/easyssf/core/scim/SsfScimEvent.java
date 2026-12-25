@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.subject.SsfSubject;
@@ -28,7 +29,7 @@ import org.easyssf.core.support.SsfCollections;
  * @param payload the event payload as received
  */
 public record SsfScimEvent(String eventType, SsfScimOperation operation, SsfScimSubject subject,
-        Map<String, Object> payload) {
+        Map<String, Object> payload) implements SsfEvent {
 
     public SsfScimEvent {
         SsfAssert.notNull(eventType, "eventType must not be null");

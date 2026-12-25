@@ -19,3 +19,9 @@ keep it that way.
   an `onXxx` method in the receiver's handler.
 - `module-info.java` exports every package; add the line for a new one.
 - Tests: `SsfValueObjectsTests` checks immutability of the records, each type has `<Type>Tests`.
+- An event of any family implements `SsfEvent` (type, alias, payload, `initiator()`). The
+  families are packages next to `org.easyssf.core.event`, as in the receiver: `caep`, `risc`
+  and `scim`; the two events about a stream itself are `SsfStreamEvent` in `stream`.
+  `SsfGenericEvent` is for types without a model here. A new family gets a package of its own
+  below `org.easyssf.core`, a record that implements `SsfEvent`
+  with lenient accessors, and `in(SsfEventToken)`; not a class per event type.

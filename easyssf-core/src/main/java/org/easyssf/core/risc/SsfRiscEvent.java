@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventTimestamps;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
@@ -29,7 +30,7 @@ import org.easyssf.core.support.SsfCollections;
  * this version does not know
  * @param payload the event payload as received
  */
-public record SsfRiscEvent(String eventType, SsfRiscEventKind kind, Map<String, Object> payload) {
+public record SsfRiscEvent(String eventType, SsfRiscEventKind kind, Map<String, Object> payload) implements SsfEvent {
 
     public SsfRiscEvent {
         SsfAssert.notNull(eventType, "eventType must not be null");

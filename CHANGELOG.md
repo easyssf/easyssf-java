@@ -114,6 +114,12 @@ The notable changes of every release. The section of a version is the text of it
 - `SsfUnicode` in `easyssf-core` tells whether text is Unicode, without a surrogate that has no
   pair, and escapes such surrogates in a JSON document, see Fixed. `TestTransmitter.signSet(String)`
   signs the claims of a SET given as JSON text as they are, for a SET no JSON writer produces.
+- `SsfEvent` in `easyssf-core` is what the events of all families have in common: type, alias and
+  payload. `SsfCaepEvent`, `SsfRiscEvent` and `SsfScimEvent` implement it, and there are two new
+  ones: `SsfStreamEvent` (`org.easyssf.core.stream`) for the verification and the stream
+  updated event, and `SsfGenericEvent` for event types easyssf has no model of.
+  `SsfEvent.initiator()` gives the `initiating_entity` of an event as `SsfInitiatingEntity`;
+  `SsfCaepEvent.initiatingEntity()` still returns the text, also one CAEP does not define.
 - `SsfProfile` in `easyssf-core` names the version of the protocol two sides speak: `SSF_1_0`,
   and `SSE_CAEP` for the drafts before it, which Apple Business Manager still uses.
   `SsfDeliveryMethod.legacyUri()` and `fromUri` know the names the drafts had for push and poll,
