@@ -59,6 +59,7 @@
         <module>easyssf-receiver-spring-boot-conformance-tests</module>
         <module>easyssf-transmitter-spring-boot-autoconfigure</module>
         <module>easyssf-transmitter-spring-boot-starter</module>
+        <module>easyssf-transmitter-spring-boot-examples</module>
         <module>easyssf-transmitter-spring-boot-conformance-tests</module>
     </modules>
 

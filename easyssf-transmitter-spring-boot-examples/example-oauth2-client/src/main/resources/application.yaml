@@ -1,0 +1,62 @@
+server:
+  port: 9001
+  servlet:
+    session:
+      cookie:
+        # both examples run on localhost, where cookies do not tell ports apart
+        name: CLIENT_SESSION
+
+spring:
+  application:
+    name: example-oauth2-client
+  security:
+    oauth2:
+      client:
+        registration:
+          example:
+            provider: example
+            client-name: Example authorization server
+            client-id: example-oauth2-client
+            client-secret: ${CLIENT_SECRET:example-oauth2-client-secret}
+            client-authentication-method: client_secret_basic
+            # with PKCE, which Spring Security adds to every authorization code request
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            # nothing of SSF: a user's token is not what manages the stream
+            scope: openid, profile
+        provider:
+          example:
+            # endpoints, keys and the end session endpoint are read from its OpenID Connect metadata
+            issuer-uri: ${ISSUER:http://localhost:9000}
+            user-name-attribute: sub
+
+easyssf:
+  receiver:
+    # the authorization server is both the identity provider and the SSF transmitter
+    transmitter-issuer: ${spring.security.oauth2.client.provider.example.issuer-uri}
+    # the application registers its own PUSH stream on startup, the transmitter assigns the audience
+    stream:
+      management: receiver
+      events-requested: CaepSessionRevoked, CaepCredentialChange
+      description: example-oauth2-client
+    push:
+      endpoint-path: /ssf/push
+      # where the authorization server reaches the push endpoint
+      delivery-endpoint-url: ${SSF_PUSH_URL:http://localhost:9001/ssf/push}
+      # the stream is created with this authorization header, the transmitter sends it with every SET
+      expected-auth-header: Bearer example-oauth2-client-push-secret
+    # the client manages its stream with an access token of its own (client credentials)
+    oauth2:
+      token-uri: ${spring.security.oauth2.client.provider.example.issuer-uri}/oauth2/token
+      client-id: ${spring.security.oauth2.client.registration.example.client-id}
+      client-secret: ${spring.security.oauth2.client.registration.example.client-secret}
+      scopes: ssf.manage
+    oidc-client:
+      # events that end the session named by the event, or all sessions of the user if it names none
+      session-event-types: CaepSessionRevoked
+      # events that end all sessions of the user
+      user-event-types: CaepCredentialChange
+
+logging:
+  level:
+    org.easyssf: debug

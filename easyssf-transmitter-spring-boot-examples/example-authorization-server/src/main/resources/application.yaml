@@ -1,0 +1,89 @@
+server:
+  port: 9000
+  servlet:
+    session:
+      cookie:
+        # both examples run on localhost, where cookies do not tell ports apart
+        name: AUTHSERVER_SESSION
+
+spring:
+  application:
+    name: example-authorization-server
+  security:
+    oauth2:
+      authorizationserver:
+        issuer: ${ISSUER:http://localhost:9000}
+        client:
+          # the one client: a confidential web application (OpenID Connect relying party) that is
+          # the SSF receiver as well
+          example-oauth2-client:
+            registration:
+              client-id: example-oauth2-client
+              client-name: Example OAuth 2.0 client
+              # bcrypt of "example-oauth2-client-secret"; a secret is stored hashed, never as {noop}
+              client-secret: "{bcrypt}$2a$10$Wz.lwTrV1M.3kyU6BWijCeNe1Vb9fEAkBfFcDdk0.jk7sPL0i69rm"
+              client-authentication-methods: client_secret_basic
+              # authorization_code and refresh_token for the login of users,
+              # client_credentials for the stream the client manages for itself
+              authorization-grant-types: authorization_code, refresh_token, client_credentials
+              # exact redirect URIs, no wildcards
+              redirect-uris: ${CLIENT_URL:http://localhost:9001}/login/oauth2/code/example
+              post-logout-redirect-uris: ${CLIENT_URL:http://localhost:9001}/
+              # openid and profile for the login; ssf.read and ssf.manage are of use with the
+              # client credentials grant only, the transmitter refuses a token a user got
+              scopes: openid, profile, ssf.read, ssf.manage
+            # PKCE (RFC 7636) for the authorization code, also for a confidential client
+            require-proof-key: true
+            # a first-party application: the user is not asked whether it may know their name
+            require-authorization-consent: false
+            token:
+              access-token-time-to-live: 5m
+              refresh-token-time-to-live: 8h
+              reuse-refresh-tokens: false
+              id-token-signature-algorithm: RS256
+          # a second client that is no web application: a service that keeps a record of password
+          # changes. It has no users, so no redirect URI and no login
+          example-audit-client:
+            registration:
+              client-id: example-audit-client
+              client-name: Example audit service
+              # bcrypt of "example-audit-client-secret"
+              client-secret: "{bcrypt}$2a$10$X5a6ZNGbqvJMft.GqjpUaOrQGJQe1xzmAkiVVgGhsH1wbD8m8Edou"
+              client-authentication-methods: client_secret_basic
+              authorization-grant-types: client_credentials
+              scopes: ssf.read, ssf.manage
+            token:
+              access-token-time-to-live: 5m
+
+easyssf:
+  transmitter:
+    # the authorization server is the SSF transmitter: one issuer for ID tokens and SETs
+    issuer: ${spring.security.oauth2.authorizationserver.issuer}
+    events-supported: CaepSessionRevoked, CaepCredentialChange
+    # receivers authenticate with an OAuth 2.0 access token (SSF 1.0, section 7.1.1)
+    authorization-schemes: urn:ietf:rfc:6749
+    # The starter sees the authorization server and signs with its key. Its clients become
+    # receivers by being named here, each with what it may get:
+    receivers:
+      # the name of a receiver is the identifier of its client, unless 'client-id' names another
+      example-oauth2-client:
+        events: CaepSessionRevoked, CaepCredentialChange
+      example-audit-client:
+        # it is told about passwords, not about sessions, and fetches its events itself
+        events: CaepCredentialChange
+        delivery-methods: poll
+        audience: https://audit.example
+    authorization-server:
+      # a client that is not named above is no receiver, whatever scopes it has
+      configured-clients-only: true
+    # what an access token has to be like; the defaults, spelled out
+    oauth2:
+      # CAEP Interoperability Profile 1.0, section 2.7
+      manage-scope: ssf.manage
+      read-scope: ssf.read
+      # a token of the client itself, not one a user got for it
+      client-credentials-only: true
+
+logging:
+  level:
+    org.easyssf: debug

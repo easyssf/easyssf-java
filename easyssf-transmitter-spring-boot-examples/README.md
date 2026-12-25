@@ -1,0 +1,223 @@
+# Examples
+
+A [Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/overview.html)
+that is an SSF transmitter, and a web application that logs users in with it and ends their
+sessions when it says so; and an application with a transmitter for each of its tenants. No
+Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
+they show.
+
+| | Port | |
+|---|---|---|
+| [`example-authorization-server/`](example-authorization-server) | 9000 | Spring Authorization Server with [`easyssf-transmitter-spring-boot-starter`](../easyssf-transmitter-spring-boot-starter). Tells its clients when a session ends and when a password changes. |
+| [`example-oauth2-client/`](example-oauth2-client) | 9001 | Web application with Spring Security OAuth 2.0 Client and [`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter). Ends the local session on those events. |
+| [`example-multi-tenant-transmitter/`](example-multi-tenant-transmitter) | 9002 | One application, a transmitter for each tenant, added and removed while it runs. Stands on its own, see [Several tenants](#several-tenants). |
+
+```
+ browser ── login (OpenID Connect) ──▶ example-oauth2-client ◀── SETs, pushed (RFC 8935) ──┐
+    │                                        │                                             │
+    │                                        └── client credentials, creates its stream ──▶│
+    └── logout, password change ─────────────────────────────────▶ example-authorization-server
+```
+
+## Authorization server and client
+
+In the root of the repository:
+
+```sh
+./mvnw install -DskipTests
+./mvnw -pl easyssf-transmitter-spring-boot-examples/example-authorization-server spring-boot:run
+./mvnw -pl easyssf-transmitter-spring-boot-examples/example-oauth2-client spring-boot:run   # second terminal
+```
+
+Start the authorization server first: the client reads its OpenID Connect metadata and registers
+its stream when it starts (`Created SSF stream …`). The authorization server keeps everything in
+memory, so restart the client after you restarted the authorization server.
+
+1. Open <http://localhost:9001> and log in as `alice` / `alice` (or `bob` / `bob`). The page shows
+   the session of the authorization server (`sid`) and checks every few seconds whether its own
+   session still exists.
+2. Open the account page of the authorization server, <http://localhost:9000>, in another tab.
+3. **Log out** there. The authorization server sends a `session-revoked` event for that `sid`;
+   the client ends the session it started with it and the first tab goes back to the login.
+
+   ```
+   authorization server  Publishing …/caep/event-type/session-revoked for … session={format=opaque, id=gYxs…}: 1 stream(s)
+   client                Received SET 4faf5026-… (PUSH) with events [CaepSessionRevoked]
+   client                CaepSessionRevoked: terminated 1 session(s) of session gYxs…
+   ```
+4. Log in again and **change the password** on the account page. The authorization server sends
+   a `credential-change` event for the user; the client ends all sessions of that user, while
+   the session at the authorization server stays.
+
+   ```
+   client                CaepCredentialChange: terminated 1 session(s) of user alice
+   ```
+
+Logging out at the client logs out at the authorization server as well (OpenID Connect
+RP-Initiated Logout), which again sends `session-revoked`, for every other client of that session.
+
+## The authorization server
+
+What makes it a transmitter is configuration:
+
+```yaml
+easyssf:
+  transmitter:
+    issuer: ${spring.security.oauth2.authorizationserver.issuer}
+    events-supported: CaepSessionRevoked, CaepCredentialChange
+    authorization-schemes: urn:ietf:rfc:6749
+    receivers:
+      example-oauth2-client:               # a client of the authorization server, by its identifier
+        events: CaepSessionRevoked, CaepCredentialChange
+      example-audit-client:
+        events: CaepCredentialChange       # told about passwords, not about sessions
+        delivery-methods: poll
+        audience: https://audit.example
+    authorization-server:
+      configured-clients-only: true        # a client that is not named above is no receiver
+```
+
+The starter sees the authorization server and does the rest:
+
+- **One issuer and one key.** The transmitter metadata is at
+  `/.well-known/ssf-configuration` next to `/.well-known/openid-configuration`, and SETs are
+  signed with the key of the ID tokens. `/jwks` and `/oauth2/jwks` publish the same key.
+- **The receivers are the clients that are named.** `example-audit-client` is a second client
+  without users, a service that only wants to know about password changes: its stream can deliver
+  that one event, and only polled, whatever it asks for.
+- **A receiver calls with a token of its own.** A client gets an access token with the client credentials
+  grant and manages its stream with it: `ssf.manage` allows everything, `ssf.read` only to read
+  the configuration and the status of its streams and to poll. A token with neither scope is
+  answered with 403, and a token a user got for the client is refused whatever its scopes. The
+  receiver is named by its client identifier, which is also the `aud` of its SETs.
+- **The endpoints are let through** by a security filter chain of their own; the filter chains
+  of the authorization server do not know them.
+
+What stays with the application is to say when something happened, in
+[`SecurityEvents`](example-authorization-server/src/main/java/org/easyssf/examples/authorizationserver/SecurityEvents.java):
+
+```java
+@EventListener
+void sessionEnded(HttpSessionDestroyedEvent event) {
+    // ...
+    this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", ...),
+            SsfSubject.from(SsfSubjectIdentifiers.complex(
+                    SsfSubjectIdentifiers.issSub(this.transmitter.getIssuer(), username),
+                    SsfSubjectIdentifiers.opaque(sid(event.getId())))));
+}
+```
+
+The subjects are named as the ID tokens name them, the user by `iss` and `sub` and the session by
+`sid`, so a client finds its session without a mapping. The authorization server computes `sid` as
+the SHA-256 hash of the session identifier; `SecurityEvents.sid` does the same.
+
+`curl` shows the transmitter without the client:
+
+```sh
+curl -s localhost:9000/.well-known/ssf-configuration | jq .
+
+TOKEN=$(curl -s -u example-oauth2-client:example-oauth2-client-secret localhost:9000/oauth2/token \
+    -d grant_type=client_credentials -d scope=ssf.manage | jq -r .access_token)
+curl -s localhost:9000/streams -H "Authorization: Bearer $TOKEN" | jq .
+
+# a token to read with sees the streams and creates none
+READ=$(curl -s -u example-oauth2-client:example-oauth2-client-secret localhost:9000/oauth2/token \
+    -d grant_type=client_credentials -d scope=ssf.read | jq -r .access_token)
+curl -s -o /dev/null -w '%{http_code}\n' localhost:9000/streams -H "Authorization: Bearer $READ"            # 200
+curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:9000/streams -H "Authorization: Bearer $READ" \
+    -H 'Content-Type: application/json' -d '{"delivery":{"method":"urn:ietf:rfc:8936"}}'                    # 403
+```
+
+### The client registration
+
+The authorization server has one client, registered as a confidential OpenID Connect relying
+party would be
+([`application.yaml`](example-authorization-server/src/main/resources/application.yaml)):
+
+- the secret is stored as a bcrypt hash, and the client authenticates with `client_secret_basic`;
+- `authorization_code` with **PKCE required** and `refresh_token` for the login of users,
+  `client_credentials` for the stream;
+- one exact redirect URI and one post-logout redirect URI;
+- the scopes `openid` and `profile` for the login, with the claims of `profile` in the ID token
+  ([`IdTokenConfiguration`](example-authorization-server/src/main/java/org/easyssf/examples/authorizationserver/IdTokenConfiguration.java)),
+  and `ssf.read` and `ssf.manage` for the client itself;
+- access tokens live five minutes, refresh tokens are not reused.
+
+The same client logs users in and is the receiver, on purpose: the events are about the sessions
+this client has, and its client identifier is what the SETs are addressed to. The price is that a
+login could ask for `ssf.manage` as well; the transmitter refuses such a token, as it is the
+user's and not the client's.
+
+## The client
+
+It contains no SSF code. `spring.security.oauth2.client.*` logs users in, with the registration
+spelled out (authentication method, grant type, redirect URI, the scopes `openid` and `profile`)
+and everything about the provider read from its OpenID Connect metadata;
+`easyssf.receiver.*` names the authorization server as the transmitter, lets the application
+create a PUSH stream with a token of the same client, and says which events end sessions. See
+[`application.yaml`](example-oauth2-client/src/main/resources/application.yaml).
+
+## Several tenants
+
+`example-multi-tenant-transmitter` is one application whose tenants are each a transmitter: an
+issuer below a path of its own, a signing key of its own, receivers of its own. The tenants are
+neither beans nor configuration. They are kept in the
+[`TenantDirectory`](example-multi-tenant-transmitter/src/main/java/org/easyssf/examples/multitenant/TenantDirectory.java),
+which is the two things the starter asks with the issuer of a request:
+
+- `SsfTransmitterResolver`: which transmitter is that? A tenant is served from the moment it is
+  in the directory, and no longer when it is gone. No route and no security rule is added for it.
+- `SsfReceiverAuthenticator`: which receiver **of that tenant** is calling? The token of a
+  receiver of one tenant is no token at another.
+
+The transmitters share the stores, the queue and the pusher the starter provides; each of these
+is asked with the issuer, so the tenants do not meet in them.
+
+```sh
+./mvnw -pl easyssf-transmitter-spring-boot-examples/example-multi-tenant-transmitter spring-boot:run
+```
+
+It starts with the tenants `acme` and `globex`, whose receivers have the tokens `acme-token` and
+`globex-token`.
+
+```sh
+B=localhost:9002
+
+# every tenant is a transmitter of its own
+curl -s $B/.well-known/ssf-configuration/tenants/acme | jq '{issuer, jwks_uri, configuration_endpoint}'
+curl -s $B/.well-known/ssf-configuration/tenants/globex | jq .issuer
+
+# the receiver of acme creates its stream; at globex its token is refused
+STREAM=$(curl -s $B/tenants/acme/streams -H 'Authorization: Bearer acme-token' \
+    -H 'Content-Type: application/json' -d '{"delivery":{"method":"urn:ietf:rfc:8936"}}' | jq -r .stream_id)
+curl -s -o /dev/null -w '%{http_code}\n' $B/tenants/globex/streams -H 'Authorization: Bearer acme-token'   # 401
+
+# something happens to a user of acme: the receivers of acme learn of it, signed with the key of acme
+curl -s -X POST $B/admin/tenants/acme/users/alice/revoke-sessions | jq .
+curl -s $B/tenants/acme/poll/$STREAM -H 'Authorization: Bearer acme-token' \
+    -H 'Content-Type: application/json' -d '{}' \
+    | jq '.sets[] | split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson'
+
+# a tenant is added while the application runs, and is a transmitter at once
+curl -s -X POST $B/admin/tenants/initech | jq .          # shows the token of its receiver, once
+curl -s $B/.well-known/ssf-configuration/tenants/initech | jq .issuer
+
+# and removed: its streams go with it, its endpoints are gone
+curl -s -X DELETE $B/admin/tenants/initech
+curl -s -o /dev/null -w '%{http_code}\n' $B/.well-known/ssf-configuration/tenants/initech           # 404
+```
+
+`/admin/tenants` is open to everybody and the first two tokens can be guessed, because this is a
+demo. An application would keep the tenants in a database, look them up there in `resolve` (and
+cache them, it is called for every request), and authenticate the receivers of a tenant with what
+that tenant has for them, OAuth 2.0 clients for example.
+
+## Without TLS
+
+All applications use `http://localhost`. SSF requires https; easyssf makes the one exception a
+developer needs: a transmitter whose issuer is an `http` URL of a loopback address, which pushes to
+`http` URLs of loopback addresses and to no other without TLS, and a receiver that accepts such a
+transmitter. For anything but `localhost` both need https.
+
+Both run on `localhost`, where cookies do not tell ports apart: each application names its
+session cookie (`server.servlet.session.cookie.name`), or one login would end the other.

@@ -1,0 +1,18 @@
+server:
+  port: 9002
+
+spring:
+  application:
+    name: example-multi-tenant-transmitter
+
+example:
+  # where the receivers reach the application: the issuer of a tenant is this and /tenants/<name>
+  base-url: ${BASE_URL:http://localhost:9002}
+  # the tenants the application starts with; more are added with POST /admin/tenants/<name>
+  tenants: acme, globex
+
+# nothing under easyssf.transmitter: that would describe one transmitter, and here are many
+
+logging:
+  level:
+    org.easyssf: debug

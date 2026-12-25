@@ -83,6 +83,25 @@ The notable changes of every release. The section of a version is the text of it
   the types of `easyssf-core` from the producing side before 1.0 and passes the transmitter plans
   of the OpenID conformance suite. It is built with the project and not released to Maven Central;
   nothing published changes.
+- **A Spring Boot starter for that transmitter, not published either.**
+  [`easyssf-transmitter-spring-boot-starter`](easyssf-transmitter-spring-boot-starter) makes a
+  Spring Boot application a transmitter with `easyssf.transmitter.issuer` and a receiver under
+  `easyssf.transmitter.receivers.*`: the endpoints are served with Spring MVC, let through by
+  Spring Security, and events are published through the `SsfTransmitter` bean. It passes the
+  transmitter plans of the conformance suite as well
+  ([`easyssf-transmitter-spring-boot-conformance-tests`](easyssf-transmitter-spring-boot-conformance-tests)).
+  In an application that is a Spring Authorization Server its clients are the receivers and its
+  key signs the SETs;
+  [`easyssf-transmitter-spring-boot-examples`](easyssf-transmitter-spring-boot-examples) has such an
+  authorization server and an OAuth 2.0 client that ends its sessions on its events, and an
+  application with a transmitter for each of its tenants, which come and go while it runs.
+  Receivers have read or manage access after the scopes `ssf.read` and `ssf.manage` of the CAEP
+  Interoperability Profile, and access tokens bound to a client certificate (RFC 8705) or to a
+  key (DPoP, RFC 9449) are accepted from their holder only.
+  A receiver can be registered with what it may have: its events and delivery methods, where it
+  may be pushed to, and the legacy profile `SSE_CAEP` for receivers of the drafts.
+  A receiver can also be a client of another authorization server than the application, named by
+  issuer and client or by a Spring Security client registration.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

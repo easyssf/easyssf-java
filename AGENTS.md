@@ -34,6 +34,7 @@ Maven multi-module build, Java 21, group id `org.easyssf`. Modules, in dependenc
 | `easyssf-receiver-spring-boot-conformance-tests` | The Spring Boot receiver under test and the four plan tests, not published | starter, test-conformance-receiver |
 | `easyssf-transmitter-spring-boot-autoconfigure` | Properties, auto-configuration, the endpoints of the transmitter in Spring MVC and their security filter chain, Spring Authorization Server as the transmitter; not published | transmitter, Spring Boot 4.2, Spring Security 7.2 |
 | `easyssf-transmitter-spring-boot-starter` | Only the dependency and a `package-info.java`; not published | transmitter autoconfigure |
+| `easyssf-transmitter-spring-boot-examples` | A Spring Authorization Server as the transmitter and an OAuth 2.0 client that receives its events, and an application with a transmitter per tenant; not published | transmitter starter, receiver starter |
 | `easyssf-transmitter-spring-boot-conformance-tests` | The Spring Boot transmitter under test and the four plan tests, not published | transmitter starter, test-conformance-transmitter |
 
 The Spring Boot modules are the reference integration; the receiver library is what other

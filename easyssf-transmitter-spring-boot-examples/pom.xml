@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.easyssf</groupId>
+        <artifactId>easyssf-parent</artifactId>
+        <version>0.10.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>easyssf-transmitter-spring-boot-examples</artifactId>
+    <name>easyssf-transmitter-spring-boot-examples</name>
+    <description>Example applications with a Spring Authorization Server as the SSF transmitter</description>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>example-authorization-server</module>
+        <module>example-oauth2-client</module>
+        <module>example-multi-tenant-transmitter</module>
+    </modules>
+
+    <properties>
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+
+</project>
