@@ -5,6 +5,7 @@ import java.time.InstantSource;
 import java.util.Locale;
 import java.util.concurrent.Executor;
 
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
@@ -140,11 +141,14 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     @Override
     public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
         SsfAssert.notNull(stream, "stream must not be null");
+        // the event that tells of a status goes out whatever the status is (SSF 1.0,
+        // section 8.1.5); anything else waits for a paused stream to be enabled
+        boolean due = stream.isEnabled() || SsfEventTypes.SSF_STREAM_UPDATED.equals(eventType);
         this.store.enqueue(SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
             .container(stream.receiver())
-            .status(stream.isEnabled() ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
+            .status(due ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
             .build());
-        if (stream.isPush() && stream.isEnabled()) {
+        if (stream.isPush() && due) {
             wake();
         }
     }
@@ -179,9 +183,12 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         this.store.discardQueued(owner.withKind(SsfOutboxKinds.POLL));
     }
 
+    /**
+     * Has what was just queued pushed: at once, or when the transaction it was queued in
+     * has committed, as the entry is not there for the drainer before.
+     */
     private void wake() {
         if (this.pushDrainer != null) {
-            this.pushDrainer.wake();
         }
     }
 

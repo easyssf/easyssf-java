@@ -141,10 +141,11 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     public String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload) {
         SsfAssert.notNull(stream, "stream must not be null");
-        if (stream.isDisabled()) {
+        String resolved = SsfEventTypes.resolve(eventType);
+        // a disabled stream gets nothing, but for the event that says it was disabled
+        if (stream.isDisabled() && !SsfEventTypes.SSF_STREAM_UPDATED.equals(resolved)) {
             return null;
         }
-        String resolved = SsfEventTypes.resolve(eventType);
         if (SsfEventTypes.SSF_STREAM_VERIFICATION.equals(resolved)) {
             this.metrics.verificationRequested(this.issuer, stream.receiver());
         }

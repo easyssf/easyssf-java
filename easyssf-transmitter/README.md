@@ -99,6 +99,7 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 |---|---|---|
 | `SsfTransmitter` | One issuer: its settings, metadata and keys, and `publish` | |
 | `SsfStreamReaderService`, `SsfStreamManagementService`, one default implementation | The operations of the stream management API without HTTP: reading configuration and status, and everything that changes a stream | |
+| `SsfStreamAdministrationService`, the same implementation | What the application does with the streams of all receivers; tells a receiver of a status with a stream updated event | |
 | `SsfPollService`, default implementation (`delivery.poll`) | Answers the poll requests of receivers from the outbox, at once | hold requests (long polling), count what is fetched |
 | `SsfEventDispatcher` | Gets an event to the streams it is for: which streams, and a signed SET for each, handed to the delivery | |
 | `SsfSetDelivery`, `SsfOutboxSetDelivery` | Sees that a signed SET reaches its receiver; the default writes it into the outbox and pushes from there | deliver through a message broker, see [Delivery](#delivery) |
@@ -244,6 +245,16 @@ long entries may wait and are kept. A polled SET nobody fetched is given up afte
 - **Change data capture.** `SsfOutboxSetDelivery.builder(...).pushDrainerEnabled(false)` writes the
   entries and pushes nothing; something else reads the table and carries them on.
 
+## Administering streams
+
+`streamManagementService()` is what a receiver does with its own stream, behind the endpoints.
+`streamAdministrationService()` is what the application does with the streams of all receivers:
+`getEventStreams()`, `updateStatus(streamId, status, reason)`, `deleteStream(streamId)` and
+`sendVerification(streamId)`. A status the transmitter changes by itself is told to the receiver
+with a stream updated event (SSF 1.0, section 8.1.5). That event goes out whatever the status is:
+a paused stream gets it while everything else is held, a disabled stream gets it and nothing
+else, pushed or with its next poll. A receiver that changes its status itself is not told.
+
 ## Changing the signing key
 
 A SET is signed when it is queued and may wait for days, and a receiver finds the key of a SET by
@@ -307,6 +318,9 @@ in which several instances get the same keys, and change them together.
   `NimbusSsfSetVerifier` of the receiver.
 - `SsfTransmitterEndpointsTests`, `SsfPushDeliveryTests`: the protocol without HTTP.
 - `SsfTransmitterMetricsTests`: what is counted and timed.
+- `SsfStreamAdministrationTests`: what the application does with streams, and the stream updated
+  event. `SsfSetSignerRotationTests`: a SET is verified with the key it names after the key
+  changed. `SsfPackageDependencyTests`: the packages depend on each other one way.
 - `SsfOutboxStoreContract` with `InMemorySsfOutboxStoreTests`, `SsfOutboxDrainerTests`,
   `SsfOutboxBackoffTests`: what every outbox store has to do, and claiming, retrying, putting off,
   giving up and tidying with a clock the test moves.

@@ -3,6 +3,7 @@ package org.easyssf.transmitter.delivery.push;
 import java.net.URI;
 import java.time.Duration;
 
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxDelivery;
@@ -63,13 +64,15 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         if (stream == null || (entry.container() != null && !entry.container().equals(stream.receiver()))) {
             return orphaned(entry, "the stream is gone");
         }
-        if (stream.isDisabled()) {
+        // the event that tells of a status goes to a paused and a disabled stream too
+        boolean aboutStatus = SsfEventTypes.SSF_STREAM_UPDATED.equals(entry.type());
+        if (stream.isDisabled() && !aboutStatus) {
             return orphaned(entry, "the stream is disabled");
         }
         if (!stream.isPush()) {
             return orphaned(entry, "the stream is not pushed to");
         }
-        if (!stream.isEnabled()) {
+        if (!stream.isEnabled() && !aboutStatus) {
             return SsfOutboxDelivery.settled(SsfOutboxResult.defer(PAUSED_DELAY, "the stream is paused"));
         }
         URI endpoint = stream.configuration().deliveryEndpointUrl();

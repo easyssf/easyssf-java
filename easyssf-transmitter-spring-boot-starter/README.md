@@ -156,9 +156,6 @@ public void disable(String userId) {
 }                                                            // one commit for both
 ```
 
-The event is queued if and only if the change is stored. It is pushed after the commit, by the
-next look through the outbox, which is up to `outbox.interval` later; outside of a transaction it
-is pushed at once.
 
 A `SsfJdbcDialect` bean replaces the SQL that differs between databases, and a bean of a store
 replaces that store. The receivers stay in memory unless `jdbc.store-receivers=true`: then the
@@ -191,6 +188,19 @@ metrics. `management.health.easyssf-transmitter.enabled=false` switches it off.
 **Several instances**: with the outbox in the database one instance at a time delivers, in turns.
 `outbox.parallel=true` lets all of them deliver at once, each to streams of its own; see
 [Several nodes that deliver at the same time](../easyssf-transmitter-jdbc/README.md#several-nodes-that-deliver-at-the-same-time).
+
+## Administering streams
+
+A receiver manages its stream through the endpoints. The application manages the streams of all
+receivers through `SsfTransmitter.streamAdministrationService()`: look at them, pause, disable and
+enable one, delete one, send a verification event. A status the application changes is told to
+the receiver with a stream updated event (SSF 1.0, section 8.1.5), also to a stream that was just
+paused or disabled, which gets nothing else:
+
+```java
+transmitter.streamAdministrationService()
+    .updateStatus(streamId, SsfStreamStatus.PAUSED, "maintenance until 14:00 UTC");
+```
 
 ## Changing the signing key
 

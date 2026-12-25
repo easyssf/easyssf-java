@@ -1,0 +1,64 @@
+package org.easyssf.transmitter.stream;
+
+import java.util.List;
+import java.util.Optional;
+
+import org.easyssf.core.stream.SsfStreamStatus;
+
+/**
+ * What the application itself does with the streams of a transmitter, as opposed to what
+ * a receiver does with its own through the stream management API: look at all of them,
+ * pause, disable and enable one, delete one, have one verified. This is for whoever
+ * operates the transmitter, an administration console or a job; it is not behind the
+ * endpoints and asks for no receiver.
+ *
+ * <p>
+ * A status the transmitter changes by itself is told to the receiver with a stream
+ * updated event (SSF 1.0, section 8.1.5), which this does. The event reaches the receiver
+ * of a stream that was paused or disabled by it as well: it is the one event such a
+ * stream still gets.
+ */
+public interface SsfStreamAdministrationService {
+
+    /**
+     * @return all streams of the transmitter, of every receiver
+     */
+    List<SsfEventStream> getEventStreams();
+
+    /**
+     * @param streamId the identifier of a stream
+     * @return the stream, empty if the transmitter has none with that identifier
+     */
+    Optional<SsfEventStream> findEventStream(String streamId);
+
+    /**
+     * Changes the status of a stream and tells its receiver with a stream updated event
+     * (SSF 1.0, section 8.1.5). A stream that has the status already is left as it is and
+     * no event is sent.
+     * @param streamId the identifier of the stream
+     * @param status {@code enabled}, {@code paused} or {@code disabled}
+     * @param reason why, for the receiver to read; may be {@code null}
+     * @return the status of the stream now
+     * @throws SsfTransmitterException if there is no such stream or the status is none
+     */
+    SsfStreamStatus updateStatus(String streamId, String status, String reason);
+
+    /**
+     * Deletes a stream, with what waits for it and what its receiver registered. The
+     * receiver is not told: there is no event for it, its next request for the stream is
+     * answered with 404.
+     * @param streamId the identifier of the stream
+     * @throws SsfTransmitterException if there is no such stream
+     */
+    void deleteStream(String streamId);
+
+    /**
+     * Sends a verification event to a stream that its receiver did not ask for, to see
+     * that the stream delivers (SSF 1.0, section 8.1.4.1: a transmitter may send one at
+     * any time). It has no {@code state}.
+     * @param streamId the identifier of the stream
+     * @throws SsfTransmitterException if there is no such stream
+     */
+    void sendVerification(String streamId);
+
+}

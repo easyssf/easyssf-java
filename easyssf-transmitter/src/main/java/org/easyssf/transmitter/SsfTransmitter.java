@@ -38,6 +38,7 @@ import org.easyssf.transmitter.stream.DefaultSsfStreamService;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfStreamAdministrationService;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamManagementService;
 import org.easyssf.transmitter.stream.SsfStreamReaderService;
@@ -156,6 +157,15 @@ public class SsfTransmitter implements AutoCloseable {
      * delete, status, subjects and verification
      */
     public SsfStreamManagementService streamManagementService() {
+        return this.streamService;
+    }
+
+    /**
+     * @return what the application itself does with the streams of this transmitter: look
+     * at all of them, pause, disable, enable and delete one, which the receiver is told
+     * with a stream updated event
+     */
+    public SsfStreamAdministrationService streamAdministrationService() {
         return this.streamService;
     }
 

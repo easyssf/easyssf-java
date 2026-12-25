@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
@@ -103,10 +104,12 @@ public class DefaultSsfPollService implements SsfPollService {
             maxEvents = Math.min(number.intValue(), this.settings.maxPollEvents());
         }
         Map<String, String> sets = new LinkedHashMap<>();
-        if (stream.isEnabled()) {
-            this.outboxStore.findPending(owner, maxEvents)
-                .forEach((entry) -> sets.put(entry.correlationId(), entry.payload()));
-        }
+        // a stream that is paused or disabled hands out the event that says so and
+        // nothing else (SSF 1.0, section 8.1.5); what else waits for it is held
+        this.outboxStore.findPending(owner, maxEvents)
+            .stream()
+            .filter((entry) -> stream.isEnabled() || SsfEventTypes.SSF_STREAM_UPDATED.equals(entry.type()))
+            .forEach((entry) -> sets.put(entry.correlationId(), entry.payload()));
         this.metrics.polled(this.settings.issuer(), stream.receiver(), sets.size(), settled, rejected);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("sets", sets);

@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
@@ -36,7 +37,8 @@ import org.slf4j.LoggerFactory;
  * {@link org.easyssf.transmitter.receiver.SsfReceiverRegistration}, and tells the
  * {@link SsfStreamDispatch dispatcher} when a stream changes.
  */
-public class DefaultSsfStreamService implements SsfStreamManagementService, SsfStreamReaderService {
+public class DefaultSsfStreamService
+        implements SsfStreamManagementService, SsfStreamReaderService, SsfStreamAdministrationService {
 
     private static final Logger logger = LoggerFactory.getLogger(DefaultSsfStreamService.class);
 
@@ -187,13 +189,26 @@ public class DefaultSsfStreamService implements SsfStreamManagementService, SsfS
 
     @Override
     public SsfStreamStatus updateStatus(String receiver, String streamId, String status, String reason) {
+        // asked for by the receiver, which knows of it: no stream updated event
+        return setStatus(() -> getEventStream(receiver, streamId), status, reason, false).status();
+    }
+
+    /**
+     * @param byTransmitter whether the transmitter changes the status by itself, which
+     * the receiver is told with a stream updated event (SSF 1.0, section 8.1.5)
+     */
+    private SsfEventStream setStatus(Supplier<SsfEventStream> find, String status, String reason,
+            boolean byTransmitter) {
         if (status == null || !STATUSES.contains(status)) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "status must be one of " + STATUSES);
         }
         this.streamChangeLock.lock();
         SsfEventStream changed;
         try {
-            SsfEventStream stream = getEventStream(receiver, streamId);
+            SsfEventStream stream = find.get();
+            if (byTransmitter && status.equals(stream.status().status())) {
+                return stream;
+            }
             changed = stream.toBuilder()
                 .status(status, reason)
                 .metadata(stream.metadata().withUpdatedAt(this.clock.instant()))
@@ -204,8 +219,53 @@ public class DefaultSsfStreamService implements SsfStreamManagementService, SsfS
             this.streamChangeLock.unlock();
         }
         logger.info("Stream " + changed.streamId() + " is " + status);
+        // first what waits is held or dropped, then the event about it is sent: it is
+        // the one event a paused or disabled stream still gets
         this.dispatcher.streamChanged(changed);
-        return changed.status();
+        if (byTransmitter) {
+            SsfStreamEvent updated = SsfStreamEvent.updated(status, reason);
+            this.dispatcher.dispatch(changed, updated.eventType(), SsfSubjectIdentifiers.opaque(changed.streamId()),
+                    updated.payload());
+            logger.debug("SsfStreamUpdated: sent to stream " + changed.streamId());
+        }
+        return changed;
+    }
+
+    // ---- what the application does with the streams
+
+    @Override
+    public List<SsfEventStream> getEventStreams() {
+        return this.streamStore.findAll(this.settings.issuer());
+    }
+
+    @Override
+    public Optional<SsfEventStream> findEventStream(String streamId) {
+        return (streamId != null) ? this.streamStore.find(this.settings.issuer(), streamId) : Optional.empty();
+    }
+
+    private SsfEventStream existing(String streamId) {
+        return findEventStream(streamId)
+            .orElseThrow(() -> new SsfTransmitterException(Reason.NOT_FOUND, "The transmitter has no such stream"));
+    }
+
+    @Override
+    public SsfStreamStatus updateStatus(String streamId, String status, String reason) {
+        return setStatus(() -> existing(streamId), status, reason, true).status();
+    }
+
+    @Override
+    public void deleteStream(String streamId) {
+        SsfEventStream stream = existing(streamId);
+        deleteStream(stream.receiver(), stream.streamId());
+    }
+
+    @Override
+    public void sendVerification(String streamId) {
+        SsfEventStream stream = existing(streamId);
+        SsfStreamEvent verification = SsfStreamEvent.verification(null);
+        this.dispatcher.dispatch(stream, verification.eventType(), SsfSubjectIdentifiers.opaque(stream.streamId()),
+                verification.payload());
+        logger.debug("SsfStreamVerification: sent to stream " + stream.streamId());
     }
 
     @Override
