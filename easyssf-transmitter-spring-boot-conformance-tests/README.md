@@ -9,6 +9,16 @@ Security. The suite plays the receiver. Not published.
 ./mvnw -o -pl easyssf-transmitter-spring-boot-conformance-tests -am -Pconformance test   # needs Docker
 ```
 
+The same plans against a transmitter that keeps its streams and its outbox in PostgreSQL, through
+the JDBC stores, and against one that delivers as several instances at once would:
+
+```sh
+./mvnw -o -pl easyssf-transmitter-spring-boot-conformance-tests -Pconformance test -Deasyssf.conformance.store=postgresql
+./mvnw -o -pl easyssf-transmitter-spring-boot-conformance-tests -Pconformance test -Deasyssf.conformance.store=postgresql -Deasyssf.conformance.parallel=true
+```
+
+PostgreSQL is started for the run and its tables are dropped before every module.
+
 - `CtsTransmitterApplication` is the transmitter under test. It is configured with
   `easyssf.transmitter.*` alone and adds the two things the suite needs: a `SsfSetPusher` that
   trusts the certificate of the suite, and CAEP events published when a verification is

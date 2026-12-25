@@ -4,6 +4,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import org.easyssf.test.conformance.ConformanceApiClient.PlanModule;
@@ -12,6 +18,7 @@ import org.easyssf.test.conformance.transmitter.AbstractTransmitterConformanceTe
 import org.junit.jupiter.api.AfterAll;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
@@ -21,6 +28,13 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
  * {@link CtsTransmitterApplication}. Every module gets the application started anew,
  * which is a transmitter without streams, with the same issuer and the same signing key:
  * the key is a file the property {@code easyssf.transmitter.signing.jwk-location} names.
+ *
+ * <p>
+ * The transmitter keeps its streams and its outbox in memory. With the system property
+ * {@code easyssf.conformance.store=postgresql} it keeps them in a PostgreSQL that is
+ * started for the run, through the JDBC stores, and its tables are dropped before every
+ * module; {@code easyssf.conformance.parallel=true} lets it deliver as several instances
+ * at once would, without the lock.
  */
 abstract class SpringTransmitterConformanceTest extends AbstractTransmitterConformanceTest {
 
@@ -61,7 +75,7 @@ abstract class SpringTransmitterConformanceTest extends AbstractTransmitterConfo
     @Override
     protected void beforeModule(ConformanceSuite suite, PlanModule module) {
         stop();
-        this.application = new SpringApplicationBuilder(CtsTransmitterApplication.class)
+        this.application = new SpringApplicationBuilder(CtsTransmitterApplication.class).properties(storeProperties())
             .initializers(
                     (context) -> context.getBeanFactory().registerSingleton("suiteSslContext", suite.sslContext()))
             .properties("server.port=" + transmitterPort(), "server.ssl.certificate=" + CERTIFICATE,
@@ -83,6 +97,59 @@ abstract class SpringTransmitterConformanceTest extends AbstractTransmitterConfo
             this.application.close();
             this.application = null;
         }
+    }
+
+    /**
+     * Where the transmitter keeps its state, as properties of the application.
+     */
+    private static String[] storeProperties() {
+        List<String> properties = new ArrayList<>();
+        if (Boolean.getBoolean("easyssf.conformance.parallel")) {
+            properties.add("easyssf.transmitter.outbox.parallel=true");
+        }
+        if (!"postgresql".equals(System.getProperty("easyssf.conformance.store"))) {
+            // in memory: the JDBC starter is on the class path for the other case only
+            properties.add("spring.autoconfigure.exclude="
+                    + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration");
+            return properties.toArray(String[]::new);
+        }
+        PostgreSQLContainer postgres = Database.postgres();
+        // a transmitter without streams for every module: the tables are created anew
+        try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+                postgres.getPassword()); Statement statement = connection.createStatement()) {
+            for (String table : List.of("EASYSSF_OUTBOX", "EASYSSF_OUTBOX_LOCK", "EASYSSF_STREAM",
+                    "EASYSSF_STREAM_SUBJECT", "EASYSSF_RECEIVER")) {
+                statement.execute("DROP TABLE IF EXISTS " + table);
+            }
+        }
+        catch (SQLException ex) {
+            throw new IllegalStateException("Could not empty the database of the transmitter", ex);
+        }
+        properties.add("spring.datasource.url=" + postgres.getJdbcUrl());
+        properties.add("spring.datasource.username=" + postgres.getUsername());
+        properties.add("spring.datasource.password=" + postgres.getPassword());
+        properties.add("easyssf.transmitter.jdbc.initialize-schema=always");
+        return properties.toArray(String[]::new);
+    }
+
+    /**
+     * The database of a run, started when the first module asks for it and stopped by
+     * Testcontainers when the tests are over.
+     */
+    private static final class Database {
+
+        private static PostgreSQLContainer postgres;
+
+        // a lock rather than a synchronized method is not needed here: the modules of a
+        // plan run one after another
+        static PostgreSQLContainer postgres() {
+            if (postgres == null) {
+                postgres = new PostgreSQLContainer("postgres:18.4");
+                postgres.start();
+            }
+            return postgres;
+        }
+
     }
 
     private static Path writeSigningKey() {
