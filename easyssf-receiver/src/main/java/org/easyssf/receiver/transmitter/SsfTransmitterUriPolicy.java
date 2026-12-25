@@ -1,8 +1,8 @@
 package org.easyssf.receiver.transmitter;
 
-import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
+
+import org.easyssf.core.support.SsfUris;
 
 /**
  * What the issuer of a transmitter and the endpoints it publishes must look like. SSF
@@ -98,49 +98,7 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
      * {@code 127.} is not: it resolves wherever its owner points it.
      */
     public static boolean isLoopback(URI uri) {
-        String host = uri.getHost();
-        if (host == null) {
-            return false;
-        }
-        host = host.toLowerCase();
-        return host.equals("localhost") || host.endsWith(".localhost") || isIpv4Loopback(host) || isIpv6Loopback(host);
-    }
-
-    /**
-     * A bracketed IPv6 literal (RFC 3986, section 3.2.2), parsed without a lookup: only a
-     * literal is handed to {@link InetAddress}, a name would be resolved through DNS.
-     */
-    private static boolean isIpv6Loopback(String host) {
-        if (!host.startsWith("[") || !host.endsWith("]")) {
-            return false;
-        }
-        try {
-            return InetAddress.getByName(host).isLoopbackAddress();
-        }
-        catch (UnknownHostException ex) {
-            return false;
-        }
-    }
-
-    /**
-     * A dotted-quad IPv4 address with 127 as the first octet, nothing else: neither a
-     * name such as {@code 127.attacker.example} nor a shorthand such as {@code 127.1}.
-     */
-    private static boolean isIpv4Loopback(String host) {
-        if (!host.startsWith("127.")) {
-            return false;
-        }
-        String[] octets = host.split("\\.", -1);
-        if (octets.length != 4) {
-            return false;
-        }
-        for (String octet : octets) {
-            if (octet.isEmpty() || octet.length() > 3 || !octet.chars().allMatch(Character::isDigit)
-                    || Integer.parseInt(octet) > 255) {
-                return false;
-            }
-        }
-        return true;
+        return SsfUris.isLoopback(uri);
     }
 
 }

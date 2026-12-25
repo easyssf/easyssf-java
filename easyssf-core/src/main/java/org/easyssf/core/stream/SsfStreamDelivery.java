@@ -127,20 +127,24 @@ public record SsfStreamDelivery(String method, URI endpointUrl, String authoriza
      * @return the delivery method, {@code null} if it is not one this library knows
      */
     public SsfDeliveryMethod deliveryMethod() {
-        for (SsfDeliveryMethod deliveryMethod : SsfDeliveryMethod.values()) {
-            if (deliveryMethod.uri().equals(this.method)) {
-                return deliveryMethod;
-            }
-        }
-        return null;
+        return SsfDeliveryMethod.fromUri(this.method);
     }
 
     public boolean isPush() {
-        return SsfDeliveryMethod.PUSH.uri().equals(this.method);
+        return deliveryMethod() == SsfDeliveryMethod.PUSH;
     }
 
     public boolean isPoll() {
-        return SsfDeliveryMethod.POLL.uri().equals(this.method);
+        return deliveryMethod() == SsfDeliveryMethod.POLL;
+    }
+
+    /**
+     * @return whether the method is named as the drafts before SSF 1.0 named it, see
+     * {@link SsfDeliveryMethod#legacyUri()}
+     */
+    public boolean hasLegacyMethod() {
+        SsfDeliveryMethod deliveryMethod = deliveryMethod();
+        return deliveryMethod != null && deliveryMethod.legacyUri().equals(this.method);
     }
 
     /**

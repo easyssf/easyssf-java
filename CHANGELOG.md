@@ -114,6 +114,14 @@ The notable changes of every release. The section of a version is the text of it
 - `SsfUnicode` in `easyssf-core` tells whether text is Unicode, without a surrogate that has no
   pair, and escapes such surrogates in a JSON document, see Fixed. `TestTransmitter.signSet(String)`
   signs the claims of a SET given as JSON text as they are, for a SET no JSON writer produces.
+- `SsfProfile` in `easyssf-core` names the version of the protocol two sides speak: `SSF_1_0`,
+  and `SSE_CAEP` for the drafts before it, which Apple Business Manager still uses.
+  `SsfDeliveryMethod.legacyUri()` and `fromUri` know the names the drafts had for push and poll,
+  and `SsfStreamDelivery.isPush()`, `isPoll()` and `deliveryMethod()` recognise them: a stream
+  configuration with a legacy name was neither push nor poll before.
+- `SsfUris.isLoopback` in `easyssf-core`: the loopback check of `SsfTransmitterUriPolicy`, which
+  still has it, for the transmitter as well. A transmitter may have an `http` issuer on a loopback
+  address, as a receiver already accepts one.
 
 ### Changed
 
