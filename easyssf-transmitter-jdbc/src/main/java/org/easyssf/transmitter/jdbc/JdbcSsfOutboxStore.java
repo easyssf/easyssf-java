@@ -24,6 +24,8 @@ import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The outbox in a table, {@code EASYSSF_OUTBOX} by default.
@@ -59,6 +61,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     private static final String TERMINAL = "('DELIVERED', 'DEAD_LETTER')";
 
     private static final String UNCLAIMED = "CLAIM_TOKEN = NULL, CLAIMED_UNTIL = NULL";
+
+    private static final Logger logger = LoggerFactory.getLogger(JdbcSsfOutboxStore.class);
 
     private static final SecureRandom random = new SecureRandom();
 
@@ -226,7 +230,10 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             }
             catch (SsfJdbcException ex) {
                 // two claims that wait for each other: the database ends one of them,
-                // which claims with its next round
+                // which claims with its next round. Said aloud, as a statement the
+                // database does not understand ends here as well
+                logger.warn(
+                        "Could not claim entries of the outbox, trying again with the next round: " + ex.getMessage());
                 return List.of();
             }
             if (taken == 0) {
