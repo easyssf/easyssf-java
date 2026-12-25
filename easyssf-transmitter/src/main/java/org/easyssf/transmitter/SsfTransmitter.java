@@ -24,6 +24,7 @@ import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxAdministration;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
 import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
@@ -90,6 +91,8 @@ public class SsfTransmitter implements AutoCloseable {
 
     private final SsfTransmitterMetrics metrics;
 
+    private final SsfOutboxAdministration outboxAdministration;
+
     private SsfTransmitter(Builder builder, SsfEventDispatcher dispatcher, boolean ownsDispatcher) {
         this.settings = builder.settings;
         this.signer = builder.signer;
@@ -106,6 +109,7 @@ public class SsfTransmitter implements AutoCloseable {
         this.pollService = (builder.pollService != null) ? builder.pollService
                 : new DefaultSsfPollService(this.settings, this.streamService, builder.outboxStore, builder.metrics);
         this.metrics = builder.metrics;
+        this.outboxAdministration = new SsfOutboxAdministration(builder.outboxStore, this.settings.issuer());
         this.metrics.transmitterStarted(this.settings.issuer(), builder.outboxStore);
     }
 
@@ -167,6 +171,14 @@ public class SsfTransmitter implements AutoCloseable {
      */
     public SsfStreamAdministrationService streamAdministrationService() {
         return this.streamService;
+    }
+
+    /**
+     * @return what waits in the outbox of this transmitter and what became of it, for
+     * whoever operates it: counts, the SETs that were given up, and trying them again
+     */
+    public SsfOutboxAdministration outboxAdministration() {
+        return this.outboxAdministration;
     }
 
     /**

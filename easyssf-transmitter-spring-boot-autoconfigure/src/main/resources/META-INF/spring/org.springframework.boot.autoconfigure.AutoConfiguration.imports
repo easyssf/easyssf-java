@@ -4,5 +4,6 @@ org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterJdbcAutoConfigur
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterMetricsAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterHealthAutoConfiguration
+org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterActuatorAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterEndpointsAutoConfiguration
 org.easyssf.transmitter.spring.boot.autoconfigure.SsfTransmitterEndpointsSecurityAutoConfiguration

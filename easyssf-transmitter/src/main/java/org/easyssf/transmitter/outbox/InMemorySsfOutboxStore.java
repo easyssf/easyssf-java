@@ -486,6 +486,45 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
+    public List<SsfOutboxEntry> findByStatus(String kind, String issuer, SsfOutboxStatus status, int limit) {
+        SsfAssert.hasText(kind, "kind must not be empty");
+        SsfAssert.notNull(status, "status must not be null");
+        this.lock.lock();
+        try {
+            return this.entries.values()
+                .stream()
+                .filter((entry) -> entry.kind().equals(kind) && matches(issuer, entry) && entry.status() == status)
+                .limit(Math.max(limit, 0))
+                .toList();
+        }
+        finally {
+            this.lock.unlock();
+        }
+    }
+
+    @Override
+    public int delete(String kind, Collection<String> ids) {
+        SsfAssert.hasText(kind, "kind must not be empty");
+        SsfAssert.notNull(ids, "ids must not be null");
+        this.lock.lock();
+        try {
+            int deleted = 0;
+            for (String id : ids) {
+                SsfOutboxEntry entry = this.entries.get(id);
+                if (entry != null && entry.kind().equals(kind)) {
+                    this.entries.remove(id);
+                    this.byCorrelationId.remove(Key.of(entry.ownedBy(), entry.correlationId()));
+                    deleted++;
+                }
+            }
+            return deleted;
+        }
+        finally {
+            this.lock.unlock();
+        }
+    }
+
+    @Override
     public Map<SsfOutboxStatus, Long> countByStatus(String kind, String issuer) {
         SsfAssert.hasText(kind, "kind must not be empty");
         this.lock.lock();

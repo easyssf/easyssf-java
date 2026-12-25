@@ -185,6 +185,21 @@ the outbox can be read, which is what a transmitter cannot work without, with on
 whose answer is kept for ten seconds. How much waits in the outbox is not health and is in the
 metrics. `management.health.easyssf-transmitter.enabled=false` switches it off.
 
+**The outbox for operators**: with the Actuator there is an endpoint `easyssfoutbox`, which nobody
+reaches unless the application exposes it (`management.endpoints.web.exposure.include`):
+
+```sh
+curl -s localhost:8080/actuator/easyssfoutbox | jq          # counts by status, and the SETs that were given up
+curl -s localhost:8080/actuator/easyssfoutbox/{id} | jq     # one entry
+curl -s -X POST localhost:8080/actuator/easyssfoutbox/{id}  # try it again, with all its attempts
+curl -s -X DELETE localhost:8080/actuator/easyssfoutbox/{id}
+```
+
+An entry is shown with its receiver, stream, `jti`, event type, attempts and the error of its last
+attempt as the receiver sent it, never with the SET itself. Trying again and removing change the
+outbox: expose the endpoint to operators only. `management.endpoint.easyssfoutbox.enabled=false`
+takes it away. In code the same is `SsfTransmitter.outboxAdministration()`.
+
 **Several instances**: with the outbox in the database one instance at a time delivers, in turns.
 `outbox.parallel=true` lets all of them deliver at once, each to streams of its own; see
 [Several nodes that deliver at the same time](../easyssf-transmitter-jdbc/README.md#several-nodes-that-deliver-at-the-same-time).

@@ -555,6 +555,37 @@ public abstract class SsfOutboxStoreContract {
     }
 
     @Test
+    public void entriesOfAStatusAreReadOldestFirstAndRemovedByAnOperator() {
+        SsfOutboxEntry refused = enqueue(ALICE, "a1");
+        SsfOutboxEntry gone = enqueue(BOB, "b1");
+        SsfOutboxEntry other = enqueue(new SsfOutboxOwner(SsfOutboxKinds.PUSH, "https://other.example", "alice"), "o1");
+        enqueue(ALICE, "a2");
+        claim("t1", 3);
+        this.store.markDeadLetter(refused.id(), "t1", "HTTP 400 invalid_request", true);
+        this.store.markDeadLetter(gone.id(), "t1", "the stream is gone", false);
+        this.store.markDeadLetter(other.id(), "t1", "refused", true);
+
+        List<SsfOutboxEntry> dead = this.store.findByStatus(SsfOutboxKinds.PUSH, ISSUER, SsfOutboxStatus.DEAD_LETTER,
+                10);
+        assertThat(correlationIds(dead)).containsExactly("a1", "b1");
+        assertThat(dead.get(0).lastError()).isEqualTo("HTTP 400 invalid_request");
+        assertThat(this.store.findByStatus(SsfOutboxKinds.PUSH, null, SsfOutboxStatus.DEAD_LETTER, 10)).hasSize(3);
+        assertThat(this.store.findByStatus(SsfOutboxKinds.PUSH, ISSUER, SsfOutboxStatus.DEAD_LETTER, 1)).hasSize(1);
+        assertThat(this.store.findByStatus(SsfOutboxKinds.PUSH, ISSUER, SsfOutboxStatus.DEAD_LETTER, 0)).isEmpty();
+        assertThat(this.store.findByStatus(SsfOutboxKinds.POLL, ISSUER, SsfOutboxStatus.DEAD_LETTER, 10)).isEmpty();
+        assertThat(correlationIds(this.store.findByStatus(SsfOutboxKinds.PUSH, ISSUER, SsfOutboxStatus.PENDING, 10)))
+            .containsExactly("a2");
+
+        // of another kind, or unknown: nothing happens
+        assertThat(this.store.delete(SsfOutboxKinds.POLL, List.of(refused.id()))).isZero();
+        assertThat(this.store.delete(SsfOutboxKinds.PUSH, List.of(refused.id(), "unknown"))).isEqualTo(1);
+        assertThat(this.store.find(refused.id())).isEmpty();
+        assertThat(this.store.find(gone.id())).isPresent();
+        // what was removed can be queued again
+        assertThat(enqueue(ALICE, "a1").status()).isEqualTo(SsfOutboxStatus.PENDING);
+    }
+
+    @Test
     public void entriesAreCountedByStatus() {
         SsfOutboxEntry delivered = enqueue(ALICE, "a1");
         claim("t1", 10);

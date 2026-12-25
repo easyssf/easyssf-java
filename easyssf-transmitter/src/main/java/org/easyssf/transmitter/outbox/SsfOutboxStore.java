@@ -212,6 +212,26 @@ public interface SsfOutboxStore {
     int requeue(String kind, Collection<String> ids);
 
     /**
+     * Reads entries in a status, for whoever operates the transmitter: the entries that
+     * were given up, with why.
+     * @param kind the kind of the entries
+     * @param issuer the issuer whose entries are meant, {@code null} for every issuer
+     * @param status the status of the entries
+     * @param limit how many entries to return at most; none for 0
+     * @return the entries, oldest first
+     */
+    List<SsfOutboxEntry> findByStatus(String kind, String issuer, SsfOutboxStatus status, int limit);
+
+    /**
+     * Removes entries, whatever their status: an operator has looked at them. An entry
+     * that is under way is removed as well; its delivery is not recorded then.
+     * @param kind the kind of the entries
+     * @param ids the identifiers of the entries
+     * @return how many were removed
+     */
+    int delete(String kind, Collection<String> ids);
+
+    /**
      * @param kind the kind of the entries
      * @param issuer the issuer whose entries are meant, {@code null} for every issuer
      * @return how many entries there are in each status; a status without entries is

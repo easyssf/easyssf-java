@@ -100,6 +100,7 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfTransmitter` | One issuer: its settings, metadata and keys, and `publish` | |
 | `SsfStreamReaderService`, `SsfStreamManagementService`, one default implementation | The operations of the stream management API without HTTP: reading configuration and status, and everything that changes a stream | |
 | `SsfStreamAdministrationService`, the same implementation | What the application does with the streams of all receivers; tells a receiver of a status with a stream updated event | |
+| `SsfOutboxAdministration` | The outbox of a transmitter for whoever operates it: counts, dead letters, retry, delete | |
 | `SsfPollService`, default implementation (`delivery.poll`) | Answers the poll requests of receivers from the outbox, at once | hold requests (long polling), count what is fetched |
 | `SsfEventDispatcher` | Gets an event to the streams it is for: which streams, and a signed SET for each, handed to the delivery | |
 | `SsfSetDelivery`, `SsfOutboxSetDelivery` | Sees that a signed SET reaches its receiver; the default writes it into the outbox and pushes from there | deliver through a message broker, see [Delivery](#delivery) |
@@ -254,6 +255,13 @@ long entries may wait and are kept. A polled SET nobody fetched is given up afte
 with a stream updated event (SSF 1.0, section 8.1.5). That event goes out whatever the status is:
 a paused stream gets it while everything else is held, a disabled stream gets it and nothing
 else, pushed or with its next poll. A receiver that changes its status itself is not told.
+
+## The outbox for operators
+
+`outboxAdministration()` shows the outbox of the transmitter: `counts(kind)`, `deadLetters(kind,
+limit)` with the error of the last attempt of each, `retry(kind, ids)` to queue entries anew with
+all their attempts, and `delete(kind, ids)`. An entry is a signed SET and may hold personal data;
+`toString()` of an entry leaves the SET out.
 
 ## Changing the signing key
 

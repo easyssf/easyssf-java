@@ -80,6 +80,13 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- The outbox as an Actuator endpoint -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-actuator</artifactId>
+            <optional>true</optional>
+        </dependency>
+
         <!-- Health indicator -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

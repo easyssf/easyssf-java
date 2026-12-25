@@ -500,6 +500,35 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
+    public List<SsfOutboxEntry> findByStatus(String kind, String issuer, SsfOutboxStatus status, int limit) {
+        SsfAssert.hasText(kind, "kind must not be empty");
+        SsfAssert.notNull(status, "status must not be null");
+        if (limit <= 0) {
+            return List.of();
+        }
+        List<Object> args = new ArrayList<>(List.of(kind, status.name()));
+        String issuerIs = "";
+        if (issuer != null) {
+            issuerIs = " AND ISSUER_KEY = ?";
+            args.add(SsfJdbcKeys.of(issuer));
+        }
+        return this.jdbc.query(
+                SELECT + this.table + " WHERE KIND = ? AND STATUS = ?" + issuerIs + " ORDER BY CREATED_AT, ID", limit,
+                JdbcSsfOutboxStore::entry, args.toArray());
+    }
+
+    @Override
+    public int delete(String kind, Collection<String> ids) {
+        SsfAssert.hasText(kind, "kind must not be empty");
+        SsfAssert.notNull(ids, "ids must not be null");
+        int deleted = 0;
+        for (String id : ids) {
+            deleted += this.jdbc.update("DELETE FROM " + this.table + " WHERE ID = ? AND KIND = ?", id, kind);
+        }
+        return deleted;
+    }
+
+    @Override
     public Map<SsfOutboxStatus, Long> countByStatus(String kind, String issuer) {
         SsfAssert.hasText(kind, "kind must not be empty");
         List<Object> args = new ArrayList<>(List.of(kind));
