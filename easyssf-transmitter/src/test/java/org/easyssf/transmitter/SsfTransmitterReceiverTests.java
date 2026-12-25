@@ -35,7 +35,7 @@ import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.test.TestTlsIdentity;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
-import org.easyssf.transmitter.delivery.JdkSsfSetPusher;
+import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.junit.jupiter.api.AfterEach;

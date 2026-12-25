@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.subject.SubjectCompatibilityMode;
@@ -94,20 +95,40 @@ public class SsfSetFactory {
      */
     public SsfEventToken create(String issuer, List<String> audience, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload, String txn) {
+        return create(SsfProfile.SSF_1_0, issuer, audience, eventType, subjectId, payload, txn);
+    }
+
+    /**
+     * A SET with one event in the shape of a profile. For {@link SsfProfile#SSE_CAEP}
+     * that is the SET of the drafts before SSF 1.0: no {@code sub_id} and no {@code txn},
+     * and the subject in the event, as the members of a complex subject, a simple subject
+     * as its {@code user}.
+     * @param profile the profile of the receiver the SET is for
+     * @param issuer the issuer of the transmitter, the {@code iss}
+     * @param audience the {@code aud}, left out if empty
+     * @param eventType the event type, as URI or alias
+     * @param subjectId the subject identifier (RFC 9493)
+     * @param payload the members of the event, {@code null} for none
+     * @param txn the transaction the SET belongs to, {@code null} for none
+     */
+    public SsfEventToken create(SsfProfile profile, String issuer, List<String> audience, String eventType,
+            Map<String, Object> subjectId, Map<String, Object> payload, String txn) {
+        SsfAssert.notNull(profile, "profile must not be null");
         SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.hasText(eventType, "eventType must not be empty");
         SsfAssert.notNull(subjectId, "subjectId must not be null");
-        boolean legacy = this.subjectCompatibilityMode == SubjectCompatibilityMode.LEGACY;
+        boolean sse = profile == SsfProfile.SSE_CAEP;
+        boolean legacy = sse || this.subjectCompatibilityMode == SubjectCompatibilityMode.LEGACY;
         String jti = this.idGenerator.get();
         // RFC 7519, section 2: a NumericDate is in seconds
         Instant iat = this.clock.instant().truncatedTo(ChronoUnit.SECONDS);
 
         Map<String, Object> event = new LinkedHashMap<>();
-        if (legacy) {
-            event.put("subject", subjectId);
-        }
         if (payload != null) {
             event.putAll(payload);
+        }
+        if (legacy) {
+            event.put("subject", sse ? sseSubject(subjectId) : subjectId);
         }
         Map<String, Object> events = Map.of(SsfEventTypes.resolve(eventType), event);
 
@@ -118,14 +139,34 @@ public class SsfSetFactory {
         if (audience != null && !audience.isEmpty()) {
             claims.put("aud", (audience.size() == 1) ? audience.get(0) : audience);
         }
-        if (txn != null) {
-            claims.put("txn", txn);
+        // the drafts had no transaction identifier
+        String transaction = sse ? null : txn;
+        if (transaction != null) {
+            claims.put("txn", transaction);
         }
         if (!legacy) {
             claims.put("sub_id", subjectId);
         }
         claims.put("events", events);
-        return new SsfEventToken(jti, issuer, iat, audience, events, legacy ? null : subjectId, txn, claims);
+        return new SsfEventToken(jti, issuer, iat, audience, events, legacy ? null : subjectId, transaction, claims);
+    }
+
+    /**
+     * The subject of an event of the legacy profile: the members of a complex subject
+     * side by side, and a simple subject as the {@code user}.
+     */
+    private static Map<String, Object> sseSubject(Map<String, Object> subjectId) {
+        Map<String, Object> subject = new LinkedHashMap<>();
+        if ("complex".equals(subjectId.get("format"))) {
+            subjectId.forEach((member, value) -> {
+                if (!"format".equals(member)) {
+                    subject.put(member, value);
+                }
+            });
+            return subject;
+        }
+        subject.put("user", subjectId);
+        return subject;
     }
 
 }

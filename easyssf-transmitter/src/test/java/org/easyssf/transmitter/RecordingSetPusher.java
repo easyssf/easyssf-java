@@ -4,7 +4,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import org.easyssf.transmitter.delivery.SsfSetPusher;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 
 /**
  * A pusher that sends nothing and remembers what it was asked to send.

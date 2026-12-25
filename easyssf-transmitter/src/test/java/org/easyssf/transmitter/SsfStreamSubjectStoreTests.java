@@ -56,7 +56,7 @@ class SsfStreamSubjectStoreTests {
     }
 
     private static SsfStreamConfiguration createStream(SsfTransmitter transmitter, String receiver) {
-        return transmitter.streamService()
+        return transmitter.streamManagementService()
             .createStream(receiver, SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
     }
 
@@ -78,7 +78,7 @@ class SsfStreamSubjectStoreTests {
     void subjectOfOneStreamIsNotThatOfAnother() {
         SsfStreamConfiguration first = createStream(this.acme, "first");
         createStream(this.acme, "second");
-        this.acme.streamService().addSubject("first", first.streamId(), USER);
+        this.acme.streamManagementService().addSubject("first", first.streamId(), USER);
         assertThat(published(this.acme, USER)).isEqualTo(1);
         assertThat(published(this.acme, SsfSubjectIdentifiers.email("other@example.com"))).isZero();
     }
@@ -87,7 +87,7 @@ class SsfStreamSubjectStoreTests {
     void subjectOfOneTenantIsNotThatOfAnother() {
         SsfStreamConfiguration stream = createStream(this.acme, "receiver");
         createStream(this.globex, "receiver");
-        this.acme.streamService().addSubject("receiver", stream.streamId(), USER);
+        this.acme.streamManagementService().addSubject("receiver", stream.streamId(), USER);
         assertThat(published(this.globex, USER)).isZero();
         assertThat(published(this.acme, USER)).isEqualTo(1);
     }
@@ -95,7 +95,7 @@ class SsfStreamSubjectStoreTests {
     @Test
     void complexSubjectOfAStreamNeedsAllItsMembersInTheEvent() {
         SsfStreamConfiguration stream = createStream(this.acme, "receiver");
-        this.acme.streamService()
+        this.acme.streamManagementService()
             .addSubject("receiver", stream.streamId(), complex(Map.of("user", USER, "tenant", TENANT)));
 
         assertThat(published(this.acme, USER)).isZero();
@@ -111,7 +111,7 @@ class SsfStreamSubjectStoreTests {
     @Test
     void simpleSubjectOfAStreamMatchesAMemberOfTheEventsSubject() {
         SsfStreamConfiguration stream = createStream(this.acme, "receiver");
-        this.acme.streamService().addSubject("receiver", stream.streamId(), USER);
+        this.acme.streamManagementService().addSubject("receiver", stream.streamId(), USER);
         assertThat(published(this.acme, complex(Map.of("user", USER, "session", SESSION)))).isEqualTo(1);
         assertThat(published(this.acme, complex(Map.of("session", SESSION)))).isZero();
     }
@@ -122,22 +122,22 @@ class SsfStreamSubjectStoreTests {
         Map<String, Object> added = new LinkedHashMap<>();
         added.put("email", "user@example.com");
         added.put("format", "email");
-        this.acme.streamService().addSubject("receiver", stream.streamId(), added);
-        this.acme.streamService().addSubject("receiver", stream.streamId(), USER);
+        this.acme.streamManagementService().addSubject("receiver", stream.streamId(), added);
+        this.acme.streamManagementService().addSubject("receiver", stream.streamId(), USER);
         assertThat(published(this.acme, USER)).isEqualTo(1);
 
-        this.acme.streamService().removeSubject("receiver", stream.streamId(), USER);
+        this.acme.streamManagementService().removeSubject("receiver", stream.streamId(), USER);
         assertThat(published(this.acme, USER)).isZero();
     }
 
     @Test
     void registrationsOfADeletedStreamAreGone() {
         SsfStreamConfiguration stream = createStream(this.acme, "receiver");
-        this.acme.streamService().addSubject("receiver", stream.streamId(), USER);
+        this.acme.streamManagementService().addSubject("receiver", stream.streamId(), USER);
         assertThat(this.subjectStore.findStreams(ACME, List.of(USER), SsfStreamSubjectStore.Kind.FOLLOWED))
             .containsExactly(stream.streamId());
 
-        this.acme.streamService().deleteStream("receiver", stream.streamId());
+        this.acme.streamManagementService().deleteStream("receiver", stream.streamId());
         assertThat(this.subjectStore.findStreams(ACME, List.of(USER), SsfStreamSubjectStore.Kind.FOLLOWED)).isEmpty();
         createStream(this.acme, "receiver");
         assertThat(published(this.acme, USER)).isZero();

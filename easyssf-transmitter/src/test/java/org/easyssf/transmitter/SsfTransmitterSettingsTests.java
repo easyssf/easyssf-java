@@ -24,6 +24,19 @@ class SsfTransmitterSettingsTests {
     }
 
     @Test
+    void issuerWithoutTlsHasToBeALoopbackAddress() {
+        for (String issuer : List.of("http://idp.example", "http://127.attacker.example", "http://localhost.example",
+                "http://10.0.0.1:9000")) {
+            assertThatIllegalArgumentException().as(issuer).isThrownBy(() -> SsfTransmitterSettings.builder(issuer));
+        }
+        // a transmitter on the machine of a developer
+        assertThat(SsfTransmitterSettings.builder("http://localhost:9000").build().isLocal()).isTrue();
+        assertThat(SsfTransmitterSettings.builder("http://127.0.0.1:9000/tenants/one").build().isLocal()).isTrue();
+        assertThat(SsfTransmitterSettings.builder("https://localhost:9443").build().isLocal()).isFalse();
+        assertThat(SsfTransmitterSettings.builder("https://idp.example").build().isLocal()).isFalse();
+    }
+
+    @Test
     void settingsThatMakeNoSenseAreRefused() {
         SsfTransmitterSettings.Builder builder = SsfTransmitterSettings.builder(ISSUER);
         assertThatIllegalArgumentException().isThrownBy(() -> builder.defaultSubjects("SOME"));

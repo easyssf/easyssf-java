@@ -14,11 +14,15 @@ import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamRequestException;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.SsfTransmitterException;
 import org.easyssf.transmitter.SsfTransmitterException.Reason;
 import org.easyssf.transmitter.SsfTransmitters;
+import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
+import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterEndpointPaths;
 import org.easyssf.transmitter.registry.SsfTransmitterResolver;
 
@@ -48,6 +52,9 @@ public class SsfTransmitterEndpoints {
             SsfTransmitterEndpointPaths.CONFIGURATION_PATH, SsfTransmitterEndpointPaths.STATUS_PATH,
             SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH, SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH,
             SsfTransmitterEndpointPaths.VERIFICATION_PATH);
+
+    /** marks the target of a request for the legacy metadata */
+    private static final String SSE_METADATA = "sse-metadata";
 
     private final SsfTransmitterResolver transmitters;
 
@@ -84,6 +91,18 @@ public class SsfTransmitterEndpoints {
     }
 
     /**
+     * Whether a request to the URL is one for these endpoints: it names an endpoint of a
+     * transmitter that is known. For whatever serves HTTP to tell the requests of the
+     * transmitters from the ones of the application without knowing the issuers, which
+     * may come and go.
+     * @param uri the URL as the receiver called it, with its host
+     */
+    public boolean handles(URI uri) {
+        SsfAssert.notNull(uri, "uri must not be null");
+        return uri.getHost() != null && uri.getRawPath() != null && resolve(uri) != null;
+    }
+
+    /**
      * The transmitter a request is for and the endpoint below its issuer, or the
      * metadata.
      */
@@ -99,12 +118,20 @@ public class SsfTransmitterEndpoints {
      */
     private Target resolve(URI uri) {
         String path = uri.getRawPath();
-        if (path.startsWith(WELL_KNOWN_PATH)) {
-            String issuerPath = path.substring(WELL_KNOWN_PATH.length());
+        for (String wellKnown : List.of(WELL_KNOWN_PATH, SseTransmitterMetadataProvider.WELL_KNOWN_PATH)) {
+            if (!path.startsWith(wellKnown)) {
+                continue;
+            }
+            String issuerPath = path.substring(wellKnown.length());
             if (!issuerPath.isEmpty() && !issuerPath.startsWith("/")) {
                 return null;
             }
-            return transmitter(uri, issuerPath).map((transmitter) -> new Target(transmitter, null, true)).orElse(null);
+            // the legacy metadata of a transmitter that speaks the legacy profile only
+            boolean legacy = !wellKnown.equals(WELL_KNOWN_PATH);
+            return transmitter(uri, issuerPath)
+                .filter((transmitter) -> !legacy || transmitter.sseMetadata().isPresent())
+                .map((transmitter) -> new Target(transmitter, legacy ? SSE_METADATA : null, true))
+                .orElse(null);
         }
         for (String endpoint : ENDPOINTS) {
             if (path.endsWith(endpoint)) {
@@ -132,11 +159,22 @@ public class SsfTransmitterEndpoints {
      */
     private Optional<SsfTransmitter> transmitter(URI uri, String issuerPath) {
         String host = uri.getHost().toLowerCase(Locale.ROOT);
-        if (uri.getPort() >= 0 && uri.getPort() != 443) {
-            return this.transmitters.resolve("https://" + host + ":" + uri.getPort() + issuerPath);
+        Optional<SsfTransmitter> transmitter = transmitter("https", 443, host, uri.getPort(), issuerPath);
+        if (transmitter.isEmpty() && SsfUris.isLoopback(uri)) {
+            // a transmitter on the machine of a developer, the one issuer without TLS
+            return transmitter("http", 80, host, uri.getPort(), issuerPath);
         }
-        return this.transmitters.resolve("https://" + host + issuerPath)
-            .or(() -> this.transmitters.resolve("https://" + host + ":443" + issuerPath));
+        return transmitter;
+    }
+
+    private Optional<SsfTransmitter> transmitter(String scheme, int defaultPort, String host, int port,
+            String issuerPath) {
+        String origin = scheme + "://" + host;
+        if (port >= 0 && port != defaultPort) {
+            return this.transmitters.resolve(origin + ":" + port + issuerPath);
+        }
+        return this.transmitters.resolve(origin + issuerPath)
+            .or(() -> this.transmitters.resolve(origin + ":" + defaultPort + issuerPath));
     }
 
     public SsfEndpointResponse handle(SsfEndpointRequest request) {
@@ -147,7 +185,8 @@ public class SsfTransmitterEndpoints {
         }
         SsfTransmitter transmitter = target.transmitter();
         if (target.metadata()) {
-            return get(request, () -> json(200, transmitter.metadata().claims()));
+            return get(request, () -> json(200, SSE_METADATA.equals(target.endpoint())
+                    ? transmitter.sseMetadata().orElseThrow() : transmitter.metadata().claims()));
         }
         String endpoint = target.endpoint();
         if (endpoint.equals(SsfTransmitterEndpointPaths.JWKS_PATH)) {
@@ -155,10 +194,18 @@ public class SsfTransmitterEndpoints {
         }
         boolean poll = endpoint.startsWith(SsfTransmitterEndpointPaths.POLL_PATH + "/");
         // RFC 6750, section 2.3: a token in the query is not looked at
-        SsfReceiverAuthenticator.Result authentication = this.authenticator.authenticate(transmitter.getIssuer(),
-                request.authorization());
+        SsfReceiverAuthenticator.Result authentication = this.authenticator
+            .authenticate(SsfAuthenticationRequest.builder(transmitter.getIssuer())
+                .method(request.method())
+                .uri(request.uri())
+                .headers(request.headers())
+                .clientCertificate(request.clientCertificate())
+                .build());
         if (!authentication.isAuthenticated()) {
             return unauthorized(authentication.refused());
+        }
+        if (!authentication.allows(requiredAccess(endpoint, poll, request.method()))) {
+            return forbidden();
         }
         String receiver = authentication.receiver();
         try {
@@ -188,13 +235,13 @@ public class SsfTransmitterEndpoints {
         switch (request.method()) {
             case "GET" -> {
                 if (streamId != null) {
-                    return json(200, transmitter.streamService().getStream(receiver, streamId).claims());
+                    return json(200, transmitter.streamReaderService().getStream(receiver, streamId).claims());
                 }
                 // SSF 1.0, section 8.1.1.2: without a stream_id all streams of the
                 // receiver,
                 // an empty array if it has none
                 return new SsfEndpointResponse(200, jsonHeaders(),
-                        JSONArrayUtils.toJSONString(transmitter.streamService()
+                        JSONArrayUtils.toJSONString(transmitter.streamReaderService()
                             .getStreams(receiver)
                             .stream()
                             .map(SsfStreamConfiguration::claims)
@@ -202,27 +249,27 @@ public class SsfTransmitterEndpoints {
             }
             case "POST" -> {
                 return json(201,
-                        transmitter.streamService()
+                        transmitter.streamManagementService()
                             .createStream(receiver, SsfStreamRequest.parse(parse(request)))
                             .claims());
             }
             case "PATCH" -> {
                 Map<String, Object> body = parse(request);
                 return json(200,
-                        transmitter.streamService()
+                        transmitter.streamManagementService()
                             .updateStream(receiver, existing(transmitter, receiver, body), SsfStreamRequest.parse(body))
                             .claims());
             }
             case "PUT" -> {
                 Map<String, Object> body = parse(request);
                 return json(200,
-                        transmitter.streamService()
+                        transmitter.streamManagementService()
                             .replaceStream(receiver, existing(transmitter, receiver, body),
                                     SsfStreamRequest.parse(body))
                             .claims());
             }
             case "DELETE" -> {
-                transmitter.streamService().deleteStream(receiver, streamId);
+                transmitter.streamManagementService().deleteStream(receiver, streamId);
                 return SsfEndpointResponse.empty(204);
             }
             default -> {
@@ -238,7 +285,9 @@ public class SsfTransmitterEndpoints {
      */
     private static String existing(SsfTransmitter transmitter, String receiver, Map<String, Object> body) {
         String streamId = string(body, "stream_id");
-        String mismatch = transmitter.streamService().getStream(receiver, streamId).mismatchOfTransmitterSupplied(body);
+        String mismatch = transmitter.streamReaderService()
+            .getStream(receiver, streamId)
+            .mismatchOfTransmitterSupplied(body);
         if (mismatch != null) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, mismatch + " does not match");
         }
@@ -248,13 +297,13 @@ public class SsfTransmitterEndpoints {
     private static SsfEndpointResponse status(SsfTransmitter transmitter, String receiver, SsfEndpointRequest request) {
         switch (request.method()) {
             case "GET" -> {
-                return json(200,
-                        claims(transmitter.streamService().getStatus(receiver, request.query().get("stream_id"))));
+                return json(200, claims(
+                        transmitter.streamReaderService().getStatus(receiver, request.query().get("stream_id"))));
             }
             case "POST" -> {
                 Map<String, Object> body = parse(request);
                 return json(200,
-                        claims(transmitter.streamService()
+                        claims(transmitter.streamManagementService()
                             .updateStatus(receiver, string(body, "stream_id"), string(body, "status"),
                                     string(body, "reason"))));
             }
@@ -275,11 +324,11 @@ public class SsfTransmitterEndpoints {
         }
         if (add) {
             // SSF 1.0, section 8.1.3.2: 200 for an added subject
-            transmitter.streamService().addSubject(receiver, string(body, "stream_id"), asMap(subject));
+            transmitter.streamManagementService().addSubject(receiver, string(body, "stream_id"), asMap(subject));
             return SsfEndpointResponse.empty(200);
         }
         // SSF 1.0, section 8.1.3.3: 204 for a removed subject
-        transmitter.streamService().removeSubject(receiver, string(body, "stream_id"), asMap(subject));
+        transmitter.streamManagementService().removeSubject(receiver, string(body, "stream_id"), asMap(subject));
         return SsfEndpointResponse.empty(204);
     }
 
@@ -289,7 +338,8 @@ public class SsfTransmitterEndpoints {
             return methodNotAllowed("POST");
         }
         Map<String, Object> body = parse(request);
-        transmitter.streamService().requestVerification(receiver, string(body, "stream_id"), string(body, "state"));
+        transmitter.streamManagementService()
+            .requestVerification(receiver, string(body, "stream_id"), string(body, "state"));
         // SSF 1.0, section 8.1.4.2
         return SsfEndpointResponse.empty(204);
     }
@@ -299,7 +349,7 @@ public class SsfTransmitterEndpoints {
         if (!"POST".equals(request.method())) {
             return methodNotAllowed("POST");
         }
-        return json(200, transmitter.poll(receiver, streamId, parse(request)));
+        return json(200, transmitter.pollService().poll(receiver, streamId, parse(request)));
     }
 
     private static SsfEndpointResponse get(SsfEndpointRequest request, Supplier<SsfEndpointResponse> response) {
@@ -358,6 +408,29 @@ public class SsfTransmitterEndpoints {
 
     private static SsfEndpointResponse methodNotAllowed(String allowed) {
         return new SsfEndpointResponse(405, Map.of("Allow", allowed), null);
+    }
+
+    /**
+     * What a receiver needs for a request (CAEP Interoperability Profile 1.0, section
+     * 2.7): reading the configuration and the status of a stream is {@code ssf.read},
+     * everything that changes something is {@code ssf.manage}. The profile does not name
+     * the poll endpoint; getting the events of its stream is what a receiver that may
+     * read is there for.
+     */
+    private static SsfReceiverAccess requiredAccess(String endpoint, boolean poll, String method) {
+        if (poll) {
+            return SsfReceiverAccess.READ;
+        }
+        boolean reads = "GET".equals(method) && (endpoint.equals(SsfTransmitterEndpointPaths.CONFIGURATION_PATH)
+                || endpoint.equals(SsfTransmitterEndpointPaths.STATUS_PATH));
+        return reads ? SsfReceiverAccess.READ : SsfReceiverAccess.MANAGE;
+    }
+
+    /**
+     * RFC 6750, section 3.1: the credentials are good, but not for this request.
+     */
+    private static SsfEndpointResponse forbidden() {
+        return new SsfEndpointResponse(403, Map.of("WWW-Authenticate", "Bearer error=\"insufficient_scope\""), null);
     }
 
     /**

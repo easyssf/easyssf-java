@@ -15,8 +15,8 @@ import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
 import org.easyssf.transmitter.delivery.SsfEventDispatcher;
-import org.easyssf.transmitter.delivery.SsfSetPusher.Outcome;
-import org.easyssf.transmitter.delivery.SsfSetPusher.Result;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher.Outcome;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher.Result;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.junit.jupiter.api.AfterEach;
@@ -52,7 +52,7 @@ class SsfPushDeliveryTests {
     }
 
     private SsfStreamConfiguration createPushStream(String authorizationHeader) {
-        return this.transmitter.streamService()
+        return this.transmitter.streamManagementService()
             .createStream("receiver",
                     SsfStreamRequest.push(ENDPOINT, authorizationHeader, List.of("CaepSessionRevoked"), null));
     }
@@ -68,23 +68,27 @@ class SsfPushDeliveryTests {
     @Test
     void nothingIsPushedToAPausedStream() {
         SsfStreamConfiguration stream = createPushStream(null);
-        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
         publish();
-        this.transmitter.streamService().requestVerification("receiver", stream.streamId(), "abc");
+        this.transmitter.streamManagementService().requestVerification("receiver", stream.streamId(), "abc");
         assertThat(this.pusher.pushes).isEmpty();
 
         // what was held is pushed once the stream is enabled again
-        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
         assertThat(this.pusher.pushes).hasSize(2);
     }
 
     @Test
     void nothingIsPushedToADisabledStream() {
         SsfStreamConfiguration stream = createPushStream(null);
-        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
         this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
-        this.transmitter.streamService().requestVerification("receiver", stream.streamId(), "abc");
-        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        this.transmitter.streamManagementService().requestVerification("receiver", stream.streamId(), "abc");
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
         assertThat(this.pusher.pushes).isEmpty();
     }
 
@@ -93,7 +97,7 @@ class SsfPushDeliveryTests {
         SsfStreamConfiguration stream = createPushStream(null);
         this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
         publish();
-        this.transmitter.streamService().deleteStream("receiver", stream.streamId());
+        this.transmitter.streamManagementService().deleteStream("receiver", stream.streamId());
         this.pusher.result = Result.accepted(202);
         createPushStream(null);
         publish();
@@ -146,11 +150,11 @@ class SsfPushDeliveryTests {
 
     @Test
     void streamThatBecomesPushedGetsWhatWaited() {
-        SsfStreamConfiguration stream = this.transmitter.streamService()
+        SsfStreamConfiguration stream = this.transmitter.streamManagementService()
             .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         publish();
         assertThat(this.pusher.pushes).isEmpty();
-        this.transmitter.streamService()
+        this.transmitter.streamManagementService()
             .updateStream("receiver", stream.streamId(),
                     SsfStreamRequest.builder().delivery(SsfStreamDelivery.push(ENDPOINT)).build());
         assertThat(this.pusher.pushes).hasSize(1);
@@ -182,7 +186,7 @@ class SsfPushDeliveryTests {
             .dispatcher(dispatcher)
             .build();
         try {
-            transmitter.streamService()
+            transmitter.streamManagementService()
                 .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
             assertThat(transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
             assertThat(dispatched).hasSize(1);

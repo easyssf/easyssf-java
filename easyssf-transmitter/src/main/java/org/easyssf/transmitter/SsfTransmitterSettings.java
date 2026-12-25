@@ -9,8 +9,10 @@ import java.util.Set;
 import java.util.function.Function;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 
 /**
  * What makes one transmitter differ from another: its issuer, the events it supports, the
@@ -42,6 +44,8 @@ public final class SsfTransmitterSettings {
 
     private final Set<SsfDeliveryMethod> deliveryMethods;
 
+    private final Set<SsfProfile> profiles;
+
     private final String defaultSubjects;
 
     private final List<String> authorizationSchemes;
@@ -54,6 +58,7 @@ public final class SsfTransmitterSettings {
         this.issuer = builder.issuer;
         this.eventsSupported = builder.eventsSupported;
         this.deliveryMethods = Collections.unmodifiableSet(EnumSet.copyOf(builder.deliveryMethods));
+        this.profiles = Collections.unmodifiableSet(EnumSet.copyOf(builder.profiles));
         this.defaultSubjects = builder.defaultSubjects;
         this.authorizationSchemes = builder.authorizationSchemes;
         this.audience = builder.audience;
@@ -67,8 +72,10 @@ public final class SsfTransmitterSettings {
     public static Builder builder(String issuer) {
         SsfAssert.hasText(issuer, "issuer must not be empty");
         URI uri = URI.create(issuer);
-        SsfAssert.isTrue("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null,
-                "issuer must be an https URL");
+        SsfAssert.isTrue(
+                uri.getHost() != null && ("https".equalsIgnoreCase(uri.getScheme())
+                        || ("http".equalsIgnoreCase(uri.getScheme()) && SsfUris.isLoopback(uri))),
+                "issuer must be an https URL, or an http URL of a loopback address");
         SsfAssert.isTrue(uri.getQuery() == null && uri.getFragment() == null,
                 "issuer must not have a query or fragment");
         return new Builder(issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer);
@@ -81,6 +88,7 @@ public final class SsfTransmitterSettings {
         Builder builder = new Builder(this.issuer);
         builder.eventsSupported = this.eventsSupported;
         builder.deliveryMethods = this.deliveryMethods;
+        builder.profiles = this.profiles;
         builder.defaultSubjects = this.defaultSubjects;
         builder.authorizationSchemes = this.authorizationSchemes;
         builder.audience = this.audience;
@@ -96,6 +104,16 @@ public final class SsfTransmitterSettings {
     }
 
     /**
+     * Whether this is a transmitter on the machine of a developer: its issuer is an
+     * {@code http} URL of a loopback address, which SSF 1.0, section 7.2 does not allow
+     * and nothing but a receiver on the same machine reaches. Such a transmitter pushes
+     * to {@code http} URLs of loopback addresses as well.
+     */
+    public boolean isLocal() {
+        return this.issuer.regionMatches(true, 0, "http:", 0, 5);
+    }
+
+    /**
      * The event types the transmitter can send, as URIs: the {@code events_supported} of
      * its streams.
      */
@@ -108,6 +126,14 @@ public final class SsfTransmitterSettings {
      */
     public Set<SsfDeliveryMethod> deliveryMethods() {
         return this.deliveryMethods;
+    }
+
+    /**
+     * @return the versions of the protocol the transmitter speaks: SSF 1.0, and
+     * {@link SsfProfile#SSE_CAEP} if it has receivers of the drafts before it
+     */
+    public Set<SsfProfile> profiles() {
+        return this.profiles;
     }
 
     /**
@@ -171,6 +197,8 @@ public final class SsfTransmitterSettings {
 
         private Set<SsfDeliveryMethod> deliveryMethods = EnumSet.allOf(SsfDeliveryMethod.class);
 
+        private Set<SsfProfile> profiles = EnumSet.of(SsfProfile.SSF_1_0);
+
         private String defaultSubjects = DEFAULT_SUBJECTS_ALL;
 
         private List<String> authorizationSchemes = List.of("urn:ietf:rfc:6750");
@@ -217,6 +245,22 @@ public final class SsfTransmitterSettings {
          */
         public Builder deliveryMethods(SsfDeliveryMethod... deliveryMethods) {
             return deliveryMethods(List.of(deliveryMethods));
+        }
+
+        /**
+         * @param profiles the versions of the protocol the transmitter speaks, SSF 1.0 by
+         * default. With {@link SsfProfile#SSE_CAEP} it publishes the legacy metadata as
+         * well, and the receivers that are registered with that profile get streams and
+         * SETs of that shape
+         */
+        public Builder profiles(Collection<SsfProfile> profiles) {
+            SsfAssert.notEmpty(profiles, "profiles must not be empty");
+            this.profiles = EnumSet.copyOf(profiles);
+            return this;
+        }
+
+        public Builder profiles(SsfProfile... profiles) {
+            return profiles(List.of(profiles));
         }
 
         /**

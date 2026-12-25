@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.delivery;
+package org.easyssf.transmitter.delivery.push;
 
 import java.io.IOException;
 import java.net.URI;

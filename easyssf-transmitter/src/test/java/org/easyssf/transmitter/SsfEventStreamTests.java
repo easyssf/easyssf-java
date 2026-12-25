@@ -61,7 +61,7 @@ class SsfEventStreamTests {
     @Test
     void timesAreKeptToTheSecondSoThatAnyDatabaseReturnsThemAsStored() {
         this.now.set(CREATED.plusNanos(999_999_999));
-        SsfStreamConfiguration stream = this.transmitter.streamService()
+        SsfStreamConfiguration stream = this.transmitter.streamManagementService()
             .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         SsfEventStream stored = stored(stream);
         assertThat(stored.metadata().createdAt()).isEqualTo(CREATED);
@@ -77,20 +77,22 @@ class SsfEventStreamTests {
 
     @Test
     void receiverDoesNotSeeWhatTheTransmitterNotes() {
-        SsfStreamConfiguration stream = this.transmitter.streamService()
+        SsfStreamConfiguration stream = this.transmitter.streamManagementService()
             .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         SsfEventStream noted = stored(stream);
         this.streamStore
             .save(noted.toBuilder().metadata(noted.metadata().withAttribute("approved-by", "admin")).build());
 
-        Map<String, Object> seen = this.transmitter.streamService().getStream("receiver", stream.streamId()).claims();
+        Map<String, Object> seen = this.transmitter.streamReaderService()
+            .getStream("receiver", stream.streamId())
+            .claims();
         assertThat(seen).isEqualTo(stream.claims());
         assertThat(seen.toString()).doesNotContain("approved-by", "2026-12-01");
     }
 
     @Test
     void streamIsNotedWhenItWasCreatedAndChanged() {
-        SsfStreamConfiguration stream = this.transmitter.streamService()
+        SsfStreamConfiguration stream = this.transmitter.streamManagementService()
             .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         assertThat(stored(stream).metadata().createdAt()).isEqualTo(CREATED);
         assertThat(stored(stream).metadata().updatedAt()).isEqualTo(CREATED);
@@ -98,29 +100,30 @@ class SsfEventStreamTests {
 
         Instant updated = CREATED.plusSeconds(60);
         this.now.set(updated);
-        this.transmitter.streamService()
+        this.transmitter.streamManagementService()
             .updateStream("receiver", stream.streamId(), SsfStreamRequest.builder().description("changed").build());
         assertThat(stored(stream).metadata().createdAt()).isEqualTo(CREATED);
         assertThat(stored(stream).metadata().updatedAt()).isEqualTo(updated);
 
         Instant paused = CREATED.plusSeconds(120);
         this.now.set(paused);
-        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
         assertThat(stored(stream).metadata().createdAt()).isEqualTo(CREATED);
         assertThat(stored(stream).metadata().updatedAt()).isEqualTo(paused);
 
         // reading, verifying and polling are not changes
         this.now.set(CREATED.plusSeconds(180));
-        this.transmitter.streamService().getStream("receiver", stream.streamId());
-        this.transmitter.streamService().requestVerification("receiver", stream.streamId(), "abc");
-        this.transmitter.streamService()
+        this.transmitter.streamReaderService().getStream("receiver", stream.streamId());
+        this.transmitter.streamManagementService().requestVerification("receiver", stream.streamId(), "abc");
+        this.transmitter.streamManagementService()
             .addSubject("receiver", stream.streamId(), Map.of("format", "email", "email", "a@b.example"));
         assertThat(stored(stream).metadata().updatedAt()).isEqualTo(paused);
     }
 
     @Test
     void attributesOfTheApplicationSurviveChangesOfTheStream() {
-        SsfStreamConfiguration stream = this.transmitter.streamService()
+        SsfStreamConfiguration stream = this.transmitter.streamManagementService()
             .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
         assertThat(stored(stream).metadata().attributes()).isEmpty();
         SsfEventStream noted = stored(stream);
@@ -128,9 +131,10 @@ class SsfEventStreamTests {
             .metadata(noted.metadata().withAttribute("client-id", "receiver-app").withAttribute("approved-by", "admin"))
             .build());
 
-        this.transmitter.streamService()
+        this.transmitter.streamManagementService()
             .replaceStream("receiver", stream.streamId(), SsfStreamRequest.poll(List.of(), "replaced"));
-        this.transmitter.streamService().updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, "test");
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, "test");
         assertThat(stored(stream).metadata().attributes())
             .isEqualTo(Map.of("client-id", "receiver-app", "approved-by", "admin"));
         assertThat(stored(stream).metadata().attribute("client-id")).isEqualTo("receiver-app");

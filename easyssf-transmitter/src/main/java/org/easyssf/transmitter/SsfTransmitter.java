@@ -1,32 +1,40 @@
 package org.easyssf.transmitter;
 
 import java.time.InstantSource;
-import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
-import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.SsfProfile;
+import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
-import org.easyssf.core.risc.SsfRiscEvent;
 import org.easyssf.core.scim.SsfScimEvent;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.SsfTransmitterException.Reason;
 import org.easyssf.transmitter.delivery.InMemorySsfEventQueue;
 import org.easyssf.transmitter.delivery.SsfEventDispatcher;
 import org.easyssf.transmitter.delivery.SsfEventQueue;
-import org.easyssf.transmitter.delivery.SsfSetPusher;
+import org.easyssf.transmitter.delivery.poll.DefaultSsfPollService;
+import org.easyssf.transmitter.delivery.poll.SsfPollService;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.metadata.DefaultSseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
+import org.easyssf.transmitter.stream.DefaultSsfStreamService;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
+import org.easyssf.transmitter.stream.SsfStreamManagementService;
+import org.easyssf.transmitter.stream.SsfStreamReaderService;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.slf4j.Logger;
@@ -66,7 +74,13 @@ public class SsfTransmitter implements AutoCloseable {
     /** whether the dispatcher was made by the builder and is closed with this */
     private final boolean ownsDispatcher;
 
-    private final SsfStreamService streamService;
+    private final DefaultSsfStreamService streamService;
+
+    private final SsfReceiverRegistrationStore receiverRegistrations;
+
+    private final SsfPollService pollService;
+
+    private final SseTransmitterMetadataProvider sseMetadataProvider;
 
     private SsfTransmitter(Builder builder, SsfEventDispatcher dispatcher, boolean ownsDispatcher) {
         this.settings = builder.settings;
@@ -75,9 +89,15 @@ public class SsfTransmitter implements AutoCloseable {
         this.eventQueue = builder.eventQueue;
         this.dispatcher = dispatcher;
         this.ownsDispatcher = ownsDispatcher;
-        this.streamService = new SsfStreamService(this.settings, builder.streamStore, builder.subjectStore,
-                this.dispatcher, (streamId) -> this.metadataProvider.getPollEndpoint(this.settings, streamId),
-                builder.clock, builder.verificationListener);
+        this.receiverRegistrations = builder.receiverRegistrationStore;
+        this.sseMetadataProvider = (builder.sseMetadataProvider != null) ? builder.sseMetadataProvider
+                : new DefaultSseTransmitterMetadataProvider(this.metadataProvider);
+        this.streamService = new DefaultSsfStreamService(this.settings, builder.streamStore, builder.subjectStore,
+                this.receiverRegistrations, this.dispatcher,
+                (streamId) -> this.metadataProvider.getPollEndpoint(this.settings, streamId), builder.clock,
+                builder.verificationListener);
+        this.pollService = (builder.pollService != null) ? builder.pollService
+                : new DefaultSsfPollService(this.settings, this.streamService, this.eventQueue);
     }
 
     /**
@@ -113,10 +133,41 @@ public class SsfTransmitter implements AutoCloseable {
     }
 
     /**
-     * The stream management of this transmitter: what receivers do with their streams.
+     * The transmitter metadata of the legacy profile, published at
+     * {@code /.well-known/sse-configuration} followed by the path of the issuer.
+     * @return its members, empty if this transmitter does not speak
+     * {@link SsfProfile#SSE_CAEP}
      */
-    public SsfStreamService streamService() {
+    public Optional<Map<String, Object>> sseMetadata() {
+        return this.settings.profiles().contains(SsfProfile.SSE_CAEP)
+                ? Optional.of(this.sseMetadataProvider.getMetadata(this.settings)) : Optional.empty();
+    }
+
+    /**
+     * @return what changes the streams of this transmitter: create, update, replace and
+     * delete, status, subjects and verification
+     */
+    public SsfStreamManagementService streamManagementService() {
         return this.streamService;
+    }
+
+    /**
+     * @return what reads the streams of this transmitter: configuration and status
+     */
+    public SsfStreamReaderService streamReaderService() {
+        return this.streamService;
+    }
+
+    /**
+     * What this transmitter knows of a receiver apart from its streams: what it may have,
+     * and what the application keeps with it. For whatever decides about a receiver, a
+     * {@link SsfStreamEventFilter} for example, which finds the receiver of a stream with
+     * {@link SsfEventStream#receiver()}.
+     * @param receiver the name of the receiver
+     * @return its registration, empty for a receiver that is not registered
+     */
+    public Optional<SsfReceiverRegistration> receiverRegistration(String receiver) {
+        return this.receiverRegistrations.findByName(this.settings.issuer(), receiver);
     }
 
     /**
@@ -127,65 +178,24 @@ public class SsfTransmitter implements AutoCloseable {
     }
 
     /**
-     * Answers a poll request (RFC 8936, section 2.2): removes what the receiver
-     * acknowledges or reports as erroneous, and returns what waits. The answer is
-     * immediate, also for {@code returnImmediately: false}: long polling is optional
-     * (section 2.2), and this transmitter does not hold requests. A paused or disabled
-     * stream returns nothing.
-     * @param request the poll request: {@code maxEvents}, {@code returnImmediately},
-     * {@code ack}, {@code setErrs}
-     * @return the poll response: {@code sets} and {@code moreAvailable}
+     * @return what answers the poll requests of the receivers of this transmitter (RFC
+     * 8936)
      */
-    public Map<String, Object> poll(String receiver, String streamId, Map<String, Object> request) {
-        SsfEventStream stream = this.streamService.getEventStream(receiver, streamId);
-        if (stream.isPush()) {
-            throw new SsfTransmitterException(Reason.NOT_FOUND, "The stream is not polled");
-        }
-        Map<String, Object> poll = (request != null) ? request : Map.of();
-        List<String> acknowledged = strings(poll.get("ack"), "ack");
-        if (!acknowledged.isEmpty()) {
-            this.eventQueue.acknowledge(this.settings.issuer(), stream.streamId(), acknowledged);
-        }
-        if (poll.get("setErrs") != null) {
-            if (!(poll.get("setErrs") instanceof Map<?, ?> errors)) {
-                throw new SsfTransmitterException(Reason.INVALID_REQUEST, "setErrs must be an object");
-            }
-            // the receiver would report the same error for the same SET again
-            errors.forEach((jti, error) -> logger.warn("The receiver of stream " + stream.streamId()
-                    + " reported an error for SET " + jti + ": " + error + "; it is not sent again"));
-            this.eventQueue.acknowledge(this.settings.issuer(), stream.streamId(),
-                    errors.keySet().stream().map(String::valueOf).toList());
-        }
-        int maxEvents = this.settings.maxPollEvents();
-        if (poll.get("maxEvents") != null) {
-            if (!(poll.get("maxEvents") instanceof Number number) || number.intValue() < 0) {
-                throw new SsfTransmitterException(Reason.INVALID_REQUEST, "maxEvents must not be negative");
-            }
-            maxEvents = Math.min(number.intValue(), this.settings.maxPollEvents());
-        }
-        Map<String, String> sets = stream.isEnabled()
-                ? this.eventQueue.peek(this.settings.issuer(), stream.streamId(), maxEvents) : Map.of();
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("sets", sets);
-        response.put("moreAvailable",
-                stream.isEnabled() && this.eventQueue.size(this.settings.issuer(), stream.streamId()) > sets.size());
-        return response;
+    public SsfPollService pollService() {
+        return this.pollService;
     }
 
     /**
-     * Publishes a CAEP event.
+     * Publishes an event of any family: a CAEP or a RISC event, a
+     * {@link org.easyssf.core.event.SsfGenericEvent} for a type of the application, or an
+     * event type of its own that implements {@link SsfEvent}.
+     * @param event the event
+     * @param subject whom or what the event is about
+     * @return the {@code jti}s of the SETs that were queued, one for each stream that
+     * gets the event
      * @see #publish(String, SsfSubject, Map)
      */
-    public List<String> publish(SsfCaepEvent event, SsfSubject subject) {
-        SsfAssert.notNull(event, "event must not be null");
-        return publish(event.eventType(), subject, event.payload());
-    }
-
-    /**
-     * Publishes a RISC event.
-     * @see #publish(String, SsfSubject, Map)
-     */
-    public List<String> publish(SsfRiscEvent event, SsfSubject subject) {
+    public List<String> publish(SsfEvent event, SsfSubject subject) {
         SsfAssert.notNull(event, "event must not be null");
         return publish(event.eventType(), subject, event.payload());
     }
@@ -214,16 +224,6 @@ public class SsfTransmitter implements AutoCloseable {
         return this.dispatcher.dispatch(eventType, subject, payload);
     }
 
-    private static List<String> strings(Object value, String name) {
-        if (value == null) {
-            return List.of();
-        }
-        if (!(value instanceof Collection<?> values) || !values.stream().allMatch(String.class::isInstance)) {
-            throw new SsfTransmitterException(Reason.INVALID_REQUEST, name + " must be an array of strings");
-        }
-        return values.stream().map(String.class::cast).toList();
-    }
-
     /**
      * Stops pushing. What waits for delivery stays in the queue.
      */
@@ -250,6 +250,12 @@ public class SsfTransmitter implements AutoCloseable {
         private SsfStreamStore streamStore = new InMemorySsfStreamStore();
 
         private SsfStreamSubjectStore subjectStore = new InMemorySsfStreamSubjectStore();
+
+        private SsfReceiverRegistrationStore receiverRegistrationStore = new InMemorySsfReceiverRegistrationStore();
+
+        private SseTransmitterMetadataProvider sseMetadataProvider;
+
+        private SsfPollService pollService;
 
         private SsfEventQueue eventQueue = new InMemorySsfEventQueue();
 
@@ -299,6 +305,38 @@ public class SsfTransmitter implements AutoCloseable {
         public Builder subjectStore(SsfStreamSubjectStore subjectStore) {
             SsfAssert.notNull(subjectStore, "subjectStore must not be null");
             this.subjectStore = subjectStore;
+            return this;
+        }
+
+        /**
+         * @param pollService answers the poll requests of receivers. By default they are
+         * answered at once from the queue of the builder; another one has to be given
+         * that queue and what finds the streams itself
+         */
+        public Builder pollService(SsfPollService pollService) {
+            SsfAssert.notNull(pollService, "pollService must not be null");
+            this.pollService = pollService;
+            return this;
+        }
+
+        /**
+         * @param sseMetadataProvider makes the transmitter metadata of the legacy
+         * profile; by default it is derived from the metadata of SSF 1.0
+         */
+        public Builder sseMetadataProvider(SseTransmitterMetadataProvider sseMetadataProvider) {
+            SsfAssert.notNull(sseMetadataProvider, "sseMetadataProvider must not be null");
+            this.sseMetadataProvider = sseMetadataProvider;
+            return this;
+        }
+
+        /**
+         * @param receiverRegistrationStore where the registrations of receivers are kept,
+         * which say what a receiver may have; transmitters may share one. Without it no
+         * receiver is registered, and every one gets what the transmitter offers
+         */
+        public Builder receiverRegistrationStore(SsfReceiverRegistrationStore receiverRegistrationStore) {
+            SsfAssert.notNull(receiverRegistrationStore, "receiverRegistrationStore must not be null");
+            this.receiverRegistrationStore = receiverRegistrationStore;
             return this;
         }
 
@@ -395,7 +433,8 @@ public class SsfTransmitter implements AutoCloseable {
                 .streamStore(this.streamStore)
                 .subjectStore(this.subjectStore)
                 .eventQueue(this.eventQueue)
-                .eventFilter(this.eventFilter);
+                .eventFilter(this.eventFilter)
+                .receiverRegistrationStore(this.receiverRegistrationStore);
             if (this.pusher != null) {
                 dispatcher.pusher(this.pusher);
             }

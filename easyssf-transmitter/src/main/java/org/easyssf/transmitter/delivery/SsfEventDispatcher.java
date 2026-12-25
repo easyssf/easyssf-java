@@ -7,12 +7,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
 
+import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifier;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
+import org.easyssf.transmitter.delivery.push.SsfPushDelivery;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
@@ -58,6 +65,8 @@ public class SsfEventDispatcher implements AutoCloseable {
 
     private final SsfStreamEventFilter eventFilter;
 
+    private final SsfReceiverRegistrationStore receiverRegistrations;
+
     /**
      * For a subclass:
      * {@code new MyDispatcher(SsfEventDispatcher.builder(issuer, signer)...)}.
@@ -71,6 +80,7 @@ public class SsfEventDispatcher implements AutoCloseable {
         this.subjectStore = builder.subjectStore;
         this.eventQueue = builder.eventQueue;
         this.eventFilter = builder.eventFilter;
+        this.receiverRegistrations = builder.receiverRegistrationStore;
         SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
         this.pushDelivery = (builder.pushExecutor != null)
                 ? new SsfPushDelivery(this.streamStore, this.eventQueue, pusher, builder.pushExecutor)
@@ -182,7 +192,11 @@ public class SsfEventDispatcher implements AutoCloseable {
 
     private String enqueue(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload, String txn) {
-        SsfEventToken token = this.setFactory.create(this.issuer, stream.configuration().audience(), eventType,
+        // a receiver of the drafts gets a SET of the shape it knows
+        SsfProfile profile = this.receiverRegistrations.findByName(this.issuer, stream.receiver())
+            .map(SsfReceiverRegistration::profile)
+            .orElse(SsfProfile.SSF_1_0);
+        SsfEventToken token = this.setFactory.create(profile, this.issuer, stream.configuration().audience(), eventType,
                 subjectId, payload, txn);
         this.eventQueue.enqueue(this.issuer, stream.streamId(), token.jti(), this.signer.sign(token.claims()));
         resume(stream);
@@ -242,6 +256,8 @@ public class SsfEventDispatcher implements AutoCloseable {
 
         private SsfStreamEventFilter eventFilter = SsfStreamEventFilter.ACCEPT_ALL;
 
+        private SsfReceiverRegistrationStore receiverRegistrationStore = new InMemorySsfReceiverRegistrationStore();
+
         private Builder(String issuer, SsfSetSigner signer) {
             this.issuer = issuer;
             this.signer = signer;
@@ -298,6 +314,17 @@ public class SsfEventDispatcher implements AutoCloseable {
         public Builder pushExecutor(Executor pushExecutor) {
             SsfAssert.notNull(pushExecutor, "pushExecutor must not be null");
             this.pushExecutor = pushExecutor;
+            return this;
+        }
+
+        /**
+         * @param receiverRegistrationStore what is known of the receivers: the profile of
+         * a receiver decides the shape of its SETs. Without it every receiver gets SETs
+         * of SSF 1.0
+         */
+        public Builder receiverRegistrationStore(SsfReceiverRegistrationStore receiverRegistrationStore) {
+            SsfAssert.notNull(receiverRegistrationStore, "receiverRegistrationStore must not be null");
+            this.receiverRegistrationStore = receiverRegistrationStore;
             return this;
         }
 

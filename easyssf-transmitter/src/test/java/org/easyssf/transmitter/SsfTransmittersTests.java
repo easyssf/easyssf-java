@@ -57,12 +57,12 @@ class SsfTransmittersTests {
     private final SsfTransmitter initech = transmitter(INITECH, "CaepSessionRevoked");
 
     /** every tenant has a receiver that is called "receiver", with a token of its own */
-    private final SsfReceiverAuthenticator authenticator = (issuer, authorization) -> {
-        if (authorization == null) {
+    private final SsfReceiverAuthenticator authenticator = (request) -> {
+        if (request.authorization() == null) {
             return SsfReceiverAuthenticator.Result.missing();
         }
-        return authorization.equals("Bearer token-of-" + issuer) ? SsfReceiverAuthenticator.Result.of("receiver")
-                : SsfReceiverAuthenticator.Result.rejected();
+        return request.authorization().equals("Bearer token-of-" + request.issuer())
+                ? SsfReceiverAuthenticator.Result.of("receiver") : SsfReceiverAuthenticator.Result.rejected();
     };
 
     private final SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(

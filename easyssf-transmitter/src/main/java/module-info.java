@@ -13,8 +13,11 @@ module org.easyssf.transmitter {
     exports org.easyssf.transmitter;
     exports org.easyssf.transmitter.auth;
     exports org.easyssf.transmitter.delivery;
+    exports org.easyssf.transmitter.delivery.poll;
+    exports org.easyssf.transmitter.delivery.push;
     exports org.easyssf.transmitter.http;
     exports org.easyssf.transmitter.metadata;
+    exports org.easyssf.transmitter.receiver;
     exports org.easyssf.transmitter.set;
     exports org.easyssf.transmitter.stream;
     exports org.easyssf.transmitter.registry;

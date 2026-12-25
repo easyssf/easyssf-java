@@ -44,7 +44,7 @@ class SsfSubjectExclusionTests {
     }
 
     private SsfStreamConfiguration createStream(String receiver) {
-        return this.transmitter.streamService()
+        return this.transmitter.streamManagementService()
             .createStream(receiver, SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
     }
 
@@ -57,7 +57,7 @@ class SsfSubjectExclusionTests {
         SsfStreamConfiguration stream = createStream("receiver");
         assertThat(published(USER)).isEqualTo(1);
 
-        this.transmitter.streamService().removeSubject("receiver", stream.streamId(), USER);
+        this.transmitter.streamManagementService().removeSubject("receiver", stream.streamId(), USER);
         assertThat(published(USER)).isZero();
         assertThat(published(OTHER)).isEqualTo(1);
     }
@@ -65,7 +65,7 @@ class SsfSubjectExclusionTests {
     @Test
     void removedSubjectIsNotDeliveredAsAMemberOfAnotherEither() {
         SsfStreamConfiguration stream = createStream("receiver");
-        this.transmitter.streamService().removeSubject("receiver", stream.streamId(), USER);
+        this.transmitter.streamManagementService().removeSubject("receiver", stream.streamId(), USER);
         assertThat(published(SsfSubjectIdentifiers.complex(USER, SESSION))).isZero();
         assertThat(published(SsfSubjectIdentifiers.complex(OTHER, SESSION))).isEqualTo(1);
     }
@@ -74,7 +74,7 @@ class SsfSubjectExclusionTests {
     void removalOfOneStreamDoesNotCountForAnother() {
         SsfStreamConfiguration first = createStream("first");
         createStream("second");
-        this.transmitter.streamService().removeSubject("first", first.streamId(), USER);
+        this.transmitter.streamManagementService().removeSubject("first", first.streamId(), USER);
         assertThat(published(USER)).isEqualTo(1);
         assertThat(this.subjectStore.findStreams(ISSUER, List.of(USER), SsfStreamSubjectStore.Kind.EXCLUDED))
             .containsExactly(first.streamId());
@@ -83,11 +83,11 @@ class SsfSubjectExclusionTests {
     @Test
     void subjectThatIsAddedAgainIsDeliveredAgain() {
         SsfStreamConfiguration stream = createStream("receiver");
-        this.transmitter.streamService().removeSubject("receiver", stream.streamId(), USER);
-        this.transmitter.streamService().removeSubject("receiver", stream.streamId(), USER);
+        this.transmitter.streamManagementService().removeSubject("receiver", stream.streamId(), USER);
+        this.transmitter.streamManagementService().removeSubject("receiver", stream.streamId(), USER);
         assertThat(published(USER)).isZero();
 
-        this.transmitter.streamService().addSubject("receiver", stream.streamId(), USER);
+        this.transmitter.streamManagementService().addSubject("receiver", stream.streamId(), USER);
         assertThat(published(USER)).isEqualTo(1);
         // nothing is kept for a subject the stream gets anyway
         for (SsfStreamSubjectStore.Kind kind : SsfStreamSubjectStore.Kind.values()) {
@@ -98,7 +98,7 @@ class SsfSubjectExclusionTests {
     @Test
     void addingASubjectTheStreamGetsAnywayChangesNothing() {
         SsfStreamConfiguration stream = createStream("receiver");
-        this.transmitter.streamService().addSubject("receiver", stream.streamId(), USER);
+        this.transmitter.streamManagementService().addSubject("receiver", stream.streamId(), USER);
         assertThat(published(USER)).isEqualTo(1);
         assertThat(published(OTHER)).isEqualTo(1);
     }

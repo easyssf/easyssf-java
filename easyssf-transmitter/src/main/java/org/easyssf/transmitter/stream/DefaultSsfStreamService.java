@@ -1,9 +1,10 @@
-package org.easyssf.transmitter;
+package org.easyssf.transmitter.stream;
 
 import java.net.URI;
 import java.time.InstantSource;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
@@ -11,37 +12,35 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.easyssf.core.SsfDeliveryMethod;
-import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.SsfProfile;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
+import org.easyssf.core.stream.SsfStreamEvent;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
+import org.easyssf.transmitter.SsfTransmitterException;
 import org.easyssf.transmitter.SsfTransmitterException.Reason;
+import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.delivery.SsfEventDispatcher;
-import org.easyssf.transmitter.stream.SsfEventStream;
-import org.easyssf.transmitter.stream.SsfStreamMetadata;
-import org.easyssf.transmitter.stream.SsfStreamStore;
-import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The stream management of a transmitter (SSF 1.0, section 8.1) without HTTP: a receiver
- * creates, reads, updates, replaces and deletes its stream, reads and sets its status,
- * registers subjects and asks for a verification event. Every operation names the
- * receiver that asks, and a receiver reaches its own streams only. A receiver has one
- * stream, a second one is refused.
- *
- * <p>
- * {@code SsfTransmitterEndpoints} maps the requests of receivers onto it; an application
- * uses it to manage streams on behalf of a receiver, or to look at one.
+ * The {@link SsfStreamManagementService} and the {@link SsfStreamReaderService} of a
+ * transmitter: keeps the streams in a {@link SsfStreamStore} and the subjects of each in
+ * a {@link SsfStreamSubjectStore}, limits what a receiver may have by its
+ * {@link org.easyssf.transmitter.receiver.SsfReceiverRegistration}, and tells the
+ * {@link org.easyssf.transmitter.delivery.SsfEventDispatcher} when a stream changes.
  */
-public class SsfStreamService {
+public class DefaultSsfStreamService implements SsfStreamManagementService, SsfStreamReaderService {
 
-    private static final Logger logger = LoggerFactory.getLogger(SsfStreamService.class);
+    private static final Logger logger = LoggerFactory.getLogger(DefaultSsfStreamService.class);
 
     private static final Set<String> STATUSES = Set.of(SsfStreamStatus.ENABLED, SsfStreamStatus.PAUSED,
             SsfStreamStatus.DISABLED);
@@ -67,10 +66,26 @@ public class SsfStreamService {
 
     private final Consumer<SsfEventStream> verificationListener;
 
-    SsfStreamService(SsfTransmitterSettings settings, SsfStreamStore streamStore, SsfStreamSubjectStore subjectStore,
+    private final SsfReceiverRegistrationStore receiverRegistrations;
+
+    /**
+     * The stream service of a transmitter, which builds it: an application gets it from
+     * {@code SsfTransmitter.streamManagementService()} and {@code streamReaderService()}.
+     * @param settings the settings of the transmitter
+     * @param streamStore where its streams are kept
+     * @param subjectStore where the subject registrations of its streams are kept
+     * @param receiverRegistrations what the transmitter knows of its receivers
+     * @param dispatcher gets events to the streams, and is told when one changes
+     * @param pollEndpoint gives the poll endpoint of a stream, by its identifier
+     * @param clock the time
+     * @param verificationListener is told when a receiver asked for verification
+     */
+    public DefaultSsfStreamService(SsfTransmitterSettings settings, SsfStreamStore streamStore,
+            SsfStreamSubjectStore subjectStore, SsfReceiverRegistrationStore receiverRegistrations,
             SsfEventDispatcher dispatcher, Function<String, URI> pollEndpoint, InstantSource clock,
             Consumer<SsfEventStream> verificationListener) {
         this.settings = settings;
+        this.receiverRegistrations = receiverRegistrations;
         this.streamStore = streamStore;
         this.subjectStore = subjectStore;
         this.dispatcher = dispatcher;
@@ -79,17 +94,11 @@ public class SsfStreamService {
         this.verificationListener = verificationListener;
     }
 
-    /**
-     * Creates the stream of a receiver (SSF 1.0, section 8.1.1.1). Without a delivery the
-     * stream is polled.
-     * @param request what the receiver supplies
-     * @throws SsfTransmitterException if this transmitter does not offer the delivery or
-     * the receiver has a stream already
-     */
+    @Override
     public SsfStreamConfiguration createStream(String receiver, SsfStreamRequest request) {
         SsfAssert.hasText(receiver, "receiver must not be empty");
         SsfAssert.notNull(request, "request must not be null");
-        checkDelivery(request);
+        checkDelivery(receiver, request);
         this.streamChangeLock.lock();
         try {
             if (!this.streamStore.findByReceiver(this.settings.issuer(), receiver).isEmpty()) {
@@ -111,9 +120,7 @@ public class SsfStreamService {
         }
     }
 
-    /**
-     * The streams of a receiver (SSF 1.0, section 8.1.1.2).
-     */
+    @Override
     public List<SsfStreamConfiguration> getStreams(String receiver) {
         return this.streamStore.findByReceiver(this.settings.issuer(), receiver)
             .stream()
@@ -121,25 +128,17 @@ public class SsfStreamService {
             .toList();
     }
 
-    /**
-     * @throws SsfTransmitterException if the receiver has no such stream
-     */
+    @Override
     public SsfStreamConfiguration getStream(String receiver, String streamId) {
         return getEventStream(receiver, streamId).configuration();
     }
 
-    /**
-     * Changes what the request names of a stream (SSF 1.0, section 8.1.1.3).
-     * @param changes the members to change
-     */
+    @Override
     public SsfStreamConfiguration updateStream(String receiver, String streamId, SsfStreamRequest changes) {
         return change(receiver, streamId, changes, true);
     }
 
-    /**
-     * Replaces what the receiver supplied for a stream (SSF 1.0, section 8.1.1.4): what
-     * the request does not name is removed.
-     */
+    @Override
     public SsfStreamConfiguration replaceStream(String receiver, String streamId, SsfStreamRequest replacement) {
         return change(receiver, streamId, replacement, false);
     }
@@ -151,7 +150,7 @@ public class SsfStreamService {
         try {
             SsfEventStream stream = getEventStream(receiver, streamId);
             SsfStreamRequest supplied = merge ? stream.request().merge(request) : request;
-            checkDelivery(supplied);
+            checkDelivery(receiver, supplied);
             changed = stream.toBuilder()
                 .configuration(configuration(stream.streamId(), receiver, supplied))
                 .request(supplied)
@@ -167,10 +166,7 @@ public class SsfStreamService {
         return changed.configuration();
     }
 
-    /**
-     * Deletes a stream (SSF 1.0, section 8.1.1.5) and what waits for it.
-     * @throws SsfTransmitterException if the receiver has no such stream
-     */
+    @Override
     public void deleteStream(String receiver, String streamId) {
         SsfEventStream stream = getEventStream(receiver, streamId);
         this.streamStore.delete(this.settings.issuer(), stream.streamId());
@@ -179,20 +175,19 @@ public class SsfStreamService {
         logger.info("Deleted stream " + stream.streamId() + " of receiver " + receiver);
     }
 
-    /**
-     * The status of a stream (SSF 1.0, section 8.1.2.1).
-     */
+    @Override
+    public int deleteStreams() {
+        List<SsfEventStream> streams = this.streamStore.findAll(this.settings.issuer());
+        streams.forEach((stream) -> deleteStream(stream.receiver(), stream.streamId()));
+        return streams.size();
+    }
+
+    @Override
     public SsfStreamStatus getStatus(String receiver, String streamId) {
         return getEventStream(receiver, streamId).status();
     }
 
-    /**
-     * Sets the status of a stream (SSF 1.0, section 8.1.2.2). A paused stream keeps its
-     * events until it is enabled again, a disabled one drops what waits and what comes
-     * (section 8.1.2).
-     * @param status {@code enabled}, {@code paused} or {@code disabled}
-     * @param reason why, may be {@code null}
-     */
+    @Override
     public SsfStreamStatus updateStatus(String receiver, String streamId, String status, String reason) {
         if (status == null || !STATUSES.contains(status)) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "status must be one of " + STATUSES);
@@ -218,13 +213,7 @@ public class SsfStreamService {
         return changed.status();
     }
 
-    /**
-     * Adds a subject to a stream (SSF 1.0, section 8.1.3.2). Where streams get the events
-     * of the subjects they follow only ({@code default_subjects} {@code NONE}), the
-     * stream follows the subject from now on. Where they get the events of every subject
-     * ({@code ALL}), a subject the receiver had removed is no longer left out (section
-     * 7.1).
-     */
+    @Override
     public void addSubject(String receiver, String streamId, Map<String, Object> subject) {
         checkSubject(subject);
         String stream = getEventStream(receiver, streamId).streamId();
@@ -236,13 +225,7 @@ public class SsfStreamService {
         }
     }
 
-    /**
-     * Removes a subject from a stream (SSF 1.0, section 8.1.3.3): the stream does not get
-     * its events any more. Where streams get the events of every subject
-     * ({@code default_subjects} {@code ALL}), that is noted as an exclusion (section
-     * 7.1); otherwise the stream stops following the subject, and one it did not follow
-     * is ignored.
-     */
+    @Override
     public void removeSubject(String receiver, String streamId, Map<String, Object> subject) {
         checkSubject(subject);
         String stream = getEventStream(receiver, streamId).streamId();
@@ -261,26 +244,19 @@ public class SsfStreamService {
         }
     }
 
-    /**
-     * Queues a verification event for a stream (SSF 1.0, section 8.1.4.2). Its subject is
-     * the stream (section 8.1.4.1). A disabled stream gets none.
-     * @param state the state the event echoes, may be {@code null}
-     */
+    @Override
     public void requestVerification(String receiver, String streamId, String state) {
         SsfEventStream stream = getEventStream(receiver, streamId);
         // SSF 1.0, section 4.1.9 asks for a txn; a verification is a transaction of its
         // own
-        this.dispatcher.dispatch(stream, SsfEventTypes.SSF_STREAM_VERIFICATION,
-                SsfSubjectIdentifiers.opaque(stream.streamId()), (state != null) ? Map.of("state", state) : Map.of());
+        SsfStreamEvent verification = SsfStreamEvent.verification(state);
+        this.dispatcher.dispatch(stream, verification.eventType(), SsfSubjectIdentifiers.opaque(stream.streamId()),
+                verification.payload());
         logger.debug("SsfStreamVerification: requested for stream " + stream.streamId());
         this.verificationListener.accept(stream);
     }
 
-    /**
-     * The stream of a receiver as the transmitter keeps it, with what the receiver does
-     * not see of it.
-     * @throws SsfTransmitterException if the receiver has no such stream
-     */
+    @Override
     public SsfEventStream getEventStream(String receiver, String streamId) {
         if (streamId == null || streamId.isBlank()) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "stream_id is required");
@@ -291,33 +267,79 @@ public class SsfStreamService {
     }
 
     /**
+     * https, and for a transmitter on the machine of a developer plain http to a loopback
+     * address as well: a receiver must not make any other transmitter call what listens
+     * on its own machine without TLS.
+     */
+    private boolean isAcceptedScheme(URI endpointUrl) {
+        if ("https".equalsIgnoreCase(endpointUrl.getScheme())) {
+            return true;
+        }
+        return this.settings.isLocal() && "http".equalsIgnoreCase(endpointUrl.getScheme())
+                && SsfUris.isLoopback(endpointUrl);
+    }
+
+    /**
      * What is this transmitter's to decide about a request: whether it offers the
      * delivery method, and where it is willing to push. It calls that URL, which the
      * receiver chose: nothing but https is accepted (RFC 8935, section 5.1).
      */
-    private void checkDelivery(SsfStreamRequest request) {
+    private void checkDelivery(String receiver, SsfStreamRequest request) {
         SsfStreamDelivery delivery = request.delivery().orElseGet(SsfStreamDelivery::poll);
-        if (!this.settings.deliveryMethods().contains(delivery.deliveryMethod())) {
-            throw new SsfTransmitterException(Reason.INVALID_REQUEST, "delivery.method must be one of "
-                    + this.settings.deliveryMethods().stream().map(SsfDeliveryMethod::uri).toList());
+        // what the transmitter offers, and of that what this receiver may ask for
+        Set<SsfDeliveryMethod> deliveryMethods = registration(receiver)
+            .map((registration) -> registration.deliveryMethodsOutOf(this.settings.deliveryMethods()))
+            .orElseGet(this.settings::deliveryMethods);
+        if (!deliveryMethods.contains(delivery.deliveryMethod())) {
+            throw new SsfTransmitterException(Reason.INVALID_REQUEST,
+                    "delivery.method must be one of " + deliveryMethods.stream().map(SsfDeliveryMethod::uri).toList());
+        }
+        // the names of the drafts, for receivers of the drafts
+        if (delivery.hasLegacyMethod() && !speaksLegacyProfile(receiver)) {
+            throw new SsfTransmitterException(Reason.INVALID_REQUEST,
+                    "delivery.method must be one of " + deliveryMethods.stream().map(SsfDeliveryMethod::uri).toList());
         }
         URI endpointUrl = delivery.endpointUrl();
-        if (delivery.isPush() && (endpointUrl == null || !"https".equalsIgnoreCase(endpointUrl.getScheme())
-                || endpointUrl.getHost() == null || endpointUrl.getFragment() != null)) {
+        if (delivery.isPush() && (endpointUrl == null || endpointUrl.getHost() == null
+                || endpointUrl.getFragment() != null || !isAcceptedScheme(endpointUrl))) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "delivery.endpoint_url must be an https URL");
+        }
+        // of all the places it could push to, the ones this receiver may name
+        if (delivery.isPush()
+                && !registration(receiver).map((known) -> known.allowsPushEndpoint(endpointUrl)).orElse(true)) {
+            throw new SsfTransmitterException(Reason.INVALID_REQUEST,
+                    "delivery.endpoint_url is not one this receiver may use");
         }
     }
 
     private SsfStreamConfiguration configuration(String streamId, String receiver, SsfStreamRequest request) {
         SsfStreamDelivery delivery = request.delivery().orElseGet(SsfStreamDelivery::poll);
+        Optional<SsfReceiverRegistration> registration = registration(receiver);
         return SsfStreamConfiguration.builder(request)
             .streamId(streamId)
             .issuer(this.settings.issuer())
-            .audience(this.settings.audience(receiver))
-            .eventsSupported(this.settings.eventsSupported())
+            .audience(registration.map(SsfReceiverRegistration::audience)
+                .filter((audience) -> !audience.isEmpty())
+                .orElseGet(() -> this.settings.audience(receiver)))
+            // of what the transmitter supports, what this receiver may get
+            .eventsSupported(registration.map((known) -> known.eventsOutOf(this.settings.eventsSupported()))
+                .orElseGet(this.settings::eventsSupported))
             // the poll endpoint is this transmitter's, one per stream
             .delivery(delivery.isPush() ? delivery : delivery.withEndpointUrl(this.pollEndpoint.apply(streamId)))
             .build();
+    }
+
+    /**
+     * What the transmitter knows of the receiver, empty for one that is not registered
+     * and gets what every receiver gets.
+     */
+    private Optional<SsfReceiverRegistration> registration(String receiver) {
+        return this.receiverRegistrations.findByName(this.settings.issuer(), receiver);
+    }
+
+    private boolean speaksLegacyProfile(String receiver) {
+        return this.settings.profiles().contains(SsfProfile.SSE_CAEP)
+                && registration(receiver).map((known) -> known.profile() == SsfProfile.SSE_CAEP).orElse(false);
     }
 
 }

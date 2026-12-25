@@ -39,15 +39,16 @@ class SsfTransactionIdTests {
     }
 
     private SsfStreamConfiguration createStream(String receiver) {
-        return this.transmitter.streamService()
+        return this.transmitter.streamManagementService()
             .createStream(receiver, SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
     }
 
     @SuppressWarnings("unchecked")
     private List<String> transactionIds(String receiver, SsfStreamConfiguration stream) throws Exception {
-        Map<String, String> sets = (Map<String, String>) this.transmitter.poll(receiver, stream.streamId(), Map.of())
+        Map<String, String> sets = (Map<String, String>) this.transmitter.pollService()
+            .poll(receiver, stream.streamId(), Map.of())
             .get("sets");
-        this.transmitter.poll(receiver, stream.streamId(), Map.of("ack", List.copyOf(sets.keySet())));
+        this.transmitter.pollService().poll(receiver, stream.streamId(), Map.of("ack", List.copyOf(sets.keySet())));
         List<String> transactionIds = new java.util.ArrayList<>();
         for (String set : sets.values()) {
             transactionIds.add((String) SignedJWT.parse(set).getJWTClaimsSet().getClaim("txn"));
@@ -76,7 +77,7 @@ class SsfTransactionIdTests {
         SsfStreamConfiguration second = createStream("second");
 
         this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
-        this.transmitter.streamService().requestVerification("first", first.streamId(), "state");
+        this.transmitter.streamManagementService().requestVerification("first", first.streamId(), "state");
         assertThat(transactionIds("first", first)).containsExactly("request-1", "request-2");
         assertThat(transactionIds("second", second)).containsExactly("request-1");
         // asked once per event, not once per stream
@@ -103,10 +104,12 @@ class SsfTransactionIdTests {
             })
             .build();
         try (extended) {
-            SsfStreamConfiguration stream = extended.streamService()
+            SsfStreamConfiguration stream = extended.streamManagementService()
                 .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
             extended.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
-            Map<?, ?> sets = (Map<?, ?>) extended.poll("receiver", stream.streamId(), Map.of()).get("sets");
+            Map<?, ?> sets = (Map<?, ?>) extended.pollService()
+                .poll("receiver", stream.streamId(), Map.of())
+                .get("sets");
             assertThat(SignedJWT.parse((String) sets.values().iterator().next()).getJWTClaimsSet().getClaim("txn"))
                 .isEqualTo("trace-42");
         }

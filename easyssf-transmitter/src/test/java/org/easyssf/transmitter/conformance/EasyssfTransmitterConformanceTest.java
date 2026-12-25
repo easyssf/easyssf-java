@@ -22,7 +22,7 @@ import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.SsfTransmitterSettings;
 import org.easyssf.transmitter.TestTransmitterServer;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
-import org.easyssf.transmitter.delivery.JdkSsfSetPusher;
+import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.stream.SsfEventStream;

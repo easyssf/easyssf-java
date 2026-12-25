@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.delivery;
+package org.easyssf.transmitter.delivery.push;
 
 import java.net.URI;
 import java.util.List;
@@ -11,6 +11,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.delivery.SsfEventQueue;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.slf4j.Logger;

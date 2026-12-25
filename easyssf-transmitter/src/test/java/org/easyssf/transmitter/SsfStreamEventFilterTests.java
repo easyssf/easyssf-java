@@ -41,7 +41,7 @@ class SsfStreamEventFilterTests {
     }
 
     private static SsfStreamConfiguration createStream(SsfTransmitter transmitter, String receiver) {
-        return transmitter.streamService()
+        return transmitter.streamManagementService()
             .createStream(receiver, SsfStreamRequest.poll(List.of("CaepSessionRevoked", "CaepCredentialChange"), null));
     }
 
@@ -78,8 +78,8 @@ class SsfStreamEventFilterTests {
         try (SsfTransmitter transmitter = transmitter("NONE", SsfStreamEventFilterTests::ofTheCustomer)) {
             SsfStreamConfiguration acme = createStream(transmitter, "acme");
             note(acme, "acme.example");
-            transmitter.streamService().addSubject("acme", acme.streamId(), GLOBEX_USER.raw());
-            transmitter.streamService().addSubject("acme", acme.streamId(), ACME_USER.raw());
+            transmitter.streamManagementService().addSubject("acme", acme.streamId(), GLOBEX_USER.raw());
+            transmitter.streamManagementService().addSubject("acme", acme.streamId(), ACME_USER.raw());
 
             assertThat(published(transmitter, "CaepSessionRevoked", GLOBEX_USER)).isZero();
             assertThat(published(transmitter, "CaepSessionRevoked", ACME_USER)).isEqualTo(1);
@@ -96,19 +96,21 @@ class SsfStreamEventFilterTests {
         try (SsfTransmitter transmitter = transmitter("ALL", recording)) {
             SsfStreamConfiguration first = createStream(transmitter, "first");
             SsfStreamConfiguration second = createStream(transmitter, "second");
-            SsfStreamConfiguration third = transmitter.streamService()
+            SsfStreamConfiguration third = transmitter.streamManagementService()
                 .createStream("third", SsfStreamRequest.poll(List.of("CaepCredentialChange"), null));
-            transmitter.streamService().updateStatus("first", first.streamId(), "disabled", null);
-            transmitter.streamService().removeSubject("third", third.streamId(), ACME_USER.raw());
+            transmitter.streamManagementService().updateStatus("first", first.streamId(), "disabled", null);
+            transmitter.streamManagementService().removeSubject("third", third.streamId(), ACME_USER.raw());
 
             assertThat(published(transmitter, "CaepSessionRevoked", ACME_USER)).isEqualTo(1);
             assertThat(asked).containsExactly("second " + SsfEventTypes.CAEP_SESSION_REVOKED);
 
             // a verification event is about the stream and not asked for
             asked.clear();
-            transmitter.streamService().requestVerification("second", second.streamId(), "state");
+            transmitter.streamManagementService().requestVerification("second", second.streamId(), "state");
             assertThat(asked).isEmpty();
-            Map<?, ?> sets = (Map<?, ?>) transmitter.poll("second", second.streamId(), Map.of()).get("sets");
+            Map<?, ?> sets = (Map<?, ?>) transmitter.pollService()
+                .poll("second", second.streamId(), Map.of())
+                .get("sets");
             assertThat(sets).hasSize(2);
         }
     }
