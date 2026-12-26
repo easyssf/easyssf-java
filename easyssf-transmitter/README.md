@@ -256,6 +256,36 @@ a settled entry is kept counts from when it was settled: delivered, or given up.
 - **Change data capture.** `SsfOutboxSetDelivery.builder(...).pushDrainerEnabled(false)` writes the
   entries and pushes nothing; something else reads the table and carries them on.
 
+### Where the transmitter pushes
+
+A receiver names the URL of its stream and the transmitter calls it, from inside the network it
+runs in. An `SsfPushEndpointPolicy` says whether it does:
+
+```java
+SsfTransmitter.builder(settings, signer)
+    .pushEndpointPolicy(SsfPushEndpointPolicy.standard()            // https, the patterns of the registration
+        .and(SsfPushEndpointPolicy.publicAddressesOnly())           // nothing inside the own network
+        .and((endpointUrl, context) -> context.registration()       // and a rule of the application
+            .filter((known) -> endpointUrl.getHost().equals(known.attributes().get("domain")))
+            .isPresent() ? Optional.empty() : Optional.of("delivery.endpoint_url is not a host of this receiver")))
+```
+
+- `standard()` is the default: an https URL, or an http URL the settings name, that fits the
+  `pushEndpointPatterns` of the registration of the receiver if it has any.
+- `publicAddressesOnly()` refuses a host that is, or leads to, a loopback, private, link-local
+  (the metadata services of cloud providers), shared or multicast address. It is not part of the
+  default, as a transmitter may push to receivers next to it. A host that cannot be looked up is
+  not refused; the push to it fails by itself.
+- A policy is asked with the URL, the name of the receiver and its registration, and answers with
+  why not. The receiver is told that with `invalid_request`.
+
+It is asked when a stream is created or its delivery changed, and again right before every push:
+a host name may lead somewhere else by then. A SET for an endpoint that is refused at that point
+is given up at once (`the push endpoint is not allowed: ...` among the dead letters, outcome
+`not_allowed` of `easyssf.transmitter.push`) and can be queued anew. What stays open is a name
+that changes between that look and the connection, which looks it up once more. An
+`SsfSetDelivery` of the application is not asked; it pushes by its own rules.
+
 ## Streams of a receiver
 
 A receiver has one stream. A transmitter may give a receiver several (SSF 1.0, section 8.1.1.1),
@@ -495,9 +525,9 @@ in which several instances get the same keys, and change them together.
   its backoff while later SETs of the same stream are pushed, so SETs may arrive out of order
   after a failure. SSF gives no order to rely on; receivers go by `toe` and `iat`.
 - **The push endpoint is a URL the receiver chooses** and the transmitter calls. Only https URLs
-  are accepted. Unless the receiver is registered with `pushEndpointPatterns` there is no
-  allow-list, and a receiver can make the transmitter send a request to any https host it can
-  reach.
+  are accepted. Unless the receiver is registered with `pushEndpointPatterns`, or the application
+  sets an `SsfPushEndpointPolicy`, a receiver can make the transmitter send a request to any https
+  host it can reach, see [Where the transmitter pushes](#where-the-transmitter-pushes).
 - **No push without TLS, unless the settings name where.** `insecurePushEndpointPatterns` lists
   the `http` URLs the transmitter pushes to, none by default: `http://localhost:9001/ssf/*` for
   one receiver, `http://*` for any, for development (`SsfPushEndpointPatterns` has the forms). A

@@ -24,6 +24,12 @@ import org.easyssf.transmitter.settings.SsfTransmitterSettings;
  * with {@link #and(SsfPushEndpointPolicy)} or replaces it: to allow the hosts of its
  * customers only, to look a receiver up somewhere, or to refuse addresses inside its own
  * network, for which there is {@link #publicAddressesOnly()}.
+ *
+ * <p>
+ * It is asked again right before every push, on the thread that pushes: a host name may
+ * lead somewhere else than it did when the stream was created, and the rules may have
+ * changed. A SET for an endpoint that is refused then is given up, where whoever operates
+ * the transmitter finds it.
  */
 @FunctionalInterface
 public interface SsfPushEndpointPolicy {

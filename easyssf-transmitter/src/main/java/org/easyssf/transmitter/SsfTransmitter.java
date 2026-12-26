@@ -1,5 +1,6 @@
 package org.easyssf.transmitter;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.InstantSource;
 import java.util.List;
@@ -423,6 +424,22 @@ public class SsfTransmitter implements AutoCloseable {
     }
 
     /**
+     * What the policy says of the endpoint of a stream right before a push, with the
+     * registration of the receiver as it is then.
+     */
+    private static Function<SsfEventStream, Optional<String>> pushEndpointRefusal(SsfTransmitterSettings settings,
+            SsfReceiverRegistrationStore receiverRegistrations, SsfPushEndpointPolicy policy) {
+        return (stream) -> {
+            URI endpointUrl = stream.configuration().deliveryEndpointUrl();
+            if (endpointUrl == null) {
+                return Optional.empty();
+            }
+            return policy.refusal(endpointUrl, new SsfPushEndpointPolicy.Context(settings, stream.receiver(),
+                    receiverRegistrations.findByName(settings.issuer(), stream.receiver())));
+        };
+    }
+
+    /**
      * The event types a stream gets whatever its status: the stream updated event, and a
      * verification event where the registration of its receiver says so.
      */
@@ -796,6 +813,8 @@ public class SsfTransmitter implements AutoCloseable {
             SsfEventDispatcher.Builder dispatcher = SsfEventDispatcher.builder(this.settings.issuer(), this.signer)
                 .registeredSubjectsOnly(this.settings.deliversRegisteredSubjectsOnly())
                 .statusIndependentEventTypes(statusIndependentEventTypes(this.settings, this.receiverRegistrationStore))
+                .pushEndpointRefusal(
+                        pushEndpointRefusal(this.settings, this.receiverRegistrationStore, this.pushEndpointPolicy))
                 .setFactory(this.setFactory)
                 .streamStore(this.streamStore)
                 .subjectStore(this.subjectStore)

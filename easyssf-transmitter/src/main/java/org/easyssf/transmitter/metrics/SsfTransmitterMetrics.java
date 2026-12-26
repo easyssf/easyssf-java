@@ -82,7 +82,13 @@ public interface SsfTransmitterMetrics {
         /**
          * Nothing was sent: the stream of the SET is gone.
          */
-        ORPHANED
+        ORPHANED,
+
+        /**
+         * Nothing was sent: the transmitter does not push to the endpoint of the stream
+         * (any more), as its {@code SsfPushEndpointPolicy} says.
+         */
+        NOT_ALLOWED
 
     }
 

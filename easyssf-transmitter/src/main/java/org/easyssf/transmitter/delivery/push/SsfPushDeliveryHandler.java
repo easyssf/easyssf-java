@@ -3,6 +3,7 @@ package org.easyssf.transmitter.delivery.push;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -24,7 +25,8 @@ import org.easyssf.transmitter.stream.SsfStreamStore;
  * <p>
  * The stream of a SET is read when the SET is pushed, so that it goes to the endpoint and
  * with the authorization the stream has then. A SET whose stream is gone, disabled or no
- * longer pushed to is given up as orphaned.
+ * longer pushed to is given up as orphaned, and so is one for an endpoint the transmitter
+ * does not push to any more.
  */
 public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
 
@@ -41,6 +43,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
     private final SsfTransmitterMetrics metrics;
 
     private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
+
+    private final Function<SsfEventStream, Optional<String>> pushEndpointRefusal;
 
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher) {
         this(streamStore, pusher, SsfTransmitterMetrics.NOOP);
@@ -76,6 +80,23 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      */
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics,
             Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
+        this(streamStore, pusher, metrics, statusIndependentEventTypes, (stream) -> Optional.empty());
+    }
+
+    /**
+     * @param pushEndpointRefusal why the transmitter does not push to the endpoint of a
+     * stream, empty if it does: what its
+     * {@link org.easyssf.transmitter.stream.SsfPushEndpointPolicy} says right before a
+     * push. The policy allowed the endpoint when the stream was created, but a host name
+     * may lead somewhere else by now, and the rules may have changed. It is asked on the
+     * thread that pushes, as it may look the host up. A SET for an endpoint that is
+     * refused is given up
+     */
+    public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics,
+            Function<SsfEventStream, Set<String>> statusIndependentEventTypes,
+            Function<SsfEventStream, Optional<String>> pushEndpointRefusal) {
+        SsfAssert.notNull(pushEndpointRefusal, "pushEndpointRefusal must not be null");
+        this.pushEndpointRefusal = pushEndpointRefusal;
         SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
         this.statusIndependentEventTypes = statusIndependentEventTypes;
         SsfAssert.notNull(streamStore, "streamStore must not be null");
@@ -118,6 +139,14 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         String encodedSet = entry.payload();
         String receiver = stream.receiver();
         return () -> {
+            Optional<String> refusal = this.pushEndpointRefusal.apply(stream);
+            if (refusal.isPresent()) {
+                // not tried again: the operator sees it among what was given up, and
+                // queues it anew when the endpoint is one to push to again
+                this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.NOT_ALLOWED,
+                        Duration.ZERO);
+                return SsfOutboxResult.deadLetter("the push endpoint is not allowed: " + refusal.get());
+            }
             long started = System.nanoTime();
             SsfSetPusher.Result push = this.pusher.push(endpoint, authorizationHeader, encodedSet);
             this.metrics.pushed(entry.issuer(), receiver, outcomeOf(push),

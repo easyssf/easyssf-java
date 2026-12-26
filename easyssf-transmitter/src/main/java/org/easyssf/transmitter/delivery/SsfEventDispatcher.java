@@ -385,6 +385,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         private Function<SsfEventStream, Set<String>> statusIndependentEventTypes = (stream) -> SsfTransmitterSettings
             .statusIndependentEventTypes(false);
 
+        private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
+
         private SsfSetFactory setFactory = new SsfSetFactory();
 
         private SsfStreamStore streamStore = new InMemorySsfStreamStore();
@@ -640,11 +642,23 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             return this;
         }
 
+        /**
+         * @param pushEndpointRefusal why the transmitter does not push to the endpoint of
+         * a stream, empty if it does: asked right before every push. By default every
+         * endpoint is pushed to. A delivery of the application does not hear of it
+         */
+        public Builder pushEndpointRefusal(Function<SsfEventStream, Optional<String>> pushEndpointRefusal) {
+            SsfAssert.notNull(pushEndpointRefusal, "pushEndpointRefusal must not be null");
+            this.pushEndpointRefusal = pushEndpointRefusal;
+            return this;
+        }
+
         private SsfOutboxSetDelivery outboxDelivery() {
             // an outbox may be shared by the transmitters of an application, each with
             // streams of its own: this one drains what is its issuer's
             SsfOutboxSetDelivery.Builder outbox = SsfOutboxSetDelivery.builder(this.streamStore)
                 .statusIndependentEventTypes(this.statusIndependentEventTypes)
+                .pushEndpointRefusal(this.pushEndpointRefusal)
                 .clock(this.clock)
                 .metrics(this.metrics);
             if (this.pushSettings != null) {

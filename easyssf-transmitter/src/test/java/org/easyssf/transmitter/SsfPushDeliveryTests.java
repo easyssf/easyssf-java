@@ -2,10 +2,13 @@ package org.easyssf.transmitter;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -196,6 +199,45 @@ class SsfPushDeliveryTests {
         assertThat(this.pusher.pushes).hasSize(2);
         assertThat(jti(this.pusher.pushes.get(1))).isEqualTo(refused);
         assertThat(outboxCounts()).containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, 1L));
+    }
+
+    @Test
+    void nothingIsPushedToAnEndpointThePolicyRefusesByThen() {
+        // allowed when the stream was created; the host leads somewhere else later
+        AtomicReference<Optional<String>> refusal = new AtomicReference<>(Optional.empty());
+        List<String> asked = new ArrayList<>();
+        InMemorySsfOutboxStore store = new InMemorySsfOutboxStore(this.clock);
+        try (SsfTransmitter guarded = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder("https://transmitter.example").build(), signer)
+            .outboxStore(store)
+            .clock(this.clock)
+            .pusher(this.pusher)
+            .pushExecutor(Runnable::run)
+            .pushEndpointPolicy((endpointUrl, context) -> {
+                asked.add(context.receiver() + " " + endpointUrl);
+                return refusal.get();
+            })
+            .build()) {
+            guarded.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
+            guarded.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            assertThat(this.pusher.pushes).hasSize(1);
+            // for the stream, and again for the push
+            assertThat(asked).containsExactly("receiver " + ENDPOINT, "receiver " + ENDPOINT);
+
+            refusal.set(Optional.of("not any more"));
+            guarded.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            assertThat(this.pusher.pushes).hasSize(1);
+            // given up at once, where its operator finds it and why
+            SsfOutboxEntry dead = guarded.outboxAdministration().deadLetters(SsfOutboxKinds.PUSH, 10).get(0);
+            assertThat(dead.lastError()).isEqualTo("the push endpoint is not allowed: not any more");
+            assertThat(dead.attempts()).isEqualTo(1);
+
+            // and pushed when it is queued anew after the endpoint is allowed again
+            refusal.set(Optional.empty());
+            guarded.outboxAdministration().retry(SsfOutboxKinds.PUSH, List.of(dead.id()));
+            assertThat(this.pusher.pushes).hasSize(2);
+        }
     }
 
     @Test

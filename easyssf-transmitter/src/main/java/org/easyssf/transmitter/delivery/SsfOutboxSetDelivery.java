@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.util.Collection;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -69,7 +70,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
         this.pushDrainer = builder.pushDrainerEnabled
                 ? drainer(builder, builder.pushSettings, new SsfPushDeliveryHandler(builder.streamStore, pusher,
-                        builder.metrics, builder.statusIndependentEventTypes))
+                        builder.metrics, builder.statusIndependentEventTypes, builder.pushEndpointRefusal))
                 : null;
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
         this.afterCommit = builder.afterCommit;
@@ -299,6 +300,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         private Function<SsfEventStream, Set<String>> statusIndependentEventTypes = (stream) -> SsfTransmitterSettings
             .statusIndependentEventTypes(false);
 
+        private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
+
         private boolean started = true;
 
         private Builder(SsfStreamStore streamStore) {
@@ -325,6 +328,17 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
             this.statusIndependentEventTypes = statusIndependentEventTypes;
+            return this;
+        }
+
+        /**
+         * @param pushEndpointRefusal why the transmitter does not push to the endpoint of
+         * a stream, empty if it does: asked right before every push, see
+         * {@link SsfPushDeliveryHandler}. By default every endpoint is pushed to
+         */
+        public Builder pushEndpointRefusal(Function<SsfEventStream, Optional<String>> pushEndpointRefusal) {
+            SsfAssert.notNull(pushEndpointRefusal, "pushEndpointRefusal must not be null");
+            this.pushEndpointRefusal = pushEndpointRefusal;
             return this;
         }
 
