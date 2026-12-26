@@ -10,6 +10,7 @@ import java.util.Set;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
+import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
@@ -80,12 +81,6 @@ public class SsfTransmitterProperties {
      * request that comes sooner is answered with 429. 0 for no limit.
      */
     private Duration minVerificationInterval = Duration.ofSeconds(60);
-
-    /**
-     * Whether a verification event is sent to a paused and a disabled stream too. By
-     * default a paused stream gets it when it is enabled and a disabled one gets none.
-     */
-    private boolean verificationRegardlessOfStatus;
 
     /**
      * Whether a stream gets a verification event, without a state, when it was created.
@@ -217,14 +212,6 @@ public class SsfTransmitterProperties {
 
     public void setMinVerificationInterval(Duration minVerificationInterval) {
         this.minVerificationInterval = minVerificationInterval;
-    }
-
-    public boolean isVerificationRegardlessOfStatus() {
-        return this.verificationRegardlessOfStatus;
-    }
-
-    public void setVerificationRegardlessOfStatus(boolean verificationRegardlessOfStatus) {
-        this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
     }
 
     public boolean isVerifyStreamAfterCreation() {
@@ -414,10 +401,29 @@ public class SsfTransmitterProperties {
         private Duration minVerificationInterval;
 
         /**
+         * How long this receiver may stay away from its stream before the stream is
+         * paused, disabled or deleted; 0 for as long as it likes. Defaults to the timeout
+         * of the transmitter.
+         */
+        private Duration inactivityTimeout;
+
+        /**
+         * The status a stream of this receiver has when it was created: enabled, paused
+         * or disabled. Enabled by default.
+         */
+        private SsfStreamState defaultStreamStatus;
+
+        /**
          * Whether a stream of this receiver gets a verification event when it was
          * created. Defaults to what the transmitter does for all receivers.
          */
         private Boolean verifyStreamAfterCreation;
+
+        /**
+         * Whether a stream of this receiver gets a verification event also while it is
+         * paused or disabled, which the two sides agree on beforehand. Not by default.
+         */
+        private Boolean verificationRegardlessOfStatus;
 
         /**
          * The version of the protocol the receiver speaks: 'ssf-1-0', or 'sse-caep' for a
@@ -522,12 +528,36 @@ public class SsfTransmitterProperties {
             this.minVerificationInterval = minVerificationInterval;
         }
 
+        public Duration getInactivityTimeout() {
+            return this.inactivityTimeout;
+        }
+
+        public void setInactivityTimeout(Duration inactivityTimeout) {
+            this.inactivityTimeout = inactivityTimeout;
+        }
+
+        public SsfStreamState getDefaultStreamStatus() {
+            return this.defaultStreamStatus;
+        }
+
+        public void setDefaultStreamStatus(SsfStreamState defaultStreamStatus) {
+            this.defaultStreamStatus = defaultStreamStatus;
+        }
+
         public Boolean getVerifyStreamAfterCreation() {
             return this.verifyStreamAfterCreation;
         }
 
         public void setVerifyStreamAfterCreation(Boolean verifyStreamAfterCreation) {
             this.verifyStreamAfterCreation = verifyStreamAfterCreation;
+        }
+
+        public Boolean getVerificationRegardlessOfStatus() {
+            return this.verificationRegardlessOfStatus;
+        }
+
+        public void setVerificationRegardlessOfStatus(Boolean verificationRegardlessOfStatus) {
+            this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
         }
 
         public SsfProfile getProfile() {

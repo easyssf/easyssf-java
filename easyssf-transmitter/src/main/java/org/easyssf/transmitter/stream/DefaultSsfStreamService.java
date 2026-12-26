@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +19,6 @@ import java.util.function.Supplier;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
-import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamEvent;
@@ -91,6 +91,8 @@ public class DefaultSsfStreamService
 
     private final Consumer<SsfEventStream> verificationListener;
 
+    private final Consumer<Duration> inactivityTimeoutSeen;
+
     private final SsfReceiverRegistrationStore receiverRegistrations;
 
     /**
@@ -106,6 +108,7 @@ public class DefaultSsfStreamService
         this.pollEndpoint = builder.pollEndpoint;
         this.clock = builder.clock;
         this.verificationListener = builder.verificationListener;
+        this.inactivityTimeoutSeen = builder.inactivityTimeoutSeen;
         this.lock = builder.lock;
         this.metrics = builder.metrics;
         this.subjectMapper = builder.subjectMapper;
@@ -132,14 +135,18 @@ public class DefaultSsfStreamService
             String streamId = UUID.randomUUID().toString();
             SsfStreamConfiguration configuration = configuration(streamId, receiver, request);
             checkOtherStreams(receiver, configuration, true);
+            // enabled, unless the registration of the receiver says how its streams start
+            SsfStreamState status = registration(receiver).flatMap(SsfReceiverRegistration::defaultStreamStatus)
+                .orElse(SsfStreamState.ENABLED);
             stream = SsfEventStream.builder(receiver)
                 .configuration(configuration)
                 .request(request)
+                .status(status.value(), null)
                 .metadata(SsfStreamMetadata.createdAt(this.clock.instant()))
                 .build();
             this.streamStore.save(stream);
             logger.info("Created stream " + streamId + " of receiver " + receiver + " ("
-                    + stream.configuration().deliveryMethod() + ")");
+                    + stream.configuration().deliveryMethod() + ", " + status.value() + ")");
         }
         finally {
             unlockStreams(changing);
@@ -408,6 +415,23 @@ public class DefaultSsfStreamService
     }
 
     /**
+     * After how long without activity a stream of the receiver expires: what its
+     * registration says, {@link Duration#ZERO} there for never, or what the transmitter
+     * says for all receivers.
+     * @return the timeout, {@code null} for none
+     */
+    private Duration inactivityTimeout(String receiver) {
+        Optional<Duration> own = registration(receiver).flatMap(SsfReceiverRegistration::inactivityTimeout);
+        if (own.isPresent()) {
+            if (!own.get().isZero()) {
+                this.inactivityTimeoutSeen.accept(own.get());
+            }
+            return own.get().isZero() ? null : own.get();
+        }
+        return this.settings.inactivityTimeout();
+    }
+
+    /**
      * The interval of the receiver if its registration has one, else the one of the
      * transmitter.
      */
@@ -446,17 +470,18 @@ public class DefaultSsfStreamService
 
     @Override
     public List<SsfEventStream> expireInactiveStreams() {
-        Duration timeout = this.settings.inactivityTimeout();
-        if (timeout == null) {
-            return List.of();
-        }
+        // the timeout of each receiver, looked up once: its own, or the transmitter's
+        Map<String, Optional<Duration>> timeouts = new HashMap<>();
         Instant now = this.clock.instant();
-        String reason = "No activity of the receiver for " + timeout.toSeconds() + " seconds";
         List<SsfEventStream> expired = new ArrayList<>();
         for (SsfEventStream stream : this.streamStore.findAll(this.settings.issuer())) {
-            if (Duration.between(stream.metadata().lastActivityAt(), now).compareTo(timeout) < 0) {
+            Duration timeout = timeouts
+                .computeIfAbsent(stream.receiver(), (receiver) -> Optional.ofNullable(inactivityTimeout(receiver)))
+                .orElse(null);
+            if (timeout == null || Duration.between(stream.metadata().lastActivityAt(), now).compareTo(timeout) < 0) {
                 continue;
             }
+            String reason = "No activity of the receiver for " + timeout.toSeconds() + " seconds";
             try {
                 switch (this.settings.inactivityAction()) {
                     case PAUSE -> {
@@ -561,13 +586,13 @@ public class DefaultSsfStreamService
 
     /**
      * Whether a verification event is sent to the stream as it is: to a disabled one only
-     * if the transmitter sends them
-     * {@link SsfTransmitterSettings#verificationRegardlessOfStatus() whatever the
-     * status}.
+     * if the registration of its receiver says so
+     * ({@link SsfReceiverRegistration#verificationRegardlessOfStatus()}).
      */
     private boolean sendsVerification(SsfEventStream stream) {
         return !stream.isDisabled()
-                || this.settings.statusIndependentEventTypes().contains(SsfEventTypes.SSF_STREAM_VERIFICATION);
+                || registration(stream.receiver()).flatMap(SsfReceiverRegistration::verificationRegardlessOfStatus)
+                    .orElse(false);
     }
 
     @Override
@@ -585,11 +610,11 @@ public class DefaultSsfStreamService
      * management API for the stream, both of which come by here. That is what an
      * inactivity timeout counts from (SSF 1.0, section 8.1.1). It is written a tenth of
      * the timeout after it was written last at the earliest, so that a receiver that
-     * polls every second does not make the store write every second; and not at all by a
-     * transmitter without a timeout.
+     * polls every second does not make the store write every second; and not at all for a
+     * receiver without a timeout.
      */
     private SsfEventStream seen(SsfEventStream stream) {
-        Duration timeout = this.settings.inactivityTimeout();
+        Duration timeout = inactivityTimeout(stream.receiver());
         if (timeout == null) {
             return stream;
         }
@@ -754,7 +779,7 @@ public class DefaultSsfStreamService
             // of what the transmitter supports, what this receiver may get
             .eventsSupported(registration.map((known) -> known.eventsOutOf(this.settings.eventsSupported()))
                 .orElseGet(this.settings::eventsSupported))
-            .inactivityTimeout(this.settings.inactivityTimeout())
+            .inactivityTimeout(inactivityTimeout(receiver))
             .minVerificationInterval(
                     minVerificationInterval(receiver).isZero() ? null : minVerificationInterval(receiver))
             // the poll endpoint is this transmitter's, one per stream
@@ -796,6 +821,9 @@ public class DefaultSsfStreamService
         private InstantSource clock = InstantSource.system();
 
         private Consumer<SsfEventStream> verificationListener = (stream) -> {
+        };
+
+        private Consumer<Duration> inactivityTimeoutSeen = (timeout) -> {
         };
 
         private SsfTransmitterLock lock = SsfTransmitterLock.local();
@@ -853,6 +881,17 @@ public class DefaultSsfStreamService
         public Builder clock(InstantSource clock) {
             SsfAssert.notNull(clock, "clock must not be null");
             this.clock = clock;
+            return this;
+        }
+
+        /**
+         * @param inactivityTimeoutSeen is told the inactivity timeout of a receiver that
+         * has one of its own, whenever it is read: a transmitter without a timeout for
+         * all receivers starts looking for inactive streams then
+         */
+        public Builder inactivityTimeoutSeen(Consumer<Duration> inactivityTimeoutSeen) {
+            SsfAssert.notNull(inactivityTimeoutSeen, "inactivityTimeoutSeen must not be null");
+            this.inactivityTimeoutSeen = inactivityTimeoutSeen;
             return this;
         }
 

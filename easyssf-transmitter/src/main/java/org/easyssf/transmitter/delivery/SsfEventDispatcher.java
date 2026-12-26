@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 
 import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEventToken;
@@ -68,7 +69,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final boolean registeredSubjectsOnly;
 
-    private final Set<String> statusIndependentEventTypes;
+    private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
     private final SsfSetSigner signer;
 
@@ -217,7 +218,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         String resolved = SsfEventTypes.resolve(eventType);
         // a disabled stream gets nothing, but for the event that says it was disabled
         // and a verification event that is sent whatever the status
-        if (stream.isDisabled() && !this.statusIndependentEventTypes.contains(resolved)) {
+        if (stream.isDisabled() && !this.statusIndependentEventTypes.apply(stream).contains(resolved)) {
             return null;
         }
         if (SsfEventTypes.SSF_STREAM_VERIFICATION.equals(resolved)) {
@@ -366,7 +367,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private boolean registeredSubjectsOnly;
 
-        private Set<String> statusIndependentEventTypes = SsfTransmitterSettings.statusIndependentEventTypes(false);
+        private Function<SsfEventStream, Set<String>> statusIndependentEventTypes = (stream) -> SsfTransmitterSettings
+            .statusIndependentEventTypes(false);
 
         private SsfSetFactory setFactory = new SsfSetFactory();
 
@@ -603,12 +605,23 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         /**
          * @param statusIndependentEventTypes the event types a paused and a disabled
          * stream get too, see
-         * {@link SsfTransmitterSettings#statusIndependentEventTypes()}; by default the
-         * stream updated event
+         * {@link SsfTransmitterSettings#statusIndependentEventTypes(boolean)}; by default
+         * the stream updated event
          */
         public Builder statusIndependentEventTypes(Collection<String> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
-            this.statusIndependentEventTypes = Set.copyOf(statusIndependentEventTypes);
+            Set<String> same = Set.copyOf(statusIndependentEventTypes);
+            return statusIndependentEventTypes((stream) -> same);
+        }
+
+        /**
+         * @param statusIndependentEventTypes the event types a stream gets also while it
+         * is paused or disabled, which the registration of its receiver may say. It is
+         * asked for a stream that is not enabled only
+         */
+        public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
+            SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
+            this.statusIndependentEventTypes = statusIndependentEventTypes;
             return this;
         }
 

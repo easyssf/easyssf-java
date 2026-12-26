@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.support.SsfAssert;
@@ -44,6 +45,8 @@ public class DefaultSsfPollService implements SsfPollService {
 
     private final SsfTransmitterMetrics metrics;
 
+    private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
+
     /**
      * @param settings the settings of the transmitter: its issuer, and the most SETs a
      * poll response carries
@@ -60,6 +63,20 @@ public class DefaultSsfPollService implements SsfPollService {
      */
     public DefaultSsfPollService(SsfTransmitterSettings settings, SsfStreamReaderService streams,
             SsfOutboxStore outboxStore, SsfTransmitterMetrics metrics) {
+        this(settings, streams, outboxStore, metrics,
+                (stream) -> SsfTransmitterSettings.statusIndependentEventTypes(false));
+    }
+
+    /**
+     * @param statusIndependentEventTypes the event types a stream hands out also while it
+     * is paused or disabled, which the registration of its receiver may say; it is asked
+     * for a stream that is not enabled only
+     */
+    public DefaultSsfPollService(SsfTransmitterSettings settings, SsfStreamReaderService streams,
+            SsfOutboxStore outboxStore, SsfTransmitterMetrics metrics,
+            Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
+        SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
+        this.statusIndependentEventTypes = statusIndependentEventTypes;
         SsfAssert.notNull(metrics, "metrics must not be null");
         this.metrics = metrics;
         SsfAssert.notNull(settings, "settings must not be null");
@@ -107,7 +124,7 @@ public class DefaultSsfPollService implements SsfPollService {
         // a stream that is paused or disabled hands out the event that says so (SSF
         // 1.0, section 8.1.5), a verification event unless the transmitter holds it
         // back, and nothing else; what else waits for it is held
-        Set<String> whateverStatus = this.settings.statusIndependentEventTypes();
+        Set<String> whateverStatus = stream.isEnabled() ? Set.of() : this.statusIndependentEventTypes.apply(stream);
         this.outboxStore.findPending(owner, maxEvents)
             .stream()
             .filter((entry) -> stream.isEnabled() || whateverStatus.contains(entry.type()))

@@ -31,7 +31,7 @@ public interface SsfSetDelivery extends AutoCloseable {
      * itself is delivered whatever the status. That is the stream updated event, which
      * tells the receiver of the status (SSF 1.0, section 8.1.5), and the verification
      * event unless the transmitter holds it back
-     * ({@code SsfTransmitterSettings#statusIndependentEventTypes()}).
+     * ({@code SsfTransmitterSettings#statusIndependentEventTypes(boolean)}).
      *
      * <p>
      * An implementation on a database may take part in a transaction of the caller, so

@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
@@ -57,7 +58,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     private final Executor afterCommit;
 
-    private final Set<String> statusIndependentEventTypes;
+    private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
     private final InstantSource clock;
 
@@ -172,7 +173,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         // the event that tells of a status goes out whatever the status is (SSF 1.0,
         // section 8.1.5), and a verification event unless the transmitter holds it
         // back; anything else waits for a paused stream to be enabled
-        boolean due = stream.isEnabled() || this.statusIndependentEventTypes.contains(eventType);
+        boolean due = stream.isEnabled() || this.statusIndependentEventTypes.apply(stream).contains(eventType);
         this.store.enqueue(SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
             .container(stream.receiver())
             .status(due ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
@@ -194,7 +195,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
             // a disabled stream keeps nothing (SSF 1.0, section 8.1.2), but for what
             // tells its receiver that it is disabled: this is called for every change of
             // the stream, and that event may not have been fetched yet
-            this.store.discardQueued(owner, this.statusIndependentEventTypes);
+            this.store.discardQueued(owner, this.statusIndependentEventTypes.apply(stream));
         }
         else if (stream.isEnabled()) {
             this.store.release(owner);
@@ -204,7 +205,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         }
         else {
             // the same for a paused stream: the event that says so stays due
-            this.store.hold(owner, this.statusIndependentEventTypes);
+            this.store.hold(owner, this.statusIndependentEventTypes.apply(stream));
         }
     }
 
@@ -281,7 +282,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
         private boolean pushDrainerEnabled = true;
 
-        private Set<String> statusIndependentEventTypes = SsfTransmitterSettings.statusIndependentEventTypes(false);
+        private Function<SsfEventStream, Set<String>> statusIndependentEventTypes = (stream) -> SsfTransmitterSettings
+            .statusIndependentEventTypes(false);
 
         private boolean started = true;
 
@@ -292,12 +294,23 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         /**
          * @param statusIndependentEventTypes the event types a paused and a disabled
          * stream get too, see
-         * {@link SsfTransmitterSettings#statusIndependentEventTypes()}; by default the
-         * stream updated event
+         * {@link SsfTransmitterSettings#statusIndependentEventTypes(boolean)}; by default
+         * the stream updated event
          */
         public Builder statusIndependentEventTypes(Collection<String> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
-            this.statusIndependentEventTypes = Set.copyOf(statusIndependentEventTypes);
+            Set<String> same = Set.copyOf(statusIndependentEventTypes);
+            return statusIndependentEventTypes((stream) -> same);
+        }
+
+        /**
+         * @param statusIndependentEventTypes the event types a stream gets also while it
+         * is paused or disabled, which the registration of its receiver may say. It is
+         * asked for a stream that is not enabled only
+         */
+        public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
+            SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
+            this.statusIndependentEventTypes = statusIndependentEventTypes;
             return this;
         }
 

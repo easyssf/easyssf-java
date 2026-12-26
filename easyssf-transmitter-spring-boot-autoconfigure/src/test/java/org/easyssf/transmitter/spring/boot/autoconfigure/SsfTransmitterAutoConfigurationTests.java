@@ -345,8 +345,10 @@ class SsfTransmitterAutoConfigurationTests {
                     "easyssf.transmitter.authorization-schemes=urn:ietf:rfc:6749",
                     "easyssf.transmitter.max-poll-events=7", "easyssf.transmitter.verify-stream-after-creation=true",
                     "easyssf.transmitter.verify-stream-after-creation-delay=250ms",
-                    "easyssf.transmitter.verification-regardless-of-status=true",
                     "easyssf.transmitter.receivers.other.verify-stream-after-creation=false",
+                    "easyssf.transmitter.receivers.other.default-stream-status=paused",
+                    "easyssf.transmitter.receivers.other.inactivity-timeout=30m",
+                    "easyssf.transmitter.receivers.other.verification-regardless-of-status=false",
                     "easyssf.transmitter.receivers.acme.access-token=secret",
                     "easyssf.transmitter.receivers.acme.audience=https://acme.example",
                     "easyssf.transmitter.receivers.other.access-token=other-secret")
@@ -361,7 +363,6 @@ class SsfTransmitterAutoConfigurationTests {
                 assertThat(settings.maxPollEvents()).isEqualTo(7);
                 assertThat(settings.verifyStreamAfterCreation()).isTrue();
                 assertThat(settings.verifyStreamAfterCreationDelay()).isEqualTo(java.time.Duration.ofMillis(250));
-                assertThat(settings.verificationRegardlessOfStatus()).isTrue();
                 SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
                 assertThat(transmitter.receiverRegistration("acme").orElseThrow().audience())
                     .containsExactly("https://acme.example");
@@ -370,6 +371,16 @@ class SsfTransmitterAutoConfigurationTests {
                 assertThat(transmitter.receiverRegistration("other").orElseThrow().verifyStreamAfterCreation())
                     .contains(false);
                 assertThat(transmitter.receiverRegistration("acme").orElseThrow().verifyStreamAfterCreation())
+                    .isEmpty();
+                assertThat(transmitter.receiverRegistration("other").orElseThrow().defaultStreamStatus())
+                    .contains(org.easyssf.core.stream.SsfStreamState.PAUSED);
+                assertThat(transmitter.receiverRegistration("acme").orElseThrow().defaultStreamStatus()).isEmpty();
+                assertThat(transmitter.receiverRegistration("other").orElseThrow().inactivityTimeout())
+                    .contains(java.time.Duration.ofMinutes(30));
+                assertThat(transmitter.receiverRegistration("acme").orElseThrow().inactivityTimeout()).isEmpty();
+                assertThat(transmitter.receiverRegistration("other").orElseThrow().verificationRegardlessOfStatus())
+                    .contains(false);
+                assertThat(transmitter.receiverRegistration("acme").orElseThrow().verificationRegardlessOfStatus())
                     .isEmpty();
                 assertThat(settings.audience("other")).containsExactly("other");
 

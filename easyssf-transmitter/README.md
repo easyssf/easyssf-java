@@ -206,7 +206,8 @@ outbox as an entry owned by its stream, and an entry is in one of four states:
 A disabled stream drops what waits and what comes (SSF 1.0, section 8.1.2), and so does a stream
 that is deleted. Two events are about the stream itself and are not held or dropped with the rest:
 the stream updated event that tells the receiver of the status, and a verification event if the
-transmitter sends those whatever the status (`verificationRegardlessOfStatus`). Poll requests are answered at once, also with `returnImmediately: false`.
+registration of the receiver says it gets those whatever the status
+(`verificationRegardlessOfStatus`). Poll requests are answered at once, also with `returnImmediately: false`.
 
 ### Push
 
@@ -291,6 +292,13 @@ comes sooner is answered with 429 and `Retry-After` (SSF 1.0, sections 8.1.1 and
 verification the application sends by itself is not counted. `Duration.ZERO` takes the limit
 away, and the registration of a receiver may give it an interval of its own.
 
+A stream is enabled when it was created, so it delivers from the start. `defaultStreamStatus` in
+the registration of a receiver says otherwise for that receiver: `PAUSED` where a new stream is
+looked at before it is delivered to and what is published meanwhile is to be kept, `DISABLED`
+where it is not (SSF 1.0, section 8.1.2). The application enables such a stream
+through `streamAdministrationService()`; the receiver reads the status at the status endpoint and
+may change it as well.
+
 With `verifyStreamAfterCreation(true)` in the settings, or in the registration of one receiver, a
 stream gets a verification event when it was created: nobody asked for it, so it has no `state`
 (SSF 1.0, section 8.1.4), and it does not count for the interval. Some receivers wait for that
@@ -304,10 +312,14 @@ A verification event follows the status of the stream like any other event: SSF 
 8.1.2 says a paused or disabled stream transmits no events and exempts none, and the conformance
 suite tests exactly that with a verification event. The one for a paused stream waits until the
 stream is enabled; a request for a disabled stream is answered 204, does nothing and is not
-counted for the interval. With `verificationRegardlessOfStatus(true)` in the settings a
-verification event is sent to a paused and a disabled stream too, as Keycloak does, going by
-section 8.1.4, which lets a transmitter send one at any time; such a transmitter does not pass
-the suite's tests of paused and disabled streams.
+counted for the interval.
+
+A transmitter and a receiver may agree otherwise before the receiver creates its stream: with
+`verificationRegardlessOfStatus(true)` in the registration of that receiver, a verification event
+is sent to its paused and its disabled stream too, as Keycloak does, going by section 8.1.4,
+which lets a transmitter send one at any time. It is said per receiver and not for the
+transmitter, so that the others are served to the letter; the suite's tests of paused and
+disabled streams do not pass for a receiver that has it.
 
 ### Receivers that went quiet
 
@@ -317,7 +329,9 @@ the stream, which is the default, disables or deletes it (`inactivityAction`). A
 request of the receiver for the stream: a poll, or a call to the stream management API, which is
 what a receiver of a pushed stream has. A receiver whose stream was paused or disabled is told
 with a stream updated event, and enables the stream again itself; there is no event for a deleted
-stream.
+stream. The registration of a receiver may name a timeout of its own (`inactivityTimeout` there,
+`Duration.ZERO` for none), also for a transmitter that has none for all receivers; what becomes
+of the stream is the transmitter's `inactivityAction` in either case.
 
 When a receiver was last seen is kept at the stream (`SsfStreamMetadata.lastActivityAt`), written
 at most once in a tenth of the timeout, so that a receiver that polls every second does not make

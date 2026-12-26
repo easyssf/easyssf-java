@@ -9,6 +9,7 @@ import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
@@ -31,6 +32,7 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 
 /**
@@ -233,10 +235,18 @@ class SsfStreamRulesTests {
     }
 
     @Test
-    void transmitterMaySendVerificationEventsWhateverTheStatusOfTheStream() {
-        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER)
-            .verificationRegardlessOfStatus(true)
-            .minVerificationInterval(Duration.ZERO));
+    void receiverThatAgreedGetsVerificationEventsWhateverTheStatusOfItsStream() {
+        InMemorySsfReceiverRegistrationStore agreed = new InMemorySsfReceiverRegistrationStore();
+        for (String receiver : List.of("acme", "globex")) {
+            agreed.save(ISSUER, SsfReceiverRegistration.builder(receiver).verificationRegardlessOfStatus(true).build());
+        }
+        this.transmitter = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder(ISSUER).minVerificationInterval(Duration.ZERO).build(), signer)
+            .receiverRegistrationStore(agreed)
+            .pusher(this.pusher)
+            .pushExecutor(Runnable::run)
+            .build();
+        SsfTransmitter transmitter = this.transmitter;
         SsfStreamConfiguration pushed = transmitter.streamManagementService()
             .createStream("acme", push("CaepSessionRevoked"));
         SsfStreamConfiguration polled = transmitter.streamManagementService()
@@ -262,6 +272,186 @@ class SsfStreamRulesTests {
         transmitter.streamManagementService().requestVerification("acme", pushed.streamId(), "disabled");
         transmitter.streamAdministrationService().sendVerification(pushed.streamId());
         assertThat(this.pusher.pushes).hasSize(3);
+    }
+
+    @Test
+    void onlyTheReceiverThatAgreedGetsVerificationEventsWhateverTheStatus() {
+        InMemorySsfReceiverRegistrationStore registrations = new InMemorySsfReceiverRegistrationStore();
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("agreed").verificationRegardlessOfStatus(true).build());
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("strict").verificationRegardlessOfStatus(false).build());
+        RecordingSetPusher pushes = new RecordingSetPusher();
+        try (SsfTransmitter transmitter = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder(ISSUER).minVerificationInterval(Duration.ZERO).build(), signer)
+            .receiverRegistrationStore(registrations)
+            .pusher(pushes)
+            .pushExecutor(Runnable::run)
+            .build()) {
+            // SSF 1.0, section 8.1.2 against 8.1.4: what the two sides agreed on holds
+            // for
+            // the receiver; the others, with a registration or without, get the letter
+            int expected = 0;
+            for (String receiver : List.of("agreed", "strict", "other")) {
+                boolean regardless = receiver.equals("agreed");
+                SsfStreamConfiguration pushed = transmitter.streamManagementService()
+                    .createStream(receiver, push("CaepSessionRevoked"));
+                transmitter.streamManagementService()
+                    .updateStatus(receiver, pushed.streamId(), SsfStreamStatus.PAUSED, null);
+                transmitter.streamManagementService().requestVerification(receiver, pushed.streamId(), "paused");
+                expected += regardless ? 1 : 0;
+                assertThat(pushes.pushes).as(receiver + " paused").hasSize(expected);
+                // a later change of the paused stream does not send what was held
+                transmitter.streamManagementService()
+                    .updateStream(receiver, pushed.streamId(), push("CaepSessionRevoked"));
+                assertThat(pushes.pushes).as(receiver + " changed").hasSize(expected);
+
+                transmitter.streamManagementService()
+                    .updateStatus(receiver, pushed.streamId(), SsfStreamStatus.DISABLED, null);
+                transmitter.streamManagementService().requestVerification(receiver, pushed.streamId(), "disabled");
+                expected += regardless ? 1 : 0;
+                assertThat(pushes.pushes).as(receiver + " disabled").hasSize(expected);
+            }
+        }
+    }
+
+    @Test
+    void polledStreamOfAReceiverThatAgreedHandsOutItsVerificationEventWhilePaused() {
+        InMemorySsfReceiverRegistrationStore registrations = new InMemorySsfReceiverRegistrationStore();
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("agreed").verificationRegardlessOfStatus(true).build());
+        try (SsfTransmitter transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .receiverRegistrationStore(registrations)
+            .build()) {
+            for (String receiver : List.of("agreed", "other")) {
+                SsfStreamConfiguration polled = transmitter.streamManagementService()
+                    .createStream(receiver, poll("CaepSessionRevoked"));
+                transmitter.streamManagementService()
+                    .updateStatus(receiver, polled.streamId(), SsfStreamStatus.PAUSED, null);
+                transmitter.streamManagementService().requestVerification(receiver, polled.streamId(), "paused");
+                assertThat(sets(transmitter, receiver, polled)).hasSize(receiver.equals("agreed") ? 1 : 0);
+            }
+        }
+    }
+
+    @Test
+    void registrationOfAReceiverNamesAnInactivityTimeoutOfItsOwn() {
+        InMemorySsfReceiverRegistrationStore registrations = new InMemorySsfReceiverRegistrationStore();
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("impatient").inactivityTimeout(Duration.ofMinutes(10)).build());
+        registrations.save(ISSUER, SsfReceiverRegistration.builder("patient").inactivityTimeout(Duration.ZERO).build());
+        // a second at least, or none
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfReceiverRegistration.builder("x").inactivityTimeout(Duration.ofMillis(500)));
+
+        // a transmitter with an hour for all receivers
+        this.transmitter = SsfTransmitter.builder(quietAfterAnHour().build(), signer)
+            .clock(this.clock)
+            .receiverRegistrationStore(registrations)
+            .pusher(this.pusher)
+            .pushExecutor(Runnable::run)
+            .build();
+        SsfStreamConfiguration impatient = this.transmitter.streamManagementService()
+            .createStream("impatient", push("CaepSessionRevoked"));
+        SsfStreamConfiguration patient = this.transmitter.streamManagementService()
+            .createStream("patient", push("CaepSessionRevoked"));
+        SsfStreamConfiguration other = this.transmitter.streamManagementService()
+            .createStream("other", push("CaepSessionRevoked"));
+        // SSF 1.0, section 8.1.1: each is told what holds for it
+        assertThat(impatient.inactivityTimeout()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(patient.inactivityTimeout()).isNull();
+        assertThat(other.inactivityTimeout()).isEqualTo(Duration.ofHours(1));
+
+        this.clock.advance(Duration.ofMinutes(9));
+        assertThat(this.transmitter.streamAdministrationService().expireInactiveStreams()).isEmpty();
+        this.clock.advance(Duration.ofMinutes(1));
+        assertThat(this.transmitter.streamAdministrationService().expireInactiveStreams())
+            .extracting((stream) -> stream.receiver())
+            .containsExactly("impatient");
+        this.clock.advance(Duration.ofHours(2));
+        assertThat(this.transmitter.streamAdministrationService().expireInactiveStreams())
+            .extracting((stream) -> stream.receiver())
+            .containsExactly("other");
+        assertThat(this.transmitter.streamReaderService().getStatus("patient", patient.streamId()).status())
+            .isEqualTo(SsfStreamStatus.ENABLED);
+    }
+
+    @Test
+    void receiverWithATimeoutOfItsOwnExpiresAtATransmitterThatHasNone() {
+        InMemorySsfReceiverRegistrationStore registrations = new InMemorySsfReceiverRegistrationStore();
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("impatient").inactivityTimeout(Duration.ofMinutes(10)).build());
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .clock(this.clock)
+            .receiverRegistrationStore(registrations)
+            .pusher(this.pusher)
+            .pushExecutor(Runnable::run)
+            .build();
+        SsfStreamConfiguration impatient = this.transmitter.streamManagementService()
+            .createStream("impatient", poll("CaepSessionRevoked"));
+        SsfStreamConfiguration other = this.transmitter.streamManagementService()
+            .createStream("other", poll("CaepSessionRevoked"));
+        assertThat(other.inactivityTimeout()).isNull();
+
+        // a poll is activity: it is noted for the receiver that has a timeout
+        this.clock.advance(Duration.ofMinutes(8));
+        sets(this.transmitter, "impatient", impatient);
+        this.clock.advance(Duration.ofMinutes(8));
+        assertThat(this.transmitter.streamAdministrationService().expireInactiveStreams()).isEmpty();
+        this.clock.advance(Duration.ofMinutes(3));
+        assertThat(this.transmitter.streamAdministrationService().expireInactiveStreams())
+            .extracting((stream) -> stream.receiver())
+            .containsExactly("impatient");
+        assertThat(this.transmitter.streamReaderService().getStatus("impatient", impatient.streamId()).status())
+            .isEqualTo(SsfStreamStatus.PAUSED);
+    }
+
+    // ---- the status of a stream that was just created
+
+    @Test
+    void newStreamIsEnabledUnlessTheRegistrationOfItsReceiverSaysOtherwise() {
+        InMemorySsfReceiverRegistrationStore registrations = new InMemorySsfReceiverRegistrationStore();
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("reviewed").defaultStreamStatus(SsfStreamState.PAUSED).build());
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("closed").defaultStreamStatus(SsfStreamState.DISABLED).build());
+        SsfSubject user = SsfSubject.email("user@example.com");
+        RecordingSetPusher pushes = new RecordingSetPusher();
+        try (SsfTransmitter transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .receiverRegistrationStore(registrations)
+            .pusher(pushes)
+            .pushExecutor(Runnable::run)
+            .build()) {
+            // a stream delivers from the start, also for a receiver without a
+            // registration
+            SsfStreamConfiguration other = transmitter.streamManagementService()
+                .createStream("other", push("CaepSessionRevoked"));
+            SsfStreamConfiguration reviewed = transmitter.streamManagementService()
+                .createStream("reviewed", push("CaepSessionRevoked"));
+            SsfStreamConfiguration closed = transmitter.streamManagementService()
+                .createStream("closed", push("CaepSessionRevoked"));
+            assertThat(transmitter.streamReaderService().getStatus("other", other.streamId()).status())
+                .isEqualTo(SsfStreamStatus.ENABLED);
+            assertThat(transmitter.streamReaderService().getStatus("reviewed", reviewed.streamId()).status())
+                .isEqualTo(SsfStreamStatus.PAUSED);
+            assertThat(transmitter.streamReaderService().getStatus("closed", closed.streamId()).status())
+                .isEqualTo(SsfStreamStatus.DISABLED);
+
+            // SSF 1.0, section 8.1.2: a paused stream keeps what is published, a disabled
+            // one does not
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), user);
+            assertThat(pushes.pushes).hasSize(1);
+            transmitter.streamAdministrationService()
+                .updateStatus(reviewed.streamId(), SsfStreamStatus.ENABLED, "reviewed");
+            // what was held, and the event that tells of the status
+            assertThat(pushes.pushes).hasSize(3);
+            // the status is the receiver's to change, as for any stream
+            transmitter.streamManagementService()
+                .updateStatus("closed", closed.streamId(), SsfStreamStatus.ENABLED, null);
+            assertThat(pushes.pushes).hasSize(3);
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), user);
+            assertThat(pushes.pushes).hasSize(6);
+        }
     }
 
     // ---- a verification event for a stream that was just created

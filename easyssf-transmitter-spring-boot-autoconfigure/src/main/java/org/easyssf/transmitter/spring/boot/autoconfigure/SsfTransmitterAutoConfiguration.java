@@ -188,7 +188,10 @@ public final class SsfTransmitterAutoConfiguration {
             registration.profile(receiver.getProfile());
         }
         registration.minVerificationInterval(receiver.getMinVerificationInterval());
+        registration.inactivityTimeout(receiver.getInactivityTimeout());
+        registration.defaultStreamStatus(receiver.getDefaultStreamStatus());
         registration.verifyStreamAfterCreation(receiver.getVerifyStreamAfterCreation());
+        registration.verificationRegardlessOfStatus(receiver.getVerificationRegardlessOfStatus());
         try {
             registration.pushEndpointPatterns(receiver.getPushEndpointUrls());
         }
@@ -343,7 +346,6 @@ public final class SsfTransmitterAutoConfiguration {
             .authorizationSchemes(properties.getAuthorizationSchemes())
             .maxPollEvents(properties.getMaxPollEvents())
             .minVerificationInterval(properties.getMinVerificationInterval())
-            .verificationRegardlessOfStatus(properties.isVerificationRegardlessOfStatus())
             .verifyStreamAfterCreation(properties.isVerifyStreamAfterCreation())
             .verifyStreamAfterCreationDelay(properties.getVerifyStreamAfterCreationDelay())
             .streamPerDeliveryMethod(properties.isStreamPerDeliveryMethod())

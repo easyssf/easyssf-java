@@ -5,8 +5,12 @@ import java.time.InstantSource;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEvent;
@@ -97,8 +101,17 @@ public class SsfTransmitter implements AutoCloseable {
 
     private final SsfOutboxAdministration outboxAdministration;
 
-    /** looks for inactive streams, {@code null} without an inactivity timeout */
-    private final Thread inactivityCheck;
+    /**
+     * Looks for streams whose receiver went quiet, {@code null} as long as no receiver
+     * has an inactivity timeout; started when one has, under {@link #inactivityCheckLock}
+     */
+    private volatile Thread inactivityCheck;
+
+    private final ReentrantLock inactivityCheckLock = new ReentrantLock();
+
+    private final SsfTransmitterThreads threads;
+
+    private volatile boolean closed;
 
     private SsfTransmitter(Builder builder, SsfEventDispatcher dispatcher, boolean ownsDispatcher) {
         this.settings = builder.settings;
@@ -116,14 +129,26 @@ public class SsfTransmitter implements AutoCloseable {
             .pollEndpoint((streamId) -> this.metadataProvider.getPollEndpoint(this.settings, streamId))
             .clock(builder.clock)
             .verificationListener(builder.verificationListener)
+            .inactivityTimeoutSeen(this::startInactivityCheck)
             .lock((builder.lock != null) ? builder.lock : SsfTransmitterLock.local())
             .metrics(builder.metrics)
             .subjectMapper(builder.subjectMapper)
             .build();
         this.pollService = (builder.pollService != null) ? builder.pollService
-                : new DefaultSsfPollService(this.settings, this.streamService, builder.outboxStore, builder.metrics);
+                : new DefaultSsfPollService(this.settings, this.streamService, builder.outboxStore, builder.metrics,
+                        statusIndependentEventTypes(this.settings, this.receiverRegistrations));
         this.metrics = builder.metrics;
-        this.inactivityCheck = startInactivityCheck(builder.threads);
+        this.threads = builder.threads;
+        // for all receivers, or for one that is registered with a timeout of its own;
+        // a receiver that is registered later starts the check when its stream is used
+        Stream
+            .concat(Stream.ofNullable(this.settings.inactivityTimeout()),
+                    this.receiverRegistrations.findAll(this.settings.issuer())
+                        .stream()
+                        .flatMap((registration) -> registration.inactivityTimeout().stream())
+                        .filter((timeout) -> !timeout.isZero()))
+            .min(Duration::compareTo)
+            .ifPresent(this::startInactivityCheck);
         this.outboxAdministration = new SsfOutboxAdministration(builder.outboxStore, this.settings.issuer());
         this.metrics.transmitterStarted(this.settings.issuer(), builder.outboxStore);
     }
@@ -341,8 +366,15 @@ public class SsfTransmitter implements AutoCloseable {
             this.dispatcher.close();
         }
         this.metrics.transmitterStopped(this.settings.issuer());
-        if (this.inactivityCheck != null) {
-            this.inactivityCheck.interrupt();
+        this.inactivityCheckLock.lock();
+        try {
+            this.closed = true;
+            if (this.inactivityCheck != null) {
+                this.inactivityCheck.interrupt();
+            }
+        }
+        finally {
+            this.inactivityCheckLock.unlock();
         }
     }
 
@@ -352,30 +384,50 @@ public class SsfTransmitter implements AutoCloseable {
      * thread of its own, a virtual one by default, which ends when the transmitter is
      * closed.
      */
-    private Thread startInactivityCheck(SsfTransmitterThreads threads) {
-        Duration timeout = this.settings.inactivityTimeout();
-        if (timeout == null) {
-            return null;
+    private void startInactivityCheck(Duration timeout) {
+        if (this.inactivityCheck != null) {
+            return;
         }
-        Duration tenth = timeout.dividedBy(10);
-        Duration interval = (tenth.compareTo(Duration.ofMinutes(1)) > 0) ? Duration.ofMinutes(1)
-                : (tenth.compareTo(Duration.ofSeconds(1)) < 0) ? Duration.ofSeconds(1) : tenth;
-        Thread check = threads.inactivityCheck(this.settings.issuer()).newThread(() -> {
-            while (!Thread.currentThread().isInterrupted()) {
-                try {
-                    Thread.sleep(interval);
-                    this.streamService.expireInactiveStreams();
-                }
-                catch (InterruptedException ex) {
-                    return;
-                }
-                catch (RuntimeException ex) {
-                    logger.warn("Could not look for inactive streams of " + this.settings.issuer(), ex);
-                }
+        this.inactivityCheckLock.lock();
+        try {
+            if (this.inactivityCheck != null || this.closed) {
+                return;
             }
-        });
-        check.start();
-        return check;
+            Duration tenth = timeout.dividedBy(10);
+            Duration interval = (tenth.compareTo(Duration.ofMinutes(1)) > 0) ? Duration.ofMinutes(1)
+                    : (tenth.compareTo(Duration.ofSeconds(1)) < 0) ? Duration.ofSeconds(1) : tenth;
+            Thread check = this.threads.inactivityCheck(this.settings.issuer()).newThread(() -> {
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        Thread.sleep(interval);
+                        this.streamService.expireInactiveStreams();
+                    }
+                    catch (InterruptedException ex) {
+                        return;
+                    }
+                    catch (RuntimeException ex) {
+                        logger.warn("Could not look for inactive streams of " + this.settings.issuer(), ex);
+                    }
+                }
+            });
+            this.inactivityCheck = check;
+            check.start();
+        }
+        finally {
+            this.inactivityCheckLock.unlock();
+        }
+    }
+
+    /**
+     * The event types a stream gets whatever its status: the stream updated event, and a
+     * verification event where the registration of its receiver says so.
+     */
+    private static Function<SsfEventStream, Set<String>> statusIndependentEventTypes(SsfTransmitterSettings settings,
+            SsfReceiverRegistrationStore receiverRegistrations) {
+        return (stream) -> SsfTransmitterSettings
+            .statusIndependentEventTypes(receiverRegistrations.findByName(settings.issuer(), stream.receiver())
+                .flatMap(SsfReceiverRegistration::verificationRegardlessOfStatus)
+                .orElse(false));
     }
 
     /**
@@ -725,7 +777,7 @@ public class SsfTransmitter implements AutoCloseable {
             }
             SsfEventDispatcher.Builder dispatcher = SsfEventDispatcher.builder(this.settings.issuer(), this.signer)
                 .registeredSubjectsOnly(this.settings.deliversRegisteredSubjectsOnly())
-                .statusIndependentEventTypes(this.settings.statusIndependentEventTypes())
+                .statusIndependentEventTypes(statusIndependentEventTypes(this.settings, this.receiverRegistrationStore))
                 .setFactory(this.setFactory)
                 .streamStore(this.streamStore)
                 .subjectStore(this.subjectStore)

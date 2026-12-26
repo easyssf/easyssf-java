@@ -72,7 +72,7 @@ public interface SsfStreamAdministrationService {
      * that the stream delivers (SSF 1.0, section 8.1.4.1: a transmitter may send one at
      * any time). It has no {@code state}. A disabled stream gets one only if the
      * transmitter sends verification events whatever the status, see
-     * {@code SsfTransmitterSettings#verificationRegardlessOfStatus()}.
+     * {@code SsfReceiverRegistration#verificationRegardlessOfStatus()}.
      * @param streamId the identifier of the stream
      * @throws SsfTransmitterException if there is no such stream
      */

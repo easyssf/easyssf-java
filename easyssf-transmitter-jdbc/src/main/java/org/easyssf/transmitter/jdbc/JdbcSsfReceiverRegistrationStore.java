@@ -14,6 +14,7 @@ import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
 import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
+import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
@@ -162,6 +163,10 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
             .ifPresent((interval) -> json.put("min_verification_interval", interval.toSeconds()));
         registration.verifyStreamAfterCreation()
             .ifPresent((verify) -> json.put("verify_stream_after_creation", verify));
+        registration.inactivityTimeout().ifPresent((timeout) -> json.put("inactivity_timeout", timeout.toSeconds()));
+        registration.defaultStreamStatus().ifPresent((status) -> json.put("default_stream_status", status.value()));
+        registration.verificationRegardlessOfStatus()
+            .ifPresent((regardless) -> json.put("verification_regardless_of_status", regardless));
         json.put("attributes", registration.attributes());
         return json;
     }
@@ -181,6 +186,15 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
             }
             if (json.get("verify_stream_after_creation") instanceof Boolean verify) {
                 registration.verifyStreamAfterCreation(verify);
+            }
+            if (json.get("inactivity_timeout") instanceof Number seconds) {
+                registration.inactivityTimeout(Duration.ofSeconds(seconds.longValue()));
+            }
+            if (json.get("default_stream_status") instanceof String status) {
+                registration.defaultStreamStatus(SsfStreamState.from(status));
+            }
+            if (json.get("verification_regardless_of_status") instanceof Boolean regardless) {
+                registration.verificationRegardlessOfStatus(regardless);
             }
             if (json.get("events") != null) {
                 registration.events(strings(json.get("events")));

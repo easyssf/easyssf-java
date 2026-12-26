@@ -13,6 +13,7 @@ import java.util.Set;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
@@ -50,7 +51,13 @@ public final class SsfReceiverRegistration {
 
     private final Duration minVerificationInterval;
 
+    private final Duration inactivityTimeout;
+
+    private final SsfStreamState defaultStreamStatus;
+
     private final Boolean verifyStreamAfterCreation;
+
+    private final Boolean verificationRegardlessOfStatus;
 
     private final Map<String, Object> attributes;
 
@@ -65,7 +72,10 @@ public final class SsfReceiverRegistration {
         this.pushEndpointPatterns = builder.pushEndpointPatterns;
         this.profile = builder.profile;
         this.minVerificationInterval = builder.minVerificationInterval;
+        this.inactivityTimeout = builder.inactivityTimeout;
+        this.defaultStreamStatus = builder.defaultStreamStatus;
         this.verifyStreamAfterCreation = builder.verifyStreamAfterCreation;
+        this.verificationRegardlessOfStatus = builder.verificationRegardlessOfStatus;
         this.attributes = SsfCollections.copyOf(builder.attributes);
     }
 
@@ -90,7 +100,10 @@ public final class SsfReceiverRegistration {
         builder.pushEndpointPatterns = this.pushEndpointPatterns;
         builder.profile = this.profile;
         builder.minVerificationInterval = this.minVerificationInterval;
+        builder.inactivityTimeout = this.inactivityTimeout;
+        builder.defaultStreamStatus = this.defaultStreamStatus;
         builder.verifyStreamAfterCreation = this.verifyStreamAfterCreation;
+        builder.verificationRegardlessOfStatus = this.verificationRegardlessOfStatus;
         builder.attributes = this.attributes;
         return builder;
     }
@@ -169,6 +182,30 @@ public final class SsfReceiverRegistration {
     }
 
     /**
+     * After how long without activity of this receiver its stream is paused, disabled or
+     * deleted ({@code inactivity_timeout}, SSF 1.0, section 8.1.1), in place of what the
+     * transmitter says for all receivers; {@link Duration#ZERO} for never. What becomes
+     * of the stream then is the transmitter's to say for all of them.
+     * @return the timeout of this receiver, empty if the one of the transmitter holds
+     */
+    public Optional<Duration> inactivityTimeout() {
+        return Optional.ofNullable(this.inactivityTimeout);
+    }
+
+    /**
+     * The status a stream of this receiver has when it was created. A stream is enabled
+     * then, so that it delivers from the start, unless this says otherwise: paused for a
+     * receiver whose stream is looked at before it is delivered to, which keeps what is
+     * published meanwhile, or disabled, which does not (SSF 1.0, section 8.1.2). The
+     * application enables such a stream through its stream administration; the receiver
+     * reads the status at the status endpoint and may change it as well.
+     * @return the status for this receiver, empty for enabled
+     */
+    public Optional<SsfStreamState> defaultStreamStatus() {
+        return Optional.ofNullable(this.defaultStreamStatus);
+    }
+
+    /**
      * Whether a stream of this receiver gets a verification event when it was created,
      * without the receiver asking for one (SSF 1.0, section 8.1.4), in place of what the
      * transmitter says for all receivers.
@@ -176,6 +213,25 @@ public final class SsfReceiverRegistration {
      */
     public Optional<Boolean> verifyStreamAfterCreation() {
         return Optional.ofNullable(this.verifyStreamAfterCreation);
+    }
+
+    /**
+     * Whether a stream of this receiver gets a verification event whatever its status,
+     * paused or disabled included. It does not unless this says so: SSF 1.0, section
+     * 8.1.2 has a paused or disabled stream transmit nothing and exempts no event, which
+     * is how the conformance suite of the OpenID Foundation reads it. A paused stream
+     * keeps the verification event for when it is enabled, and a disabled one gets none.
+     *
+     * <p>
+     * With {@code true} a receiver that asks whether its stream delivers gets an answer
+     * for a paused and a disabled stream too, going by section 8.1.4, which lets a
+     * transmitter send a verification event at any time; Keycloak does so. It is
+     * something a transmitter and a receiver agree on before the receiver creates its
+     * stream, which is why it is said here and not for all receivers of a transmitter.
+     * @return what was agreed with this receiver, empty for the letter of section 8.1.2
+     */
+    public Optional<Boolean> verificationRegardlessOfStatus() {
+        return Optional.ofNullable(this.verificationRegardlessOfStatus);
     }
 
     /**
@@ -254,7 +310,13 @@ public final class SsfReceiverRegistration {
 
         private Duration minVerificationInterval;
 
+        private Duration inactivityTimeout;
+
+        private SsfStreamState defaultStreamStatus;
+
         private Boolean verifyStreamAfterCreation;
+
+        private Boolean verificationRegardlessOfStatus;
 
         private Map<String, Object> attributes = Map.of();
 
@@ -364,6 +426,38 @@ public final class SsfReceiverRegistration {
         public Builder profile(SsfProfile profile) {
             SsfAssert.notNull(profile, "profile must not be null");
             this.profile = profile;
+            return this;
+        }
+
+        /**
+         * @param verificationRegardlessOfStatus whether a stream of this receiver gets a
+         * verification event also while it is paused or disabled; {@code null}, the
+         * default, and {@code false} for not
+         */
+        public Builder verificationRegardlessOfStatus(Boolean verificationRegardlessOfStatus) {
+            this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
+            return this;
+        }
+
+        /**
+         * @param inactivityTimeout after how long without activity of this receiver its
+         * stream is paused, disabled or deleted, a second at least; {@link Duration#ZERO}
+         * for never; {@code null}, the default, for the timeout of the transmitter
+         */
+        public Builder inactivityTimeout(Duration inactivityTimeout) {
+            SsfAssert.isTrue(
+                    inactivityTimeout == null || inactivityTimeout.isZero() || inactivityTimeout.toSeconds() > 0,
+                    "inactivityTimeout must be a second at least, or zero for never");
+            this.inactivityTimeout = inactivityTimeout;
+            return this;
+        }
+
+        /**
+         * @param defaultStreamStatus the status a stream of this receiver has when it was
+         * created; {@code null}, the default, for enabled
+         */
+        public Builder defaultStreamStatus(SsfStreamState defaultStreamStatus) {
+            this.defaultStreamStatus = defaultStreamStatus;
             return this;
         }
 
