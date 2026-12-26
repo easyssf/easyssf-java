@@ -61,17 +61,38 @@ public class SsfStreamRegistrar {
     private volatile ThreadFactory threadFactory = SsfReceiverThreads.DEFAULTS.streamRegistrar();
 
     /**
-     * The thread of the current registration; a registration that finds another thread
-     * here, or none, was stopped and publishes nothing
+     * One registration in the background, from start() to its end: what a registration is
+     * told apart by. Its thread is there for stop() to interrupt and to wait for, and for
+     * nothing else: who runs a registration does not say which one it is, as the threads
+     * come from a factory of the application.
      */
-    private volatile Thread thread;
+    private static final class Attempt {
+
+        /**
+         * Set by start() before the thread is started.
+         */
+        private Thread thread;
+
+    }
 
     /**
-     * The thread that published the stream the receiver has, {@code null} once stop()
-     * ran: tells a registration that outlived its stop() whether the one that followed
-     * has published yet. Guarded by {@link #publication}.
+     * Stands for a call of {@link #register()}, which is no registration in the
+     * background, where one has to be named as the one that published.
      */
-    private Thread publishedBy;
+    private static final Attempt DIRECT = new Attempt();
+
+    /**
+     * The current registration in the background; a registration that finds another one
+     * here, or none, was stopped and publishes nothing
+     */
+    private volatile Attempt current;
+
+    /**
+     * Who published the stream the receiver has, {@code null} once stop() ran: tells a
+     * registration that outlived its stop() whether the one that followed has published
+     * yet. Guarded by {@link #publication}.
+     */
+    private Attempt publishedBy;
 
     /**
      * Streams created by registrations that outlived their stop() while another
@@ -92,11 +113,11 @@ public class SsfStreamRegistrar {
     private final ReentrantLock lifecycle = new ReentrantLock();
 
     /**
-     * Guards {@link #thread} and the publication of a registration: stop() takes the
-     * thread away under it, the registration checks that it is still the thread and
-     * publishes under it, so a registration either publishes before stop() proceeds or
-     * not at all. A lock of its own, as stop() must not hold it while it waits for the
-     * registration thread.
+     * Guards {@link #current} and the publication of a registration: stop() takes the
+     * registration away under it, the registration checks that it is still the current
+     * one and publishes under it, so a registration either publishes before stop()
+     * proceeds or not at all. A lock of its own, as stop() must not hold it while it
+     * waits for the registration thread.
      */
     private final ReentrantLock publication = new ReentrantLock();
 
@@ -230,19 +251,20 @@ public class SsfStreamRegistrar {
     public void start() {
         this.lifecycle.lock();
         try {
-            if (this.thread != null) {
+            if (this.current != null) {
                 return;
             }
             this.state = State.REGISTERING;
-            Thread thread = this.threadFactory.newThread(this::registerWithRetries);
+            Attempt attempt = new Attempt();
+            attempt.thread = this.threadFactory.newThread(() -> registerWithRetries(attempt));
             this.publication.lock();
             try {
-                this.thread = thread;
+                this.current = attempt;
             }
             finally {
                 this.publication.unlock();
             }
-            thread.start();
+            attempt.thread.start();
         }
         finally {
             this.lifecycle.unlock();
@@ -268,15 +290,15 @@ public class SsfStreamRegistrar {
     public void stop() {
         this.lifecycle.lock();
         try {
-            Thread thread;
+            Attempt stopped;
             boolean published;
             List<String> unadopted;
             // a publication in progress completes first, so that the stream it publishes
             // is the one deleted below; none starts afterwards
             this.publication.lock();
             try {
-                thread = this.thread;
-                this.thread = null;
+                stopped = this.current;
+                this.current = null;
                 published = this.publishedBy != null;
                 this.publishedBy = null;
                 unadopted = List.copyOf(this.unadoptedStreams);
@@ -286,7 +308,8 @@ public class SsfStreamRegistrar {
             finally {
                 this.publication.unlock();
             }
-            if (thread != null) {
+            if (stopped != null) {
+                Thread thread = stopped.thread;
                 thread.interrupt();
                 try {
                     // a registration in flight ends with the interrupted call; one that
@@ -320,10 +343,10 @@ public class SsfStreamRegistrar {
     }
 
     public boolean isRunning() {
-        return this.thread != null;
+        return this.current != null;
     }
 
-    private void registerWithRetries() {
+    private void registerWithRetries(Attempt attempt) {
         Thread thread = Thread.currentThread();
         Duration delay = this.initialRetryDelay;
         while (!thread.isInterrupted()) {
@@ -334,10 +357,10 @@ public class SsfStreamRegistrar {
                 List<String> orphans = new ArrayList<>();
                 this.publication.lock();
                 try {
-                    if (this.thread == thread) {
-                        orphans = publish(registration);
+                    if (this.current == attempt) {
+                        orphans = publish(registration, attempt);
                     }
-                    else if (this.thread == null) {
+                    else if (this.current == null) {
                         // stopped while the transmitter was called: the result is not
                         // published, and a stream created on the way is not left behind
                         if (registration.created() && this.deleteOnShutdown) {
@@ -351,7 +374,7 @@ public class SsfStreamRegistrar {
                         // not deleted on the spot. Once the other has published, the
                         // stream it uses is known: any other is an orphan.
                         String streamId = registration.stream().streamId();
-                        if (this.publishedBy != this.thread) {
+                        if (this.publishedBy != this.current) {
                             // the other has not published yet, it decides on publishing
                             this.unadoptedStreams.add(streamId);
                             logger.debug("A registration that outlived its stop() leaves SSF stream " + streamId
@@ -373,7 +396,7 @@ public class SsfStreamRegistrar {
                 // trying again would only find or create the same stream
                 this.publication.lock();
                 try {
-                    if (this.thread == thread) {
+                    if (this.current == attempt) {
                         logger.error("Not using the SSF stream: " + ex.getMessage());
                         this.lastError = ex.getMessage();
                         this.state = State.FAILED;
@@ -390,7 +413,7 @@ public class SsfStreamRegistrar {
                 // its own over the one that followed
                 this.publication.lock();
                 try {
-                    if (this.thread != thread) {
+                    if (this.current != attempt) {
                         return;
                     }
                     this.lastError = ex.getMessage();
@@ -421,7 +444,7 @@ public class SsfStreamRegistrar {
      */
     public SsfStreamConfiguration register() {
         Registration registration = lookUp();
-        deleteOrphans(publish(registration));
+        deleteOrphans(publish(registration, DIRECT));
         return registration.stream();
     }
 
@@ -476,11 +499,13 @@ public class SsfStreamRegistrar {
 
     /**
      * Publishes the stream and tells the listeners.
+     * @param by the registration that publishes, {@link #DIRECT} for a call of
+     * {@link #register()}
      * @return the streams of stopped registrations the caller deletes, once it no longer
      * holds the {@link #publication} lock: those not adopted, as the receiver uses this
      * one
      */
-    private List<String> publish(Registration registration) {
+    private List<String> publish(Registration registration, Attempt by) {
         SsfStreamConfiguration stream = registration.stream();
         List<String> orphans = new ArrayList<>();
         // under the lock for a direct call of register() as well; it is reentrant for the
@@ -492,7 +517,7 @@ public class SsfStreamRegistrar {
                 throw new SsfStreamException("SSF stream " + stream.streamId() + " is being deleted", 0, null);
             }
             this.receiverStream.setConfiguration(stream);
-            this.publishedBy = Thread.currentThread();
+            this.publishedBy = by;
             for (String unadopted : this.unadoptedStreams) {
                 if (!unadopted.equals(stream.streamId())) {
                     orphans.add(unadopted);
