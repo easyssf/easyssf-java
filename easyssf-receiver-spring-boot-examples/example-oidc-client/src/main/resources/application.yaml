@@ -31,11 +31,10 @@ easyssf:
       delivery-endpoint-url: ${SSF_PUSH_URL:http://host.docker.internal:8082/ssf/push}
       # the stream is created with this authorization header, Keycloak sends it with every SET
       expected-auth-header: Bearer example-oidc-client-push-secret
-    # the service account of the client manages the stream
+    # the service account of the client manages the stream: the client of the login above, with its
+    # token endpoint, client id and secret, and scopes of its own
     oauth2:
-      token-uri: ${spring.security.oauth2.client.provider.keycloak.issuer-uri}/protocol/openid-connect/token
-      client-id: ${spring.security.oauth2.client.registration.keycloak.client-id}
-      client-secret: ${spring.security.oauth2.client.registration.keycloak.client-secret}
+      client-registration: keycloak
       scopes: ssf.read, ssf.manage
     oidc-client:
       # Which events end local sessions (alias or event type URI, these are the defaults).

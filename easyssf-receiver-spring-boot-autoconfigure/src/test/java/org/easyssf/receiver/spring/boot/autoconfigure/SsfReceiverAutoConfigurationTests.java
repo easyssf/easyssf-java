@@ -90,6 +90,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.MapSessionRepository;
@@ -693,6 +697,65 @@ class SsfReceiverAutoConfigurationTests {
     }
 
     @Test
+    void clientRegistrationThatIsNotThereIsRefused() {
+        WebApplicationContextRunner runner = this.webContextRunner
+            .withConfiguration(AutoConfigurations.of(SsfReceiverClientRegistrationAutoConfiguration.class))
+            .withPropertyValues("easyssf.receiver.oauth2.client-registration=keycloak");
+        // no client registrations at all
+        runner.run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .hasMessageContaining("easyssf.receiver.oauth2.client-registration");
+        });
+        // none of that name
+        runner.withUserConfiguration(ClientRegistrationConfiguration.class)
+            .withPropertyValues("easyssf.receiver.oauth2.client-registration=other")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oauth2.client-registration")
+                    .hasMessageContaining("spring.security.oauth2.client.registration");
+            });
+        // nothing reads the registration without the auto-configuration for it, as in an
+        // application without Spring Security's OAuth 2.0 client
+        this.webContextRunner.withPropertyValues("easyssf.receiver.oauth2.client-registration=keycloak")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oauth2.client-registration");
+            });
+    }
+
+    @Test
+    void clientRegistrationGivesTheTokenEndpointAndTheCredentialsOfTheClient() {
+        WebApplicationContextRunner runner = this.webContextRunner
+            .withConfiguration(AutoConfigurations.of(SsfReceiverClientRegistrationAutoConfiguration.class))
+            .withUserConfiguration(TokenEndpointConfiguration.class, ClientRegistrationConfiguration.class)
+            .withPropertyValues("easyssf.receiver.oauth2.client-registration=keycloak",
+                    "easyssf.receiver.oauth2.scopes=ssf.manage");
+        runner.run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(SsfAccessTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+            SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
+            assertThat(request.uri()).hasToString("https://idp.example/realms/test/token");
+            assertThat(request.headers()).containsEntry("Authorization", "Basic "
+                    + Base64.getEncoder().encodeToString("web-app:web-app-secret".getBytes(StandardCharsets.UTF_8)));
+            // the scopes of the receiver, not the ones users log in with
+            assertThat(request.body()).contains("scope=ssf.manage").doesNotContain("openid");
+        });
+        // what the receiver is told itself stays
+        runner
+            .withPropertyValues("easyssf.receiver.oauth2.client-id=stream-manager",
+                    "easyssf.receiver.oauth2.client-secret=another")
+            .run((context) -> {
+                assertThat(context.getBean(SsfAccessTokenProvider.class).getAccessToken()).isEqualTo("t-1");
+                SsfHttpRequest request = (SsfHttpRequest) context.getBean("tokenRequests", List.class).get(0);
+                assertThat(request.headers()).containsEntry("Authorization", "Basic " + Base64.getEncoder()
+                    .encodeToString("stream-manager:another".getBytes(StandardCharsets.UTF_8)));
+            });
+    }
+
+    @Test
     void oauth2TokenUriNeedsClientCredentials() {
         this.webContextRunner.withPropertyValues("easyssf.receiver.oauth2.token-uri=https://idp.example/token")
             .run((context) -> {
@@ -981,6 +1044,28 @@ class SsfReceiverAutoConfigurationTests {
         SecurityFilterChain applicationSecurityFilterChain(HttpSecurity http) {
             http.authorizeHttpRequests((requests) -> requests.anyRequest().authenticated());
             return http.build();
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class ClientRegistrationConfiguration {
+
+        /**
+         * The client users log in as, with endpoints that are given and not read from the
+         * issuer.
+         */
+        @Bean
+        ClientRegistrationRepository clientRegistrationRepository() {
+            return new InMemoryClientRegistrationRepository(ClientRegistration.withRegistrationId("keycloak")
+                .clientId("web-app")
+                .clientSecret("web-app-secret")
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
+                .scope("openid", "profile")
+                .authorizationUri("https://idp.example/realms/test/auth")
+                .tokenUri("https://idp.example/realms/test/token")
+                .build());
         }
 
     }

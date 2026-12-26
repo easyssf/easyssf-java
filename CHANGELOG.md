@@ -168,6 +168,11 @@ The notable changes of every release. The section of a version is the text of it
   `spec_version` of a transmitter as one of them: the first draft if it names none (SSF 1.0,
   section 7.1), `null` for a version easyssf does not know.
   `SsfTransmitterMetadata.SPEC_VERSION_1_0` is deprecated in its favour.
+- `easyssf.receiver.oauth2.client-registration` in the Spring Boot starter names a client
+  registration of Spring Security, and the receiver takes its token endpoint, client id and client
+  secret from it: an application that logs users in as the client that manages its stream no longer
+  repeats the three. Properties that are set besides win, and the scopes stay the receiver's own.
+  Also per transmitter, `easyssf.receiver.transmitters.<name>.oauth2.client-registration`.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

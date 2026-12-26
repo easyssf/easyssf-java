@@ -40,9 +40,8 @@ easyssf:
       delivery-endpoint-url: ${SSF_PUSH_URL:http://localhost:9004/ssf/push}
       expected-auth-header: Bearer example-relay-push-secret
     oauth2:
-      token-uri: ${spring.security.oauth2.client.provider.example.issuer-uri}/oauth2/token
-      client-id: ${spring.security.oauth2.client.registration.example.client-id}
-      client-secret: ${spring.security.oauth2.client.registration.example.client-secret}
+      # the client of the login above: its token endpoint, client id and secret
+      client-registration: example
       scopes: ssf.manage
     oidc-client:
       # the application ends its own sessions first

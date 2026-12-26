@@ -30,7 +30,6 @@ easyssf:
       delivery-endpoint-url: ${SSF_PUSH_URL:http://host.docker.internal:8082/ssf/push}
       expected-auth-header: Bearer example-oidc-client-push-secret
     oauth2:
-      token-uri: ${spring.security.oauth2.client.provider.example.issuer-uri}/protocol/openid-connect/token
       scopes: ssf.read, ssf.manage
   transmitter:
     issuer: ${BASE_URL:http://localhost:8082}

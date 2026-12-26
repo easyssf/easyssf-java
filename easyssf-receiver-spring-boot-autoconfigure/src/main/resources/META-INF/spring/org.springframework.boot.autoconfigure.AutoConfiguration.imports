@@ -7,3 +7,4 @@ org.easyssf.receiver.spring.boot.autoconfigure.SsfReceiverPushAutoConfiguration
 org.easyssf.receiver.spring.boot.autoconfigure.SsfReceiverPushSecurityAutoConfiguration
 org.easyssf.receiver.spring.boot.autoconfigure.SsfReceiverResourceServerAutoConfiguration
 org.easyssf.receiver.spring.boot.autoconfigure.SsfReceiverOidcClientAutoConfiguration
+org.easyssf.receiver.spring.boot.autoconfigure.SsfReceiverClientRegistrationAutoConfiguration

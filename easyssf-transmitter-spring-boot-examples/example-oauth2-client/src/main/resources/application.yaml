@@ -45,11 +45,10 @@ easyssf:
       delivery-endpoint-url: ${SSF_PUSH_URL:http://localhost:9001/ssf/push}
       # the stream is created with this authorization header, the transmitter sends it with every SET
       expected-auth-header: Bearer example-oauth2-client-push-secret
-    # the client manages its stream with an access token of its own (client credentials)
+    # the client manages its stream with an access token of its own (client credentials): as the
+    # client of the login above, with its token endpoint, client id and secret
     oauth2:
-      token-uri: ${spring.security.oauth2.client.provider.example.issuer-uri}/oauth2/token
-      client-id: ${spring.security.oauth2.client.registration.example.client-id}
-      client-secret: ${spring.security.oauth2.client.registration.example.client-secret}
+      client-registration: example
       scopes: ssf.manage
     oidc-client:
       # events that end the session named by the event, or all sessions of the user if it names none

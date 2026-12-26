@@ -197,6 +197,15 @@ public final class SsfRemoteTransmitterFactory {
             return () -> accessToken;
         }
         SsfRemoteTransmitterProperties.Oauth2 oauth2 = properties.getOauth2();
+        if (oauth2.getTokenUri() == null && StringUtils.hasText(oauth2.getClientRegistration())) {
+            // nothing read the registration: there is no OAuth 2.0 client of Spring
+            // Security
+            throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.client-registration",
+                    oauth2.getClientRegistration(),
+                    "A client registration is read with spring-security-oauth2-client on the class path, as with "
+                            + "spring-boot-starter-security-oauth2-client. Without it set oauth2.token-uri, "
+                            + "oauth2.client-id and oauth2.client-secret");
+        }
         if (oauth2.getTokenUri() == null) {
             return () -> null;
         }

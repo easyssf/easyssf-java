@@ -169,6 +169,15 @@ public class SsfRemoteTransmitterProperties {
     public static class Oauth2 {
 
         /**
+         * Name of a client registration of Spring Security under
+         * 'spring.security.oauth2.client.registration' whose token endpoint, client id
+         * and client secret the receiver uses, for an application that logs users in as
+         * the client it manages its stream as. What is set here besides wins. The scopes
+         * are not taken over: those of the registration are for the login of users.
+         */
+        private String clientRegistration;
+
+        /**
          * Token endpoint to obtain access tokens from with the client credentials grant.
          */
         private URI tokenUri;
@@ -218,6 +227,14 @@ public class SsfRemoteTransmitterProperties {
         private final PrivateKeyJwt privateKeyJwt = new PrivateKeyJwt();
 
         private final ClientAssertion clientAssertion = new ClientAssertion();
+
+        public String getClientRegistration() {
+            return this.clientRegistration;
+        }
+
+        public void setClientRegistration(String clientRegistration) {
+            this.clientRegistration = clientRegistration;
+        }
 
         public URI getTokenUri() {
             return this.tokenUri;
