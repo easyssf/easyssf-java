@@ -50,7 +50,7 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
 
     private final SsfJdbcOperations jdbc;
 
-    private final String table;
+    private final SsfReceiverJdbcStatements sql;
 
     private final Duration ttl;
 
@@ -66,14 +66,25 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
      * {@link JdbcSsfSchema#comparesIdentifiersExactly}
      */
     public JdbcSsfTokenRevocationStore(SsfJdbcOperations jdbc, String tablePrefix, Duration ttl) {
+        this(jdbc, SsfReceiverJdbcStatements.of(tablePrefix), ttl);
+    }
+
+    /**
+     * @param jdbc runs the SQL
+     * @param statements the SQL, for an installation with statements of its own
+     * @param ttl how long a revocation is kept, at least as long as the longest lifetime
+     * of an access token
+     */
+    public JdbcSsfTokenRevocationStore(SsfJdbcOperations jdbc, SsfReceiverJdbcStatements statements, Duration ttl) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
+        SsfAssert.notNull(statements, "statements must not be null");
         SsfAssert.isTrue(ttl != null && ttl.isPositive(), "ttl must be positive");
         this.jdbc = jdbc;
-        this.table = JdbcSsfSchema.revocationTable(tablePrefix);
+        this.sql = statements;
         this.ttl = ttl;
-        if (jdbc.tableExists(this.table)) {
+        if (jdbc.tableExists(statements.revocationTable())) {
             // otherwise the first access reports the missing table
-            JdbcSsfSchema.requireExactIdentifiers(jdbc, this.table);
+            JdbcSsfSchema.requireExactIdentifiers(jdbc, statements.revocationTable());
         }
     }
 
@@ -94,8 +105,7 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
 
     @Override
     public int purgeExpired() {
-        return this.jdbc.update("DELETE FROM " + this.table + " WHERE EXPIRES_AT <= ?",
-                this.clock.instant().toEpochMilli());
+        return this.jdbc.update(this.sql.revocationDeleteExpired(), this.clock.instant().toEpochMilli());
     }
 
     private void revoke(String kind, String issuer, String id, Instant revokedAt) {
@@ -113,9 +123,7 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
             return;
         }
         try {
-            this.jdbc.update(
-                    "INSERT INTO " + this.table + " (KIND, ISSUER, ID, REVOKED_AT, EXPIRES_AT) VALUES (?, ?, ?, ?, ?)",
-                    kind, issuer, id, revokedAt.toEpochMilli(), expiresAt);
+            this.jdbc.update(this.sql.revocationInsert(), kind, issuer, id, revokedAt.toEpochMilli(), expiresAt);
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             // revoked by another instance at the same time
@@ -124,14 +132,10 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
     }
 
     private boolean update(String kind, String issuer, String id, long revokedAt, long expiresAt) {
-        int updated = this.jdbc.update("UPDATE " + this.table
-                + " SET REVOKED_AT = ?, EXPIRES_AT = ? WHERE KIND = ? AND ISSUER = ? AND ID = ? AND REVOKED_AT <= ?",
-                revokedAt, expiresAt, kind, issuer, id, revokedAt);
+        int updated = this.jdbc.update(this.sql.revocationUpdate(), revokedAt, expiresAt, kind, issuer, id, revokedAt);
         if (updated == 0) {
             // an event delivered late must not shorten a more recent revocation
-            updated = this.jdbc.update(
-                    "UPDATE " + this.table + " SET EXPIRES_AT = ? WHERE KIND = ? AND ISSUER = ? AND ID = ?", expiresAt,
-                    kind, issuer, id);
+            updated = this.jdbc.update(this.sql.revocationExtend(), expiresAt, kind, issuer, id);
         }
         return updated > 0;
     }
@@ -148,11 +152,10 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         }
         Kept keptIssuer = Kept.of(issuer);
         Kept keptSubject = Kept.of(subject);
-        List<Long> revokedAt = this.jdbc.query(
-                "SELECT REVOKED_AT FROM " + this.table + " WHERE KIND = ? AND ISSUER = ? AND ID = ? AND EXPIRES_AT > ?",
-                (row) -> row.getLong(1), kind(SUBJECT, keptIssuer, keptSubject), keptIssuer.text(), keptSubject.text(),
+        List<Long> revokedAt = this.jdbc.query(this.sql.revocationSelectRevokedAt(), (row) -> row.getLong(1),
+                kind(SUBJECT, keptIssuer, keptSubject), keptIssuer.text(), keptSubject.text(),
                 this.clock.instant().toEpochMilli());
-        return revokedAt.isEmpty() ? null : Instant.ofEpochMilli(revokedAt.get(0));
+        return revokedAt.isEmpty() ? null : Instant.ofEpochMilli(revokedAt.getFirst());
     }
 
     @Override
@@ -160,25 +163,24 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         if (issuer == null || (sessionId == null && subject == null)) {
             return false;
         }
-        List<String> conditions = new ArrayList<>();
+        int identifiers = 0;
         List<Object> arguments = new ArrayList<>();
         arguments.add(this.clock.instant().toEpochMilli());
         Kept keptIssuer = Kept.of(issuer);
         arguments.add(keptIssuer.text());
         if (sessionId != null) {
             Kept keptSession = Kept.of(sessionId);
-            conditions.add("(KIND = ? AND ID = ?)");
+            identifiers++;
             arguments.add(kind(SESSION, keptIssuer, keptSession));
             arguments.add(keptSession.text());
         }
         if (subject != null) {
             Kept keptSubject = Kept.of(subject);
-            conditions.add("(KIND = ? AND ID = ?)");
+            identifiers++;
             arguments.add(kind(SUBJECT, keptIssuer, keptSubject));
             arguments.add(keptSubject.text());
         }
-        String query = "SELECT KIND, REVOKED_AT FROM " + this.table + " WHERE EXPIRES_AT > ? AND ISSUER = ? AND ("
-                + String.join(" OR ", conditions) + ")";
+        String query = this.sql.revocationSelect(identifiers);
         List<Boolean> revoked = this.jdbc.query(query, (row) -> row.getString(1).startsWith(SESSION) || issuedAt == null
                 || issuedAt.toEpochMilli() <= row.getLong(2), arguments.toArray());
         return revoked.contains(Boolean.TRUE);

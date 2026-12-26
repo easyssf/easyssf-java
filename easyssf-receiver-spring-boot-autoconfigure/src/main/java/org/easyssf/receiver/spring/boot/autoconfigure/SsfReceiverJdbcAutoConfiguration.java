@@ -10,12 +10,14 @@ import org.easyssf.receiver.jdbc.JdbcSsfJtiDedupStore;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.jdbc.JdbcSsfSchema;
 import org.easyssf.receiver.jdbc.JdbcSsfTokenRevocationStore;
+import org.easyssf.receiver.jdbc.SsfReceiverJdbcStatements;
 import org.easyssf.receiver.poll.SsfPollAckStore;
 import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
 import org.easyssf.receiver.spring.boot.jdbc.JdbcSsfStoreCleanupLifecycle;
 import org.easyssf.receiver.spring.boot.jdbc.JdbcTemplateSsfJdbcOperations;
+import org.easyssf.receiver.thread.SsfReceiverThreads;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -59,13 +61,13 @@ public final class SsfReceiverJdbcAutoConfiguration {
     @ConditionalOnMissingBean(SsfJtiDedupStore.class)
     @ConditionalOnBooleanProperty(name = "easyssf.receiver.dedup.enabled", matchIfMissing = true)
     JdbcSsfJtiDedupStore jdbcSsfJtiDedupStore(JdbcOperations jdbc, ObjectProvider<DataSource> dataSource,
-            SsfReceiverProperties properties) {
+            SsfReceiverProperties properties, ObjectProvider<SsfReceiverJdbcStatements> statements) {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.processedSetTable(tablePrefix);
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createProcessedSetTable(tablePrefix),
                 JdbcSsfSchema.processedSetUpgrades(tablePrefix), createTables(properties, dataSource), SCHEMA_HINT);
-        JdbcSsfJtiDedupStore store = new JdbcSsfJtiDedupStore(operations, tablePrefix);
+        JdbcSsfJtiDedupStore store = new JdbcSsfJtiDedupStore(operations, statements(statements, tablePrefix));
         store.setRetention(properties.getDedup().getRetention());
         store.setLease(properties.getDedup().getLease());
         logger.info("Processed SETs are remembered in the table " + table);
@@ -79,14 +81,14 @@ public final class SsfReceiverJdbcAutoConfiguration {
             "org.springframework.security.oauth2.jwt.Jwt" })
     @ConditionalOnBooleanProperty(name = "easyssf.receiver.resource-server.enabled", matchIfMissing = true)
     JdbcSsfTokenRevocationStore jdbcSsfTokenRevocationStore(JdbcOperations jdbc, ObjectProvider<DataSource> dataSource,
-            SsfReceiverProperties properties) {
+            SsfReceiverProperties properties, ObjectProvider<SsfReceiverJdbcStatements> statements) {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.revocationTable(tablePrefix);
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createRevocationTable(tablePrefix),
                 createTables(properties, dataSource), SCHEMA_HINT);
         logger.info("Revoked sessions and subjects are kept in the table " + table);
-        return new JdbcSsfTokenRevocationStore(operations, tablePrefix,
+        return new JdbcSsfTokenRevocationStore(operations, statements(statements, tablePrefix),
                 properties.getResourceServer().getRevocationTtl());
     }
 
@@ -98,13 +100,13 @@ public final class SsfReceiverJdbcAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(SsfPollAckStore.class)
     JdbcSsfPollAckStore jdbcSsfPollAckStore(JdbcOperations jdbc, ObjectProvider<DataSource> dataSource,
-            SsfReceiverProperties properties) {
+            SsfReceiverProperties properties, ObjectProvider<SsfReceiverJdbcStatements> statements) {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.pollAckTable(tablePrefix);
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createPollAckTable(tablePrefix),
                 createTables(properties, dataSource), SCHEMA_HINT);
-        JdbcSsfPollAckStore store = new JdbcSsfPollAckStore(operations, tablePrefix);
+        JdbcSsfPollAckStore store = new JdbcSsfPollAckStore(operations, statements(statements, tablePrefix));
         store.setRetention(properties.getJdbc().getAckRetention());
         store.setDeleteBatchSize(properties.getJdbc().getAckDeleteBatchSize());
         logger.info("Pending poll acknowledgements are kept in the table " + table);
@@ -118,14 +120,24 @@ public final class SsfReceiverJdbcAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     JdbcSsfStoreCleanupLifecycle jdbcSsfStoreCleanup(ObjectProvider<JdbcSsfExpiringStore> stores,
-            SsfReceiverProperties properties) {
+            SsfReceiverProperties properties, ObjectProvider<SsfReceiverThreads> threads) {
         JdbcSsfStoreCleanupLifecycle cleanup = new JdbcSsfStoreCleanupLifecycle(stores.orderedStream().toList(),
                 properties.getJdbc().getCleanupInterval());
+        threads.ifAvailable((managed) -> cleanup.setThreadFactory(managed.storeCleanup()));
         if (cleanup.isEnabled()) {
             logger.info(
                     "Expired rows of the easyssf tables are purged every " + properties.getJdbc().getCleanupInterval());
         }
         return cleanup;
+    }
+
+    /**
+     * The statements of the application if it has a bean of them, else the ones of the
+     * library for the tables of the configuration.
+     */
+    private static SsfReceiverJdbcStatements statements(ObjectProvider<SsfReceiverJdbcStatements> statements,
+            String tablePrefix) {
+        return statements.getIfAvailable(() -> SsfReceiverJdbcStatements.of(tablePrefix));
     }
 
     private static boolean createTables(SsfReceiverProperties properties, ObjectProvider<DataSource> dataSource) {

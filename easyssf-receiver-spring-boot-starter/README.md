@@ -547,6 +547,14 @@ the state is kept in its database instead, without further configuration:
   The stores offer `purgeExpired()` to do it from your own scheduler.
 - **Cost**: a resource server checks every access token with one query on the primary key of
   `EASYSSF_REVOCATION`.
+- **Statements of your own**: the stores hold no SQL. Every statement is a method of
+  `SsfReceiverJdbcStatements` with the statement of the library as its default, and a bean of that
+  type that overrides a method changes that statement: a hint for the optimizer on
+  `revocationSelect`, which runs for every request a resource server checks, or a table that is
+  partitioned. What a statement has to keep is written at each method: the parameters in their
+  order, the columns a query returns, and the conditions of an update, by which the stores tell
+  whether a claim still is theirs. A bean that names another table prefix than
+  `easyssf.receiver.jdbc.table-prefix` is on its own with creating those tables.
 - The stores live in `easyssf-receiver-jdbc` and have no Spring dependency: `SsfJdbcOperations` runs
   their SQL, over a `DataSource` (`DataSourceSsfJdbcOperations`) or, in Spring Boot, the `JdbcTemplate`
   of the application, so its transactions and exception translation apply.
@@ -614,6 +622,29 @@ database. For an OIDC client, also keep the sessions in a store all instances sh
 Session the starter terminates them there, see
 [Sessions in Spring Session](#sessions-in-spring-session); for another store provide a
 `SsfSessionTerminator`.
+
+### Threads
+
+The receiver starts few threads of its own: one for each transmitter it polls, one that registers
+a stream at startup, one that renews the claims of SETs whose handlers are still running, one that
+ends HTTP requests that take too long, and one that purges the tables. Where they come from is
+decided in one place, `SsfReceiverThreads`, which has a method for each with what the receiver does
+by default. An application that manages its threads declares a bean and overrides what it cares for:
+
+```java
+@Bean
+SsfReceiverThreads ssfReceiverThreads() {
+    return new SsfReceiverThreads() {
+        @Override
+        public ThreadFactory poller() {
+            return Thread.ofVirtual().name("easyssf-receiver-poller").factory();
+        }
+    };
+}
+```
+
+A `SsfRemoteTransmitterCustomizer` still has the last word for one transmitter. The threads a push
+arrives on are those of the web server.
 
 ## Calling the transmitter
 

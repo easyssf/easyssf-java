@@ -40,15 +40,7 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
 
     private final SsfJdbcOperations jdbc;
 
-    private final String insert;
-
-    private final String select;
-
-    private final String deletePrefix;
-
-    private final String count;
-
-    private final String deleteExpired;
+    private final SsfReceiverJdbcStatements sql;
 
     private Duration retention = Duration.ofDays(7);
 
@@ -67,19 +59,19 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
      * {@link JdbcSsfSchema#comparesIdentifiersExactly}
      */
     public JdbcSsfPollAckStore(SsfJdbcOperations jdbc, String tablePrefix) {
+        this(jdbc, SsfReceiverJdbcStatements.of(tablePrefix));
+    }
+
+    /**
+     * @param jdbc runs the SQL
+     * @param statements the SQL, for an installation with statements of its own
+     */
+    public JdbcSsfPollAckStore(SsfJdbcOperations jdbc, SsfReceiverJdbcStatements statements) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
-        String table = JdbcSsfSchema.pollAckTable(tablePrefix);
+        SsfAssert.notNull(statements, "statements must not be null");
+        String table = statements.pollAckTable();
         this.jdbc = jdbc;
-        this.insert = "INSERT INTO " + table
-                + " (ISSUER, JTI, ERROR_CODE, ERROR_DESCRIPTION, RECORDED_AT) VALUES (?, ?, ?, ?, ?)";
-        // the limit is applied by the JDBC driver (Statement.setMaxRows), the SQL for it
-        // differs
-        // between databases
-        this.select = "SELECT JTI, ERROR_CODE, ERROR_DESCRIPTION FROM " + table
-                + " WHERE ISSUER = ? ORDER BY RECORDED_AT, JTI";
-        this.deletePrefix = "DELETE FROM " + table + " WHERE ISSUER = ? AND JTI IN (";
-        this.count = "SELECT COUNT(*) FROM " + table + " WHERE ISSUER = ?";
-        this.deleteExpired = "DELETE FROM " + table + " WHERE RECORDED_AT < ?";
+        this.sql = statements;
         if (jdbc.tableExists(table)) {
             // otherwise the first access reports the missing table
             JdbcSsfSchema.requireExactIdentifiers(jdbc, table);
@@ -122,7 +114,8 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         // cut above may have left
         description = SsfUnicode.storable(description);
         try {
-            this.jdbc.update(this.insert, issuer, ack.jti(), ack.errorCode(), description, now.toEpochMilli());
+            this.jdbc.update(this.sql.pollAckInsert(), issuer, ack.jti(), ack.errorCode(), description,
+                    now.toEpochMilli());
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             // recorded already, for example a SET delivered twice before it was
@@ -132,7 +125,7 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
 
     @Override
     public List<SsfPendingAck> pending(String issuer, int limit) {
-        return this.jdbc.query(this.select, limit,
+        return this.jdbc.query(this.sql.pollAckSelect(), limit,
                 (row) -> new SsfPendingAck(row.getString(1), row.getString(2), row.getString(3)), issuer);
     }
 
@@ -146,20 +139,20 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
             for (int i = 0; i < chunk.size(); i++) {
                 args[i + 1] = chunk.get(i);
             }
-            this.jdbc.update(this.deletePrefix + "?, ".repeat(chunk.size() - 1) + "?)", args);
+            this.jdbc.update(this.sql.pollAckDelete(chunk.size()), args);
         }
     }
 
     @Override
     public int size(String issuer) {
-        return this.jdbc.query(this.count, (row) -> row.getInt(1), issuer).get(0);
+        return this.jdbc.query(this.sql.pollAckCount(), (row) -> row.getInt(1), issuer).get(0);
     }
 
     @Override
     public int purgeExpired() {
         Instant now = this.clock.instant();
         this.nextCleanup = now.plus(CLEANUP_INTERVAL);
-        return this.jdbc.update(this.deleteExpired, now.minus(this.retention).toEpochMilli());
+        return this.jdbc.update(this.sql.pollAckDeleteExpired(), now.minus(this.retention).toEpochMilli());
     }
 
     private void removeExpired(Instant now) {

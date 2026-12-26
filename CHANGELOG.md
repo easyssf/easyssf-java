@@ -142,6 +142,11 @@ The notable changes of every release. The section of a version is the text of it
   dashboard or an alert that goes by thread names needs the new ones. The
   Spring Boot starter takes a `SsfReceiverThreads` bean; the Quarkus extension can hand the
   factories of its container to the same setters.
+- `SsfReceiverJdbcStatements` in `easyssf-receiver-jdbc` has a method for every SQL statement of
+  the JDBC stores, 17 of them, with the statement the stores ran as its default. The stores take
+  it in a constructor next to the ones with a table prefix, and the Spring Boot starter takes a
+  bean; an installation overrides the method of the statement it needs changed. The Quarkus
+  extension can offer the same through the new constructors.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

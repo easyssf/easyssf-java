@@ -89,6 +89,103 @@ abstract class AbstractJdbcSsfStoresTests {
     }
 
     @Test
+    void prefixThatIsNoNameIsRefusedBeforeAnyStatementIsMade() {
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfReceiverJdbcStatements.of("X; DROP TABLE Y"));
+    }
+
+    @Test
+    void statementHasAPlaceholderForEveryParameterItNames() {
+        SsfReceiverJdbcStatements sql = SsfReceiverJdbcStatements.of("APP_");
+        assertThat(sql.processedSetInsert()).startsWith("INSERT INTO APP_PROCESSED_SET");
+        assertThat(placeholders(sql.processedSetInsert())).isEqualTo(4);
+        assertThat(placeholders(sql.processedSetMoveClaim())).isEqualTo(4);
+        assertThat(placeholders(sql.processedSetMarkProcessed())).isEqualTo(4);
+        assertThat(placeholders(sql.pollAckDelete(3))).isEqualTo(1 + 3);
+        assertThat(placeholders(sql.revocationUpdate())).isEqualTo(6);
+        assertThat(placeholders(sql.revocationSelect(1))).isEqualTo(2 + 2);
+        assertThat(placeholders(sql.revocationSelect(2))).isEqualTo(2 + 4);
+    }
+
+    @Test
+    void storesRunTheStatementsOfTheInstallation() {
+        List<String> ran = new ArrayList<>();
+        SsfJdbcOperations real = this.jdbc;
+        SsfJdbcOperations recording = new SsfJdbcOperations() {
+            @Override
+            public int update(String sql, Object... args) {
+                ran.add(sql);
+                return real.update(sql, args);
+            }
+
+            @Override
+            public <T> List<T> query(String sql, SsfJdbcRowMapper<T> mapper, Object... args) {
+                ran.add(sql);
+                return real.query(sql, mapper, args);
+            }
+
+            @Override
+            public <T> List<T> query(String sql, int maxRows, SsfJdbcRowMapper<T> mapper, Object... args) {
+                ran.add(sql);
+                return real.query(sql, maxRows, mapper, args);
+            }
+
+            @Override
+            public void execute(String sql) {
+                real.execute(sql);
+            }
+
+            @Override
+            public boolean tableExists(String table) {
+                return real.tableExists(table);
+            }
+
+            @Override
+            public String databaseProductName() {
+                return real.databaseProductName();
+            }
+        };
+        SsfReceiverJdbcStatements statements = new SsfReceiverJdbcStatements() {
+            @Override
+            public String revocationSelect(int identifiers) {
+                return SsfReceiverJdbcStatements.super.revocationSelect(identifiers) + " /* app */";
+            }
+
+            @Override
+            public String pollAckCount() {
+                return SsfReceiverJdbcStatements.super.pollAckCount() + " /* app */";
+            }
+
+            @Override
+            public String processedSetSelect() {
+                return SsfReceiverJdbcStatements.super.processedSetSelect() + " /* app */";
+            }
+        };
+        JdbcSsfTokenRevocationStore revocations = new JdbcSsfTokenRevocationStore(recording, statements,
+                Duration.ofMinutes(10));
+        revocations.revokeSession(ISSUER, "session-1");
+        // the statement of the installation, and it does what the store asked for
+        assertThat(revocations.isSessionRevoked(ISSUER, "session-1")).isTrue();
+        assertThat(revocations.isSessionRevoked(ISSUER, "session-2")).isFalse();
+        assertThat(ran).anyMatch((sql) -> sql.endsWith("(KIND = ? AND ID = ?)) /* app */"));
+
+        JdbcSsfPollAckStore acks = new JdbcSsfPollAckStore(recording, statements);
+        acks.record(ISSUER, new SsfPendingAck("jti-1", null, null));
+        assertThat(acks.size(ISSUER)).isEqualTo(1);
+        assertThat(ran).anyMatch((sql) -> sql.endsWith("WHERE ISSUER = ? /* app */"));
+
+        JdbcSsfJtiDedupStore dedup = new JdbcSsfJtiDedupStore(recording, statements);
+        SsfEventToken set = new SsfEventToken("jti-1", ISSUER, NOW, List.of(), Map.of(), null, null, Map.of());
+        assertThat(dedup.claim(set).isNew()).isTrue();
+        // the second delivery is told by the insert that is refused, and then looked up
+        assertThat(dedup.claim(set).isNew()).isFalse();
+        assertThat(ran).anyMatch((sql) -> sql.endsWith("WHERE ISSUER = ? AND JTI = ? /* app */"));
+    }
+
+    private static int placeholders(String sql) {
+        return (int) sql.chars().filter((character) -> character == '?').count();
+    }
+
+    @Test
     void schemaFileMatchesTheStatementsThatCreateTheTables() throws Exception {
         String schema = new String(getClass().getResourceAsStream("schema.sql").readAllBytes(), StandardCharsets.UTF_8);
         List<String> statements = Arrays.stream(schema.replaceAll("(?m)^--.*$", "").split(";"))
@@ -205,12 +302,12 @@ abstract class AbstractJdbcSsfStoresTests {
     void setsWhoseIdentifiersDifferOnlyInCaseOrAccentsAreDifferentSets() {
         JdbcSsfJtiDedupStore store = dedupStore();
         // RFC 7519, section 4.1.7: a jti is a case-sensitive string
-        assertThat(store.seenBefore(set("order-A"))).isFalse();
-        assertThat(store.seenBefore(set("order-a"))).isFalse();
-        assertThat(store.seenBefore(set("ord\u00e9r-a"))).isFalse();
-        assertThat(store.seenBefore(set("https://IDP.example", "order-A"))).isFalse();
+        assertThat(store.claim(set("order-A")).isNew()).isTrue();
+        assertThat(store.claim(set("order-a")).isNew()).isTrue();
+        assertThat(store.claim(set("ord\u00e9r-a")).isNew()).isTrue();
+        assertThat(store.claim(set("https://IDP.example", "order-A")).isNew()).isTrue();
         assertThat(count("EASYSSF_PROCESSED_SET")).isEqualTo(4);
-        assertThat(store.seenBefore(set("order-a"))).isTrue();
+        assertThat(store.claim(set("order-a")).isNew()).isFalse();
     }
 
     @Test
@@ -348,8 +445,8 @@ abstract class AbstractJdbcSsfStoresTests {
     void identifiersOutsideOfTheBasicMultilingualPlaneAreKept() {
         // "one" and U+1F600, which utf8mb3 of MySQL and MariaDB does not keep
         String jti = "one\uD83D\uDE00";
-        assertThat(dedupStore().seenBefore(set(jti))).isFalse();
-        assertThat(dedupStore().seenBefore(set(jti))).isTrue();
+        assertThat(dedupStore().claim(set(jti)).isNew()).isTrue();
+        assertThat(dedupStore().claim(set(jti)).isNew()).isFalse();
         ackStore().record(ISSUER, SsfPendingAck.ack(jti));
         assertThat(ackStore().pending(ISSUER, 10)).extracting(SsfPendingAck::jti).containsExactly(jti);
         revocationStore().revokeSession(ISSUER, jti);
@@ -361,14 +458,14 @@ abstract class AbstractJdbcSsfStoresTests {
         JdbcSsfJtiDedupStore dedup = dedupStore();
         // a jti is compared as it is, code point for code point (RFC 7519, section
         // 4.1.7, and section 7.1 on comparing strings: no Unicode Normalization)
-        assertThat(dedup.seenBefore(set("order-X"))).isFalse();
-        assertThat(dedup.seenBefore(set("order-X "))).isFalse();
-        assertThat(dedup.seenBefore(set("caf\u00e9"))).isFalse();
-        assertThat(dedup.seenBefore(set("cafe\u0301"))).isFalse();
-        assertThat(dedup.seenBefore(set("ca\u200Bf\u00e9"))).isFalse();
-        assertThat(dedup.seenBefore(set(ISSUER + " ", "order-X"))).isFalse();
+        assertThat(dedup.claim(set("order-X")).isNew()).isTrue();
+        assertThat(dedup.claim(set("order-X ")).isNew()).isTrue();
+        assertThat(dedup.claim(set("caf\u00e9")).isNew()).isTrue();
+        assertThat(dedup.claim(set("cafe\u0301")).isNew()).isTrue();
+        assertThat(dedup.claim(set("ca\u200Bf\u00e9")).isNew()).isTrue();
+        assertThat(dedup.claim(set(ISSUER + " ", "order-X")).isNew()).isTrue();
         assertThat(count("EASYSSF_PROCESSED_SET")).isEqualTo(6);
-        assertThat(dedup.seenBefore(set("order-X "))).isTrue();
+        assertThat(dedup.claim(set("order-X ")).isNew()).isFalse();
 
         JdbcSsfPollAckStore acks = ackStore();
         acks.record(ISSUER, SsfPendingAck.ack("order-X"));
@@ -510,7 +607,7 @@ abstract class AbstractJdbcSsfStoresTests {
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.processedSetTable("APP_SSF_"),
                 JdbcSsfSchema.createProcessedSetTable("APP_SSF_"), true, null);
         JdbcSsfJtiDedupStore store = new JdbcSsfJtiDedupStore(this.jdbc, "APP_SSF_");
-        assertThat(store.seenBefore(set("jti-1"))).isFalse();
+        assertThat(store.claim(set("jti-1")).isNew()).isTrue();
         assertThat(count("APP_SSF_PROCESSED_SET")).isEqualTo(1);
         assertThatIllegalArgumentException().isThrownBy(() -> new JdbcSsfJtiDedupStore(this.jdbc, "X; DROP TABLE Y;"));
     }
@@ -518,17 +615,17 @@ abstract class AbstractJdbcSsfStoresTests {
     @Test
     void setIsSeenBeforeOnceItWasRecorded() {
         JdbcSsfJtiDedupStore store = dedupStore();
-        assertThat(store.seenBefore(set("jti-1"))).isFalse();
-        assertThat(store.seenBefore(set("jti-1"))).isTrue();
-        assertThat(store.seenBefore(set("jti-2"))).isFalse();
+        assertThat(store.claim(set("jti-1")).isNew()).isTrue();
+        assertThat(store.claim(set("jti-1")).isNew()).isFalse();
+        assertThat(store.claim(set("jti-2")).isNew()).isTrue();
         // a jti is only unique per issuer
-        assertThat(store.seenBefore(set("https://other.example", "jti-1"))).isFalse();
+        assertThat(store.claim(set("https://other.example", "jti-1")).isNew()).isTrue();
     }
 
     @Test
     void processedSetsAreSharedBetweenInstances() {
-        assertThat(dedupStore().seenBefore(set("jti-1"))).isFalse();
-        assertThat(dedupStore().seenBefore(set("jti-1"))).isTrue();
+        assertThat(dedupStore().claim(set("jti-1")).isNew()).isTrue();
+        assertThat(dedupStore().claim(set("jti-1")).isNew()).isFalse();
     }
 
     @Test
@@ -630,7 +727,7 @@ abstract class AbstractJdbcSsfStoresTests {
         JdbcSsfJtiDedupStore store = dedupStore();
         SsfJtiDedupStore.Claim claim = store.claim(set("jti-1"));
         store.forget(set("jti-1"), claim);
-        assertThat(store.seenBefore(set("jti-1"))).isFalse();
+        assertThat(store.claim(set("jti-1")).isNew()).isTrue();
     }
 
     @Test
@@ -818,9 +915,9 @@ abstract class AbstractJdbcSsfStoresTests {
     void purgeExpiredDeletesOnlyTheExpiredRows() {
         // processed SETs are retained for a day in this test
         JdbcSsfJtiDedupStore dedupStore = dedupStore();
-        dedupStore.seenBefore(set("old"));
+        dedupStore.claim(set("old"));
         this.clock.advance(Duration.ofHours(12));
-        dedupStore.seenBefore(set("recent"));
+        dedupStore.claim(set("recent"));
         this.clock.advance(Duration.ofHours(12).plusSeconds(1));
         assertThat(dedupStore.purgeExpired()).isEqualTo(1);
         assertThat(this.jdbc.query("SELECT JTI FROM EASYSSF_PROCESSED_SET", (row) -> row.getString(1)))
@@ -843,7 +940,7 @@ abstract class AbstractJdbcSsfStoresTests {
     void cleanupPurgesAllStoresAndRunsOnlyWhenEnabled() {
         JdbcSsfJtiDedupStore dedupStore = dedupStore();
         JdbcSsfTokenRevocationStore revocationStore = revocationStore();
-        dedupStore.seenBefore(set("old"));
+        dedupStore.claim(set("old"));
         revocationStore.revokeSession(ISSUER, "old-session");
         this.clock.advance(Duration.ofDays(2));
 

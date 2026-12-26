@@ -42,25 +42,15 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
 
     private static final Duration CLEANUP_INTERVAL = Duration.ofMinutes(1);
 
-    private static final String IN_PROGRESS = "IN_PROGRESS";
+    private static final String IN_PROGRESS = SsfReceiverJdbcStatements.STATE_IN_PROGRESS;
 
-    private static final String PROCESSED = "PROCESSED";
+    private static final String PROCESSED = SsfReceiverJdbcStatements.STATE_PROCESSED;
 
     private final SsfJdbcOperations jdbc;
 
     private final String table;
 
-    private final String insert;
-
-    private final String select;
-
-    private final String moveClaim;
-
-    private final String markProcessed;
-
-    private final String delete;
-
-    private final String deleteExpired;
+    private final SsfReceiverJdbcStatements sql;
 
     private Duration retention = Duration.ofDays(7);
 
@@ -80,31 +70,22 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
      * {@link JdbcSsfSchema#comparesIdentifiersExactly}
      */
     public JdbcSsfJtiDedupStore(SsfJdbcOperations jdbc, String tablePrefix) {
-        SsfAssert.notNull(jdbc, "jdbc must not be null");
-        this.table = JdbcSsfSchema.processedSetTable(tablePrefix);
-        this.jdbc = jdbc;
-        this.insert = "INSERT INTO " + this.table + " (ISSUER, JTI, STATE, STATE_CHANGED_AT) VALUES (?, ?, ?, ?)";
-        this.select = "SELECT STATE, STATE_CHANGED_AT FROM " + this.table + " WHERE ISSUER = ? AND JTI = ?";
-        // a take-over and a renewal both move the claim's token forward, fenced by the
-        // current one
-        this.moveClaim = "UPDATE " + this.table + " SET STATE_CHANGED_AT = ? WHERE ISSUER = ? AND JTI = ? AND STATE = '"
-                + IN_PROGRESS + "' AND STATE_CHANGED_AT = ?";
-        // processed and forget are fenced by the claim's token, the STATE_CHANGED_AT of
-        // the claim
-        this.markProcessed = "UPDATE " + this.table + " SET STATE = '" + PROCESSED
-                + "', STATE_CHANGED_AT = ? WHERE ISSUER = ? AND JTI = ? AND STATE = '" + IN_PROGRESS
-                + "' AND STATE_CHANGED_AT = ?";
-        this.delete = "DELETE FROM " + this.table + " WHERE ISSUER = ? AND JTI = ? AND STATE = '" + IN_PROGRESS
-                + "' AND STATE_CHANGED_AT = ?";
-        this.deleteExpired = "DELETE FROM " + this.table + " WHERE STATE_CHANGED_AT < ?";
-        requireCurrentColumns(tablePrefix);
+        this(jdbc, SsfReceiverJdbcStatements.of(tablePrefix));
     }
 
     /**
-     * Fails with the statements to run if the table predates this release: {@code STATE}
-     * came with 0.3.0, {@code STATE_CHANGED_AT} with 0.4.0. Or if it compares identifiers
-     * without regard to case or accents.
+     * @param jdbc runs the SQL
+     * @param statements the SQL, for an installation with statements of its own
      */
+    public JdbcSsfJtiDedupStore(SsfJdbcOperations jdbc, SsfReceiverJdbcStatements statements) {
+        SsfAssert.notNull(jdbc, "jdbc must not be null");
+        SsfAssert.notNull(statements, "statements must not be null");
+        this.table = statements.processedSetTable();
+        this.jdbc = jdbc;
+        this.sql = statements;
+        requireCurrentColumns(statements.tablePrefix());
+    }
+
     private void requireCurrentColumns(String tablePrefix) {
         if (!this.jdbc.tableExists(this.table)) {
             return; // the first access reports the missing table
@@ -146,7 +127,7 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
         removeExpired(now);
         long token = now.toEpochMilli();
         try {
-            this.jdbc.update(this.insert, eventToken.iss(), eventToken.jti(), IN_PROGRESS, token);
+            this.jdbc.update(this.sql.processedSetInsert(), eventToken.iss(), eventToken.jti(), IN_PROGRESS, token);
             return Claim.granted(token);
         }
         catch (SsfJdbcDuplicateKeyException ex) {
@@ -155,7 +136,7 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
                 // deleted in between: the redelivery will be claimed
                 return Claim.inProgress();
             }
-            Row row = rows.get(0);
+            Row row = rows.getFirst();
             if (PROCESSED.equals(row.state())) {
                 return Claim.processed();
             }
@@ -165,7 +146,8 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
                 // STATE_CHANGED_AT is the token of the new claim; the old holder's token
                 // no
                 // longer matches, so it can neither complete nor forget this claim.
-                int taken = this.jdbc.update(this.moveClaim, token, eventToken.iss(), eventToken.jti(), row.since());
+                int taken = this.jdbc.update(this.sql.processedSetMoveClaim(), token, eventToken.iss(),
+                        eventToken.jti(), row.since());
                 return (taken == 1) ? Claim.granted(token) : Claim.inProgress();
             }
             return Claim.inProgress();
@@ -176,13 +158,14 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
     public void processed(SsfEventToken eventToken, Claim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
         long now = this.clock.instant().toEpochMilli();
-        int updated = this.jdbc.update(this.markProcessed, now, eventToken.iss(), eventToken.jti(), claim.token());
+        int updated = this.jdbc.update(this.sql.processedSetMarkProcessed(), now, eventToken.iss(), eventToken.jti(),
+                claim.token());
         if (updated == 0 && select(eventToken).isEmpty()) {
             // the claim was purged in between: record the success anyway. A duplicate
             // means
             // another instance claimed the SET since, which then owns it.
             try {
-                this.jdbc.update(this.insert, eventToken.iss(), eventToken.jti(), PROCESSED, now);
+                this.jdbc.update(this.sql.processedSetInsert(), eventToken.iss(), eventToken.jti(), PROCESSED, now);
             }
             catch (SsfJdbcDuplicateKeyException ex) {
                 // taken over meanwhile
@@ -195,7 +178,7 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
     @Override
     public void forget(SsfEventToken eventToken, Claim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
-        this.jdbc.update(this.delete, eventToken.iss(), eventToken.jti(), claim.token());
+        this.jdbc.update(this.sql.processedSetDelete(), eventToken.iss(), eventToken.jti(), claim.token());
     }
 
     @Override
@@ -204,20 +187,21 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
         // the new STATE_CHANGED_AT is the token of the renewed claim: later than the old
         // one even within the same millisecond, so that the row is seen as changed
         long token = Math.max(this.clock.instant().toEpochMilli(), claim.token() + 1);
-        int renewed = this.jdbc.update(this.moveClaim, token, eventToken.iss(), eventToken.jti(), claim.token());
+        int renewed = this.jdbc.update(this.sql.processedSetMoveClaim(), token, eventToken.iss(), eventToken.jti(),
+                claim.token());
         return (renewed == 1) ? Claim.granted(token) : null;
     }
 
     private List<Row> select(SsfEventToken eventToken) {
-        return this.jdbc.query(this.select, (row) -> new Row(row.getString(1), row.getLong(2)), eventToken.iss(),
-                eventToken.jti());
+        return this.jdbc.query(this.sql.processedSetSelect(), (row) -> new Row(row.getString(1), row.getLong(2)),
+                eventToken.iss(), eventToken.jti());
     }
 
     @Override
     public int purgeExpired() {
         Instant now = this.clock.instant();
         this.nextCleanup = now.plus(CLEANUP_INTERVAL);
-        return this.jdbc.update(this.deleteExpired, now.minus(this.retention).toEpochMilli());
+        return this.jdbc.update(this.sql.processedSetDeleteExpired(), now.minus(this.retention).toEpochMilli());
     }
 
     private void removeExpired(Instant now) {

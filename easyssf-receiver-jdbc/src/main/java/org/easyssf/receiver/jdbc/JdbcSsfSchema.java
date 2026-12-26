@@ -324,7 +324,7 @@ public final class JdbcSsfSchema {
         try {
             String count = "SELECT COUNT(*) FROM " + table + " WHERE ";
             int found = jdbc.query(count + "ISSUER = ? AND " + id + " = ?", (row) -> row.getInt(1), probe, probe)
-                .get(0);
+                .getFirst();
             if (found != 1) {
                 throw new IllegalStateException("Could not tell how the table " + table
                         + " of the easyssf receiver compares identifiers: the row inserted to find out is gone");
@@ -338,7 +338,7 @@ public final class JdbcSsfSchema {
             return jdbc
                 .query(count + "(ISSUER = ? AND " + id + in + ") OR (ISSUER" + in + " AND " + id + " = ?)",
                         (row) -> row.getInt(1), arguments.toArray())
-                .get(0) == 0;
+                .getFirst() == 0;
         }
         finally {
             jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", probe, probe);
