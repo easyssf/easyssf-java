@@ -23,6 +23,7 @@ import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamEvent;
 import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
@@ -54,9 +55,6 @@ public class DefaultSsfStreamService
     public static final String VERIFICATION_REQUESTED_AT = "easyssf.verification-requested-at";
 
     private static final Logger logger = LoggerFactory.getLogger(DefaultSsfStreamService.class);
-
-    private static final Set<String> STATUSES = Set.of(SsfStreamStatus.ENABLED, SsfStreamStatus.PAUSED,
-            SsfStreamStatus.DISABLED);
 
     private final SsfTransmitterSettings settings;
 
@@ -322,8 +320,9 @@ public class DefaultSsfStreamService
      */
     private SsfEventStream setStatus(Supplier<SsfEventStream> find, String status, String reason,
             boolean byTransmitter) {
-        if (status == null || !STATUSES.contains(status)) {
-            throw new SsfTransmitterException(Reason.INVALID_REQUEST, "status must be one of " + STATUSES);
+        if (SsfStreamState.from(status) == null) {
+            throw new SsfTransmitterException(Reason.INVALID_REQUEST,
+                    "status must be one of " + SsfStreamState.names());
         }
         String changing = lockStreams();
         SsfEventStream changed;

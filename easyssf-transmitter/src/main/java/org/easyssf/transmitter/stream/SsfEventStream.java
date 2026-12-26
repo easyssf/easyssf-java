@@ -122,11 +122,11 @@ public final class SsfEventStream {
     }
 
     public boolean isEnabled() {
-        return SsfStreamStatus.ENABLED.equals(this.status.status());
+        return this.status.isEnabled();
     }
 
     public boolean isDisabled() {
-        return SsfStreamStatus.DISABLED.equals(this.status.status());
+        return this.status.isDisabled();
     }
 
     /**

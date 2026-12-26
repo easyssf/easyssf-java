@@ -87,6 +87,10 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfStreamState`, the three values of a stream status in SSF 1.0, section 8.1.2, and on
+  `SsfStreamStatus` the accessors `state()`, `isEnabled()`, `isPaused()` and `isDisabled()`.
+  `status()` stays text, so that a status that is none of the three can still be read; `state()` is
+  `null` for it.
 - **A minimal transmitter, not published.** The module
   [`easyssf-transmitter`](easyssf-transmitter) is a proof of concept for
   [#55](https://github.com/easyssf/easyssf-java/issues/55): transmitter metadata, stream management,
