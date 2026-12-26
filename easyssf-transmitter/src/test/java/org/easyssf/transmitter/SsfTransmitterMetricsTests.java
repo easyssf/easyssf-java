@@ -118,6 +118,17 @@ class SsfTransmitterMetricsTests {
     }
 
     @Test
+    void eventPublishedAgainUnderItsKeyIsCountedOnce() {
+        SsfTransmitter transmitter = transmitter();
+        transmitter.streamManagementService()
+            .createStream("acme", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+        transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "logout-4711");
+        transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "logout-4711");
+        assertThat(count("events", "receiver", "acme", "event", "CaepSessionRevoked")).isEqualTo(1);
+        assertThat(count("events.suppressed", "receiver", "acme", "reason", "duplicate")).isEqualTo(1);
+    }
+
+    @Test
     void pushesAreCountedAndTimedByOutcome() {
         SsfTransmitter transmitter = transmitter();
         SsfStreamConfiguration stream = transmitter.streamManagementService()

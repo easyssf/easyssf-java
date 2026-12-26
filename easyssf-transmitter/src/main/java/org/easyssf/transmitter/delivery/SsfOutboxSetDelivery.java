@@ -185,6 +185,12 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     }
 
     @Override
+    public boolean hasTaken(SsfEventStream stream, String jti) {
+        SsfAssert.notNull(stream, "stream must not be null");
+        return this.store.find(ownerOf(stream), jti).isPresent();
+    }
+
+    @Override
     public void streamChanged(SsfEventStream stream) {
         SsfAssert.notNull(stream, "stream must not be null");
         SsfOutboxOwner owner = ownerOf(stream);

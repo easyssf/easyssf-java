@@ -44,7 +44,13 @@ public interface SsfTransmitterMetrics {
         /**
          * The filter of the application refused the event for the stream.
          */
-        FILTER
+        FILTER,
+
+        /**
+         * The event was published before under the same idempotency key, and the stream
+         * has its SET from then.
+         */
+        DUPLICATE
 
     }
 

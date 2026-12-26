@@ -435,7 +435,12 @@ The SET of a stream gets a `jti` made of the key, the event type and the stream,
 is the same SET every time. The outbox takes it once for as long as it keeps the entry, an hour
 after delivery by default (`deliveredRetention`). A receiver that is handed it again after that
 is handed a SET it had before, which a transmitter may do (RFC 8935, section 2) and a receiver
-tells by the `jti`. The same holds for an `SsfSetDelivery` that is no outbox. A stream that is created between the two calls gets the SET with the second.
+tells by the `jti`. A stream that has the SET is passed over
+by the second call: nothing is signed for it, and it counts in `easyssf.transmitter.events.suppressed`
+with the reason `duplicate`, not in `easyssf.transmitter.events` again. Only two calls at the very
+same moment both sign, and the outbox keeps one of the two. An `SsfSetDelivery` that is no outbox
+says whether it has a SET with `hasTaken(stream, jti)`; one that does not remember is handed the
+SET again. A stream that is created between the two calls gets the SET with the second.
 The `jti` is the SHA-256 of the three in hexadecimal and tells nothing of the key.
 
 ## Administering streams

@@ -101,6 +101,20 @@ public abstract class SsfOutboxStoreContract {
     }
 
     @Test
+    public void entryIsFoundByItsOwnerAndCorrelationIdWhateverItsKindAndStatus() {
+        SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        assertThat(this.store.find(ALICE, "a1")).contains(entry);
+        // what enqueue takes for the same entry
+        assertThat(this.store.find(ALICE.withKind(SsfOutboxKinds.POLL), "a1")).contains(entry);
+        assertThat(this.store.find(BOB, "a1")).isEmpty();
+        assertThat(this.store.find(ALICE, "a2")).isEmpty();
+
+        claim("t1", 10);
+        this.store.markDelivered(entry.id(), "t1");
+        assertThat(this.store.find(ALICE, "a1").orElseThrow().status()).isEqualTo(SsfOutboxStatus.DELIVERED);
+    }
+
+    @Test
     public void sameCorrelationIdOfAnotherOwnerIsAnotherEntry() {
         SsfOutboxEntry alice = enqueue(ALICE, "same");
         assertThat(enqueue(BOB, "same").id()).isNotEqualTo(alice.id());

@@ -138,6 +138,12 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         return first(this.jdbc.query(this.sql.outboxSelectById(), JdbcSsfOutboxStore::entry, id));
     }
 
+    @Override
+    public Optional<SsfOutboxEntry> find(SsfOutboxOwner owner, String correlationId) {
+        SsfAssert.notNull(owner, "owner must not be null");
+        return findByDedupKey(dedupKey(owner, correlationId));
+    }
+
     private Optional<SsfOutboxEntry> findByDedupKey(String dedupKey) {
         return first(this.jdbc.query(this.sql.outboxSelectByDedupKey(), JdbcSsfOutboxStore::entry, dedupKey));
     }

@@ -184,7 +184,7 @@ deleted there; it cannot authenticate any more, as its token was in the configur
 | Meter | Counts | Tags besides `transmitter` |
 |---|---|---|
 | `easyssf.transmitter.events` | SETs made for a stream | `receiver`, `delivery`, `event` |
-| `easyssf.transmitter.events.suppressed` | events a stream did not get | `receiver`, `reason`: `stream_disabled`, `event_not_requested`, `subject`, `filter` |
+| `easyssf.transmitter.events.suppressed` | events a stream did not get | `receiver`, `reason`: `stream_disabled`, `event_not_requested`, `subject`, `filter`, `duplicate` (published before under the same idempotency key) |
 | `easyssf.transmitter.push` (timer) | push requests and how long receivers took | `receiver`, `outcome`: `delivered`, `refused`, `deferred`, `retry`, `orphaned` |
 | `easyssf.transmitter.dead.letters` | SETs that were given up | `receiver`, `delivery`, `cause`: `attempts_exhausted`, `handler`, `orphaned`, `pending_max_age`, `receiver_error` |
 | `easyssf.transmitter.poll.requests`, `.poll.served`, `.poll.acknowledged`, `.poll.rejected` | poll requests and the SETs they fetched, acknowledged and reported an error for | `receiver` |

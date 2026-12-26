@@ -54,6 +54,19 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
+    public Optional<SsfOutboxEntry> find(SsfOutboxOwner owner, String correlationId) {
+        SsfAssert.notNull(owner, "owner must not be null");
+        this.lock.lock();
+        try {
+            String id = this.byCorrelationId.get(Key.of(owner, correlationId));
+            return Optional.ofNullable((id != null) ? this.entries.get(id) : null);
+        }
+        finally {
+            this.lock.unlock();
+        }
+    }
+
+    @Override
     public SsfOutboxEntry enqueue(SsfOutboxEntry entry) {
         SsfAssert.notNull(entry, "entry must not be null");
         SsfAssert.isTrue(entry.status().isQueued(), "an entry is queued as PENDING or HELD");

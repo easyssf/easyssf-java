@@ -57,6 +57,18 @@ public interface SsfSetDelivery extends AutoCloseable {
     }
 
     /**
+     * Whether a SET was taken for a stream before, delivered or not: asked for an event
+     * that is published under an idempotency key, so that the SET it was the first time
+     * is not signed again only to be dropped. A delivery that does not remember says no,
+     * which is what this does by default; it is then handed the same SET again.
+     * @param stream the stream
+     * @param jti the {@code jti} of the SET
+     */
+    default boolean hasTaken(SsfEventStream stream, String jti) {
+        return false;
+    }
+
+    /**
      * The status or the delivery of a stream changed: it was paused, enabled, disabled,
      * or is pushed to where it was polled.
      * @param stream the stream as it is now
@@ -96,6 +108,11 @@ public interface SsfSetDelivery extends AutoCloseable {
             public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet,
                     Duration delay) {
                 (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet, delay);
+            }
+
+            @Override
+            public boolean hasTaken(SsfEventStream stream, String jti) {
+                return (stream.isPush() ? push : poll).hasTaken(stream, jti);
             }
 
             @Override

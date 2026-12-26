@@ -180,6 +180,13 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                 continue;
             }
             String jti = (idempotencyKey != null) ? jti(stream, resolved, idempotencyKey) : null;
+            if (jti != null && this.delivery.hasTaken(stream, jti)) {
+                // the SET it was the first time: nothing to sign, and no second event
+                this.metrics.eventSuppressed(this.issuer, stream.receiver(),
+                        SsfTransmitterMetrics.SuppressReason.DUPLICATE);
+                jtis.add(jti);
+                continue;
+            }
             jtis.add(enqueue(stream, resolved, subjectId, mapped, txn, jti, context.receiverRegistration(), null));
         }
         String alias = SsfEventTypes.aliasOf(resolved);

@@ -47,6 +47,15 @@ public interface SsfOutboxStore {
     SsfOutboxEntry enqueue(SsfOutboxEntry entry);
 
     /**
+     * @param owner the owner; its kind does not matter, as {@link #enqueue} takes an
+     * entry once for an owner whatever its kind
+     * @param correlationId the correlation identifier of an entry
+     * @return the entry the owner has with that correlation identifier, whatever its
+     * status, empty if there is none
+     */
+    Optional<SsfOutboxEntry> find(SsfOutboxOwner owner, String correlationId);
+
+    /**
      * @param id the identifier of an entry
      * @return the entry, empty if there is none
      */

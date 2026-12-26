@@ -3,6 +3,7 @@ package org.easyssf.transmitter;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -10,6 +11,7 @@ import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -31,8 +33,30 @@ class SsfIdempotentPublishTests {
 
     private final RecordingSetPusher pusher = new RecordingSetPusher();
 
+    private final AtomicInteger signed = new AtomicInteger();
+
+    /**
+     * Signs, and counts how often it was asked to.
+     */
+    private final SsfSetSigner signer = new SsfSetSigner() {
+
+        private final SsfSetSigner signer = NimbusSsfSetSigner.generate();
+
+        @Override
+        public String sign(Map<String, Object> claims) {
+            SsfIdempotentPublishTests.this.signed.incrementAndGet();
+            return this.signer.sign(claims);
+        }
+
+        @Override
+        public Map<String, Object> jwkSet() {
+            return this.signer.jwkSet();
+        }
+
+    };
+
     private final SsfTransmitter transmitter = SsfTransmitter
-        .builder(SsfTransmitterSettings.builder(ISSUER).build(), NimbusSsfSetSigner.generate())
+        .builder(SsfTransmitterSettings.builder(ISSUER).build(), this.signer)
         .pusher(this.pusher)
         .pushExecutor(Runnable::run)
         .build();
@@ -63,6 +87,24 @@ class SsfIdempotentPublishTests {
         // the same SET, also after it was delivered
         assertThat(second).isEqualTo(first);
         assertThat(this.pusher.pushes).hasSize(1);
+    }
+
+    @Test
+    void eventPublishedAgainUnderItsKeyIsNotSignedAgain() {
+        pushStream("acme");
+        this.transmitter.streamManagementService()
+            .createStream("globex", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+        List<String> first = this.transmitter.publish(REVOKED, USER, "logout-4711");
+        assertThat(this.signed).hasValue(2);
+        // the streams have their SETs, pushed and delivered or waiting to be fetched
+        assertThat(this.transmitter.publish(REVOKED, USER, "logout-4711")).isEqualTo(first);
+        assertThat(this.signed).hasValue(2);
+
+        // a stream that came later has none yet and gets one
+        pushStream("initech");
+        assertThat(this.transmitter.publish(REVOKED, USER, "logout-4711")).hasSize(3).containsAll(first);
+        assertThat(this.signed).hasValue(3);
+        assertThat(this.pusher.pushes).hasSize(2);
     }
 
     @Test
