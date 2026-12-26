@@ -26,6 +26,7 @@ import com.nimbusds.jwt.SignedJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * Receivers that know the subjects of a transmitter by identifiers of their own: here
@@ -103,7 +104,9 @@ class SsfSubjectMapperTests {
 
     @AfterEach
     void close() {
-        this.transmitter.close();
+        if (this.transmitter != null) {
+            this.transmitter.close();
+        }
     }
 
     private SsfStreamConfiguration pushStream(String receiver) {
@@ -236,6 +239,26 @@ class SsfSubjectMapperTests {
                 SignedJWT.parse(this.pusher.pushes.get(0).encodedSet()).getJWTClaimsSet().getJSONObjectClaim("sub_id"))
             .containsEntry("format", "opaque")
             .containsEntry("id", stream.streamId());
+    }
+
+    @Test
+    void eventMappersAreAskedOneAfterAnotherUntilOneKeepsTheEventBack() {
+        SsfEventMapper first = (context, payload) -> payload.containsKey("drop") ? null : Map.of("first", true);
+        java.util.List<Map<String, Object>> seen = new java.util.ArrayList<>();
+        SsfEventMapper second = (context, payload) -> {
+            seen.add(payload);
+            Map<String, Object> mapped = new LinkedHashMap<>(payload);
+            mapped.put("second", true);
+            return mapped;
+        };
+        SsfEventMapper both = first.andThen(second);
+        // the second gets what the first made of the payload
+        assertThat(both.toReceiver(null, Map.of("x", 1))).containsOnlyKeys("first", "second");
+        assertThat(seen).containsExactly(Map.of("first", true));
+        // and is not asked for an event the first keeps from the receiver
+        assertThat(both.toReceiver(null, Map.of("drop", true))).isNull();
+        assertThat(seen).hasSize(1);
+        assertThatIllegalArgumentException().isThrownBy(() -> first.andThen(null));
     }
 
 }

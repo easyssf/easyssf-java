@@ -375,9 +375,36 @@ SsfEventMapper actor = (context, payload) -> {
 SsfTransmitter.builder(settings, signer).subjectMapper(pairwise).eventMapper(actor).build();
 ```
 
-Which members of which event name a subject only the application knows: the SCIM events carry
-attributes of a resource in `data` (RFC 9967), and events of the application may carry anything.
-So nothing in a payload is mapped unless an event mapper does it. A mapper returns another map
+Which members of which event name a subject only the application knows, and events of the
+application may carry anything. So nothing in a payload is mapped unless an event mapper does it.
+
+A SCIM Event is the case to think of: it carries the resource in `data` (RFC 9967, section 2.2),
+which repeats who the subject is, with its `id` and its `externalId`. An `externalId` is the
+identifier of one provisioning client (RFC 7643, section 3.1), so an application whose subject
+mapper keeps it from a second receiver keeps it out of `data` as well, with a mapper of its own:
+
+```java
+SsfEventMapper withoutForeignExternalId = (context, payload) -> {
+    Map<String, Object> forReceiver = context.toReceiver(context.subject());
+    if (!(payload.get("data") instanceof Map<?, ?> resource) || forReceiver.containsKey("externalId")) {
+        return payload;
+    }
+    Map<String, Object> data = new LinkedHashMap<>((Map<String, Object>) resource);
+    data.remove("externalId");
+    Map<String, Object> mapped = new LinkedHashMap<>(payload);
+    mapped.put("data", data);
+    return mapped;
+};
+SsfTransmitter.builder(settings, signer)
+    .subjectMapper(perReceiver)
+    .eventMapper(withoutForeignExternalId.andThen(actor))
+    .build();
+```
+
+Mappers are chained with `andThen`: each gets what the one before made of the payload, and a
+receiver that one of them keeps an event from does not get it.
+
+A mapper returns another map
 and leaves the one it was given alone, as every stream gets the same; `null` means no SET for
 that receiver. The events about a stream itself, verification and stream updated, are not mapped.
 

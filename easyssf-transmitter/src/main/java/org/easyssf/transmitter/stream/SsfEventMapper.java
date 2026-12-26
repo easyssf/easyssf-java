@@ -2,6 +2,8 @@ package org.easyssf.transmitter.stream;
 
 import java.util.Map;
 
+import org.easyssf.core.support.SsfAssert;
+
 /**
  * Says what the payload of an event is for a receiver. The subject of a SET is mapped by
  * the {@link SsfSubjectMapper}; this is for what the payload of an event says besides: a
@@ -46,5 +48,18 @@ public interface SsfEventMapper {
      * receiver is not to get the event, and the stream gets no SET then
      */
     Map<String, Object> toReceiver(SsfEventMappingContext context, Map<String, Object> payload);
+
+    /**
+     * @param next the mapper that gets what this one made of a payload
+     * @return a mapper that asks this one and then the next; a receiver that one of them
+     * keeps an event from does not get it, and the next is not asked then
+     */
+    default SsfEventMapper andThen(SsfEventMapper next) {
+        SsfAssert.notNull(next, "next must not be null");
+        return (context, payload) -> {
+            Map<String, Object> mapped = toReceiver(context, payload);
+            return (mapped != null) ? next.toReceiver(context, mapped) : null;
+        };
+    }
 
 }
