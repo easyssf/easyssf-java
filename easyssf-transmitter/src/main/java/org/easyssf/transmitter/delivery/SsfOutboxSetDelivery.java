@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.util.Collection;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -17,6 +18,7 @@ import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.observation.SsfTransmitterObservations;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxDrainer;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
@@ -64,12 +66,15 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
+    private final SsfTransmitterObservations observations;
+
     private final InstantSource clock;
 
     protected SsfOutboxSetDelivery(Builder builder) {
         this.store = builder.store;
         this.clock = builder.clock;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
+        this.observations = builder.observations;
         SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
         this.pushDrainer = builder.pushDrainerEnabled ? drainer(builder, builder.pushSettings,
                 SsfPushDeliveryHandler.builder(builder.streamStore, pusher)
@@ -77,6 +82,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
                     .statusIndependentEventTypes(builder.statusIndependentEventTypes)
                     .pushEndpointRefusal(builder.pushEndpointRefusal)
                     .secretStore(builder.secretStore)
+                    .observations(builder.observations)
                     .receiverRegistrationStore(builder.receiverRegistrationStore)
                     .build())
                 : null;
@@ -183,8 +189,12 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         // section 8.1.5), and a verification event unless the transmitter holds it
         // back; anything else waits for a paused stream to be enabled
         boolean due = stream.isEnabled() || this.statusIndependentEventTypes.apply(stream).contains(eventType);
+        // what a tracer wants kept with the SET, to link its push to this moment
+        Map<String, String> carried = this.observations.queued(new SsfTransmitterObservations.QueuedSet(stream.issuer(),
+                stream.receiver(), stream.streamId(), jti, eventType));
         this.store.enqueue(SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
             .container(stream.receiver())
+            .metadata(SsfPushDeliveryHandler.metadata(carried))
             .status(due ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
             .nextAttemptAt(delayed ? this.clock.instant().plus(delay) : null)
             .build());
@@ -312,6 +322,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
         private SsfSecretStore secretStore = SsfSecretStore.plain();
 
+        private SsfTransmitterObservations observations = SsfTransmitterObservations.NOOP;
+
         private SsfReceiverRegistrationStore receiverRegistrationStore = new InMemorySsfReceiverRegistrationStore();
 
         private boolean started = true;
@@ -350,6 +362,16 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         public Builder receiverRegistrationStore(SsfReceiverRegistrationStore receiverRegistrationStore) {
             SsfAssert.notNull(receiverRegistrationStore, "receiverRegistrationStore must not be null");
             this.receiverRegistrationStore = receiverRegistrationStore;
+            return this;
+        }
+
+        /**
+         * @param observations is told of the SETs that are queued and of their pushes,
+         * for a tracer; nothing by default
+         */
+        public Builder observations(SsfTransmitterObservations observations) {
+            SsfAssert.notNull(observations, "observations must not be null");
+            this.observations = observations;
             return this;
         }
 

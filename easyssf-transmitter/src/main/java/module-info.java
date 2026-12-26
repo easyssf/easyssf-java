@@ -10,6 +10,8 @@ module org.easyssf.transmitter {
     requires org.slf4j;
     requires java.net.http;
     requires static micrometer.core;
+    requires static micrometer.observation;
+    requires static micrometer.commons;
 
     exports org.easyssf.transmitter;
     exports org.easyssf.transmitter.auth;
@@ -20,6 +22,7 @@ module org.easyssf.transmitter {
     exports org.easyssf.transmitter.lock;
     exports org.easyssf.transmitter.metadata;
     exports org.easyssf.transmitter.metrics;
+    exports org.easyssf.transmitter.observation;
     exports org.easyssf.transmitter.outbox;
     exports org.easyssf.transmitter.receiver;
     exports org.easyssf.transmitter.set;

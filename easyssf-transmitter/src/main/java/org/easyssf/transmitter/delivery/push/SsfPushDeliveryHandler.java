@@ -1,14 +1,19 @@
 package org.easyssf.transmitter.delivery.push;
 
 import java.net.URI;
+import java.text.ParseException;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.observation.SsfTransmitterObservations;
 import org.easyssf.transmitter.outbox.SsfOutboxDelivery;
 import org.easyssf.transmitter.outbox.SsfOutboxDeliveryHandler;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
@@ -20,6 +25,8 @@ import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfSecretStore;
 import org.easyssf.transmitter.stream.SsfStreamStore;
+
+import com.nimbusds.jose.util.JSONObjectUtils;
 
 /**
  * Pushes the SETs of the outbox to their receivers (RFC 8935): the handler of the kind
@@ -39,6 +46,11 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      */
     private static final Duration PAUSED_DELAY = Duration.ofSeconds(30);
 
+    /**
+     * the member of the metadata of an entry that holds what the tracer wants kept
+     */
+    private static final String TRACE = "trace";
+
     private final SsfStreamStore streamStore;
 
     private final SsfSetPusher pusher;
@@ -52,6 +64,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
     private final SsfSecretStore secretStore;
 
     private final SsfReceiverRegistrationStore receiverRegistrations;
+
+    private final SsfTransmitterObservations observations;
 
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher) {
         this(streamStore, pusher, SsfTransmitterMetrics.NOOP);
@@ -103,6 +117,7 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         this.pushEndpointRefusal = builder.pushEndpointRefusal;
         this.secretStore = builder.secretStore;
         this.receiverRegistrations = builder.receiverRegistrationStore;
+        this.observations = builder.observations;
     }
 
     /**
@@ -136,6 +151,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         private SsfSecretStore secretStore = SsfSecretStore.plain();
 
         private SsfReceiverRegistrationStore receiverRegistrationStore = new InMemorySsfReceiverRegistrationStore();
+
+        private SsfTransmitterObservations observations = SsfTransmitterObservations.NOOP;
 
         private Builder(SsfStreamStore streamStore, SsfSetPusher pusher) {
             SsfAssert.notNull(streamStore, "streamStore must not be null");
@@ -201,6 +218,16 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
             return this;
         }
 
+        /**
+         * @param observations is told of every push, for a tracer, with what was kept
+         * with the SET when it was queued; nothing by default
+         */
+        public Builder observations(SsfTransmitterObservations observations) {
+            SsfAssert.notNull(observations, "observations must not be null");
+            this.observations = observations;
+            return this;
+        }
+
         public SsfPushDeliveryHandler build() {
             return new SsfPushDeliveryHandler(this);
         }
@@ -237,45 +264,84 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         }
         // what stands for the header, see SsfSecretStore
         String authorizationReference = stream.pushAuthorizationHeader();
+        SsfTransmitterObservations.QueuedSet set = new SsfTransmitterObservations.QueuedSet(entry.issuer(),
+                stream.receiver(), stream.streamId(), entry.correlationId(), entry.type());
+        Map<String, String> carried = carried(entry.metadata());
+        return () -> this.observations.push(set, carried, () -> push(entry, stream, endpoint, authorizationReference),
+                (result) -> result.outcome().name().toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * What is kept with a SET in the outbox for the tracer: a JSON object with what
+     * {@link SsfTransmitterObservations#queued} returned under {@code trace}.
+     * @return {@code null} if there is nothing to keep
+     */
+    public static String metadata(Map<String, String> carried) {
+        if (carried == null || carried.isEmpty()) {
+            return null;
+        }
+        return JSONObjectUtils.toJSONString(Map.of(TRACE, new LinkedHashMap<String, Object>(carried)));
+    }
+
+    /**
+     * Reads back what {@link #metadata(Map)} wrote; empty for anything else, as an entry
+     * may have been queued by something that notes other things with it.
+     */
+    static Map<String, String> carried(String metadata) {
+        if (metadata == null || metadata.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, String> carried = new LinkedHashMap<>();
+            if (JSONObjectUtils.parse(metadata).get(TRACE) instanceof Map<?, ?> trace) {
+                trace.forEach((name, value) -> {
+                    if (name instanceof String && value instanceof String) {
+                        carried.put((String) name, (String) value);
+                    }
+                });
+            }
+            return carried;
+        }
+        catch (ParseException ex) {
+            return Map.of();
+        }
+    }
+
+    private SsfOutboxResult push(SsfOutboxEntry entry, SsfEventStream stream, URI endpoint,
+            String authorizationReference) {
         String encodedSet = entry.payload();
         String receiver = stream.receiver();
-        return () -> {
-            Optional<String> refusal = this.pushEndpointRefusal.apply(stream);
-            if (refusal.isPresent()) {
-                // not tried again: the operator sees it among what was given up, and
-                // queues it anew when the endpoint is one to push to again
-                this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.NOT_ALLOWED,
-                        Duration.ZERO);
-                return SsfOutboxResult.deadLetter("the push endpoint is not allowed: " + refusal.get());
+        Optional<String> refusal = this.pushEndpointRefusal.apply(stream);
+        if (refusal.isPresent()) {
+            // not tried again: the operator sees it among what was given up, and
+            // queues it anew when the endpoint is one to push to again
+            this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.NOT_ALLOWED, Duration.ZERO);
+            return SsfOutboxResult.deadLetter("the push endpoint is not allowed: " + refusal.get());
+        }
+        String authorizationHeader = null;
+        if (authorizationReference != null) {
+            try {
+                authorizationHeader = this.secretStore.resolve(
+                        new SsfSecretStore.Context(entry.issuer(), receiver, stream.streamId()),
+                        authorizationReference);
             }
-            String authorizationHeader = null;
-            if (authorizationReference != null) {
-                try {
-                    authorizationHeader = this.secretStore.resolve(
-                            new SsfSecretStore.Context(entry.issuer(), receiver, stream.streamId()),
-                            authorizationReference);
-                }
-                catch (RuntimeException ex) {
-                    // where secrets are kept may be away for a moment; never pushed
-                    // without the header the receiver asked for
-                    this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY,
-                            Duration.ZERO);
-                    return SsfOutboxResult.retry("the authorization of the push could not be had: " + ex);
-                }
-                if (authorizationHeader == null) {
-                    this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY,
-                            Duration.ZERO);
-                    return SsfOutboxResult.retry("the authorization of the push could not be had: it is gone");
-                }
+            catch (RuntimeException ex) {
+                // where secrets are kept may be away for a moment; never pushed
+                // without the header the receiver asked for
+                this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY, Duration.ZERO);
+                return SsfOutboxResult.retry("the authorization of the push could not be had: " + ex);
             }
-            long started = System.nanoTime();
-            SsfSetPusher.Result push = this.pusher.push(endpoint, encodedSet,
-                    new SsfPushAuthorizer.Context(entry.issuer(), receiver, stream.streamId(),
-                            this.receiverRegistrations.findByName(entry.issuer(), receiver), authorizationHeader));
-            this.metrics.pushed(entry.issuer(), receiver, outcomeOf(push),
-                    Duration.ofNanos(System.nanoTime() - started));
-            return resultOf(push);
-        };
+            if (authorizationHeader == null) {
+                this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY, Duration.ZERO);
+                return SsfOutboxResult.retry("the authorization of the push could not be had: it is gone");
+            }
+        }
+        long started = System.nanoTime();
+        SsfSetPusher.Result push = this.pusher.push(endpoint, encodedSet,
+                new SsfPushAuthorizer.Context(entry.issuer(), receiver, stream.streamId(),
+                        this.receiverRegistrations.findByName(entry.issuer(), receiver), authorizationHeader));
+        this.metrics.pushed(entry.issuer(), receiver, outcomeOf(push), Duration.ofNanos(System.nanoTime() - started));
+        return resultOf(push);
     }
 
     private SsfOutboxDelivery orphaned(SsfOutboxEntry entry, String reason) {

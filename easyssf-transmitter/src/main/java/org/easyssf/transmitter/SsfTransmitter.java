@@ -30,6 +30,7 @@ import org.easyssf.transmitter.metadata.SseDefaultTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.observation.SsfTransmitterObservations;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxAdministration;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
@@ -510,6 +511,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfSecretStore secretStore = SsfSecretStore.plain();
 
+        private SsfTransmitterObservations observations = SsfTransmitterObservations.NOOP;
+
         private Consumer<SsfEventStream> verificationListener = (stream) -> {
         };
 
@@ -761,6 +764,19 @@ public class SsfTransmitter implements AutoCloseable {
         }
 
         /**
+         * @param observations is told of every publication, of the SETs queued for it and
+         * of their pushes, so that a tracer can follow an event through the transmitter.
+         * Nothing by default;
+         * {@link org.easyssf.transmitter.observation.MicrometerSsfTransmitterObservations}
+         * for the Observation API of Micrometer
+         */
+        public Builder observations(SsfTransmitterObservations observations) {
+            SsfAssert.notNull(observations, "observations must not be null");
+            this.observations = observations;
+            return this;
+        }
+
+        /**
          * @param secretStore where the {@code authorization_header} a receiver wants on
          * its pushes is kept. By default with the stream, in clear text
          * ({@link SsfSecretStore#plain()}); a store of the application keeps it in a
@@ -830,6 +846,7 @@ public class SsfTransmitter implements AutoCloseable {
                 .registeredSubjectsOnly(this.settings.deliversRegisteredSubjectsOnly())
                 .statusIndependentEventTypes(statusIndependentEventTypes(this.settings, this.receiverRegistrationStore))
                 .secretStore(this.secretStore)
+                .observations(this.observations)
                 .pushEndpointRefusal(
                         pushEndpointRefusal(this.settings, this.receiverRegistrationStore, this.pushEndpointPolicy))
                 .setFactory(this.setFactory)

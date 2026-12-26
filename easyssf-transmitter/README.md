@@ -122,6 +122,7 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfOutboxDrainer`, `SsfOutboxSettings`, `SsfOutboxBackoff` | Claims what is due, has it delivered, records the result; gives up and tidies | change attempts, backoff, retention, batch size |
 | `SsfTransmitterLock`, for one process (`lock`) | Keeps the drainers of several nodes from claiming at the same instant, and two nodes from changing the streams of a transmitter at the same instant | a lock of the database or the cluster |
 | `SsfOutboxListener`, none | Is told what was delivered, tried again, put off and given up | an alarm for dead letters |
+| `SsfTransmitterObservations`, none | Is told of the publication of an event, the SETs queued for it and their pushes, and hands the outbox what links them | trace an event through the transmitter, see [Tracing](#tracing) |
 | `SsfTransmitterThreads`, virtual threads (`thread`) | Where the threads come from that the transmitter starts: the timers and ticks of the outbox, its deliveries, the check for streams that went quiet; a method for each | name them, use platform threads, take them from a factory of the container |
 | `SsfTransmitterMetrics`, none; `MicrometerSsfTransmitterMetrics` (`metrics`) | Is told which streams got an event and which did not, of pushes and their duration, polls, verification events and refused verification requests, and SETs that were given up; the Micrometer one adds a gauge of the outbox | record in another way |
 | `SsfPushDeliveryHandler` (`delivery.push`) | Pushes an entry of the outbox to where its stream points now | |
@@ -555,6 +556,36 @@ receiver out takes its access away or deletes its registration.
 limit)` with the error of the last attempt of each, `retry(kind, ids)` to queue entries anew with
 all their attempts (what is pushed goes out at once), and `delete(kind, ids)`. An entry is a signed SET and may hold personal data;
 `toString()` of an entry leaves the SET out.
+
+## Tracing
+
+An event leaves the thread that publishes it: its SETs wait in the outbox and are pushed later,
+perhaps by another node. `SsfTransmitterObservations` lets a tracer follow it all the same. It is
+told of three things and knows no tracing library:
+
+| Method | When | What a tracer makes of it |
+|---|---|---|
+| `publish(publication, action)` | around `publish`: finding the streams, signing and queueing | a span |
+| `queued(set)` | for each SET, on the publishing thread | a span of kind producer; it returns its trace context as a small map (`traceparent`, `tracestate`) |
+| `push(set, carried, action, outcome)` | around each push, on the pushing thread | a span of kind consumer, with what `queued` returned as its parent |
+
+The transmitter keeps the map with the SET (`{"trace":{...}}` in `EASYSSF_OUTBOX.METADATA`) and hands
+it back with every push, so a push that is retried an hour later on another node belongs to the
+trace of its publication.
+
+```java
+SsfTransmitter.builder(settings, signer)
+    .observations(new MicrometerSsfTransmitterObservations(observationRegistry))
+```
+
+`MicrometerSsfTransmitterObservations` does this with the Observation API of Micrometer: the
+observations `easyssf.transmitter.publish`, `easyssf.transmitter.enqueue` and
+`easyssf.transmitter.deliver`, with `event`, `receiver` and, for a push, `outcome` as key values of
+low cardinality, and the issuer, the stream and the `jti` as ones of high cardinality. An
+integration that traces with OpenTelemetry directly implements the three methods itself.
+
+Not traced: a poll request, the requests of stream management, and a SET that is fetched by poll
+after it was queued. Nothing of a trace is sent to a receiver; a push carries no `traceparent`.
 
 ## Changing the signing key
 

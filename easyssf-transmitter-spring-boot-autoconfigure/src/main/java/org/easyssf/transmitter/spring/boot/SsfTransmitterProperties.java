@@ -146,6 +146,8 @@ public class SsfTransmitterProperties {
 
     private final Metrics metrics = new Metrics();
 
+    private final Observations observations = new Observations();
+
     private final AuthorizationServer authorizationServer = new AuthorizationServer();
 
     private final Oauth2 oauth2 = new Oauth2();
@@ -304,6 +306,10 @@ public class SsfTransmitterProperties {
 
     public Outbox getOutbox() {
         return this.outbox;
+    }
+
+    public Observations getObservations() {
+        return this.observations;
     }
 
     public Metrics getMetrics() {
@@ -1140,6 +1146,28 @@ public class SsfTransmitterProperties {
 
         public void setOutboxCountsMaxAge(Duration outboxCountsMaxAge) {
             this.outboxCountsMaxAge = outboxCountsMaxAge;
+        }
+
+    }
+
+    /**
+     * Whether the transmitter is traced.
+     */
+    public static class Observations {
+
+        /**
+         * Whether the publication of an event, the SETs queued for it and their pushes
+         * are observed with Micrometer, if the application has an ObservationRegistry: a
+         * tracer shows them as spans of one trace.
+         */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return this.enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
 
     }

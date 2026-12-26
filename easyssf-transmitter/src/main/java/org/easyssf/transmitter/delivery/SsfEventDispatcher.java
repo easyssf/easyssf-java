@@ -26,6 +26,7 @@ import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.observation.SsfTransmitterObservations;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -72,6 +73,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
+    private final SsfTransmitterObservations observations;
+
     private final SsfSetSigner signer;
 
     private final SsfSetFactory setFactory;
@@ -103,6 +106,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         this.issuer = builder.issuer;
         this.registeredSubjectsOnly = builder.registeredSubjectsOnly;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
+        this.observations = builder.observations;
         this.signer = builder.signer;
         this.setFactory = builder.setFactory;
         this.streamStore = builder.streamStore;
@@ -161,6 +165,12 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         SsfAssert.isTrue(idempotencyKey == null || !idempotencyKey.isBlank(), "idempotencyKey must not be empty");
         SsfAssert.isTrue(subject != null && !subject.isEmpty(), "subject must not be empty");
         String resolved = SsfEventTypes.resolve(eventType);
+        return this.observations.publish(new SsfTransmitterObservations.Publication(this.issuer, resolved),
+                () -> dispatchResolved(resolved, subject, payload, idempotencyKey));
+    }
+
+    private List<String> dispatchResolved(String resolved, SsfSubject subject, Map<String, Object> payload,
+            String idempotencyKey) {
         String txn = this.setFactory.newTransactionId();
         List<String> jtis = new ArrayList<>();
         for (SsfEventStream stream : streamsFor(resolved, subject)) {
@@ -389,6 +399,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
 
         private SsfSecretStore secretStore = SsfSecretStore.plain();
+
+        private SsfTransmitterObservations observations = SsfTransmitterObservations.NOOP;
 
         private SsfSetFactory setFactory = new SsfSetFactory();
 
@@ -646,6 +658,17 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
 
         /**
+         * @param observations is told of every publication, of the SETs queued for it and
+         * of their pushes, for a tracer; nothing by default. A delivery of the
+         * application does not hear of it
+         */
+        public Builder observations(SsfTransmitterObservations observations) {
+            SsfAssert.notNull(observations, "observations must not be null");
+            this.observations = observations;
+            return this;
+        }
+
+        /**
          * @param secretStore where the header a receiver wants on its pushes is kept,
          * asked right before every push; {@link SsfSecretStore#plain()} by default. A
          * delivery of the application does not hear of it
@@ -674,6 +697,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                 .statusIndependentEventTypes(this.statusIndependentEventTypes)
                 .pushEndpointRefusal(this.pushEndpointRefusal)
                 .secretStore(this.secretStore)
+                .observations(this.observations)
                 .receiverRegistrationStore(this.receiverRegistrationStore)
                 .clock(this.clock)
                 .metrics(this.metrics);

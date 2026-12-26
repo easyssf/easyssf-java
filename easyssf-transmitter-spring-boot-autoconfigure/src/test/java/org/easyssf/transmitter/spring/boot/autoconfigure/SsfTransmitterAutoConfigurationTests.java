@@ -8,11 +8,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
@@ -21,6 +25,8 @@ import org.easyssf.transmitter.delivery.push.SsfHttpSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfPushAuthorizer;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.observation.MicrometerSsfTransmitterObservations;
+import org.easyssf.transmitter.observation.SsfTransmitterObservations;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.registry.SsfTransmitters;
@@ -57,6 +63,10 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -527,6 +537,48 @@ class SsfTransmitterAutoConfigurationTests {
                 assertThat(((SsfHttpSetPusher) context.getBean(SsfSetPusher.class)).getAuthorizer())
                     .isSameAs(ofThePusher);
             });
+    }
+
+    @Test
+    void transmitterIsObservedWhereTheApplicationHasAnObservationRegistry() {
+        List<String> observed = new CopyOnWriteArrayList<>();
+        ObservationRegistry registry = ObservationRegistry.create();
+        registry.observationConfig().observationHandler(new ObservationHandler<>() {
+
+            @Override
+            public boolean supportsContext(Observation.Context context) {
+                return true;
+            }
+
+            @Override
+            public void onStop(Observation.Context context) {
+                observed.add(context.getName());
+            }
+
+        });
+        ApplicationContextRunner observing = this.runner
+            .withConfiguration(AutoConfigurations.of(SsfTransmitterObservationAutoConfiguration.class))
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER);
+        // no registry, nothing to observe with
+        observing.run((context) -> assertThat(context).doesNotHaveBean(SsfTransmitterObservations.class));
+        observing.withBean(ObservationRegistry.class, () -> registry)
+            .withPropertyValues("easyssf.transmitter.observations.enabled=false")
+            .run((context) -> assertThat(context).doesNotHaveBean(SsfTransmitterObservations.class));
+
+        observing.withBean(ObservationRegistry.class, () -> registry).run((context) -> {
+            assertThat(context).hasSingleBean(MicrometerSsfTransmitterObservations.class);
+            SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+            transmitter.streamManagementService()
+                .createStream("acme", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null),
+                    SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com")));
+            assertThat(observed).containsExactly(MicrometerSsfTransmitterObservations.ENQUEUE,
+                    MicrometerSsfTransmitterObservations.PUBLISH);
+        });
+        // the application's own takes its place
+        observing.withBean(ObservationRegistry.class, () -> registry)
+            .withBean(SsfTransmitterObservations.class, () -> SsfTransmitterObservations.NOOP)
+            .run((context) -> assertThat(context).doesNotHaveBean(MicrometerSsfTransmitterObservations.class));
     }
 
     @Test

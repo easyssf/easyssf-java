@@ -26,6 +26,7 @@ import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.observation.SsfTransmitterObservations;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -453,7 +454,8 @@ public final class SsfTransmitterAutoConfiguration {
             ObjectProvider<SsfTransmitterMetrics> metrics, ObjectProvider<SsfSubjectMapper> subjectMapper,
             ObjectProvider<SsfEventMapper> eventMapper, ObjectProvider<SsfTransmitterThreads> threads,
             ObjectProvider<SsfPushEndpointPolicy> pushEndpointPolicy, ObjectProvider<SsfSecretStore> secretStore,
-            SsfTransmitterProperties properties, ObjectProvider<SsfTransmitterCustomizer> customizers) {
+            ObjectProvider<SsfTransmitterObservations> observations, SsfTransmitterProperties properties,
+            ObjectProvider<SsfTransmitterCustomizer> customizers) {
         SsfTransmitter.Builder builder = SsfTransmitter.builder(settings, signer)
             .streamStore(streamStore)
             .subjectStore(subjectStore)
@@ -476,6 +478,7 @@ public final class SsfTransmitterAutoConfiguration {
         builder.pushEndpointPolicy(properties.isPublicPushEndpointsOnly()
                 ? policy.and(SsfPushEndpointPolicy.publicAddressesOnly()) : policy);
         secretStore.ifAvailable(builder::secretStore);
+        observations.ifAvailable(builder::observations);
         threads.ifAvailable(builder::threads);
         if (ClassUtils.isPresent("org.springframework.transaction.support.TransactionSynchronizationManager",
                 SsfTransmitterAutoConfiguration.class.getClassLoader())) {
