@@ -1,6 +1,8 @@
 package org.easyssf.core.scim;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -53,6 +55,23 @@ public record SsfScimEvent(
             return null;
         }
         return new SsfScimEvent(SsfEventTypes.resolve(eventType), operation, subject, payload);
+    }
+
+    /**
+     * Starts a SCIM Event (RFC 9967), for whoever publishes one: a method for each member
+     * this record reads, under the same name. Unlike
+     * {@link #of(String, SsfScimSubject, Map)} it refuses an event type that is none of
+     * SCIM Events, so that a typo does not become {@code null}.
+     * @param eventType the event type URI or alias
+     * @param subject the SCIM resource the event is about, which is the {@code sub_id} of
+     * its SET (RFC 9967, section 2.1)
+     * @throws IllegalArgumentException if the event type is not one of SCIM Events
+     */
+    public static Builder builder(String eventType, SsfScimSubject subject) {
+        SsfScimOperation operation = SsfScimOperation.of(eventType);
+        SsfAssert.isTrue(operation != null, "'" + eventType + "' is not an event type of SCIM Events");
+        SsfAssert.notNull(subject, "subject must not be null");
+        return new Builder(SsfEventTypes.resolve(eventType), operation, subject);
     }
 
     /**
@@ -151,6 +170,91 @@ public record SsfScimEvent(
     private String string(String name) {
         Object value = this.payload.get(name);
         return (value != null) ? value.toString() : null;
+    }
+
+    /**
+     * Builds an {@link SsfScimEvent}. A member that is not set is left out.
+     */
+    public static final class Builder {
+
+        private final String eventType;
+
+        private final SsfScimOperation operation;
+
+        private final SsfScimSubject subject;
+
+        private final Map<String, Object> payload = new LinkedHashMap<>();
+
+        private Builder(String eventType, SsfScimOperation operation, SsfScimSubject subject) {
+            this.eventType = eventType;
+            this.operation = operation;
+            this.subject = subject;
+        }
+
+        /**
+         * @param data the resource, or the part of it the event carries ({@code data}),
+         * see {@link SsfScimEvent#data()}
+         */
+        public Builder data(Map<String, Object> data) {
+            return member("data", data);
+        }
+
+        /**
+         * @param attributes the names of the attributes that changed
+         * ({@code attributes}), see {@link SsfScimEvent#attributes()}
+         */
+        public Builder attributes(Collection<String> attributes) {
+            return member("attributes", (attributes != null) ? List.copyOf(attributes) : null);
+        }
+
+        /**
+         * @param version {@code version}, see {@link SsfScimEvent#version()}
+         */
+        public Builder version(String version) {
+            return member("version", version);
+        }
+
+        /**
+         * @param method {@code method}, see {@link SsfScimEvent#method()}
+         */
+        public Builder method(String method) {
+            return member("method", method);
+        }
+
+        /**
+         * @param status {@code status}, see {@link SsfScimEvent#status()}
+         */
+        public Builder status(String status) {
+            return member("status", status);
+        }
+
+        /**
+         * @param response {@code response}, see {@link SsfScimEvent#response()}
+         */
+        public Builder response(Map<String, Object> response) {
+            return member("response", response);
+        }
+
+        /**
+         * Sets a member the builder has no method for, or one the other side agreed on.
+         * @param name the name of the member
+         * @param value its value, {@code null} to leave it out
+         */
+        public Builder member(String name, Object value) {
+            SsfAssert.hasText(name, "name must not be empty");
+            if (value != null) {
+                this.payload.put(name, value);
+            }
+            else {
+                this.payload.remove(name);
+            }
+            return this;
+        }
+
+        public SsfScimEvent build() {
+            return new SsfScimEvent(this.eventType, this.operation, this.subject, this.payload);
+        }
+
     }
 
 }

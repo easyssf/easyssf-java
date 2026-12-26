@@ -7,9 +7,11 @@ import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfInitiatingEntity;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
 
 class SsfCaepEventTests {
@@ -195,6 +197,59 @@ class SsfCaepEventTests {
     private static SsfEventToken token(Map<String, Object> events) {
         return new SsfEventToken("jti-1", "https://idp.example.com", Instant.parse("2026-10-06T10:00:00Z"), List.of(),
                 events, email("someuser@somedomain.com"), "8675309", Map.of());
+    }
+
+    @Test
+    void builderRefusesAnEventTypeThatIsNoCaepEvent() {
+        // of(...) answers null for it, which a publisher finds out late
+        assertThat(SsfCaepEvent.of("RiscAccountDisabled", null)).isNull();
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfCaepEvent.builder("RiscAccountDisabled"))
+            .withMessageContaining("not a CAEP event type");
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfCaepEvent.builder("CaepSessionRevokd"));
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfCaepEvent.builder(null));
+    }
+
+    @Test
+    void builtEventIsReadBackByTheAccessorsOfTheSameName() {
+        Instant occurred = Instant.ofEpochSecond(1798000000L);
+        SsfCaepEvent event = SsfCaepEvent.builder("CaepCredentialChange")
+            .eventTimestamp(occurred)
+            .initiatingEntity(SsfInitiatingEntity.ADMIN)
+            .reasonAdmin("en", "Password reset by the service desk")
+            .reasonAdmin("de", "Passwort vom Service Desk zurueckgesetzt")
+            .reasonUser("en", "Your password was reset")
+            .credentialType("password")
+            .changeType("update")
+            .friendlyName("Main password")
+            .member("x_ticket", "INC-1")
+            .member("left_out", null)
+            .build();
+        assertThat(event.eventType()).isEqualTo(SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+        assertThat(event.kind()).isEqualTo(SsfCaepEventKind.CREDENTIAL_CHANGE);
+        assertThat(event.eventTimestamp()).isEqualTo(occurred);
+        // CAEP 1.0, section 2: seconds since the epoch, and a reason per language
+        assertThat(event.payload()).containsEntry("event_timestamp", 1798000000L)
+            .containsEntry("initiating_entity", "admin")
+            .containsEntry("x_ticket", "INC-1")
+            .doesNotContainKey("left_out");
+        assertThat(event.initiatingEntity()).isEqualTo("admin");
+        assertThat(event.reasonAdmin()).containsOnlyKeys("en", "de");
+        assertThat(event.reasonUser()).containsEntry("en", "Your password was reset");
+        assertThat(event.credentialType()).isEqualTo("password");
+        assertThat(event.changeType()).isEqualTo("update");
+        assertThat(event.friendlyName()).isEqualTo("Main password");
+
+        SsfCaepEvent session = SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_ESTABLISHED)
+            .acr("urn:mfa")
+            .amr(List.of("pwd", "otp"))
+            .fpUa("fingerprint")
+            .extId("ext-1")
+            .build();
+        assertThat(session.acr()).isEqualTo("urn:mfa");
+        assertThat(session.amr()).containsExactly("pwd", "otp");
+        assertThat(session.fpUa()).isEqualTo("fingerprint");
+        assertThat(session.extId()).isEqualTo("ext-1");
+        assertThat(SsfCaepEvent.builder("CaepSessionRevoked").build().payload()).isEmpty();
     }
 
 }

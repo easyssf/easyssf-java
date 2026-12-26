@@ -7,9 +7,11 @@ import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.subject.SsfSubject;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
 import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
 
@@ -132,6 +134,35 @@ class SsfScimEventTests {
     private static SsfEventToken token(Map<String, Object> events, Map<String, Object> subjectId) {
         return new SsfEventToken("jti-1", "https://scim.example.com", Instant.parse("2026-10-04T10:00:00Z"), List.of(),
                 events, subjectId, "txn-1", Map.of());
+    }
+
+    @Test
+    void builderRefusesWhatIsNoScimEvent() {
+        SsfScimSubject user = SsfScimSubject.from(SsfSubject.scim("/Users/1"));
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfScimEvent.builder("CaepSessionRevoked", user))
+            .withMessageContaining("SCIM Events");
+        // RFC 9967, section 2.1: a SCIM Event is about a SCIM resource
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfScimEvent.builder(SsfEventTypes.SCIM_PROV_DEACTIVATE, null));
+    }
+
+    @Test
+    void builtEventIsReadBackByTheAccessorsOfTheSameName() {
+        SsfScimSubject user = SsfScimSubject.from(SsfSubject.scim("/Users/1", "alice"));
+        SsfScimEvent event = SsfScimEvent.builder(SsfEventTypes.SCIM_PROV_PATCH_NOTICE, user)
+            .attributes(List.of("emails", "active"))
+            .version("W/\"3\"")
+            .member("x_source", "hr")
+            .build();
+        assertThat(event.subject()).isEqualTo(user);
+        assertThat(event.isNotice()).isTrue();
+        assertThat(event.attributes()).containsExactly("emails", "active");
+        assertThat(event.version()).isEqualTo("W/\"3\"");
+        assertThat(event.payload()).containsEntry("x_source", "hr");
+        assertThat(SsfScimEvent.builder(SsfEventTypes.SCIM_PROV_DEACTIVATE, user)
+            .data(Map.of("active", false))
+            .build()
+            .data()).containsEntry("active", false);
     }
 
 }

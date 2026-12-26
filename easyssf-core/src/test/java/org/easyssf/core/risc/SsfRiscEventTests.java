@@ -10,6 +10,7 @@ import org.easyssf.core.event.SsfEventTypes;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
 
 class SsfRiscEventTests {
@@ -119,6 +120,32 @@ class SsfRiscEventTests {
     private static SsfEventToken token(Map<String, Object> events) {
         return new SsfEventToken("jti-1", "https://idp.example.com", Instant.parse("2026-10-06T10:00:00Z"), List.of(),
                 events, email("john.doe@example.com"), null, Map.of());
+    }
+
+    @Test
+    void builderRefusesAnEventTypeThatIsNoRiscEvent() {
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfRiscEvent.builder("CaepSessionRevoked"))
+            .withMessageContaining("not a RISC event type");
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfRiscEvent.builder(null));
+    }
+
+    @Test
+    void builtEventIsReadBackByTheAccessorsOfTheSameName() {
+        Instant occurred = Instant.ofEpochSecond(1798000000L);
+        SsfRiscEvent event = SsfRiscEvent.builder("RiscAccountDisabled")
+            .reason("hijacking")
+            .eventTimestamp(occurred)
+            .reasonAdmin("Reported by the user")
+            .member("x_case", "42")
+            .build();
+        assertThat(event.kind()).isEqualTo(SsfRiscEventKind.ACCOUNT_DISABLED);
+        assertThat(event.reason()).isEqualTo("hijacking");
+        assertThat(event.eventTimestamp()).isEqualTo(occurred);
+        assertThat(event.reasonAdmin()).isEqualTo("Reported by the user");
+        assertThat(event.payload()).containsEntry("event_timestamp", 1798000000L).containsEntry("x_case", "42");
+        // the member of RISC that is written with a hyphen
+        assertThat(SsfRiscEvent.builder("RiscIdentifierChanged").newValue("new@example.com").build().payload())
+            .containsEntry("new-value", "new@example.com");
     }
 
 }

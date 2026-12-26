@@ -2,6 +2,7 @@ package org.easyssf.core.risc;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -53,6 +54,19 @@ public record SsfRiscEvent(
             return null;
         }
         return new SsfRiscEvent(SsfEventTypes.resolve(eventType), kind, payload);
+    }
+
+    /**
+     * Starts a RISC event, for whoever publishes one: a method for each claim this record
+     * reads, under the same name. Unlike {@link #of(String, Map)} it refuses an event
+     * type that is no RISC event, so that a typo does not become {@code null}.
+     * @param eventType the event type URI or alias
+     * @throws IllegalArgumentException if the event type is not a RISC event
+     */
+    public static Builder builder(String eventType) {
+        SsfRiscEventKind kind = SsfRiscEventKind.of(eventType);
+        SsfAssert.isTrue(kind != null, "'" + eventType + "' is not a RISC event type");
+        return new Builder(SsfEventTypes.resolve(eventType), kind);
     }
 
     /**
@@ -133,6 +147,88 @@ public record SsfRiscEvent(
     private String string(String name) {
         Object value = this.payload.get(name);
         return (value != null) ? value.toString() : null;
+    }
+
+    /**
+     * Builds an {@link SsfRiscEvent}. A claim that is not set is left out.
+     */
+    public static final class Builder {
+
+        private final String eventType;
+
+        private final SsfRiscEventKind kind;
+
+        private final Map<String, Object> payload = new LinkedHashMap<>();
+
+        private Builder(String eventType, SsfRiscEventKind kind) {
+            this.eventType = eventType;
+            this.kind = kind;
+        }
+
+        /**
+         * @param eventTimestamp when the event occurred ({@code event_timestamp}),
+         * written as seconds since the epoch
+         */
+        public Builder eventTimestamp(Instant eventTimestamp) {
+            return member("event_timestamp", SsfEventTimestamps.toSeconds(eventTimestamp));
+        }
+
+        /**
+         * @param reason {@code reason}, see {@link SsfRiscEvent#reason()}
+         */
+        public Builder reason(String reason) {
+            return member("reason", reason);
+        }
+
+        /**
+         * @param newValue {@code new-value}, see {@link SsfRiscEvent#newValue()}
+         */
+        public Builder newValue(String newValue) {
+            return member("new-value", newValue);
+        }
+
+        /**
+         * @param credentialType {@code credential_type}, see
+         * {@link SsfRiscEvent#credentialType()}
+         */
+        public Builder credentialType(String credentialType) {
+            return member("credential_type", credentialType);
+        }
+
+        /**
+         * @param reasonAdmin {@code reason_admin}, see {@link SsfRiscEvent#reasonAdmin()}
+         */
+        public Builder reasonAdmin(String reasonAdmin) {
+            return member("reason_admin", reasonAdmin);
+        }
+
+        /**
+         * @param reasonUser {@code reason_user}, see {@link SsfRiscEvent#reasonUser()}
+         */
+        public Builder reasonUser(String reasonUser) {
+            return member("reason_user", reasonUser);
+        }
+
+        /**
+         * Sets a member the builder has no method for, or one the other side agreed on.
+         * @param name the name of the member
+         * @param value its value, {@code null} to leave it out
+         */
+        public Builder member(String name, Object value) {
+            SsfAssert.hasText(name, "name must not be empty");
+            if (value != null) {
+                this.payload.put(name, value);
+            }
+            else {
+                this.payload.remove(name);
+            }
+            return this;
+        }
+
+        public SsfRiscEvent build() {
+            return new SsfRiscEvent(this.eventType, this.kind, this.payload);
+        }
+
     }
 
 }

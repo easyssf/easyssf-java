@@ -2,6 +2,7 @@ package org.easyssf.core.caep;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +11,7 @@ import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventTimestamps;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfInitiatingEntity;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 
@@ -54,6 +56,19 @@ public record SsfCaepEvent(
             return null;
         }
         return new SsfCaepEvent(SsfEventTypes.resolve(eventType), kind, payload);
+    }
+
+    /**
+     * Starts a CAEP event, for whoever publishes one: a method for each claim this record
+     * reads, under the same name. Unlike {@link #of(String, Map)} it refuses an event
+     * type that is no CAEP event, so that a typo does not become {@code null}.
+     * @param eventType the event type URI or alias
+     * @throws IllegalArgumentException if the event type is not a CAEP event
+     */
+    public static Builder builder(String eventType) {
+        SsfCaepEventKind kind = SsfCaepEventKind.of(eventType);
+        SsfAssert.isTrue(kind != null, "'" + eventType + "' is not a CAEP event type");
+        return new Builder(SsfEventTypes.resolve(eventType), kind);
     }
 
     /**
@@ -303,6 +318,233 @@ public record SsfCaepEvent(
             return Map.copyOf(reasons);
         }
         return (value != null) ? Map.of("", value.toString()) : Map.of();
+    }
+
+    /**
+     * Builds an {@link SsfCaepEvent}. A claim that is not set is left out. Which claims
+     * an event type defines is CAEP's to say (sections 2 and 3); the builder writes what
+     * it is told.
+     */
+    public static final class Builder {
+
+        private final String eventType;
+
+        private final SsfCaepEventKind kind;
+
+        private final Map<String, Object> payload = new LinkedHashMap<>();
+
+        private Builder(String eventType, SsfCaepEventKind kind) {
+            this.eventType = eventType;
+            this.kind = kind;
+        }
+
+        /**
+         * @param eventTimestamp when the event occurred ({@code event_timestamp}),
+         * written as seconds since the epoch
+         */
+        public Builder eventTimestamp(Instant eventTimestamp) {
+            return member("event_timestamp", SsfEventTimestamps.toSeconds(eventTimestamp));
+        }
+
+        /**
+         * @param initiatingEntity who invoked the event ({@code initiating_entity})
+         */
+        public Builder initiatingEntity(SsfInitiatingEntity initiatingEntity) {
+            return member(SsfInitiatingEntity.CLAIM, (initiatingEntity != null) ? initiatingEntity.value() : null);
+        }
+
+        /**
+         * Adds the reason for administrators in a language ({@code reason_admin}); call
+         * it once per language.
+         * @param languageTag a BCP 47 language tag, such as {@code en}
+         * @param reason the reason in that language
+         */
+        public Builder reasonAdmin(String languageTag, String reason) {
+            return localized("reason_admin", languageTag, reason);
+        }
+
+        /**
+         * Adds the reason for display to the end user in a language
+         * ({@code reason_user}); call it once per language.
+         * @param languageTag a BCP 47 language tag, such as {@code en}
+         * @param reason the reason in that language
+         */
+        public Builder reasonUser(String languageTag, String reason) {
+            return localized("reason_user", languageTag, reason);
+        }
+
+        /**
+         * @param claims the claims of a {@link SsfCaepEventKind#TOKEN_CLAIMS_CHANGE},
+         * each with its new value ({@code claims})
+         */
+        public Builder claims(Map<String, Object> claims) {
+            return member("claims", claims);
+        }
+
+        /**
+         * @param amr the authentication methods of a session ({@code amr})
+         */
+        public Builder amr(Collection<String> amr) {
+            return member("amr", (amr != null) ? List.copyOf(amr) : null);
+        }
+
+        /**
+         * @param credentialType {@code credential_type}, see
+         * {@link SsfCaepEvent#credentialType()}
+         */
+        public Builder credentialType(String credentialType) {
+            return member("credential_type", credentialType);
+        }
+
+        /**
+         * @param changeType {@code change_type}, see {@link SsfCaepEvent#changeType()}
+         */
+        public Builder changeType(String changeType) {
+            return member("change_type", changeType);
+        }
+
+        /**
+         * @param friendlyName {@code friendly_name}, see
+         * {@link SsfCaepEvent#friendlyName()}
+         */
+        public Builder friendlyName(String friendlyName) {
+            return member("friendly_name", friendlyName);
+        }
+
+        /**
+         * @param x509Issuer {@code x509_issuer}, see {@link SsfCaepEvent#x509Issuer()}
+         */
+        public Builder x509Issuer(String x509Issuer) {
+            return member("x509_issuer", x509Issuer);
+        }
+
+        /**
+         * @param x509Serial {@code x509_serial}, see {@link SsfCaepEvent#x509Serial()}
+         */
+        public Builder x509Serial(String x509Serial) {
+            return member("x509_serial", x509Serial);
+        }
+
+        /**
+         * @param fido2Aaguid {@code fido2_aaguid}, see {@link SsfCaepEvent#fido2Aaguid()}
+         */
+        public Builder fido2Aaguid(String fido2Aaguid) {
+            return member("fido2_aaguid", fido2Aaguid);
+        }
+
+        /**
+         * @param namespace {@code namespace}, see {@link SsfCaepEvent#namespace()}
+         */
+        public Builder namespace(String namespace) {
+            return member("namespace", namespace);
+        }
+
+        /**
+         * @param currentLevel {@code current_level}, see
+         * {@link SsfCaepEvent#currentLevel()}
+         */
+        public Builder currentLevel(String currentLevel) {
+            return member("current_level", currentLevel);
+        }
+
+        /**
+         * @param previousLevel {@code previous_level}, see
+         * {@link SsfCaepEvent#previousLevel()}
+         */
+        public Builder previousLevel(String previousLevel) {
+            return member("previous_level", previousLevel);
+        }
+
+        /**
+         * @param changeDirection {@code change_direction}, see
+         * {@link SsfCaepEvent#changeDirection()}
+         */
+        public Builder changeDirection(String changeDirection) {
+            return member("change_direction", changeDirection);
+        }
+
+        /**
+         * @param currentStatus {@code current_status}, see
+         * {@link SsfCaepEvent#currentStatus()}
+         */
+        public Builder currentStatus(String currentStatus) {
+            return member("current_status", currentStatus);
+        }
+
+        /**
+         * @param previousStatus {@code previous_status}, see
+         * {@link SsfCaepEvent#previousStatus()}
+         */
+        public Builder previousStatus(String previousStatus) {
+            return member("previous_status", previousStatus);
+        }
+
+        /**
+         * @param fpUa {@code fp_ua}, see {@link SsfCaepEvent#fpUa()}
+         */
+        public Builder fpUa(String fpUa) {
+            return member("fp_ua", fpUa);
+        }
+
+        /**
+         * @param acr {@code acr}, see {@link SsfCaepEvent#acr()}
+         */
+        public Builder acr(String acr) {
+            return member("acr", acr);
+        }
+
+        /**
+         * @param extId {@code ext_id}, see {@link SsfCaepEvent#extId()}
+         */
+        public Builder extId(String extId) {
+            return member("ext_id", extId);
+        }
+
+        /**
+         * @param principal {@code principal}, see {@link SsfCaepEvent#principal()}
+         */
+        public Builder principal(String principal) {
+            return member("principal", principal);
+        }
+
+        /**
+         * @param riskReason {@code risk_reason}, see {@link SsfCaepEvent#riskReason()}
+         */
+        public Builder riskReason(String riskReason) {
+            return member("risk_reason", riskReason);
+        }
+
+        /**
+         * Sets a member the builder has no method for, or one the other side agreed on.
+         * @param name the name of the member
+         * @param value its value, {@code null} to leave it out
+         */
+        public Builder member(String name, Object value) {
+            SsfAssert.hasText(name, "name must not be empty");
+            if (value != null) {
+                this.payload.put(name, value);
+            }
+            else {
+                this.payload.remove(name);
+            }
+            return this;
+        }
+
+        @SuppressWarnings("unchecked")
+        private Builder localized(String name, String languageTag, String reason) {
+            SsfAssert.hasText(languageTag, "languageTag must not be empty");
+            SsfAssert.hasText(reason, "reason must not be empty");
+            Map<String, String> byLanguage = (this.payload.get(name) instanceof Map<?, ?> map)
+                    ? (Map<String, String>) map : new LinkedHashMap<>();
+            byLanguage.put(languageTag, reason);
+            this.payload.put(name, byLanguage);
+            return this;
+        }
+
+        public SsfCaepEvent build() {
+            return new SsfCaepEvent(this.eventType, this.kind, this.payload);
+        }
+
     }
 
 }

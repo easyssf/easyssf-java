@@ -95,6 +95,11 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- **Builders for events**, for code that publishes them: `SsfCaepEvent.builder(eventType)`,
+  `SsfRiscEvent.builder(eventType)` and `SsfScimEvent.builder(eventType, subject)` have a method
+  for each claim the record reads, under the same name, and `member(name, value)` for any other.
+  They refuse an event type of another family, where `of(...)` answers `null`.
+  `SsfEventTimestamps.toSeconds(Instant)` writes an `event_timestamp`.
 - `SsfTransmitterMetadata.builder(issuer)` writes the metadata of a transmitter: a method for each
   member of SSF 1.0, section 7.1, and `claim(name, value)` for any other.
 - **Naming a subject and reading back what was written**, in `easyssf-core`, for code that
