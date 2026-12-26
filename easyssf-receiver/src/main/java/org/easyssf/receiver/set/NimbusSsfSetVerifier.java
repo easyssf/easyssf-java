@@ -6,7 +6,6 @@ import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -375,15 +374,9 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         return new SsfSetVerificationException(errorCode, message, cause);
     }
 
-    @SuppressWarnings("unchecked")
     private static SsfEventToken toEventToken(JWTClaimsSet claims) {
-        Map<String, Object> events = Collections.unmodifiableMap((Map<String, Object>) claims.getClaim("events"));
-        Map<String, Object> subjectId = (claims.getClaim("sub_id") instanceof Map<?, ?> map)
-                ? Collections.unmodifiableMap((Map<String, Object>) map) : null;
-        String txn = (claims.getClaim("txn") instanceof String value) ? value : null;
-        Instant issuedAt = claims.getIssueTime().toInstant();
-        return new SsfEventToken(claims.getJWTID(), claims.getIssuer(), issuedAt, List.copyOf(claims.getAudience()),
-                events, subjectId, txn, Collections.unmodifiableMap(claims.toJSONObject()));
+        // the claims were checked above; the token is what they say
+        return SsfEventToken.parse(claims.toJSONObject());
     }
 
     private ConfigurableJWTProcessor<SecurityContext> getProcessor() {

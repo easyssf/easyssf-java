@@ -95,6 +95,10 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfEventToken.parse(Map)` reads a SET from its claims: `iat` from the NumericDate, `aud` from a
+  string or an array. It refuses claims without `iss`, `jti`, `iat` or an event and verifies
+  nothing. `NimbusSsfSetVerifier` and the transmitter build their tokens with it, so the components
+  of a token cannot differ from its claims.
 - `SsfStreamState`, the three values of a stream status in SSF 1.0, section 8.1.2, and on
   `SsfStreamStatus` the accessors `state()`, `isEnabled()`, `isPaused()` and `isDisabled()`.
   `status()` stays text, so that a status that is none of the three can still be read; `state()` is

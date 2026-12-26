@@ -166,7 +166,8 @@ public class SsfSetFactory {
             claims.put("sub_id", subjectId);
         }
         claims.put("events", events);
-        return new SsfEventToken(jti, issuer, iat, audience, events, legacy ? null : subjectId, transaction, claims);
+        // the token is what the claims say, which are what is signed
+        return SsfEventToken.parse(claims);
     }
 
     /**

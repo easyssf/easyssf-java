@@ -1,9 +1,11 @@
 package org.easyssf.core.event;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 
 /**
@@ -34,6 +36,53 @@ public record SsfEventToken(
         events = SsfCollections.copyOf(events);
         subjectId = SsfCollections.copyOf(subjectId);
         claims = SsfCollections.copyOf(claims);
+    }
+
+    /**
+     * The SET that a set of claims is: every component is read from the claims, so that
+     * the two cannot disagree. For whoever has the claims and not yet the token, a
+     * verifier that checked them or a transmitter that is about to sign them.
+     *
+     * <p>
+     * Strict about what a SET has to have (RFC 8417, section 2.2): {@code iss},
+     * {@code jti}, {@code iat} as a NumericDate (RFC 7519, section 2) and at least one
+     * event. What may be absent is read as the record says: no {@code aud} is an empty
+     * list, and no {@code sub_id} or {@code txn}, or one that is not an object or a
+     * string, is {@code null}. Nothing else is checked; this does not verify a SET.
+     * @param claims the claims of the SET, with {@code aud} as a string or an array of
+     * strings (RFC 7519, section 4.1.3)
+     * @throws IllegalArgumentException if a claim a SET has to have is missing or of
+     * another type
+     */
+    @SuppressWarnings("unchecked")
+    public static SsfEventToken parse(Map<String, Object> claims) {
+        SsfAssert.notNull(claims, "claims must not be null");
+        SsfAssert.isTrue(claims.get("jti") instanceof String jti && !jti.isBlank(), "jti must be a string");
+        SsfAssert.isTrue(claims.get("iss") instanceof String iss && !iss.isBlank(), "iss must be a string");
+        SsfAssert.isTrue(claims.get("iat") instanceof Number, "iat must be a number of seconds");
+        SsfAssert.isTrue(claims.get("events") instanceof Map<?, ?> events && !events.isEmpty(),
+                "events must be an object with an event at least");
+        List<String> aud;
+        Object audience = claims.get("aud");
+        if (audience == null) {
+            aud = List.of();
+        }
+        else if (audience instanceof String single) {
+            aud = List.of(single);
+        }
+        else {
+            SsfAssert.isTrue(
+                    audience instanceof Collection<?> several && several.stream().allMatch(String.class::isInstance),
+                    "aud must be a string or an array of strings");
+            aud = List.copyOf((Collection<String>) audience);
+        }
+        Map<String, Object> subjectId = (claims.get("sub_id") instanceof Map<?, ?> map) ? (Map<String, Object>) map
+                : null;
+        // a NumericDate may have a fraction; a SET is issued at a second
+        Instant iat = Instant.ofEpochSecond((long) Math.floor(((Number) claims.get("iat")).doubleValue()));
+        return new SsfEventToken((String) claims.get("jti"), (String) claims.get("iss"), iat, aud,
+                (Map<String, Object>) claims.get("events"), subjectId,
+                (claims.get("txn") instanceof String txn) ? txn : null, claims);
     }
 
     /**
