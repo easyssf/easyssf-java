@@ -425,6 +425,7 @@ Every part is a bean, and a bean of the same type in the application replaces it
 | `SsfPollService` | answers at once from the outbox | hold poll requests, count what is fetched |
 | `SseTransmitterMetadataProvider` | derived from the metadata of SSF 1.0 | publish other legacy metadata |
 | `SsfTransmitterMetadataProvider`, `SsfSetFactory`, `SsfStreamEventFilter` | the ones of the library | publish other endpoints, change the claims of a SET, say which receiver may learn of which subject |
+| `SsfPushEndpointPolicy` | https, and the patterns of the registration of the receiver | say where the transmitter pushes for a receiver; a bean replaces the rules of the library, `SsfPushEndpointPolicy.standard().and(...)` adds to them, for example `publicAddressesOnly()`, see [Where the transmitter pushes](../easyssf-transmitter/README.md#where-the-transmitter-pushes) |
 | `SsfSubjectMapper` | hands every subject on as it is | give every receiver identifiers of its own (pairwise subject identifiers), see [Subjects as a receiver knows them](../easyssf-transmitter/README.md#subjects-as-a-receiver-knows-them) |
 | `SsfEventMapper` | hands every payload on as it is | map subjects inside the payload of an event with the same mapper, leave members out for a receiver |
 | `SsfTransmitterCustomizer` | none | set what has no bean: a listener for verification requests, the executor of the pushes |

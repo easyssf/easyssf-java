@@ -1,8 +1,10 @@
 package org.easyssf.transmitter;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
@@ -16,6 +18,7 @@ import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
+import org.easyssf.transmitter.stream.SsfPushEndpointPolicy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -122,6 +125,57 @@ class SsfReceiverAccessTests {
                         JSONObjectUtils.toJSONString(Map.of("stream_id", streamId, "delivery", Map.of("method",
                                 SsfDeliveryMethod.PUSH.uri(), "endpoint_url", "https://evil.example/push")))));
             assertThat(moved.status()).isEqualTo(400);
+        }
+    }
+
+    @Test
+    void policyOfTheApplicationSaysWhereTheTransmitterPushesForAReceiver() {
+        SsfReceiverRegistrationStore registrations = new InMemorySsfReceiverRegistrationStore();
+        registrations.save(ISSUER,
+                SsfReceiverRegistration.builder("receiver")
+                    .pushEndpointPatterns("https://*")
+                    .attributes(Map.of("domain", "receiver.example"))
+                    .build());
+        List<SsfPushEndpointPolicy.Context> asked = new ArrayList<>();
+        // the rules of the library, and the host the application knows the receiver by
+        SsfPushEndpointPolicy policy = SsfPushEndpointPolicy.standard().and((endpointUrl, context) -> {
+            asked.add(context);
+            Object domain = context.registration().orElseThrow().attributes().get("domain");
+            return endpointUrl.getHost().equals(domain) ? Optional.empty()
+                    : Optional.of("delivery.endpoint_url is not a host of this receiver");
+        });
+        try (SsfTransmitter limited = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder(ISSUER).build(), NimbusSsfSetSigner.generate())
+            .receiverRegistrationStore(registrations)
+            .pushEndpointPolicy(policy)
+            .pusher(new RecordingSetPusher())
+            .build()) {
+            SsfTransmitterEndpoints limitedEndpoints = new SsfTransmitterEndpoints(limited,
+                    new FixedTokenSsfReceiverAuthenticator("receiver", "manage"));
+            SsfEndpointResponse elsewhere = limitedEndpoints
+                .handle(new SsfEndpointRequest("POST", URI.create(ISSUER + "/streams"), "Bearer manage",
+                        JSONObjectUtils.toJSONString(Map.of("delivery", Map.of("method", SsfDeliveryMethod.PUSH.uri(),
+                                "endpoint_url", "https://evil.example/push")))));
+            assertThat(elsewhere.status()).isEqualTo(400);
+            assertThat(elsewhere.body()).contains("not a host of this receiver");
+            assertThat(asked).hasSize(1);
+            assertThat(asked.get(0).receiver()).isEqualTo("receiver");
+            assertThat(asked.get(0).settings().issuer()).isEqualTo(ISSUER);
+
+            // what the library refuses is not asked of the application at all
+            SsfEndpointResponse plain = limitedEndpoints
+                .handle(new SsfEndpointRequest("POST", URI.create(ISSUER + "/streams"), "Bearer manage",
+                        JSONObjectUtils.toJSONString(Map.of("delivery", Map.of("method", SsfDeliveryMethod.PUSH.uri(),
+                                "endpoint_url", "http://receiver.example/push")))));
+            assertThat(plain.status()).isEqualTo(400);
+            assertThat(asked).hasSize(1);
+
+            SsfEndpointResponse created = limitedEndpoints
+                .handle(new SsfEndpointRequest("POST", URI.create(ISSUER + "/streams"), "Bearer manage",
+                        JSONObjectUtils.toJSONString(Map.of("delivery", Map.of("method", SsfDeliveryMethod.PUSH.uri(),
+                                "endpoint_url", "https://receiver.example/push")))));
+            assertThat(created.status()).isEqualTo(201);
+            assertThat(asked).hasSize(2);
         }
     }
 

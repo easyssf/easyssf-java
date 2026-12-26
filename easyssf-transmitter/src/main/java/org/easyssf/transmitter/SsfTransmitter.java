@@ -45,6 +45,7 @@ import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventMapper;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfPushEndpointPolicy;
 import org.easyssf.transmitter.stream.SsfStreamAdministrationService;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamManagementService;
@@ -129,6 +130,7 @@ public class SsfTransmitter implements AutoCloseable {
             .pollEndpoint((streamId) -> this.metadataProvider.getPollEndpoint(this.settings, streamId))
             .clock(builder.clock)
             .verificationListener(builder.verificationListener)
+            .pushEndpointPolicy(builder.pushEndpointPolicy)
             .inactivityTimeoutSeen(this::startInactivityCheck)
             .lock((builder.lock != null) ? builder.lock : SsfTransmitterLock.local())
             .metrics(builder.metrics)
@@ -485,6 +487,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         private InstantSource clock = InstantSource.system();
 
+        private SsfPushEndpointPolicy pushEndpointPolicy = SsfPushEndpointPolicy.standard();
+
         private Consumer<SsfEventStream> verificationListener = (stream) -> {
         };
 
@@ -732,6 +736,18 @@ public class SsfTransmitter implements AutoCloseable {
         public Builder clock(InstantSource clock) {
             SsfAssert.notNull(clock, "clock must not be null");
             this.clock = clock;
+            return this;
+        }
+
+        /**
+         * @param pushEndpointPolicy says whether the transmitter pushes to the URL a
+         * receiver names for its stream, {@link SsfPushEndpointPolicy#standard()} by
+         * default. A policy of the application that is to keep the rules of the library
+         * is {@code SsfPushEndpointPolicy.standard().and(...)}
+         */
+        public Builder pushEndpointPolicy(SsfPushEndpointPolicy pushEndpointPolicy) {
+            SsfAssert.notNull(pushEndpointPolicy, "pushEndpointPolicy must not be null");
+            this.pushEndpointPolicy = pushEndpointPolicy;
             return this;
         }
 

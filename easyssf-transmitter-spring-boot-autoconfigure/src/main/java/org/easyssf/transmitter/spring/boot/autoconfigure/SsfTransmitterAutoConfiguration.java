@@ -43,6 +43,7 @@ import org.easyssf.transmitter.spring.boot.transaction.SsfAfterCommitExecutor;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventMapper;
+import org.easyssf.transmitter.stream.SsfPushEndpointPolicy;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
@@ -426,7 +427,8 @@ public final class SsfTransmitterAutoConfiguration {
             ObjectProvider<SsfOutboxListener> outboxListeners, ObjectProvider<SsfTransmitterLock> lock,
             ObjectProvider<SsfTransmitterMetrics> metrics, ObjectProvider<SsfSubjectMapper> subjectMapper,
             ObjectProvider<SsfEventMapper> eventMapper, ObjectProvider<SsfTransmitterThreads> threads,
-            SsfTransmitterProperties properties, ObjectProvider<SsfTransmitterCustomizer> customizers) {
+            ObjectProvider<SsfPushEndpointPolicy> pushEndpointPolicy, SsfTransmitterProperties properties,
+            ObjectProvider<SsfTransmitterCustomizer> customizers) {
         SsfTransmitter.Builder builder = SsfTransmitter.builder(settings, signer)
             .streamStore(streamStore)
             .subjectStore(subjectStore)
@@ -443,6 +445,7 @@ public final class SsfTransmitterAutoConfiguration {
         metrics.ifAvailable(builder::metrics);
         subjectMapper.ifAvailable(builder::subjectMapper);
         eventMapper.ifAvailable(builder::eventMapper);
+        pushEndpointPolicy.ifAvailable(builder::pushEndpointPolicy);
         threads.ifAvailable(builder::threads);
         if (ClassUtils.isPresent("org.springframework.transaction.support.TransactionSynchronizationManager",
                 SsfTransmitterAutoConfiguration.class.getClassLoader())) {

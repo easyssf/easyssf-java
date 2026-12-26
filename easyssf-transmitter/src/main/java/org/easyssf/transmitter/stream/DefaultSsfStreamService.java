@@ -91,6 +91,8 @@ public class DefaultSsfStreamService
 
     private final Consumer<SsfEventStream> verificationListener;
 
+    private final SsfPushEndpointPolicy pushEndpointPolicy;
+
     private final Consumer<Duration> inactivityTimeoutSeen;
 
     private final SsfReceiverRegistrationStore receiverRegistrations;
@@ -108,6 +110,7 @@ public class DefaultSsfStreamService
         this.pollEndpoint = builder.pollEndpoint;
         this.clock = builder.clock;
         this.verificationListener = builder.verificationListener;
+        this.pushEndpointPolicy = builder.pushEndpointPolicy;
         this.inactivityTimeoutSeen = builder.inactivityTimeoutSeen;
         this.lock = builder.lock;
         this.metrics = builder.metrics;
@@ -743,16 +746,18 @@ public class DefaultSsfStreamService
                     "delivery.method must be one of " + deliveryMethods.stream().map(SsfDeliveryMethod::uri).toList());
         }
         URI endpointUrl = delivery.endpointUrl();
-        if (delivery.isPush() && (endpointUrl == null || endpointUrl.getHost() == null
-                || endpointUrl.getFragment() != null || !this.settings.allowsPushEndpoint(endpointUrl))) {
+        if (!delivery.isPush()) {
+            return;
+        }
+        if (endpointUrl == null || endpointUrl.getHost() == null || endpointUrl.getFragment() != null) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "delivery.endpoint_url must be an https URL");
         }
-        // of all the places it could push to, the ones this receiver may name
-        if (delivery.isPush()
-                && !registration(receiver).map((known) -> known.allowsPushEndpoint(endpointUrl)).orElse(true)) {
-            throw new SsfTransmitterException(Reason.INVALID_REQUEST,
-                    "delivery.endpoint_url is not one this receiver may use");
-        }
+        // where the transmitter is willing to push for this receiver
+        this.pushEndpointPolicy
+            .refusal(endpointUrl, new SsfPushEndpointPolicy.Context(this.settings, receiver, registration(receiver)))
+            .ifPresent((refusal) -> {
+                throw new SsfTransmitterException(Reason.INVALID_REQUEST, refusal);
+            });
     }
 
     private SsfStreamConfiguration configuration(String streamId, String receiver, SsfStreamRequest request) {
@@ -819,6 +824,8 @@ public class DefaultSsfStreamService
         private Function<String, URI> pollEndpoint;
 
         private InstantSource clock = InstantSource.system();
+
+        private SsfPushEndpointPolicy pushEndpointPolicy = SsfPushEndpointPolicy.standard();
 
         private Consumer<SsfEventStream> verificationListener = (stream) -> {
         };
@@ -892,6 +899,16 @@ public class DefaultSsfStreamService
         public Builder inactivityTimeoutSeen(Consumer<Duration> inactivityTimeoutSeen) {
             SsfAssert.notNull(inactivityTimeoutSeen, "inactivityTimeoutSeen must not be null");
             this.inactivityTimeoutSeen = inactivityTimeoutSeen;
+            return this;
+        }
+
+        /**
+         * @param pushEndpointPolicy says where the transmitter pushes for a receiver,
+         * {@link SsfPushEndpointPolicy#standard()} by default
+         */
+        public Builder pushEndpointPolicy(SsfPushEndpointPolicy pushEndpointPolicy) {
+            SsfAssert.notNull(pushEndpointPolicy, "pushEndpointPolicy must not be null");
+            this.pushEndpointPolicy = pushEndpointPolicy;
             return this;
         }
 
