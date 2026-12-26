@@ -16,6 +16,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 
+import org.easyssf.core.http.JdkSsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;

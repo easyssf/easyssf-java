@@ -19,6 +19,9 @@ import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 
+import org.easyssf.core.http.JdkSsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;

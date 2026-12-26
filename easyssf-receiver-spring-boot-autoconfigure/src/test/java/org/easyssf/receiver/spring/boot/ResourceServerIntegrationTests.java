@@ -10,9 +10,9 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.event.SsfEventHandler;
-import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.jdbc.JdbcSsfTokenRevocationStore;
 import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
 import org.easyssf.receiver.spring.boot.http.RestClientSsfHttpClient;

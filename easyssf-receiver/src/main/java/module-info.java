@@ -12,7 +12,6 @@ module org.easyssf.receiver {
 
     exports org.easyssf.receiver.caep;
     exports org.easyssf.receiver.event;
-    exports org.easyssf.receiver.http;
     exports org.easyssf.receiver.metrics;
     exports org.easyssf.receiver.poll;
     exports org.easyssf.receiver.push;

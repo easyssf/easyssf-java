@@ -1,4 +1,4 @@
-package org.easyssf.receiver.http;
+package org.easyssf.core.http;
 
 import java.io.IOException;
 import java.io.InputStream;

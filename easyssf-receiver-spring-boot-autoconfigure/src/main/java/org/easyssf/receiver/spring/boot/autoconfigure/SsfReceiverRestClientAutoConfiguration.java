@@ -4,7 +4,7 @@ import java.time.Duration;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.easyssf.receiver.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
 import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterFactory;
 import org.easyssf.receiver.spring.boot.http.RestClientSsfHttpClient;

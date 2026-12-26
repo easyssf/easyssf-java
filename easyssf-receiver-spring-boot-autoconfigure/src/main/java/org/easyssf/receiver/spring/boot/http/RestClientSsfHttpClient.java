@@ -7,9 +7,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.easyssf.receiver.http.SsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpRequest;
-import org.easyssf.receiver.http.SsfHttpResponse;
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.util.Assert;

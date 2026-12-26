@@ -10,10 +10,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.receiver.http.SsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpRequest;
-import org.easyssf.receiver.http.SsfHttpResponse;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;

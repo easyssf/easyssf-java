@@ -5,9 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.http.JdkSsfHttpClient;
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
-import org.easyssf.receiver.http.JdkSsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.push.SsfPushHandler;
 import org.easyssf.receiver.push.SsfPushResponse;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;

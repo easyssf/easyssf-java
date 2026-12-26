@@ -8,10 +8,10 @@ import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.scim.SsfScimEvent;
 import org.easyssf.core.scim.SsfScimOperation;
 import org.easyssf.receiver.event.SsfEventContext;
-import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetProcessor;

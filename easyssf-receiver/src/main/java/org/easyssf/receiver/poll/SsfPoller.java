@@ -17,13 +17,13 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.event.SsfEventHandlingException;
 import org.easyssf.receiver.event.SsfSetInProgressException;
-import org.easyssf.receiver.http.SsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpRequest;
-import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetClaims;

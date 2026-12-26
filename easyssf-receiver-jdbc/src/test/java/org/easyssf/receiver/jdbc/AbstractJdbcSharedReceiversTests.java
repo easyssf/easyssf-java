@@ -21,11 +21,11 @@ import java.util.regex.Pattern;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.http.JdkSsfHttpClient;
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.receiver.event.SsfEventHandler;
-import org.easyssf.receiver.http.JdkSsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfJtiDedupStore;

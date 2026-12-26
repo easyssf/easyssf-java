@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
-import org.easyssf.receiver.http.SsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpResponse;
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

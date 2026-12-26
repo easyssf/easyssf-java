@@ -15,12 +15,12 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.http.JdkSsfHttpClient;
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
-import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.transmitter.SsfClientCredentialsAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;

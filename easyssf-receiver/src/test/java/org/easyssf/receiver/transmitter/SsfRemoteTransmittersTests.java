@@ -4,10 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import org.easyssf.core.http.JdkSsfHttpClient;
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.receiver.event.SsfEventHandler;
-import org.easyssf.receiver.http.JdkSsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.push.SsfPushHandler;
 import org.easyssf.receiver.push.SsfPushResponse;

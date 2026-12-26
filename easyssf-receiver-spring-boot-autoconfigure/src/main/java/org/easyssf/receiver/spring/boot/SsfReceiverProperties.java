@@ -8,8 +8,8 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;
 import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;

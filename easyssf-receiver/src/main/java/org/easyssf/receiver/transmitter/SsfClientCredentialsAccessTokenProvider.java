@@ -20,10 +20,10 @@ import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.receiver.http.SsfHttpClient;
-import org.easyssf.receiver.http.SsfHttpRequest;
-import org.easyssf.receiver.http.SsfHttpResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -137,10 +137,10 @@ public class SsfClientCredentialsAccessTokenProvider implements SsfAccessTokenPr
      * <p>
      * The certificate is not part of the request, the HTTP client presents it: use a
      * client with the key material, for example a
-     * {@link org.easyssf.receiver.http.JdkSsfHttpClient} built with an
-     * {@code SSLContext}. The access tokens of such a client are usually bound to its
-     * certificate (RFC 8705, section 3), so the calls to the transmitter have to present
-     * it as well: give the stream client and the poller the same HTTP client.
+     * {@link org.easyssf.core.http.JdkSsfHttpClient} built with an {@code SSLContext}.
+     * The access tokens of such a client are usually bound to its certificate (RFC 8705,
+     * section 3), so the calls to the transmitter have to present it as well: give the
+     * stream client and the poller the same HTTP client.
      * @param tokenUri the token endpoint; of an authorization server that publishes
      * {@code mtls_endpoint_aliases} (RFC 8705, section 5) the {@code token_endpoint} of
      * those

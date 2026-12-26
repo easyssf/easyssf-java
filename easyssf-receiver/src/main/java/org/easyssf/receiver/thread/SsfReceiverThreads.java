@@ -58,7 +58,9 @@ public interface SsfReceiverThreads {
      * their timeout. It is shared by all clients of the JVM and is there only while
      * requests are under way.
      * @return by default platform daemon threads named
-     * {@code easyssf-receiver-http-timeout}
+     * {@code easyssf-receiver-http-timeout}. It is applied with
+     * {@code JdkSsfHttpClient.setTimeoutThreadFactory}; a client that is not told has a
+     * thread named {@code easyssf-http-timeout}
      */
     default ThreadFactory httpTimeout() {
         return Thread.ofPlatform().name("easyssf-receiver-http-timeout").daemon().factory();

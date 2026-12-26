@@ -1,10 +1,11 @@
-package org.easyssf.receiver.http;
+package org.easyssf.core.http;
 
 import java.io.IOException;
 
 /**
- * Sends HTTP requests to the transmitter. All calls of the receiver go through this
- * interface, implement it to use the HTTP client of your framework.
+ * Sends HTTP requests to the other side: a receiver to its transmitter (metadata, keys,
+ * stream management, poll), a transmitter to the push endpoint of a receiver. All calls
+ * go through this interface, implement it to use the HTTP client of your framework.
  *
  * @see JdkSsfHttpClient
  */

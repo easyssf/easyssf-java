@@ -8,8 +8,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.receiver.event.SsfEventHandler;
-import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.spring.boot.http.RestClientSsfHttpClient;
 import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.test.TestTlsIdentity;

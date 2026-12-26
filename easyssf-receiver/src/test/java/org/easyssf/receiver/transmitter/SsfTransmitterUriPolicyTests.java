@@ -3,7 +3,7 @@ package org.easyssf.receiver.transmitter;
 import java.net.URI;
 import java.util.List;
 
-import org.easyssf.receiver.http.JdkSsfHttpClient;
+import org.easyssf.core.http.JdkSsfHttpClient;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

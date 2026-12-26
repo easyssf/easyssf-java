@@ -6,6 +6,10 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
+
 /**
  * An {@link SsfHttpClient} for tests that answers with scripted responses and records the
  * requests.

@@ -6,8 +6,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.receiver.http.SsfHttpClient;
 
 /**
  * Starts and keeps the current {@link ConformanceRun}. There is at most one run at a

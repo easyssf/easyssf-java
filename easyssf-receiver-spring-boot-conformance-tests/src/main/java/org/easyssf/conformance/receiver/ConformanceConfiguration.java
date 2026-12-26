@@ -1,6 +1,6 @@
 package org.easyssf.conformance.receiver;
 
-import org.easyssf.receiver.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.test.conformance.receiver.ConformanceRunner;
 import org.easyssf.test.conformance.receiver.ConformanceSuiteModules;
 import org.springframework.context.annotation.Bean;

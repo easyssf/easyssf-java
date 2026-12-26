@@ -2,7 +2,7 @@ package org.easyssf.receiver.spring.boot;
 
 import java.net.URI;
 
-import org.easyssf.receiver.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
 

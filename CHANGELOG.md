@@ -17,6 +17,14 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Breaking changes
 
+- **The HTTP types are in `easyssf-core`.** `SsfHttpClient`, `SsfHttpRequest`, `SsfHttpResponse` and
+  `JdkSsfHttpClient` moved from `org.easyssf.receiver.http` to `org.easyssf.core.http`, so that a
+  transmitter can push with them without depending on the receiver. Nothing about them changed but
+  the package: code that implements `SsfHttpClient` or builds a `JdkSsfHttpClient`, the Quarkus
+  extension among it, changes its imports. No configuration property changed
+  (`easyssf.receiver.http.*` stays). The thread that ends requests of `JdkSsfHttpClient` is named
+  `easyssf-http-timeout` unless `JdkSsfHttpClient.setTimeoutThreadFactory` says otherwise, which
+  the Spring Boot starter does with `SsfReceiverThreads.httpTimeout()`.
 - `SsfJtiDedupStore.seenBefore` is removed. It was deprecated in 0.3.0 in favour of `claim`, which
   tells a SET that was processed from one that is being handled: `!store.claim(eventToken).isNew()`
   is what it returned. The library never called it; a store of your own that overrode it drops
