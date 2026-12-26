@@ -217,6 +217,7 @@ result if the entry is still its own:
 |---|---|
 | accepts the SET | is delivered |
 | refuses it with 400 (RFC 8935, section 2.3) | is given up, as it would be refused again |
+| answers with more than `JdkSsfSetPusher` reads, 64 KiB by default (`setMaxResponseSize`) | is treated by the status of the response alone; the body is not read to its end |
 | answers 429 or 503 with `Retry-After` | is put off until then; no attempt is counted |
 | fails in another way, or cannot be reached | is tried again after 1 s, 5 s, 30 s, 2 min, 10 min, 1 h and 6 h, and given up after the eighth attempt |
 
