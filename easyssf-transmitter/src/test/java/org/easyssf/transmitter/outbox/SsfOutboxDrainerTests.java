@@ -17,6 +17,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * The drainer against an outbox in memory and a handler that delivers nowhere. Ticks run
@@ -340,15 +341,43 @@ class SsfOutboxDrainerTests {
     void drainerWithoutAHandlerOnlyKeepsTheOutboxTidy() {
         SsfOutboxOwner polled = ALICE.withKind(SsfOutboxKinds.POLL);
         SsfOutboxEntry entry = enqueue(polled, "a1");
-        SsfOutboxDrainer drainer = SsfOutboxDrainer.builder(
-                SsfOutboxSettings.builder(SsfOutboxKinds.POLL).interval(null).pendingMaxAge(Duration.ofDays(7)).build(),
-                this.store)
+        SsfOutboxDrainer drainer = SsfOutboxDrainer
+            .builder(SsfOutboxSettings.builder(SsfOutboxKinds.POLL)
+                .interval(null)
+                .pendingMaxAge(Duration.ofDays(7))
+                .deadLetterRetention(Duration.ofDays(14))
+                .build(), this.store)
             .clock(this.clock)
             .build();
         assertThat(drainer.tick().claimed()).isZero();
         assertThat(stored(entry).status()).isEqualTo(SsfOutboxStatus.PENDING);
         this.clock.advance(Duration.ofDays(8));
         assertThat(drainer.tick().expired()).isEqualTo(1);
+        // and it is there to be looked at, not removed by the tick that gave it up
+        assertThat(stored(entry).status()).isEqualTo(SsfOutboxStatus.DEAD_LETTER);
+    }
+
+    @Test
+    void deadLettersHaveToBeKeptForLongerThanEntriesMayWait() {
+        // both count from when an entry was queued: with the same time for both, an
+        // entry that is given up for its age would be removed at once
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfOutboxSettings.builder(SsfOutboxKinds.POLL)
+                .pendingMaxAge(Duration.ofDays(14))
+                .deadLetterRetention(Duration.ofDays(14))
+                .build())
+            .withMessageContaining("deadLetterRetention must be longer than pendingMaxAge");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfOutboxSettings.builder(SsfOutboxKinds.PUSH).pendingMaxAge(Duration.ofDays(8)).build());
+        // either may be for ever
+        SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
+            .pendingMaxAge(null)
+            .deadLetterRetention(Duration.ofHours(1))
+            .build();
+        SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
+            .pendingMaxAge(Duration.ofDays(30))
+            .deadLetterRetention(null)
+            .build();
     }
 
     @Test

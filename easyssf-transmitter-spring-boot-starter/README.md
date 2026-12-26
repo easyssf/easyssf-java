@@ -115,11 +115,11 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.outbox.delivery-concurrency` | `1` | To how many streams SETs are pushed at the same time. |
 | `easyssf.transmitter.outbox.pending-max-age` | `3d` | How long a SET may wait before it is given up. |
 | `easyssf.transmitter.outbox.delivered-retention` | `1h` | How long a delivered SET is kept, so that it is not queued twice. |
-| `easyssf.transmitter.outbox.dead-letter-retention` | `7d` | How long a SET that was given up is kept. |
+| `easyssf.transmitter.outbox.dead-letter-retention` | `7d` | How long a SET that was given up is kept, counted from when it was queued: longer than `pending-max-age`. |
 | `easyssf.transmitter.outbox.parallel` | `false` | Whether the instances of the application deliver at the same time, each to streams of its own, rather than one after another under a lock. |
 | `easyssf.transmitter.outbox.poll.pending-max-age` | `7d` | How long a SET may wait for its receiver to fetch it before it is given up. |
 | `easyssf.transmitter.outbox.poll.delivered-retention` | `1h` | How long an acknowledged SET is kept. |
-| `easyssf.transmitter.outbox.poll.dead-letter-retention` | `14d` | How long a fetched SET that was given up, or that the receiver reported an error for, is kept. |
+| `easyssf.transmitter.outbox.poll.dead-letter-retention` | `14d` | How long a fetched SET that was given up, or that the receiver reported an error for, is kept. Longer than `poll.pending-max-age`. |
 | `easyssf.transmitter.outbox.poll.cleanup-interval` | `1m` | How often SETs that waited too long are given up and settled ones removed. |
 | `easyssf.transmitter.metrics.enabled` | `true` | Whether the transmitter is measured with Micrometer if the application has a `MeterRegistry`. |
 | `easyssf.transmitter.metrics.outbox-counts-max-age` | `10s` | For how long the gauge of the outbox answers with what it read last, so that frequent scrapes do not query the outbox every time. |

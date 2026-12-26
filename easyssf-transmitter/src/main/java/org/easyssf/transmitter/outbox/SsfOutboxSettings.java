@@ -39,6 +39,12 @@ public final class SsfOutboxSettings {
     private SsfOutboxSettings(Builder builder) {
         SsfAssert.isTrue(builder.tickBudget == null || builder.tickBudget.compareTo(builder.claimLease) < 0,
                 "tickBudget must be shorter than claimLease");
+        // both are counted from when an entry was queued: one that is given up for its
+        // age would be removed by the tick that gave it up
+        SsfAssert.isTrue(
+                builder.pendingMaxAge == null || builder.deadLetterRetention == null
+                        || builder.deadLetterRetention.compareTo(builder.pendingMaxAge) > 0,
+                "deadLetterRetention must be longer than pendingMaxAge: both count from when an entry was queued");
         this.kind = builder.kind;
         this.issuer = builder.issuer;
         this.batchSize = builder.batchSize;
@@ -167,7 +173,8 @@ public final class SsfOutboxSettings {
 
     /**
      * @return how long an entry that was given up is kept, counted from when it was
-     * queued; {@code null} for ever
+     * queued; {@code null} for ever. Longer than {@link #pendingMaxAge()}, so that an
+     * entry given up for its age is there to be looked at for the difference at least
      */
     public Duration deadLetterRetention() {
         return this.deadLetterRetention;
@@ -310,7 +317,7 @@ public final class SsfOutboxSettings {
 
         /**
          * @param deadLetterRetention 7 days by default; {@code null} to keep entries that
-         * were given up for ever
+         * were given up for ever. It has to be longer than the {@code pendingMaxAge}
          */
         public Builder deadLetterRetention(Duration deadLetterRetention) {
             this.deadLetterRetention = positiveOrNull(deadLetterRetention);

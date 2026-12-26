@@ -230,7 +230,10 @@ entry to be pushed again when its claim has run out, and receivers ignore a `jti
 `SsfOutboxSettings` changes the numbers, per kind of entry (`ssf-push`, `ssf-poll`): batch size,
 backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch
 so that one stream cannot fill it, to how many streams a tick pushes at the same time, and how
-long entries may wait and are kept. A polled SET nobody fetched is given up after a week.
+long entries may wait and are kept. A polled SET nobody fetched is given up after a week. How long
+an entry that was given up is kept (`deadLetterRetention`) counts from when it was queued, as
+`pendingMaxAge` does, so it has to be the longer of the two; settings that say otherwise are
+refused.
 
 ### Another store, another transport
 
