@@ -28,6 +28,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfSecretStore;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 
@@ -73,6 +74,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
                     .metrics(builder.metrics)
                     .statusIndependentEventTypes(builder.statusIndependentEventTypes)
                     .pushEndpointRefusal(builder.pushEndpointRefusal)
+                    .secretStore(builder.secretStore)
                     .build())
                 : null;
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
@@ -305,6 +307,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
         private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
 
+        private SsfSecretStore secretStore = SsfSecretStore.plain();
+
         private boolean started = true;
 
         private Builder(SsfStreamStore streamStore) {
@@ -331,6 +335,16 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
             this.statusIndependentEventTypes = statusIndependentEventTypes;
+            return this;
+        }
+
+        /**
+         * @param secretStore where the header a receiver wants on its pushes is kept,
+         * asked right before every push; {@link SsfSecretStore#plain()} by default
+         */
+        public Builder secretStore(SsfSecretStore secretStore) {
+            SsfAssert.notNull(secretStore, "secretStore must not be null");
+            this.secretStore = secretStore;
             return this;
         }
 

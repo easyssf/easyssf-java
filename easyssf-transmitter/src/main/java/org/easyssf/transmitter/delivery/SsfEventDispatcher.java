@@ -40,6 +40,7 @@ import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventMapper;
 import org.easyssf.transmitter.stream.SsfEventMappingContext;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfSecretStore;
 import org.easyssf.transmitter.stream.SsfStreamDispatch;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamStore;
@@ -387,6 +388,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
 
+        private SsfSecretStore secretStore = SsfSecretStore.plain();
+
         private SsfSetFactory setFactory = new SsfSetFactory();
 
         private SsfStreamStore streamStore = new InMemorySsfStreamStore();
@@ -643,6 +646,17 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
 
         /**
+         * @param secretStore where the header a receiver wants on its pushes is kept,
+         * asked right before every push; {@link SsfSecretStore#plain()} by default. A
+         * delivery of the application does not hear of it
+         */
+        public Builder secretStore(SsfSecretStore secretStore) {
+            SsfAssert.notNull(secretStore, "secretStore must not be null");
+            this.secretStore = secretStore;
+            return this;
+        }
+
+        /**
          * @param pushEndpointRefusal why the transmitter does not push to the endpoint of
          * a stream, empty if it does: asked right before every push. By default every
          * endpoint is pushed to. A delivery of the application does not hear of it
@@ -659,6 +673,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             SsfOutboxSetDelivery.Builder outbox = SsfOutboxSetDelivery.builder(this.streamStore)
                 .statusIndependentEventTypes(this.statusIndependentEventTypes)
                 .pushEndpointRefusal(this.pushEndpointRefusal)
+                .secretStore(this.secretStore)
                 .clock(this.clock)
                 .metrics(this.metrics);
             if (this.pushSettings != null) {

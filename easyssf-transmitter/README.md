@@ -113,6 +113,7 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfStreamStore`, in memory | Streams with their status, when they were created and changed, and attributes of the application, by issuer | keep streams in a database |
 | `SsfStreamSubjectStore`, in memory | Which stream follows or leaves out which subject, asked from the subject | keep thousands of registrations in a database, or at the user as an identity provider does |
 | `SsfPushEndpointPolicy`, `standard()` | Whether the transmitter pushes to the URL a receiver names for its stream, asked with the receiver and its registration when a stream is created or its delivery changed, and again before every push | allow the hosts of a customer only; `SsfPushEndpointPolicy.standard().and(...)` keeps the rules of the library (https, the patterns of the registration), see [Where the transmitter pushes](#where-the-transmitter-pushes) |
+| `SsfSecretStore`, `plain()` | Where the `authorization_header` a receiver wants on its pushes is kept: the stream is stored with what `store` returns in its place, and the header is asked for right before a push | keep the header in a vault and a reference with the stream, see [The header of a push](#the-header-of-a-push) |
 | `SsfStreamEventFilter`, accepts all | Whether an event about a subject is one for a stream at all | say which receiver may learn of which subject |
 | `SsfSubjectMapper`, the subject as it is (`stream`) | The subject a receiver is told for a subject of the application, and back for the subjects it adds and removes | give every receiver identifiers of its own, see [Subjects as a receiver knows them](#subjects-as-a-receiver-knows-them) |
 | `SsfEventMapper`, the payload as it is (`stream`) | The payload of an event for a receiver; both mappers get an `SsfEventMappingContext` | map subjects inside the payload, leave members out for a receiver |
@@ -285,6 +286,35 @@ is given up at once (`the push endpoint is not allowed: ...` among the dead lett
 `not_allowed` of `easyssf.transmitter.push`) and can be queued anew. What stays open is a name
 that changes between that look and the connection, which looks it up once more. An
 `SsfSetDelivery` of the application is not asked; it pushes by its own rules.
+
+### The header of a push
+
+A receiver may name an `authorization_header` the transmitter sends with every push (RFC 8935,
+section 2). It is a credential the transmitter has to send again, so it cannot keep a hash of it,
+and by default it is kept with the stream, in clear text (`EASYSSF_STREAM.REQUEST` in a database).
+An `SsfSecretStore` keeps it somewhere else:
+
+```java
+SsfTransmitter.builder(settings, signer).secretStore(new SsfSecretStore() {
+    public String store(Context context, String secret) {        // a stream is created or gets another header
+        String path = "ssf/" + context.receiver() + "/" + context.streamId();
+        vault.write(path, secret);
+        return path;                                              // this is kept with the stream
+    }
+    public String resolve(Context context, String reference) {   // right before a push
+        return vault.read(reference);
+    }
+    public void delete(Context context, String reference) {      // the stream is deleted or has no header any more
+        vault.delete(reference);
+    }
+})
+```
+
+The stream holds the reference only, in memory and wherever it is stored, and
+`SsfEventStream.pushAuthorizationHeader()` returns it. A push whose header cannot be had is tried
+again like a push that failed, and is never sent without the header. A receiver that reads its
+stream is shown neither the header nor the reference, as before. An `SsfSetDelivery` of the
+application that pushes by itself resolves the reference with the same store.
 
 ## Streams of a receiver
 

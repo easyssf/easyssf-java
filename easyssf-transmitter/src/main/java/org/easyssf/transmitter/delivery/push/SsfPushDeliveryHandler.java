@@ -16,6 +16,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxResult;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfSecretStore;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 
 /**
@@ -45,6 +46,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
     private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
     private final Function<SsfEventStream, Optional<String>> pushEndpointRefusal;
+
+    private final SsfSecretStore secretStore;
 
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher) {
         this(streamStore, pusher, SsfTransmitterMetrics.NOOP);
@@ -94,6 +97,7 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         this.metrics = builder.metrics;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         this.pushEndpointRefusal = builder.pushEndpointRefusal;
+        this.secretStore = builder.secretStore;
     }
 
     /**
@@ -108,7 +112,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      * Builds an {@link SsfPushDeliveryHandler}. What is not set is as the constructors
      * have it: no metrics, the event types of
      * {@link SsfTransmitterSettings#statusIndependentEventTypes(boolean)} without
-     * verification, and every endpoint is pushed to.
+     * verification, every endpoint is pushed to, and the header of a stream is the one
+     * kept with it.
      */
     public static final class Builder {
 
@@ -122,6 +127,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
                 SsfTransmitterSettings.statusIndependentEventTypes(false));
 
         private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
+
+        private SsfSecretStore secretStore = SsfSecretStore.plain();
 
         private Builder(SsfStreamStore streamStore, SsfSetPusher pusher) {
             SsfAssert.notNull(streamStore, "streamStore must not be null");
@@ -165,6 +172,17 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
             return this;
         }
 
+        /**
+         * @param secretStore where the header a receiver wants on its pushes is kept: the
+         * stream has what stands for it, and the header is asked for right before a push,
+         * on the thread that pushes. A push whose header cannot be had is tried again
+         */
+        public Builder secretStore(SsfSecretStore secretStore) {
+            SsfAssert.notNull(secretStore, "secretStore must not be null");
+            this.secretStore = secretStore;
+            return this;
+        }
+
         public SsfPushDeliveryHandler build() {
             return new SsfPushDeliveryHandler(this);
         }
@@ -199,7 +217,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         if (endpoint == null) {
             return SsfOutboxDelivery.settled(SsfOutboxResult.deadLetter("the stream has no push endpoint"));
         }
-        String authorizationHeader = stream.pushAuthorizationHeader();
+        // what stands for the header, see SsfSecretStore
+        String authorizationReference = stream.pushAuthorizationHeader();
         String encodedSet = entry.payload();
         String receiver = stream.receiver();
         return () -> {
@@ -210,6 +229,26 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
                 this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.NOT_ALLOWED,
                         Duration.ZERO);
                 return SsfOutboxResult.deadLetter("the push endpoint is not allowed: " + refusal.get());
+            }
+            String authorizationHeader = null;
+            if (authorizationReference != null) {
+                try {
+                    authorizationHeader = this.secretStore.resolve(
+                            new SsfSecretStore.Context(entry.issuer(), receiver, stream.streamId()),
+                            authorizationReference);
+                }
+                catch (RuntimeException ex) {
+                    // where secrets are kept may be away for a moment; never pushed
+                    // without the header the receiver asked for
+                    this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY,
+                            Duration.ZERO);
+                    return SsfOutboxResult.retry("the authorization of the push could not be had: " + ex);
+                }
+                if (authorizationHeader == null) {
+                    this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY,
+                            Duration.ZERO);
+                    return SsfOutboxResult.retry("the authorization of the push could not be had: it is gone");
+                }
             }
             long started = System.nanoTime();
             SsfSetPusher.Result push = this.pusher.push(endpoint, authorizationHeader, encodedSet);

@@ -47,6 +47,7 @@ import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventMapper;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfPushEndpointPolicy;
+import org.easyssf.transmitter.stream.SsfSecretStore;
 import org.easyssf.transmitter.stream.SsfStreamAdministrationService;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamManagementService;
@@ -132,6 +133,7 @@ public class SsfTransmitter implements AutoCloseable {
             .clock(builder.clock)
             .verificationListener(builder.verificationListener)
             .pushEndpointPolicy(builder.pushEndpointPolicy)
+            .secretStore(builder.secretStore)
             .inactivityTimeoutSeen(this::startInactivityCheck)
             .lock((builder.lock != null) ? builder.lock : SsfTransmitterLock.local())
             .metrics(builder.metrics)
@@ -506,6 +508,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfPushEndpointPolicy pushEndpointPolicy = SsfPushEndpointPolicy.standard();
 
+        private SsfSecretStore secretStore = SsfSecretStore.plain();
+
         private Consumer<SsfEventStream> verificationListener = (stream) -> {
         };
 
@@ -757,6 +761,18 @@ public class SsfTransmitter implements AutoCloseable {
         }
 
         /**
+         * @param secretStore where the {@code authorization_header} a receiver wants on
+         * its pushes is kept. By default with the stream, in clear text
+         * ({@link SsfSecretStore#plain()}); a store of the application keeps it in a
+         * vault and leaves a reference with the stream
+         */
+        public Builder secretStore(SsfSecretStore secretStore) {
+            SsfAssert.notNull(secretStore, "secretStore must not be null");
+            this.secretStore = secretStore;
+            return this;
+        }
+
+        /**
          * @param pushEndpointPolicy says whether the transmitter pushes to the URL a
          * receiver names for its stream, {@link SsfPushEndpointPolicy#standard()} by
          * default. A policy of the application that is to keep the rules of the library
@@ -813,6 +829,7 @@ public class SsfTransmitter implements AutoCloseable {
             SsfEventDispatcher.Builder dispatcher = SsfEventDispatcher.builder(this.settings.issuer(), this.signer)
                 .registeredSubjectsOnly(this.settings.deliversRegisteredSubjectsOnly())
                 .statusIndependentEventTypes(statusIndependentEventTypes(this.settings, this.receiverRegistrationStore))
+                .secretStore(this.secretStore)
                 .pushEndpointRefusal(
                         pushEndpointRefusal(this.settings, this.receiverRegistrationStore, this.pushEndpointPolicy))
                 .setFactory(this.setFactory)

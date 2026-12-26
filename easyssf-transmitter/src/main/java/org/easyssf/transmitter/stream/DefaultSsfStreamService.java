@@ -93,6 +93,8 @@ public class DefaultSsfStreamService
 
     private final SsfPushEndpointPolicy pushEndpointPolicy;
 
+    private final SsfSecretStore secretStore;
+
     private final Consumer<Duration> inactivityTimeoutSeen;
 
     private final SsfReceiverRegistrationStore receiverRegistrations;
@@ -111,6 +113,7 @@ public class DefaultSsfStreamService
         this.clock = builder.clock;
         this.verificationListener = builder.verificationListener;
         this.pushEndpointPolicy = builder.pushEndpointPolicy;
+        this.secretStore = builder.secretStore;
         this.inactivityTimeoutSeen = builder.inactivityTimeoutSeen;
         this.lock = builder.lock;
         this.metrics = builder.metrics;
@@ -134,8 +137,17 @@ public class DefaultSsfStreamService
         checkDelivery(receiver, request);
         String changing = lockStreams();
         SsfEventStream stream;
+        String header = authorizationHeader(request);
+        String reference = null;
+        SsfSecretStore.Context secretOf = null;
         try {
             String streamId = UUID.randomUUID().toString();
+            if (header != null) {
+                // the stream is kept with what stands for the header
+                secretOf = new SsfSecretStore.Context(this.settings.issuer(), receiver, streamId);
+                reference = this.secretStore.store(secretOf, header);
+                request = withAuthorizationHeader(request, reference);
+            }
             SsfStreamConfiguration configuration = configuration(streamId, receiver, request);
             checkOtherStreams(receiver, configuration, true);
             // enabled, unless the registration of the receiver says how its streams start
@@ -150,6 +162,11 @@ public class DefaultSsfStreamService
             this.streamStore.save(stream);
             logger.info("Created stream " + streamId + " of receiver " + receiver + " ("
                     + stream.configuration().deliveryMethod() + ", " + status.value() + ")");
+        }
+        catch (RuntimeException ex) {
+            // no stream, no secret
+            forget(secretOf, reference);
+            throw ex;
         }
         finally {
             unlockStreams(changing);
@@ -200,6 +217,37 @@ public class DefaultSsfStreamService
         return getEventStream(receiver, streamId).configuration();
     }
 
+    private SsfSecretStore.Context secretOf(SsfEventStream stream) {
+        return new SsfSecretStore.Context(this.settings.issuer(), stream.receiver(), stream.streamId());
+    }
+
+    private static String authorizationHeader(SsfStreamRequest request) {
+        return request.delivery().map(SsfStreamDelivery::authorizationHeader).orElse(null);
+    }
+
+    private static SsfStreamRequest withAuthorizationHeader(SsfStreamRequest request, String header) {
+        return request.merge(SsfStreamRequest.builder()
+            .delivery(request.delivery().orElseThrow().withAuthorizationHeader(header))
+            .build());
+    }
+
+    /**
+     * Has a secret removed that no stream needs any more. That it could not be removed
+     * changes nothing for the stream.
+     */
+    private void forget(SsfSecretStore.Context context, String reference) {
+        if (reference == null) {
+            return;
+        }
+        try {
+            this.secretStore.delete(context, reference);
+        }
+        catch (RuntimeException ex) {
+            logger.warn("Could not remove the secret of stream " + context.streamId() + " of receiver "
+                    + context.receiver() + ": " + ex);
+        }
+    }
+
     @Override
     public SsfStreamConfiguration updateStream(String receiver, String streamId, SsfStreamRequest changes) {
         return change(receiver, streamId, changes, true);
@@ -214,10 +262,25 @@ public class DefaultSsfStreamService
         SsfAssert.notNull(request, "request must not be null");
         String changing = lockStreams();
         SsfEventStream changed;
+        String reference = null;
+        String replaced = null;
+        SsfSecretStore.Context secretOf = null;
         try {
             SsfEventStream stream = getEventStream(receiver, streamId);
             SsfStreamRequest supplied = merge ? stream.request().merge(request) : request;
             checkDelivery(receiver, supplied);
+            secretOf = secretOf(stream);
+            // a delivery the request names brings its header, or none; one that is
+            // kept is kept with what stands for its header
+            boolean deliveryNamed = !merge || request.delivery().isPresent();
+            if (deliveryNamed) {
+                replaced = stream.pushAuthorizationHeader();
+                String header = authorizationHeader(supplied);
+                if (header != null) {
+                    reference = this.secretStore.store(secretOf, header);
+                    supplied = withAuthorizationHeader(supplied, reference);
+                }
+            }
             SsfStreamConfiguration configuration = configuration(stream.streamId(), receiver, supplied);
             checkOtherStreams(receiver, configuration, false);
             // the event types it asks for now and did not ask for before are the ones it
@@ -232,8 +295,18 @@ public class DefaultSsfStreamService
                 .build();
             this.streamStore.save(changed);
         }
+        catch (RuntimeException ex) {
+            // the stream stays as it was, with the secret it had
+            if (reference != null && !reference.equals(replaced)) {
+                forget(secretOf, reference);
+            }
+            throw ex;
+        }
         finally {
             unlockStreams(changing);
+        }
+        if (replaced != null && !replaced.equals(reference)) {
+            forget(secretOf, replaced);
         }
         logger.info((merge ? "Updated" : "Replaced") + " stream " + changed.streamId());
         this.dispatcher.streamChanged(changed);
@@ -300,6 +373,7 @@ public class DefaultSsfStreamService
             }
         }
         this.subjectStore.clear(this.settings.issuer(), stream.streamId());
+        forget(secretOf(stream), stream.pushAuthorizationHeader());
         logger.info("Deleted stream " + stream.streamId() + " of receiver " + receiver);
     }
 
@@ -827,6 +901,8 @@ public class DefaultSsfStreamService
 
         private SsfPushEndpointPolicy pushEndpointPolicy = SsfPushEndpointPolicy.standard();
 
+        private SsfSecretStore secretStore = SsfSecretStore.plain();
+
         private Consumer<SsfEventStream> verificationListener = (stream) -> {
         };
 
@@ -899,6 +975,16 @@ public class DefaultSsfStreamService
         public Builder inactivityTimeoutSeen(Consumer<Duration> inactivityTimeoutSeen) {
             SsfAssert.notNull(inactivityTimeoutSeen, "inactivityTimeoutSeen must not be null");
             this.inactivityTimeoutSeen = inactivityTimeoutSeen;
+            return this;
+        }
+
+        /**
+         * @param secretStore where the header a receiver wants on its pushes is kept,
+         * {@link SsfSecretStore#plain()} by default: with the stream
+         */
+        public Builder secretStore(SsfSecretStore secretStore) {
+            SsfAssert.notNull(secretStore, "secretStore must not be null");
+            this.secretStore = secretStore;
             return this;
         }
 
