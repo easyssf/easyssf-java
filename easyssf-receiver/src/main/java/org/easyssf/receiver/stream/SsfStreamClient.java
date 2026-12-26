@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
@@ -34,7 +35,8 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  */
 public class SsfStreamClient {
 
-    private static final List<String> ERROR_MEMBERS = List.of("err", "error", "description", "error_description");
+    private static final List<String> ERROR_MEMBERS = List.of(SsfDeliveryProtocol.ERR, "error",
+            SsfDeliveryProtocol.DESCRIPTION, "error_description");
 
     private static final int MAX_ERROR_LENGTH = 300;
 

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.event.SsfEventHandlingException;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
@@ -224,9 +225,9 @@ public class SsfPushHandler {
 
     private static SsfPushResponse error(int status, String errorCode, String description) {
         Map<String, Object> error = new LinkedHashMap<>();
-        error.put("err", errorCode);
+        error.put(SsfDeliveryProtocol.ERR, errorCode);
         if (description != null) {
-            error.put("description", description);
+            error.put(SsfDeliveryProtocol.DESCRIPTION, description);
         }
         return new SsfPushResponse(status, JSONObjectUtils.toJSONString(error));
     }

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.support.SsfAssert;
 
 import com.nimbusds.jose.JOSEException;
@@ -48,7 +49,7 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
     /**
      * The {@code typ} header of a SET (RFC 8417, section 2.3).
      */
-    public static final String SECEVENT_JWT_TYPE = "secevent+jwt";
+    public static final String SECEVENT_JWT_TYPE = SsfDeliveryProtocol.SET_JWT_TYPE;
 
     /** the key that signs and the keys that are published, replaced as a whole */
     private volatile Keys keys;

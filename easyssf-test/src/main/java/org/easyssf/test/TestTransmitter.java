@@ -29,6 +29,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfUnicode;
 
@@ -480,24 +481,24 @@ public final class TestTransmitter implements AutoCloseable {
         this.lastPollRequest = Map.copyOf(request);
         this.queueLock.lock();
         try {
-            if (request.get("ack") instanceof List<?> acks) {
+            if (request.get(SsfDeliveryProtocol.ACK) instanceof List<?> acks) {
                 acks.forEach((jti) -> {
                     if (this.queuedSets.remove(jti) != null) {
                         this.acknowledgedSets.add((String) jti);
                     }
                 });
             }
-            if (request.get("setErrs") instanceof Map<?, ?> errors) {
+            if (request.get(SsfDeliveryProtocol.SET_ERRS) instanceof Map<?, ?> errors) {
                 ((Map<String, Object>) errors).forEach((jti, error) -> {
                     this.queuedSets.remove(jti);
                     this.reportedErrors.put(jti, error);
                 });
             }
-            int maxEvents = ((Number) request.getOrDefault("maxEvents", 10)).intValue();
+            int maxEvents = ((Number) request.getOrDefault(SsfDeliveryProtocol.MAX_EVENTS, 10)).intValue();
             // a long poll (returnImmediately false or absent, RFC 8936 section 2.5) is
             // held until a
             // SET is queued or the hold time elapses
-            if (!Boolean.TRUE.equals(request.get("returnImmediately")) && maxEvents > 0) {
+            if (!Boolean.TRUE.equals(request.get(SsfDeliveryProtocol.RETURN_IMMEDIATELY)) && maxEvents > 0) {
                 long remaining = this.longPollHold.toNanos();
                 while (this.queuedSets.isEmpty() && remaining > 0) {
                     remaining = this.setQueued.awaitNanos(remaining);
@@ -508,7 +509,8 @@ public final class TestTransmitter implements AutoCloseable {
                 .stream()
                 .limit(maxEvents)
                 .forEach((set) -> sets.put(set.getKey(), set.getValue()));
-            return Map.of("sets", sets, "moreAvailable", this.queuedSets.size() > sets.size());
+            return Map.of(SsfDeliveryProtocol.SETS, sets, SsfDeliveryProtocol.MORE_AVAILABLE,
+                    this.queuedSets.size() > sets.size());
         }
         finally {
             this.queueLock.unlock();
@@ -946,7 +948,7 @@ public final class TestTransmitter implements AutoCloseable {
     }
 
     public String signSet(JWTClaimsSet claims) {
-        return sign(this.key, new JOSEObjectType("secevent+jwt"), claims);
+        return sign(this.key, new JOSEObjectType(SsfDeliveryProtocol.SET_JWT_TYPE), claims);
     }
 
     /**
@@ -957,7 +959,8 @@ public final class TestTransmitter implements AutoCloseable {
      */
     public String signSet(String claimsJson) {
         try {
-            JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256).type(new JOSEObjectType("secevent+jwt"))
+            JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256)
+                .type(new JOSEObjectType(SsfDeliveryProtocol.SET_JWT_TYPE))
                 .keyID(this.key.getKeyID())
                 .build();
             JWSObject set = new JWSObject(header, new Payload(claimsJson));

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamRequestException;
@@ -405,8 +406,8 @@ public class SsfTransmitterEndpoints {
 
     private static SsfEndpointResponse error(int status, String code, String description) {
         Map<String, Object> error = new LinkedHashMap<>();
-        error.put("err", code);
-        error.put("description", description);
+        error.put(SsfDeliveryProtocol.ERR, code);
+        error.put(SsfDeliveryProtocol.DESCRIPTION, description);
         return json(status, error);
     }
 

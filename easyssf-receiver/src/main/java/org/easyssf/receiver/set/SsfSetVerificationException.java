@@ -1,18 +1,20 @@
 package org.easyssf.receiver.set;
 
+import org.easyssf.core.SsfDeliveryProtocol;
+
 /**
  * Thrown when a SET is rejected. Carries the error code reported to the transmitter (RFC
  * 8935, section 2.4).
  */
 public class SsfSetVerificationException extends RuntimeException {
 
-    public static final String INVALID_REQUEST = "invalid_request";
+    public static final String INVALID_REQUEST = SsfDeliveryProtocol.INVALID_REQUEST;
 
-    public static final String INVALID_KEY = "invalid_key";
+    public static final String INVALID_KEY = SsfDeliveryProtocol.INVALID_KEY;
 
-    public static final String INVALID_ISSUER = "invalid_issuer";
+    public static final String INVALID_ISSUER = SsfDeliveryProtocol.INVALID_ISSUER;
 
-    public static final String INVALID_AUDIENCE = "invalid_audience";
+    public static final String INVALID_AUDIENCE = SsfDeliveryProtocol.INVALID_AUDIENCE;
 
     /**
      * The state of a verification event is not the expected one (SSF 1.0, section

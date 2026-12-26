@@ -95,6 +95,12 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfDeliveryProtocol` in `easyssf-core` holds the names of the delivery methods as constants: the
+  media type and the `typ` of a SET, the members of a poll request and response (RFC 8936), the
+  members of an error and the error codes (RFC 8935). The receiver, the transmitter and
+  `TestTransmitter` write them from there; the constants that existed
+  (`SsfSetVerificationException.INVALID_REQUEST` and the others, `SECEVENT_JWT_TYPE`) stay and
+  have the same values.
 - `SsfEventFamily` (SSF, CAEP, RISC, SCIM) and, on `SsfEventTypes`, `familyOf(aliasOrUri)`,
   `eventTypes(family)` and `eventTypes()`, the event types a stream can deliver, in the order of
   their specifications.

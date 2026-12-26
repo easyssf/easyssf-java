@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
@@ -780,7 +781,7 @@ public class SsfPoller {
                 // more is only asked for after progress: SETs that were neither
                 // acknowledged nor reported come back with the next request (RFC 8936,
                 // section 2.4), which would fetch the same ones again
-                moreAvailable = Boolean.TRUE.equals(response.get("moreAvailable")) && settledNow > 0;
+                moreAvailable = Boolean.TRUE.equals(response.get(SsfDeliveryProtocol.MORE_AVAILABLE)) && settledNow > 0;
             }
             if (!hold && pendingAckCount(key) > 0) {
                 // acknowledge right away instead of with the next poll; a long poll sends
@@ -905,9 +906,9 @@ public class SsfPoller {
         for (SsfPendingAck ack : Stream.concat(unstored.stream(), pending.stream()).toList()) {
             if (ack.isError()) {
                 Map<String, Object> error = new LinkedHashMap<>();
-                error.put("err", ack.errorCode());
+                error.put(SsfDeliveryProtocol.ERR, ack.errorCode());
                 if (ack.errorDescription() != null) {
-                    error.put("description", ack.errorDescription());
+                    error.put(SsfDeliveryProtocol.DESCRIPTION, ack.errorDescription());
                 }
                 errors.put(ack.jti(), error);
             }
@@ -916,13 +917,13 @@ public class SsfPoller {
             }
         }
         Map<String, Object> request = new LinkedHashMap<>();
-        request.put("maxEvents", maxEvents);
-        request.put("returnImmediately", returnImmediately);
+        request.put(SsfDeliveryProtocol.MAX_EVENTS, maxEvents);
+        request.put(SsfDeliveryProtocol.RETURN_IMMEDIATELY, returnImmediately);
         if (!acks.isEmpty()) {
-            request.put("ack", acks);
+            request.put(SsfDeliveryProtocol.ACK, acks);
         }
         if (!errors.isEmpty()) {
-            request.put("setErrs", errors);
+            request.put(SsfDeliveryProtocol.SET_ERRS, errors);
         }
         long started = System.nanoTime();
         SsfHttpResponse httpResponse;
@@ -987,7 +988,7 @@ public class SsfPoller {
                 throw new IllegalStateException("the response is not a JSON object (RFC 8936, section 2.3)");
             }
         }
-        if (empty || !response.containsKey("sets")) {
+        if (empty || !response.containsKey(SsfDeliveryProtocol.SETS)) {
             if (!this.allowEmptyResponse) {
                 throw new IllegalStateException(empty ? "the response has no body (RFC 8936, section 2.3)"
                         : "the response has no 'sets' member (RFC 8936, section 2.3)");
@@ -999,7 +1000,7 @@ public class SsfPoller {
             }
             return empty ? Map.of() : response;
         }
-        if (!(response.get("sets") instanceof Map<?, ?>)) {
+        if (!(response.get(SsfDeliveryProtocol.SETS) instanceof Map<?, ?>)) {
             throw new IllegalStateException(
                     "the 'sets' member of the response is not a JSON object (RFC 8936, " + "section 2.3)");
         }
@@ -1110,7 +1111,8 @@ public class SsfPoller {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> sets(Map<String, Object> response) {
-        return (response.get("sets") instanceof Map<?, ?> sets) ? (Map<String, Object>) sets : Map.of();
+        return (response.get(SsfDeliveryProtocol.SETS) instanceof Map<?, ?> sets) ? (Map<String, Object>) sets
+                : Map.of();
     }
 
     /**

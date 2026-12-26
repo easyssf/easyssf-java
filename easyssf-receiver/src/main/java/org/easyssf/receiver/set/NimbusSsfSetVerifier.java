@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
@@ -59,7 +60,7 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     /**
      * The media type a SET must be explicitly typed with (RFC 8417, section 2.3).
      */
-    public static final String SECEVENT_JWT_TYPE = "secevent+jwt";
+    public static final String SECEVENT_JWT_TYPE = SsfDeliveryProtocol.SET_JWT_TYPE;
 
     /**
      * The JWS algorithms a SET may be signed with unless {@link #setAcceptedAlgorithms

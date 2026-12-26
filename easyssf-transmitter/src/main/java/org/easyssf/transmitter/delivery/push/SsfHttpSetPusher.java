@@ -10,6 +10,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
@@ -32,7 +33,7 @@ public class SsfHttpSetPusher implements SsfSetPusher {
     /**
      * The media type of a pushed SET (RFC 8935, section 2.1).
      */
-    public static final String CONTENT_TYPE = "application/secevent+jwt";
+    public static final String CONTENT_TYPE = SsfDeliveryProtocol.SET_MEDIA_TYPE;
 
     private static final Duration MAX_RETRY_AFTER = Duration.ofDays(1);
 
@@ -77,8 +78,10 @@ public class SsfHttpSetPusher implements SsfSetPusher {
             if (status == 400) {
                 Map<String, Object> error = parse(response.body());
                 return new Result(Outcome.REFUSED, status,
-                        (error.get("err") instanceof String err) ? err : "invalid_request",
-                        (error.get("description") instanceof String description) ? description : null);
+                        (error.get(SsfDeliveryProtocol.ERR) instanceof String err) ? err
+                                : SsfDeliveryProtocol.INVALID_REQUEST,
+                        (error.get(SsfDeliveryProtocol.DESCRIPTION) instanceof String description) ? description
+                                : null);
             }
             return new Result(Outcome.FAILED, status, "HTTP " + status, null, retryAfter(response));
         }

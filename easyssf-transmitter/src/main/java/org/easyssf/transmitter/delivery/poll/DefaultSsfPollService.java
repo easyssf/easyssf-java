@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
@@ -77,14 +78,14 @@ public class DefaultSsfPollService implements SsfPollService {
         }
         SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, this.settings.issuer(), stream.streamId());
         Map<String, Object> poll = (request != null) ? request : Map.of();
-        List<String> acknowledged = strings(poll.get("ack"), "ack");
+        List<String> acknowledged = strings(poll.get(SsfDeliveryProtocol.ACK), SsfDeliveryProtocol.ACK);
         int settled = 0;
         int rejected = 0;
         if (!acknowledged.isEmpty()) {
             settled = this.outboxStore.acknowledge(owner, acknowledged).size();
         }
-        if (poll.get("setErrs") != null) {
-            if (!(poll.get("setErrs") instanceof Map<?, ?> errors)) {
+        if (poll.get(SsfDeliveryProtocol.SET_ERRS) != null) {
+            if (!(poll.get(SsfDeliveryProtocol.SET_ERRS) instanceof Map<?, ?> errors)) {
                 throw new SsfTransmitterException(Reason.INVALID_REQUEST, "setErrs must be an object");
             }
             // the receiver would report the same error for the same SET again
@@ -96,8 +97,8 @@ public class DefaultSsfPollService implements SsfPollService {
                     + " reported an error for SET " + jti + ": " + reasons.get(jti) + "; it is not sent again"));
         }
         int maxEvents = this.settings.maxPollEvents();
-        if (poll.get("maxEvents") != null) {
-            if (!(poll.get("maxEvents") instanceof Number number) || number.intValue() < 0) {
+        if (poll.get(SsfDeliveryProtocol.MAX_EVENTS) != null) {
+            if (!(poll.get(SsfDeliveryProtocol.MAX_EVENTS) instanceof Number number) || number.intValue() < 0) {
                 throw new SsfTransmitterException(Reason.INVALID_REQUEST, "maxEvents must not be negative");
             }
             maxEvents = Math.min(number.intValue(), this.settings.maxPollEvents());
@@ -113,8 +114,8 @@ public class DefaultSsfPollService implements SsfPollService {
             .forEach((entry) -> sets.put(entry.correlationId(), entry.payload()));
         this.metrics.polled(this.settings.issuer(), stream.receiver(), sets.size(), settled, rejected);
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("sets", sets);
-        response.put("moreAvailable",
+        response.put(SsfDeliveryProtocol.SETS, sets);
+        response.put(SsfDeliveryProtocol.MORE_AVAILABLE,
                 stream.isEnabled() && this.outboxStore.count(owner, SsfOutboxStatus.PENDING) > sets.size());
         return response;
     }
