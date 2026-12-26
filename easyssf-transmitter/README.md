@@ -532,9 +532,10 @@ is handed a SET it had before, which a transmitter may do (RFC 8935, section 2) 
 tells by the `jti`. A stream that has the SET is passed over
 by the second call: nothing is signed for it, and it counts in `easyssf.transmitter.events.suppressed`
 with the reason `duplicate`, not in `easyssf.transmitter.events` again. Only two calls at the very
-same moment both sign, and the outbox keeps one of the two. An `SsfSetDelivery` that is no outbox
-says whether it has a SET with `hasTaken(stream, jti)`; one that does not remember is handed the
-SET again. A stream that is created between the two calls gets the SET with the second.
+same moment both sign; the outbox keeps one of the two and the other counts as `duplicate` all the
+same. An `SsfSetDelivery` that is no outbox
+says whether it has a SET with `hasTaken(stream, jti)`, and whether it took one with what `deliver`
+returns; one that does not remember is handed the SET again. A stream that is created between the two calls gets the SET with the second.
 The `jti` is the SHA-256 of the three in hexadecimal and tells nothing of the key.
 
 ## Administering streams
@@ -567,8 +568,8 @@ told of three things and knows no tracing library:
 | Method | When | What a tracer makes of it |
 |---|---|---|
 | `publish(publication, action)` | around `publish`: finding the streams, signing and queueing | a span |
-| `queued(set)` | for each SET, on the publishing thread | a span of kind producer; it returns its trace context as a small map (`traceparent`, `tracestate`) |
-| `push(set, carried, action, outcome)` | around each push, on the pushing thread | a span of kind consumer, with what `queued` returned as its parent |
+| `queued(set, store)` | around the queueing of each SET, on the publishing thread | a span of kind producer; it hands `store` its trace context as a small map (`traceparent`, `tracestate`) and learns whether the SET was queued or the stream had it already (`outcome` `queued` or `duplicate`) |
+| `push(set, carried, action, outcome)` | around each push, on the pushing thread | a span of kind consumer, with what `queued` handed on as its parent |
 
 The transmitter keeps the map with the SET (`{"trace":{...}}` in `EASYSSF_OUTBOX.METADATA`) and hands
 it back with every push, so a push that is retried an hour later on another node belongs to the

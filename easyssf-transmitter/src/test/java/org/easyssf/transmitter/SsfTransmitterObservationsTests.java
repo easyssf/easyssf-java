@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.easyssf.core.caep.SsfCaepEvent;
@@ -208,7 +209,7 @@ class SsfTransmitterObservationsTests {
             assertThat(received.get(0)).containsEntry("traceparent", "span-2")
                 .containsEntry("Authorization", "Bearer s3cret");
             assertThat(this.tracer.spans).containsExactly(
-                    "easyssf.transmitter.enqueue [event=CaepSessionRevoked, receiver=acme]",
+                    "easyssf.transmitter.enqueue [event=CaepSessionRevoked, outcome=queued, receiver=acme]",
                     "easyssf.transmitter.send [event=CaepSessionRevoked, receiver=acme]",
                     "easyssf.transmitter.deliver [event=CaepSessionRevoked, outcome=delivered, receiver=acme]"
                             + " parent=span-1",
@@ -258,7 +259,7 @@ class SsfTransmitterObservationsTests {
             transmitter.publish(REVOKED, USER);
         }
         // the SET is queued with what links it, and its first push failed
-        String queued = "easyssf.transmitter.enqueue [event=CaepSessionRevoked, receiver=acme]";
+        String queued = "easyssf.transmitter.enqueue [event=CaepSessionRevoked, outcome=queued, receiver=acme]";
         String failed = "easyssf.transmitter.deliver [event=CaepSessionRevoked, outcome=retry, receiver=acme]"
                 + " parent=span-1";
         assertThat(this.tracer.spans).containsExactly(queued, failed,
@@ -296,9 +297,9 @@ class SsfTransmitterObservationsTests {
             }
 
             @Override
-            public Map<String, String> queued(QueuedSet set) {
+            public boolean queued(QueuedSet set, Predicate<Map<String, String>> store) {
                 told.add("queued for " + set.receiver());
-                return Map.of("traceparent", "00-" + set.jti());
+                return store.test(Map.of("traceparent", "00-" + set.jti()));
             }
 
             @Override

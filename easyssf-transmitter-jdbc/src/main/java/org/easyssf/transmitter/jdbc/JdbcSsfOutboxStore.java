@@ -105,13 +105,12 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public SsfOutboxEntry enqueue(SsfOutboxEntry entry) {
+    public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
         SsfAssert.notNull(entry, "entry must not be null");
         SsfAssert.isTrue(entry.status().isQueued(), "an entry is queued as PENDING or HELD");
         String dedupKey = dedupKey(entry.ownedBy(), entry.correlationId());
-        Optional<SsfOutboxEntry> existing = findByDedupKey(dedupKey);
-        if (existing.isPresent()) {
-            return existing.get();
+        if (findByDedupKey(dedupKey).isPresent()) {
+            return Optional.empty();
         }
         long now = now();
         String id = newId(now);
@@ -129,8 +128,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             inserted = 0;
         }
         // another node was faster with the same entry: theirs is the one
-        return (inserted == 1) ? find(id).orElseThrow() : findByDedupKey(dedupKey)
-            .orElseThrow(() -> new SsfJdbcException("The entry was neither stored nor is it there", null, null));
+        return (inserted == 1) ? Optional.of(find(id).orElseThrow()) : Optional.empty();
     }
 
     @Override

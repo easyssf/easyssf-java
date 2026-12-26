@@ -339,8 +339,14 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                     + stream.streamId() + " is " + encoded.length() + " bytes, more than the " + this.maxSetSize
                     + " a SET of this transmitter may be (maxSetSize)");
         }
-        this.delivery.deliver(stream, token.jti(), eventType, encoded, delay);
-        this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
+        if (this.delivery.deliver(stream, token.jti(), eventType, encoded, delay)) {
+            this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
+        }
+        else {
+            // published at the same moment under the same key: the stream has the SET
+            this.metrics.eventSuppressed(this.issuer, stream.receiver(),
+                    SsfTransmitterMetrics.SuppressReason.DUPLICATE);
+        }
         return token.jti();
     }
 

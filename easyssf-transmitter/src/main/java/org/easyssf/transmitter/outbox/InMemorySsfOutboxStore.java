@@ -67,7 +67,7 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public SsfOutboxEntry enqueue(SsfOutboxEntry entry) {
+    public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
         SsfAssert.notNull(entry, "entry must not be null");
         SsfAssert.isTrue(entry.status().isQueued(), "an entry is queued as PENDING or HELD");
         this.lock.lock();
@@ -75,7 +75,7 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
             Key key = Key.of(entry.ownedBy(), entry.correlationId());
             String existing = this.byCorrelationId.get(key);
             if (existing != null) {
-                return this.entries.get(existing);
+                return Optional.empty();
             }
             Instant now = this.clock.instant();
             SsfOutboxEntry stored = entry.toBuilder()
@@ -91,7 +91,7 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
                 .build();
             this.entries.put(stored.id(), stored);
             this.byCorrelationId.put(key, stored.id());
-            return stored;
+            return Optional.of(stored);
         }
         finally {
             this.lock.unlock();

@@ -2,6 +2,7 @@ package org.easyssf.transmitter.observation;
 
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.easyssf.core.support.SsfAssert;
@@ -97,11 +98,15 @@ public interface SsfTransmitterObservations {
      * if the event was published by the application: a SET about a stream itself, such as
      * a verification event, is queued without.
      * @param set the SET
-     * @return what a push of the SET is linked to this moment by, kept with the SET;
-     * empty if nothing is traced. Names and values are short strings, as HTTP headers are
+     * @param store queues the SET and is run exactly once on the calling thread. It is
+     * handed what a push of the SET is linked to this moment by, which is kept with the
+     * SET: empty if nothing is traced, names and values short strings, as HTTP headers
+     * are. It says whether the SET was queued: not if its stream had it already, as it
+     * has when an event is published twice at the same moment under one idempotency key
+     * @return what {@code store} returned; what it throws is thrown on
      */
-    default Map<String, String> queued(QueuedSet set) {
-        return Map.of();
+    default boolean queued(QueuedSet set, Predicate<Map<String, String>> store) {
+        return store.test(Map.of());
     }
 
     /**

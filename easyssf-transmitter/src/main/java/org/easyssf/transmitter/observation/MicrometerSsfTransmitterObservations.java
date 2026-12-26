@@ -3,6 +3,7 @@ package org.easyssf.transmitter.observation;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.easyssf.core.event.SsfEventTypes;
@@ -80,17 +81,30 @@ public class MicrometerSsfTransmitterObservations implements SsfTransmitterObser
     }
 
     @Override
-    public Map<String, String> queued(QueuedSet set) {
+    public boolean queued(QueuedSet set, Predicate<Map<String, String>> store) {
         if (this.registry.isNoop()) {
-            return Map.of();
+            return store.test(Map.of());
         }
         Map<String, String> carried = new LinkedHashMap<>();
         SenderContext<Map<String, String>> context = new SenderContext<>(Map::put, Kind.PRODUCER);
         context.setCarrier(carried);
         context.setRemoteServiceName(set.receiver());
-        // a moment, not a stretch of time: the propagation writes when it starts
-        of(Observation.createNotStarted(ENQUEUE, () -> context, this.registry), "ssf enqueue", set).start().stop();
-        return carried;
+        // the propagation writes when the observation starts
+        Observation observation = of(Observation.createNotStarted(ENQUEUE, () -> context, this.registry), "ssf enqueue",
+                set)
+            .start();
+        try {
+            boolean queued = store.test(carried);
+            observation.lowCardinalityKeyValue("outcome", queued ? "queued" : "duplicate");
+            return queued;
+        }
+        catch (RuntimeException ex) {
+            observation.error(ex);
+            throw ex;
+        }
+        finally {
+            observation.stop();
+        }
     }
 
     @Override

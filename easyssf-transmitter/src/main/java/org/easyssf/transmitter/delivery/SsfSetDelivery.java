@@ -40,8 +40,11 @@ public interface SsfSetDelivery extends AutoCloseable {
      * @param jti the {@code jti} of the SET, by which a receiver acknowledges it
      * @param eventType the event type of the SET, as a URI
      * @param encodedSet the SET in JWS compact serialization
+     * @return whether the SET was taken: {@code false} if the stream had a SET with this
+     * {@code jti} already, as it has when the same event is published twice at the same
+     * moment under one idempotency key. A delivery that cannot tell says {@code true}
      */
-    void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet);
+    boolean deliver(SsfEventStream stream, String jti, String eventType, String encodedSet);
 
     /**
      * Takes a SET for a stream that is to be pushed a little later: the verification
@@ -52,8 +55,8 @@ public interface SsfSetDelivery extends AutoCloseable {
      * not at all
      * @see #deliver(SsfEventStream, String, String, String)
      */
-    default void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet, Duration delay) {
-        deliver(stream, jti, eventType, encodedSet);
+    default boolean deliver(SsfEventStream stream, String jti, String eventType, String encodedSet, Duration delay) {
+        return deliver(stream, jti, eventType, encodedSet);
     }
 
     /**
@@ -108,14 +111,14 @@ public interface SsfSetDelivery extends AutoCloseable {
         return new SsfSetDelivery() {
 
             @Override
-            public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
-                (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet);
+            public boolean deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
+                return (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet);
             }
 
             @Override
-            public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet,
+            public boolean deliver(SsfEventStream stream, String jti, String eventType, String encodedSet,
                     Duration delay) {
-                (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet, delay);
+                return (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet, delay);
             }
 
             @Override

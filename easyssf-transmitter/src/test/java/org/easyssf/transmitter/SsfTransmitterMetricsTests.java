@@ -4,6 +4,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.easyssf.core.caep.SsfCaepEvent;
@@ -16,11 +17,14 @@ import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Result;
 import org.easyssf.transmitter.metrics.MicrometerSsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
+import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
+import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.junit.jupiter.api.AfterEach;
@@ -127,6 +131,31 @@ class SsfTransmitterMetricsTests {
         assertThatIllegalArgumentException().isThrownBy(() -> transmitter.publish("CaepSessionRevoked", USER, large));
         assertThat(count("events.suppressed", "receiver", "acme", "reason", "too_large")).isEqualTo(1);
         assertThat(this.registry.find("easyssf.transmitter.events").counter()).isNull();
+    }
+
+    @Test
+    void eventPublishedTwiceAtTheSameMomentUnderItsKeyIsCountedOnce() {
+        // an outbox that is asked before the other publish stored its SET: it has none
+        SsfOutboxStore outbox = new InMemorySsfOutboxStore(this.clock) {
+            @Override
+            public Optional<SsfOutboxEntry> find(SsfOutboxOwner owner, String correlationId) {
+                return Optional.empty();
+            }
+        };
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .metrics(this.metrics)
+            .outboxStore(outbox)
+            .clock(this.clock)
+            .pusher(this.pusher)
+            .pushExecutor(Runnable::run)
+            .build();
+        this.transmitter.streamManagementService()
+            .createStream("acme", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+        List<String> first = this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "logout-1");
+        List<String> second = this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "logout-1");
+        assertThat(second).isEqualTo(first).hasSize(1);
+        assertThat(count("events", "receiver", "acme", "event", "CaepSessionRevoked")).isEqualTo(1);
+        assertThat(count("events.suppressed", "receiver", "acme", "reason", "duplicate")).isEqualTo(1);
     }
 
     @Test

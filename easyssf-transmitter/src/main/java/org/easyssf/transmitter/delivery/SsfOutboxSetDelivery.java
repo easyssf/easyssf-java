@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.util.Collection;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -172,8 +171,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     }
 
     @Override
-    public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
-        deliver(stream, jti, eventType, encodedSet, null);
+    public boolean deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
+        return deliver(stream, jti, eventType, encodedSet, null);
     }
 
     /**
@@ -182,25 +181,38 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
      * this node is gone by then. A receiver that polls gets it at once.
      */
     @Override
-    public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet, Duration delay) {
+    public boolean deliver(SsfEventStream stream, String jti, String eventType, String encodedSet, Duration delay) {
         SsfAssert.notNull(stream, "stream must not be null");
-        boolean delayed = delay != null && delay.isPositive() && stream.isPush();
-        // the event that tells of a status goes out whatever the status is (SSF 1.0,
-        // section 8.1.5), and a verification event unless the transmitter holds it
-        // back; anything else waits for a paused stream to be enabled
-        boolean due = stream.isEnabled() || this.statusIndependentEventTypes.apply(stream).contains(eventType);
-        // what a tracer wants kept with the SET, to link its push to this moment
-        Map<String, String> carried = this.observations.queued(new SsfTransmitterObservations.QueuedSet(stream.issuer(),
-                stream.receiver(), stream.streamId(), jti, eventType));
-        this.store.enqueue(SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
+        boolean due = isDue(stream, eventType);
+        Duration wait = (stream.isPush() && delay != null && delay.isPositive()) ? delay : Duration.ZERO;
+
+        SsfOutboxEntry.Builder entry = SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
             .container(stream.receiver())
-            .metadata(SsfPushDeliveryHandler.metadata(carried))
             .status(due ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
-            .nextAttemptAt(delayed ? this.clock.instant().plus(delay) : null)
-            .build());
-        if (stream.isPush() && due) {
-            wake(delayed ? delay : Duration.ZERO);
+            .nextAttemptAt(wait.isPositive() ? this.clock.instant().plus(wait) : null);
+
+        // a tracer hands over what it wants kept with the SET, to link its push to this
+        // moment, and hears whether the SET was queued or the stream had it already
+        var set = new SsfTransmitterObservations.QueuedSet(stream.issuer(), stream.receiver(), stream.streamId(), jti,
+                eventType);
+        boolean queued = this.observations.queued(set, carried -> {
+            var deliveryEntry = entry.metadata(SsfPushDeliveryHandler.metadata(carried)).build();
+            return this.store.enqueueIfAbsent(deliveryEntry).isPresent();
+        });
+
+        if (queued && due && stream.isPush()) {
+            wake(wait);
         }
+        return queued;
+    }
+
+    /**
+     * Whether a SET goes out now: the event that tells of a status does whatever the
+     * status is (SSF 1.0, section 8.1.5), and a verification event unless the transmitter
+     * holds it back; anything else waits for a paused stream to be enabled.
+     */
+    private boolean isDue(SsfEventStream stream, String eventType) {
+        return stream.isEnabled() || this.statusIndependentEventTypes.apply(stream).contains(eventType);
     }
 
     @Override

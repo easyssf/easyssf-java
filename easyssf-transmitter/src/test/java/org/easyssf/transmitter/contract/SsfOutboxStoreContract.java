@@ -101,6 +101,24 @@ public abstract class SsfOutboxStoreContract {
     }
 
     @Test
+    public void storeSaysWhetherItQueuedAnEntryOrHadIt() {
+        SsfOutboxEntry entry = SsfOutboxEntry.builder(ALICE, "a1", "urn:example:event", "set-a1")
+            .container("stream-of-" + ALICE.name())
+            .build();
+        // the second is not stored, whatever it holds
+        SsfOutboxEntry other = SsfOutboxEntry.builder(ALICE, "a1", "urn:example:event", "another-set")
+            .container("stream-of-" + ALICE.name())
+            .build();
+        SsfOutboxEntry stored = this.store.enqueueIfAbsent(entry).orElseThrow();
+        assertThat(stored.id()).isNotNull();
+        assertThat(this.store.enqueueIfAbsent(other)).isEmpty();
+        assertThat(this.store.find(ALICE, "a1").orElseThrow().payload()).isEqualTo("set-a1");
+        assertThat(this.store.enqueueIfAbsent(SsfOutboxEntry.builder(BOB, "a1", "urn:example:event", "set-a1")
+            .container("stream-of-" + BOB.name())
+            .build())).isPresent();
+    }
+
+    @Test
     public void entryIsFoundByItsOwnerAndCorrelationIdWhateverItsKindAndStatus() {
         SsfOutboxEntry entry = enqueue(ALICE, "a1");
         assertThat(this.store.find(ALICE, "a1")).contains(entry);

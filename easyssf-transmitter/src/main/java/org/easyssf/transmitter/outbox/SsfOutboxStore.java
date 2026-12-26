@@ -44,7 +44,20 @@ public interface SsfOutboxStore {
      * @return the entry as it is stored, with its identifier; the one that existed
      * already if there was one
      */
-    SsfOutboxEntry enqueue(SsfOutboxEntry entry);
+    default SsfOutboxEntry enqueue(SsfOutboxEntry entry) {
+        return enqueueIfAbsent(entry).orElseGet(() -> find(entry.ownedBy(), entry.correlationId())
+            .orElseThrow(() -> new IllegalStateException("The entry was neither stored nor is it there")));
+    }
+
+    /**
+     * Queues an entry and says whether it did, see {@link #enqueue(SsfOutboxEntry)}: of
+     * two callers that queue the same entry at the same moment one is told that it did.
+     * @param entry the entry, {@link SsfOutboxStatus#PENDING} or
+     * {@link SsfOutboxStatus#HELD}
+     * @return the entry as it is stored, with its identifier; empty if its owner had one
+     * with the same correlation identifier already, and nothing was stored
+     */
+    Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry);
 
     /**
      * @param owner the owner; its kind does not matter, as {@link #enqueue} takes an
