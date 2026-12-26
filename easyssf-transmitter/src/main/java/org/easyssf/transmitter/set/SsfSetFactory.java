@@ -155,7 +155,7 @@ public class SsfSetFactory {
         claims.put("jti", jti);
         claims.put("iat", iat.getEpochSecond());
         if (audience != null && !audience.isEmpty()) {
-            claims.put("aud", (audience.size() == 1) ? audience.get(0) : audience);
+            claims.put("aud", (audience.size() == 1) ? audience.getFirst() : audience);
         }
         // the drafts had no transaction identifier
         String transaction = sse ? null : txn;

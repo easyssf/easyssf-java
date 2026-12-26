@@ -2,6 +2,7 @@ package org.easyssf.transmitter.outbox;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,12 +81,12 @@ public interface SsfOutboxListener {
      * does not keep the others from being told
      */
     static SsfOutboxListener composite(SsfOutboxListener... listeners) {
-        List<SsfOutboxListener> all = List.of(listeners).stream().filter((listener) -> listener != NOOP).toList();
+        List<SsfOutboxListener> all = Stream.of(listeners).filter((listener) -> listener != NOOP).toList();
         if (all.isEmpty()) {
             return NOOP;
         }
         if (all.size() == 1) {
-            return all.get(0);
+            return all.getFirst();
         }
         return new SsfOutboxListener() {
 

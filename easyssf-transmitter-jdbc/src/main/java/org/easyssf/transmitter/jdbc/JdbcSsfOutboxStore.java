@@ -344,7 +344,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         SsfAssert.notNull(status, "status must not be null");
         return this.jdbc
             .query(this.sql.outboxCount(), (row) -> row.getLong(1), owner.kind(), ownerKey(owner), status.name())
-            .get(0);
+            .getFirst();
     }
 
     @Override
@@ -548,7 +548,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     private static <T> Optional<T> first(List<T> rows) {
-        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
     }
 
     private static SsfOutboxEntry entry(ResultSet row) throws SQLException {

@@ -46,7 +46,7 @@ public record SsfOutboxBackoff(
      * @return how long to wait before the next one
      */
     public Duration delayAfter(int attempts) {
-        return this.delays.get(Math.min(Math.max(attempts, 1), this.delays.size()) - 1);
+        return this.delays.get(Math.clamp(attempts, 1, this.delays.size()) - 1);
     }
 
     /**

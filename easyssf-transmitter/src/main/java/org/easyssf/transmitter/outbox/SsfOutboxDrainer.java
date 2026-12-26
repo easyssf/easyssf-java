@@ -306,7 +306,7 @@ public class SsfOutboxDrainer implements AutoCloseable {
             remaining -= heads.size();
             inParallel(heads.stream().map(List::of).toList(), (entries) -> {
                 if (deliver(entries, token, deadline, first, counters)) {
-                    tried.add(entries.get(0).ownedBy());
+                    tried.add(entries.getFirst().ownedBy());
                 }
             });
         }

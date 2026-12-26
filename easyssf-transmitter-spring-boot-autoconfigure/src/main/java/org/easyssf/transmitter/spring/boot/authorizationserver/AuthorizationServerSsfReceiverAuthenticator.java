@@ -99,7 +99,7 @@ public class AuthorizationServerSsfReceiverAuthenticator extends AccessTokenSsfR
         if (audience == null || audience.size() != 1) {
             return null;
         }
-        RegisteredClient client = this.clients.findByClientId(audience.get(0));
+        RegisteredClient client = this.clients.findByClientId(audience.getFirst());
         if (client == null) {
             return null;
         }
