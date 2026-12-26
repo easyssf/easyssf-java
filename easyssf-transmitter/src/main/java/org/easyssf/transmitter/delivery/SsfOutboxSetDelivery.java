@@ -68,9 +68,12 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         this.clock = builder.clock;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
-        this.pushDrainer = builder.pushDrainerEnabled
-                ? drainer(builder, builder.pushSettings, new SsfPushDeliveryHandler(builder.streamStore, pusher,
-                        builder.metrics, builder.statusIndependentEventTypes, builder.pushEndpointRefusal))
+        this.pushDrainer = builder.pushDrainerEnabled ? drainer(builder, builder.pushSettings,
+                SsfPushDeliveryHandler.builder(builder.streamStore, pusher)
+                    .metrics(builder.metrics)
+                    .statusIndependentEventTypes(builder.statusIndependentEventTypes)
+                    .pushEndpointRefusal(builder.pushEndpointRefusal)
+                    .build())
                 : null;
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
         this.afterCommit = builder.afterCommit;

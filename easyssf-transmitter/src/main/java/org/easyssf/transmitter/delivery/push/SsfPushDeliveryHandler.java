@@ -80,31 +80,95 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      */
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics,
             Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
-        this(streamStore, pusher, metrics, statusIndependentEventTypes, (stream) -> Optional.empty());
+        this(builder(streamStore, pusher).metrics(metrics).statusIndependentEventTypes(statusIndependentEventTypes));
     }
 
     /**
-     * @param pushEndpointRefusal why the transmitter does not push to the endpoint of a
-     * stream, empty if it does: what its
-     * {@link org.easyssf.transmitter.stream.SsfPushEndpointPolicy} says right before a
-     * push. The policy allowed the endpoint when the stream was created, but a host name
-     * may lead somewhere else by now, and the rules may have changed. It is asked on the
-     * thread that pushes, as it may look the host up. A SET for an endpoint that is
-     * refused is given up
+     * @param builder what the handler pushes with and by which rules, see
+     * {@link #builder(SsfStreamStore, SsfSetPusher)}
      */
-    public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics,
-            Function<SsfEventStream, Set<String>> statusIndependentEventTypes,
-            Function<SsfEventStream, Optional<String>> pushEndpointRefusal) {
-        SsfAssert.notNull(pushEndpointRefusal, "pushEndpointRefusal must not be null");
-        this.pushEndpointRefusal = pushEndpointRefusal;
-        SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
-        this.statusIndependentEventTypes = statusIndependentEventTypes;
-        SsfAssert.notNull(streamStore, "streamStore must not be null");
-        SsfAssert.notNull(pusher, "pusher must not be null");
-        SsfAssert.notNull(metrics, "metrics must not be null");
-        this.streamStore = streamStore;
-        this.pusher = pusher;
-        this.metrics = metrics;
+    protected SsfPushDeliveryHandler(Builder builder) {
+        SsfAssert.notNull(builder, "builder must not be null");
+        this.streamStore = builder.streamStore;
+        this.pusher = builder.pusher;
+        this.metrics = builder.metrics;
+        this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
+        this.pushEndpointRefusal = builder.pushEndpointRefusal;
+    }
+
+    /**
+     * @param streamStore where the streams are kept
+     * @param pusher sends a SET to a push endpoint
+     */
+    public static Builder builder(SsfStreamStore streamStore, SsfSetPusher pusher) {
+        return new Builder(streamStore, pusher);
+    }
+
+    /**
+     * Builds an {@link SsfPushDeliveryHandler}. What is not set is as the constructors
+     * have it: no metrics, the event types of
+     * {@link SsfTransmitterSettings#statusIndependentEventTypes(boolean)} without
+     * verification, and every endpoint is pushed to.
+     */
+    public static final class Builder {
+
+        private final SsfStreamStore streamStore;
+
+        private final SsfSetPusher pusher;
+
+        private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
+
+        private Function<SsfEventStream, Set<String>> statusIndependentEventTypes = constant(
+                SsfTransmitterSettings.statusIndependentEventTypes(false));
+
+        private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
+
+        private Builder(SsfStreamStore streamStore, SsfSetPusher pusher) {
+            SsfAssert.notNull(streamStore, "streamStore must not be null");
+            SsfAssert.notNull(pusher, "pusher must not be null");
+            this.streamStore = streamStore;
+            this.pusher = pusher;
+        }
+
+        /**
+         * @param metrics is told of every push and how long the receiver took
+         */
+        public Builder metrics(SsfTransmitterMetrics metrics) {
+            SsfAssert.notNull(metrics, "metrics must not be null");
+            this.metrics = metrics;
+            return this;
+        }
+
+        /**
+         * @param statusIndependentEventTypes the event types that are pushed to a stream
+         * also while it is paused or disabled, which the registration of its receiver may
+         * say; it is asked for a stream that is not enabled only
+         */
+        public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
+            SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
+            this.statusIndependentEventTypes = statusIndependentEventTypes;
+            return this;
+        }
+
+        /**
+         * @param pushEndpointRefusal why the transmitter does not push to the endpoint of
+         * a stream, empty if it does: what its
+         * {@link org.easyssf.transmitter.stream.SsfPushEndpointPolicy} says right before
+         * a push. The policy allowed the endpoint when the stream was created, but a host
+         * name may lead somewhere else by now, and the rules may have changed. It is
+         * asked on the thread that pushes, as it may look the host up. A SET for an
+         * endpoint that is refused is given up
+         */
+        public Builder pushEndpointRefusal(Function<SsfEventStream, Optional<String>> pushEndpointRefusal) {
+            SsfAssert.notNull(pushEndpointRefusal, "pushEndpointRefusal must not be null");
+            this.pushEndpointRefusal = pushEndpointRefusal;
+            return this;
+        }
+
+        public SsfPushDeliveryHandler build() {
+            return new SsfPushDeliveryHandler(this);
+        }
+
     }
 
     @Override
