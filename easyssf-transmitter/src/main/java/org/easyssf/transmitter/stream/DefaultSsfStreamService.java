@@ -146,7 +146,35 @@ public class DefaultSsfStreamService
         finally {
             unlockStreams(changing);
         }
+        if (verifiesAfterCreation(receiver)) {
+            verifyAfterCreation(stream);
+        }
         return stream.configuration();
+    }
+
+    private boolean verifiesAfterCreation(String receiver) {
+        return registration(receiver).flatMap(SsfReceiverRegistration::verifyStreamAfterCreation)
+            .orElseGet(this.settings::verifyStreamAfterCreation);
+    }
+
+    /**
+     * Sends a verification event to a stream that was just created, without a
+     * {@code state} as nobody asked for it (SSF 1.0, section 8.1.4.1). It is pushed a
+     * moment later, when the receiver has the answer that tells it the stream. The stream
+     * is there whether this works or not: a failure is logged and the receiver can ask
+     * for a verification itself.
+     */
+    private void verifyAfterCreation(SsfEventStream stream) {
+        try {
+            SsfStreamEvent verification = SsfStreamEvent.verification(null);
+            String jti = this.dispatcher.dispatch(stream, verification.eventType(),
+                    SsfSubjectIdentifiers.opaque(stream.streamId()), verification.payload(),
+                    this.settings.verifyStreamAfterCreationDelay());
+            logger.debug("SsfStreamVerification: queued for the new stream " + stream.streamId() + " jti=" + jti);
+        }
+        catch (RuntimeException ex) {
+            logger.warn("SsfStreamVerification: not sent to the new stream " + stream.streamId() + ": " + ex);
+        }
     }
 
     @Override

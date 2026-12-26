@@ -160,6 +160,8 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
         json.put("profile", registration.profile().name());
         registration.minVerificationInterval()
             .ifPresent((interval) -> json.put("min_verification_interval", interval.toSeconds()));
+        registration.verifyStreamAfterCreation()
+            .ifPresent((verify) -> json.put("verify_stream_after_creation", verify));
         json.put("attributes", registration.attributes());
         return json;
     }
@@ -176,6 +178,9 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
                 .profile(SsfProfile.valueOf((String) json.get("profile")));
             if (json.get("min_verification_interval") instanceof Number seconds) {
                 registration.minVerificationInterval(Duration.ofSeconds(seconds.longValue()));
+            }
+            if (json.get("verify_stream_after_creation") instanceof Boolean verify) {
+                registration.verifyStreamAfterCreation(verify);
             }
             if (json.get("events") != null) {
                 registration.events(strings(json.get("events")));

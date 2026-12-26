@@ -1,5 +1,7 @@
 package org.easyssf.transmitter.delivery;
 
+import java.time.Duration;
+
 import org.easyssf.transmitter.stream.SsfEventStream;
 
 /**
@@ -42,6 +44,19 @@ public interface SsfSetDelivery extends AutoCloseable {
     void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet);
 
     /**
+     * Takes a SET for a stream that is to be pushed a little later: the verification
+     * event of a stream that was just created, which should not arrive before its
+     * receiver knows the stream. An implementation that cannot wait delivers at once,
+     * which is what this does by default.
+     * @param delay how long to wait before the SET is pushed, {@code null} or zero for
+     * not at all
+     * @see #deliver(SsfEventStream, String, String, String)
+     */
+    default void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet, Duration delay) {
+        deliver(stream, jti, eventType, encodedSet);
+    }
+
+    /**
      * The status or the delivery of a stream changed: it was paused, enabled, disabled,
      * or is pushed to where it was polled.
      * @param stream the stream as it is now
@@ -75,6 +90,12 @@ public interface SsfSetDelivery extends AutoCloseable {
             @Override
             public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
                 (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet);
+            }
+
+            @Override
+            public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet,
+                    Duration delay) {
+                (stream.isPush() ? push : poll).deliver(stream, jti, eventType, encodedSet, delay);
             }
 
             @Override

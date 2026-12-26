@@ -291,6 +291,15 @@ comes sooner is answered with 429 and `Retry-After` (SSF 1.0, sections 8.1.1 and
 verification the application sends by itself is not counted. `Duration.ZERO` takes the limit
 away, and the registration of a receiver may give it an interval of its own.
 
+With `verifyStreamAfterCreation(true)` in the settings, or in the registration of one receiver, a
+stream gets a verification event when it was created: nobody asked for it, so it has no `state`
+(SSF 1.0, section 8.1.4), and it does not count for the interval. Some receivers wait for that
+event before they take a stream as working and never ask for one themselves, Apple Business
+Manager among them. A pushed stream gets it after `verifyStreamAfterCreationDelay`, a second and
+a half by default, so that it does not arrive before the answer that tells the receiver its
+stream; a polled stream has it from the start. An event published for the stream within that
+time is pushed first.
+
 A verification event follows the status of the stream like any other event: SSF 1.0, section
 8.1.2 says a paused or disabled stream transmits no events and exempts none, and the conformance
 suite tests exactly that with a verification event. The one for a paused stream waits until the

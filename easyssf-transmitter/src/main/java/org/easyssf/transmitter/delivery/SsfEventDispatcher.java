@@ -3,6 +3,7 @@ package org.easyssf.transmitter.delivery;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -178,7 +179,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                 continue;
             }
             String jti = (idempotencyKey != null) ? jti(stream, resolved, idempotencyKey) : null;
-            jtis.add(enqueue(stream, resolved, subjectId, mapped, txn, jti, context.receiverRegistration()));
+            jtis.add(enqueue(stream, resolved, subjectId, mapped, txn, jti, context.receiverRegistration(), null));
         }
         String alias = SsfEventTypes.aliasOf(resolved);
         logger.debug(((alias != null) ? alias : resolved) + ": queued for " + jtis.size() + " stream(s)");
@@ -200,6 +201,18 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     @Override
     public String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload) {
+        return dispatch(stream, eventType, subjectId, payload, null);
+    }
+
+    /**
+     * Dispatches an event to one stream that is to be pushed a little later, see
+     * {@link #dispatch(SsfEventStream, String, Map, Map)}.
+     * @param delay how long to wait before the SET is pushed, {@code null} or zero for
+     * not at all
+     */
+    @Override
+    public String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
+            Map<String, Object> payload, Duration delay) {
         SsfAssert.notNull(stream, "stream must not be null");
         String resolved = SsfEventTypes.resolve(eventType);
         // a disabled stream gets nothing, but for the event that says it was disabled
@@ -211,7 +224,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             this.metrics.verificationRequested(this.issuer, stream.receiver());
         }
         return enqueue(stream, resolved, subjectId, payload, this.setFactory.newTransactionId(), null,
-                this.receiverRegistrations.findByName(this.issuer, stream.receiver()));
+                this.receiverRegistrations.findByName(this.issuer, stream.receiver()), delay);
     }
 
     /**
@@ -281,12 +294,13 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     }
 
     private String enqueue(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
-            Map<String, Object> payload, String txn, String jti, Optional<SsfReceiverRegistration> registration) {
+            Map<String, Object> payload, String txn, String jti, Optional<SsfReceiverRegistration> registration,
+            Duration delay) {
         // a receiver of the drafts gets a SET of the shape it knows
         SsfProfile profile = registration.map(SsfReceiverRegistration::profile).orElse(SsfProfile.SSF_1_0);
         SsfEventToken token = this.setFactory.create(profile, this.issuer, stream.configuration().audience(), eventType,
                 subjectId, payload, txn, jti);
-        this.delivery.deliver(stream, token.jti(), eventType, this.signer.sign(token.claims()));
+        this.delivery.deliver(stream, token.jti(), eventType, this.signer.sign(token.claims()), delay);
         this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
         return token.jti();
     }

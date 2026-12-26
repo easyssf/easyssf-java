@@ -50,6 +50,8 @@ public final class SsfReceiverRegistration {
 
     private final Duration minVerificationInterval;
 
+    private final Boolean verifyStreamAfterCreation;
+
     private final Map<String, Object> attributes;
 
     private SsfReceiverRegistration(Builder builder) {
@@ -63,6 +65,7 @@ public final class SsfReceiverRegistration {
         this.pushEndpointPatterns = builder.pushEndpointPatterns;
         this.profile = builder.profile;
         this.minVerificationInterval = builder.minVerificationInterval;
+        this.verifyStreamAfterCreation = builder.verifyStreamAfterCreation;
         this.attributes = SsfCollections.copyOf(builder.attributes);
     }
 
@@ -87,6 +90,7 @@ public final class SsfReceiverRegistration {
         builder.pushEndpointPatterns = this.pushEndpointPatterns;
         builder.profile = this.profile;
         builder.minVerificationInterval = this.minVerificationInterval;
+        builder.verifyStreamAfterCreation = this.verifyStreamAfterCreation;
         builder.attributes = this.attributes;
         return builder;
     }
@@ -165,6 +169,16 @@ public final class SsfReceiverRegistration {
     }
 
     /**
+     * Whether a stream of this receiver gets a verification event when it was created,
+     * without the receiver asking for one (SSF 1.0, section 8.1.4), in place of what the
+     * transmitter says for all receivers.
+     * @return what holds for this receiver, empty if the setting of the transmitter does
+     */
+    public Optional<Boolean> verifyStreamAfterCreation() {
+        return Optional.ofNullable(this.verifyStreamAfterCreation);
+    }
+
+    /**
      * Whether the transmitter may push the SETs of this receiver to the URL: the
      * {@code endpoint_url} of a stream is chosen by the receiver (RFC 8935, section 2),
      * and a receiver whose credentials are in the wrong hands would have the events of
@@ -239,6 +253,8 @@ public final class SsfReceiverRegistration {
         private SsfProfile profile = SsfProfile.SSF_1_0;
 
         private Duration minVerificationInterval;
+
+        private Boolean verifyStreamAfterCreation;
 
         private Map<String, Object> attributes = Map.of();
 
@@ -348,6 +364,16 @@ public final class SsfReceiverRegistration {
         public Builder profile(SsfProfile profile) {
             SsfAssert.notNull(profile, "profile must not be null");
             this.profile = profile;
+            return this;
+        }
+
+        /**
+         * @param verifyStreamAfterCreation whether a stream of this receiver gets a
+         * verification event when it was created; {@code null}, the default, for what the
+         * transmitter does for all receivers
+         */
+        public Builder verifyStreamAfterCreation(Boolean verifyStreamAfterCreation) {
+            this.verifyStreamAfterCreation = verifyStreamAfterCreation;
             return this;
         }
 

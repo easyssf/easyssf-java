@@ -59,6 +59,10 @@ public final class SsfTransmitterSettings {
 
     private final boolean verificationRegardlessOfStatus;
 
+    private final boolean verifyStreamAfterCreation;
+
+    private final Duration verifyStreamAfterCreationDelay;
+
     private final boolean streamPerDeliveryMethod;
 
     private final Duration inactivityTimeout;
@@ -78,6 +82,8 @@ public final class SsfTransmitterSettings {
         this.maxPollEvents = builder.maxPollEvents;
         this.minVerificationInterval = builder.minVerificationInterval;
         this.verificationRegardlessOfStatus = builder.verificationRegardlessOfStatus;
+        this.verifyStreamAfterCreation = builder.verifyStreamAfterCreation;
+        this.verifyStreamAfterCreationDelay = builder.verifyStreamAfterCreationDelay;
         this.streamPerDeliveryMethod = builder.streamPerDeliveryMethod;
         this.inactivityTimeout = builder.inactivityTimeout;
         this.inactivityAction = builder.inactivityAction;
@@ -114,6 +120,8 @@ public final class SsfTransmitterSettings {
         builder.maxPollEvents = this.maxPollEvents;
         builder.minVerificationInterval = this.minVerificationInterval;
         builder.verificationRegardlessOfStatus = this.verificationRegardlessOfStatus;
+        builder.verifyStreamAfterCreation = this.verifyStreamAfterCreation;
+        builder.verifyStreamAfterCreationDelay = this.verifyStreamAfterCreationDelay;
         builder.streamPerDeliveryMethod = this.streamPerDeliveryMethod;
         builder.inactivityTimeout = this.inactivityTimeout;
         builder.inactivityAction = this.inactivityAction;
@@ -224,6 +232,31 @@ public final class SsfTransmitterSettings {
      */
     public boolean verificationRegardlessOfStatus() {
         return this.verificationRegardlessOfStatus;
+    }
+
+    /**
+     * Whether a stream gets a verification event when it was created, without its
+     * receiver asking for one and so without a {@code state} (SSF 1.0, section 8.1.4: a
+     * transmitter may send a verification event at any time). Not by default. Some
+     * receivers wait for that event before they take a stream as working and never ask
+     * for one themselves, Apple Business Manager among them. The registration of a
+     * receiver may say otherwise for that receiver. The event does not count for the
+     * {@link #minVerificationInterval()}.
+     */
+    public boolean verifyStreamAfterCreation() {
+        return this.verifyStreamAfterCreation;
+    }
+
+    /**
+     * How long the verification event of a stream that was just created waits before it
+     * is pushed, a second and a half by default: the receiver learns the identifier of
+     * its stream from the answer to its request, and a verification event that arrives
+     * before that answer is one for a stream it does not know. A polled stream has the
+     * event from the start; its receiver polls when it has the answer. An event that is
+     * published for the stream meanwhile is not held back and is pushed first.
+     */
+    public Duration verifyStreamAfterCreationDelay() {
+        return this.verifyStreamAfterCreationDelay;
     }
 
     /**
@@ -359,6 +392,10 @@ public final class SsfTransmitterSettings {
         private Duration minVerificationInterval = Duration.ofSeconds(60);
 
         private boolean verificationRegardlessOfStatus;
+
+        private boolean verifyStreamAfterCreation;
+
+        private Duration verifyStreamAfterCreationDelay = Duration.ofMillis(1500);
 
         private boolean streamPerDeliveryMethod;
 
@@ -496,6 +533,27 @@ public final class SsfTransmitterSettings {
          */
         public Builder verificationRegardlessOfStatus(boolean verificationRegardlessOfStatus) {
             this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
+            return this;
+        }
+
+        /**
+         * @param verifyStreamAfterCreation {@code true} to send a verification event
+         * without a {@code state} to every stream that is created; not by default
+         */
+        public Builder verifyStreamAfterCreation(boolean verifyStreamAfterCreation) {
+            this.verifyStreamAfterCreation = verifyStreamAfterCreation;
+            return this;
+        }
+
+        /**
+         * @param verifyStreamAfterCreationDelay how long that verification event waits
+         * before it is pushed, a second and a half by default; {@link Duration#ZERO} to
+         * push it at once
+         */
+        public Builder verifyStreamAfterCreationDelay(Duration verifyStreamAfterCreationDelay) {
+            SsfAssert.isTrue(verifyStreamAfterCreationDelay != null && !verifyStreamAfterCreationDelay.isNegative(),
+                    "verifyStreamAfterCreationDelay must not be negative");
+            this.verifyStreamAfterCreationDelay = verifyStreamAfterCreationDelay;
             return this;
         }
 

@@ -88,6 +88,19 @@ public class SsfTransmitterProperties {
     private boolean verificationRegardlessOfStatus;
 
     /**
+     * Whether a stream gets a verification event, without a state, when it was created.
+     * Some receivers wait for it and never ask for one, Apple Business Manager among
+     * them.
+     */
+    private boolean verifyStreamAfterCreation;
+
+    /**
+     * How long that verification event waits before it is pushed, so that the receiver
+     * has the answer that tells it the stream.
+     */
+    private Duration verifyStreamAfterCreationDelay = Duration.ofMillis(1500);
+
+    /**
      * Whether a receiver may have a stream that is pushed to and a stream it polls, with
      * different event types, rather than one stream.
      */
@@ -212,6 +225,22 @@ public class SsfTransmitterProperties {
 
     public void setVerificationRegardlessOfStatus(boolean verificationRegardlessOfStatus) {
         this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
+    }
+
+    public boolean isVerifyStreamAfterCreation() {
+        return this.verifyStreamAfterCreation;
+    }
+
+    public void setVerifyStreamAfterCreation(boolean verifyStreamAfterCreation) {
+        this.verifyStreamAfterCreation = verifyStreamAfterCreation;
+    }
+
+    public Duration getVerifyStreamAfterCreationDelay() {
+        return this.verifyStreamAfterCreationDelay;
+    }
+
+    public void setVerifyStreamAfterCreationDelay(Duration verifyStreamAfterCreationDelay) {
+        this.verifyStreamAfterCreationDelay = verifyStreamAfterCreationDelay;
     }
 
     public Duration getInactivityTimeout() {
@@ -385,6 +414,12 @@ public class SsfTransmitterProperties {
         private Duration minVerificationInterval;
 
         /**
+         * Whether a stream of this receiver gets a verification event when it was
+         * created. Defaults to what the transmitter does for all receivers.
+         */
+        private Boolean verifyStreamAfterCreation;
+
+        /**
          * The version of the protocol the receiver speaks: 'ssf-1-0', or 'sse-caep' for a
          * receiver of the drafts before it, which the transmitter has to speak as well
          * ('easyssf.transmitter.profiles').
@@ -485,6 +520,14 @@ public class SsfTransmitterProperties {
 
         public void setMinVerificationInterval(Duration minVerificationInterval) {
             this.minVerificationInterval = minVerificationInterval;
+        }
+
+        public Boolean getVerifyStreamAfterCreation() {
+            return this.verifyStreamAfterCreation;
+        }
+
+        public void setVerifyStreamAfterCreation(Boolean verifyStreamAfterCreation) {
+            this.verifyStreamAfterCreation = verifyStreamAfterCreation;
         }
 
         public SsfProfile getProfile() {

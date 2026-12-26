@@ -17,6 +17,8 @@ import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.registry.SsfTransmitters;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
@@ -260,6 +262,116 @@ class SsfStreamRulesTests {
         transmitter.streamManagementService().requestVerification("acme", pushed.streamId(), "disabled");
         transmitter.streamAdministrationService().sendVerification(pushed.streamId());
         assertThat(this.pusher.pushes).hasSize(3);
+    }
+
+    // ---- a verification event for a stream that was just created
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> verificationOf(String encodedSet) throws Exception {
+        com.nimbusds.jwt.JWTClaimsSet claims = com.nimbusds.jwt.SignedJWT.parse(encodedSet).getJWTClaimsSet();
+        return (Map<String, Object>) claims.getJSONObjectClaim("events")
+            .get(org.easyssf.core.event.SsfEventTypes.SSF_STREAM_VERIFICATION);
+    }
+
+    @Test
+    void newStreamGetsNoVerificationEventUnlessTheTransmitterSendsOne() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        transmitter.streamManagementService().createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepCredentialChange"));
+        this.clock.advance(Duration.ofMinutes(1));
+        transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null),
+                SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com")));
+        assertThat(this.pusher.pushes).hasSize(1);
+        assertThat(sets(transmitter, polled)).isEmpty();
+    }
+
+    @Test
+    void newStreamGetsAVerificationEventWithoutStateOnceItsReceiverHasTheAnswer() throws Exception {
+        SsfTransmitter transmitter = transmitter(
+                SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true).verifyStreamAfterCreation(true));
+        SsfStreamConfiguration pushed = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepCredentialChange"));
+        SsfSubject user = SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com"));
+
+        // a receiver that polls has it from the start: it polls when it knows its stream
+        Map<String, String> sets = sets(transmitter, polled);
+        assertThat(sets).hasSize(1);
+        assertThat(verificationOf(sets.values().iterator().next())).doesNotContainKey("state");
+
+        // a pushed one is not due before the delay has passed, a second and a half. It
+        // does not hold back an event that comes meanwhile
+        assertThat(this.pusher.pushes).isEmpty();
+        transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), user);
+        assertThat(this.pusher.pushes).hasSize(1);
+        assertThat(verificationOf(this.pusher.pushes.get(0).encodedSet())).isNull();
+        this.clock.advance(Duration.ofSeconds(2));
+        transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), user);
+        assertThat(this.pusher.pushes).hasSize(3);
+        // about the stream (SSF 1.0, section 8.1.4.1), and before what was queued after
+        // it
+        String verification = this.pusher.pushes.get(1).encodedSet();
+        assertThat(verificationOf(verification)).isNotNull().doesNotContainKey("state");
+        assertThat(com.nimbusds.jwt.SignedJWT.parse(verification).getJWTClaimsSet().getJSONObjectClaim("sub_id"))
+            .containsEntry("format", "opaque")
+            .containsEntry("id", pushed.streamId());
+
+        // nobody asked for it: the receiver may ask for one right away
+        transmitter.streamManagementService().requestVerification("acme", pushed.streamId(), "abc");
+        assertThat(this.pusher.pushes).hasSize(4);
+        assertThat(verificationOf(this.pusher.pushes.get(3).encodedSet())).containsEntry("state", "abc");
+    }
+
+    @Test
+    void registrationOfAReceiverSaysWhetherItsNewStreamIsVerified() {
+        InMemorySsfReceiverRegistrationStore registrations = new InMemorySsfReceiverRegistrationStore();
+        registrations.save(ISSUER, SsfReceiverRegistration.builder("apple").verifyStreamAfterCreation(true).build());
+        registrations.save(ISSUER, SsfReceiverRegistration.builder("quiet").verifyStreamAfterCreation(false).build());
+        for (boolean ofTransmitter : List.of(false, true)) {
+            RecordingSetPusher pushes = new RecordingSetPusher();
+            try (SsfTransmitter transmitter = SsfTransmitter
+                .builder(SsfTransmitterSettings.builder(ISSUER)
+                    .verifyStreamAfterCreation(ofTransmitter)
+                    .verifyStreamAfterCreationDelay(Duration.ZERO)
+                    .build(), signer)
+                .receiverRegistrationStore(registrations)
+                .pusher(pushes)
+                .pushExecutor(Runnable::run)
+                .build()) {
+                transmitter.streamManagementService().createStream("apple", push("CaepSessionRevoked"));
+                assertThat(pushes.pushes).hasSize(1);
+                transmitter.streamManagementService().createStream("quiet", push("CaepSessionRevoked"));
+                assertThat(pushes.pushes).hasSize(1);
+                // a receiver without a say gets what the transmitter does for all
+                transmitter.streamManagementService().createStream("other", push("CaepSessionRevoked"));
+                assertThat(pushes.pushes).hasSize(ofTransmitter ? 2 : 1);
+            }
+        }
+    }
+
+    @Test
+    void verificationEventOfANewStreamIsPushedWhenItsDelayHasPassedWithoutAnythingElseHappening() throws Exception {
+        RecordingSetPusher pushes = new RecordingSetPusher();
+        // the clock of the system: the drainer is woken by a timer
+        try (SsfTransmitter transmitter = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder(ISSUER)
+                .verifyStreamAfterCreation(true)
+                .verifyStreamAfterCreationDelay(Duration.ofMillis(200))
+                .build(), signer)
+            .pusher(pushes)
+            .build()) {
+            long created = System.nanoTime();
+            transmitter.streamManagementService().createStream("acme", push("CaepSessionRevoked"));
+            assertThat(pushes.pushes).isEmpty();
+            long deadline = System.nanoTime() + Duration.ofSeconds(4).toNanos();
+            while (pushes.pushes.isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
+            assertThat(pushes.pushes).hasSize(1);
+            assertThat(Duration.ofNanos(System.nanoTime() - created)).isGreaterThanOrEqualTo(Duration.ofMillis(200));
+        }
     }
 
     // ---- streams whose receiver went quiet

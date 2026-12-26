@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.stream;
 
+import java.time.Duration;
 import java.util.Map;
 
 /**
@@ -24,6 +25,18 @@ public interface SsfStreamDispatch {
      */
     String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload);
+
+    /**
+     * Sends an event to one stream that is to be pushed a little later, see
+     * {@link #dispatch(SsfEventStream, String, Map, Map)}: the verification event of a
+     * stream that was just created. By default it is sent at once.
+     * @param delay how long to wait before the event is pushed, {@code null} or zero for
+     * not at all
+     */
+    default String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
+            Map<String, Object> payload, Duration delay) {
+        return dispatch(stream, eventType, subjectId, payload);
+    }
 
     /**
      * The status or the delivery of a stream changed.

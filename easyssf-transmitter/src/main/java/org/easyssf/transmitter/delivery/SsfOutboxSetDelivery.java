@@ -5,7 +5,9 @@ import java.time.InstantSource;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
@@ -57,8 +59,11 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     private final Set<String> statusIndependentEventTypes;
 
+    private final InstantSource clock;
+
     protected SsfOutboxSetDelivery(Builder builder) {
         this.store = builder.store;
+        this.clock = builder.clock;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
         this.pushDrainer = builder.pushDrainerEnabled
@@ -152,7 +157,18 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     @Override
     public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
+        deliver(stream, jti, eventType, encodedSet, null);
+    }
+
+    /**
+     * A SET with a delay is due when the delay has passed, as an entry is that waits for
+     * its next attempt: the drainer is woken then, and finds it with its next tick if
+     * this node is gone by then. A receiver that polls gets it at once.
+     */
+    @Override
+    public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet, Duration delay) {
         SsfAssert.notNull(stream, "stream must not be null");
+        boolean delayed = delay != null && delay.isPositive() && stream.isPush();
         // the event that tells of a status goes out whatever the status is (SSF 1.0,
         // section 8.1.5), and a verification event unless the transmitter holds it
         // back; anything else waits for a paused stream to be enabled
@@ -160,9 +176,10 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         this.store.enqueue(SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
             .container(stream.receiver())
             .status(due ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
+            .nextAttemptAt(delayed ? this.clock.instant().plus(delay) : null)
             .build());
         if (stream.isPush() && due) {
-            wake();
+            wake(delayed ? delay : Duration.ZERO);
         }
     }
 
@@ -182,7 +199,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         else if (stream.isEnabled()) {
             this.store.release(owner);
             if (stream.isPush()) {
-                wake();
+                wake(Duration.ZERO);
             }
         }
         else {
@@ -202,11 +219,20 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     /**
      * Has what was just queued pushed: at once, or when the transaction it was queued in
      * has committed, as the entry is not there for the drainer before.
+     * @param delay how long after that, zero for at once
      */
-    private void wake() {
-        if (this.pushDrainer != null) {
-            this.afterCommit.execute(this.pushDrainer::wake);
+    private void wake(Duration delay) {
+        if (this.pushDrainer == null) {
+            return;
         }
+        if (delay.isZero()) {
+            this.afterCommit.execute(this.pushDrainer::wake);
+            return;
+        }
+        // the timer of the JDK, which holds no thread while it waits; a moment more
+        // than the delay, so that the entry is due when the drainer looks
+        Executor later = CompletableFuture.delayedExecutor(delay.toMillis() + 50, TimeUnit.MILLISECONDS);
+        this.afterCommit.execute(() -> later.execute(this.pushDrainer::wake));
     }
 
     @Override
