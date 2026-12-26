@@ -248,10 +248,14 @@ What stays with the application is to say when something happened, in
 @EventListener
 void sessionEnded(HttpSessionDestroyedEvent event) {
     // ...
-    this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", ...),
-            SsfSubject.from(SsfSubjectIdentifiers.complex(
+    this.transmitter.publish(
+            SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_REVOKED)
+                .eventTimestamp(Instant.now())
+                .reasonAdmin("en", "The session at the authorization server ended")
+                .build(),
+            SsfSubject.complex(
                     SsfSubjectIdentifiers.issSub(this.transmitter.getIssuer(), username),
-                    SsfSubjectIdentifiers.opaque(sid(event.getId())))));
+                    SsfSubjectIdentifiers.opaque(sid(event.getId()))));
 }
 ```
 

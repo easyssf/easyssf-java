@@ -37,8 +37,8 @@ class Sessions {
 
     void revoke(String userId) {
         this.transmitter.publish(
-                SsfCaepEvent.of("CaepSessionRevoked", Map.of("reason_admin", Map.of("en", "Logged out"))),
-                SsfSubject.from(SsfSubjectIdentifiers.issSub("https://idp.example", userId)));
+                SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_REVOKED).reasonAdmin("en", "Logged out").build(),
+                SsfSubject.issSub("https://idp.example", userId));
     }
 
 }
@@ -168,7 +168,7 @@ The stores run on the `JdbcTemplate`, so they take part in the transactions of t
 @Transactional
 public void disable(String userId) {
     users.disable(userId);                                   // the change
-    transmitter.publish(SsfRiscEvent.of("RiscAccountDisabled", null), subjectOf(userId));
+    transmitter.publish(SsfRiscEvent.builder(SsfEventTypes.RISC_ACCOUNT_DISABLED).build(), subjectOf(userId));
 }                                                            // one commit for both
 ```
 

@@ -5,8 +5,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfInitiatingEntity;
 import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,9 +33,11 @@ class EventController {
     @PostMapping("/users/{user}/revoke-sessions")
     Map<String, Object> revokeSessions(@PathVariable String user) {
         return publish(user,
-                SsfCaepEvent.of("CaepSessionRevoked",
-                        Map.of("event_timestamp", Instant.now().getEpochSecond(), "initiating_entity", "admin",
-                                "reason_admin", Map.of("en", "Sessions ended by an administrator"))));
+                SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_REVOKED)
+                    .eventTimestamp(Instant.now())
+                    .initiatingEntity(SsfInitiatingEntity.ADMIN)
+                    .reasonAdmin("en", "Sessions ended by an administrator")
+                    .build());
     }
 
     /**
@@ -43,14 +46,17 @@ class EventController {
     @PostMapping("/users/{user}/change-password")
     Map<String, Object> changePassword(@PathVariable String user) {
         return publish(user,
-                SsfCaepEvent.of("CaepCredentialChange", Map.of("event_timestamp", Instant.now().getEpochSecond(),
-                        "credential_type", "password", "change_type", "update", "initiating_entity", "user")));
+                SsfCaepEvent.builder(SsfEventTypes.CAEP_CREDENTIAL_CHANGE)
+                    .eventTimestamp(Instant.now())
+                    .credentialType("password")
+                    .changeType("update")
+                    .initiatingEntity(SsfInitiatingEntity.USER)
+                    .build());
     }
 
     private Map<String, Object> publish(String user, SsfCaepEvent event) {
         // one SET for each stream that gets the event; none if no stream wants it
-        List<String> sets = this.transmitter.publish(event,
-                SsfSubject.from(SsfSubjectIdentifiers.issSub(this.transmitter.getIssuer(), user)));
+        List<String> sets = this.transmitter.publish(event, SsfSubject.issSub(this.transmitter.getIssuer(), user));
         return Map.of("user", user, "event", event.eventType(), "sets", sets);
     }
 

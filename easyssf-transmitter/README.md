@@ -29,8 +29,9 @@ SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitter,
         new FixedTokenSsfReceiverAuthenticator("receiver", accessToken));
 
 // when a session ends
-transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", Map.of("reason_admin", Map.of("en", "Logged out"))),
-        SsfSubject.from(SsfSubjectIdentifiers.issSub("https://idp.example", userId)));
+transmitter.publish(
+        SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_REVOKED).reasonAdmin("en", "Logged out").build(),
+        SsfSubject.issSub("https://idp.example", userId));
 ```
 
 `SsfTransmitterSettings` is what makes one transmitter differ from another: its issuer, the events

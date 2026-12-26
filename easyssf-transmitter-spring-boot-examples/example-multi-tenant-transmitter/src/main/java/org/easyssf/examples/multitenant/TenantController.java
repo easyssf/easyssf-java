@@ -7,8 +7,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfInitiatingEntity;
 import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -64,11 +65,11 @@ class TenantController {
         return this.tenants.find(name).map((tenant) -> {
             // one SET for each stream of the tenant that gets the event
             List<String> sets = tenant.transmitter()
-                .publish(
-                        SsfCaepEvent.of("CaepSessionRevoked",
-                                Map.of("event_timestamp", Instant.now().getEpochSecond(), "initiating_entity", "admin",
-                                        "reason_admin", Map.of("en", "Sessions ended by the operator of " + name))),
-                        SsfSubject.from(SsfSubjectIdentifiers.issSub(tenant.issuer(), user)));
+                .publish(SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_REVOKED)
+                    .eventTimestamp(Instant.now())
+                    .initiatingEntity(SsfInitiatingEntity.ADMIN)
+                    .reasonAdmin("en", "Sessions ended by the operator of " + name)
+                    .build(), SsfSubject.issSub(tenant.issuer(), user));
             return ResponseEntity.ok(Map.<String, Object>of("tenant", name, "user", user, "sets", sets));
         }).orElseGet(() -> ResponseEntity.notFound().build());
     }

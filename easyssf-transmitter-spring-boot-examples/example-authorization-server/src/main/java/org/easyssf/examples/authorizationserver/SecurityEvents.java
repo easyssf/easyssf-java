@@ -8,6 +8,8 @@ import java.util.Base64;
 import java.util.Map;
 
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfInitiatingEntity;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
@@ -52,10 +54,12 @@ class SecurityEvents {
             if (authentication == null || authentication instanceof AnonymousAuthenticationToken) {
                 continue;
             }
-            SsfSubject subject = SsfSubject.from(SsfSubjectIdentifiers.complex(user(authentication.getName()),
-                    SsfSubjectIdentifiers.opaque(sid(event.getId()))));
-            publish(SsfCaepEvent.of("CaepSessionRevoked", Map.of("event_timestamp", Instant.now().getEpochSecond(),
-                    "reason_admin", Map.of("en", "The session at the authorization server ended"))), subject);
+            SsfSubject subject = SsfSubject.complex(user(authentication.getName()),
+                    SsfSubjectIdentifiers.opaque(sid(event.getId())));
+            publish(SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_REVOKED)
+                .eventTimestamp(Instant.now())
+                .reasonAdmin("en", "The session at the authorization server ended")
+                .build(), subject);
         }
     }
 
@@ -64,9 +68,12 @@ class SecurityEvents {
      * end. CAEP 1.0, section 3.3: credential-change.
      */
     void passwordChanged(String username) {
-        publish(SsfCaepEvent.of("CaepCredentialChange", Map.of("event_timestamp", Instant.now().getEpochSecond(),
-                "credential_type", "password", "change_type", "update", "initiating_entity", "user")),
-                SsfSubject.from(user(username)));
+        publish(SsfCaepEvent.builder(SsfEventTypes.CAEP_CREDENTIAL_CHANGE)
+            .eventTimestamp(Instant.now())
+            .credentialType("password")
+            .changeType("update")
+            .initiatingEntity(SsfInitiatingEntity.USER)
+            .build(), SsfSubject.issSub(this.transmitter.getIssuer(), username));
     }
 
     private void publish(SsfCaepEvent event, SsfSubject subject) {
