@@ -189,7 +189,8 @@ The notable changes of every release. The section of a version is the text of it
   `require-authentication` takes the login out of a session and keeps the session
   (`SsfSessionTerminator.requireAuthentication`, which ends the session for a terminator that does
   not override it). A session whose user had to log in again goes on for that user only: for
-  another user who logs in to it, what it held is removed. The action does not yet make the
+  another user who logs in to it, what it held is removed. The same user is the same name from
+  the same issuer through the same client registration. The action does not yet make the
   identity provider ask the user again. It replaces the two lists
   `session-event-types` and `user-event-types`, which are deprecated and still work: a list that is
   set replaces the events mapped to its action. In `easyssf-receiver`, `SsfEventAction` and

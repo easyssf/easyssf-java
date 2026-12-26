@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 
 /**
@@ -15,8 +16,8 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
  *
  * <p>
  * It is kept in the session as a list of strings, which every way of storing sessions can
- * write: the name of the user, the issuer that named them, and the names of the
- * attributes of the session.
+ * write: the name of the user, the issuer that named them, the client registration they
+ * logged in through, and the names of the attributes of the session.
  */
 public final class SsfRequiredAuthentication {
 
@@ -24,6 +25,12 @@ public final class SsfRequiredAuthentication {
      * The name of the session attribute.
      */
     public static final String ATTRIBUTE = "org.easyssf.receiver.REQUIRED_AUTHENTICATION";
+
+    /**
+     * Where the names of the attributes begin, after the name, the issuer and the client
+     * registration.
+     */
+    private static final int FIRST_ATTRIBUTE_NAME = 3;
 
     private SsfRequiredAuthentication() {
     }
@@ -37,6 +44,7 @@ public final class SsfRequiredAuthentication {
         ArrayList<String> remembered = new ArrayList<>();
         remembered.add(String.valueOf(authentication.getName()));
         remembered.add(issuerOf(authentication));
+        remembered.add(registrationOf(authentication));
         for (String name : attributeNames) {
             if (!ATTRIBUTE.equals(name)) {
                 remembered.add(name);
@@ -49,11 +57,14 @@ public final class SsfRequiredAuthentication {
      * @param remembered what the session kept under {@link #ATTRIBUTE}
      * @param authentication the user who logged in now
      * @return whether that is the user whose login was taken out of the session: the same
-     * name from the same issuer
+     * name from the same issuer, through the same client registration. A name alone does
+     * not say who a user is: two providers may each have a user of that name, and a login
+     * without an ID token names no issuer, so the registration is compared as well
      */
     public static boolean isSameUser(List<?> remembered, Authentication authentication) {
-        return remembered.size() >= 2 && Objects.equals(remembered.get(0), authentication.getName())
-                && Objects.equals(remembered.get(1), issuerOf(authentication));
+        return remembered.size() >= FIRST_ATTRIBUTE_NAME && Objects.equals(remembered.get(0), authentication.getName())
+                && Objects.equals(remembered.get(1), issuerOf(authentication))
+                && Objects.equals(remembered.get(2), registrationOf(authentication));
     }
 
     /**
@@ -62,7 +73,7 @@ public final class SsfRequiredAuthentication {
      */
     public static List<String> attributeNames(List<?> remembered) {
         List<String> names = new ArrayList<>();
-        for (int i = 2; i < remembered.size(); i++) {
+        for (int i = FIRST_ATTRIBUTE_NAME; i < remembered.size(); i++) {
             names.add(String.valueOf(remembered.get(i)));
         }
         return names;
@@ -71,6 +82,15 @@ public final class SsfRequiredAuthentication {
     private static String issuerOf(Authentication authentication) {
         return (authentication.getPrincipal() instanceof OidcUser user && user.getIssuer() != null)
                 ? user.getIssuer().toString() : "";
+    }
+
+    /**
+     * The client registration of a login with OAuth 2.0 or OpenID Connect, empty for any
+     * other login.
+     */
+    private static String registrationOf(Authentication authentication) {
+        return (authentication instanceof OAuth2AuthenticationToken token) ? token.getAuthorizedClientRegistrationId()
+                : "";
     }
 
 }

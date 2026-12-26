@@ -78,7 +78,7 @@ class SpringSessionSsfSessionTerminatorTests {
             .getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY)).isNotNull();
         // it remembers whose it was and what it held, for the login that follows
         assertThat((List<Object>) session.getAttribute(SsfRequiredAuthentication.ATTRIBUTE)).containsExactly("alice",
-                IDP, "cart");
+                IDP, "idp", "cart");
         // and the session is found under the name of its user no more
         assertThat(this.sessions.findByPrincipalName("alice")).doesNotContainKey(named).containsKey(other);
     }

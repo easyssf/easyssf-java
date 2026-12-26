@@ -154,7 +154,8 @@ Things to know:
   ```
 
   `require-authentication` takes the login out of the session and keeps what else it holds; the
-  next request is sent to the identity provider. The session goes on for the same user only: if
+  next request is sent to the identity provider. The session goes on for the same user only, which
+  is the same name from the same issuer through the same client registration: if
   another user logs in to it, everything it held for the first is removed before the second gets
   to see it. Whether the user has to prove who they are is the identity provider's decision: one
   that still has its own session for the user logs them in again without asking. The starter does

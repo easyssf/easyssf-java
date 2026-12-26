@@ -19,6 +19,7 @@ import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -59,7 +60,7 @@ class SsfRequiredAuthenticationListenerTests {
         assertThat(session.getAttribute(KEY)).isNull();
         // who it was for and what it held, and not the login itself
         assertThat((List<Object>) session.getAttribute(SsfRequiredAuthentication.ATTRIBUTE)).containsExactly("alice",
-                IDP, "cart");
+                IDP, "idp", "cart");
         return session;
     }
 
@@ -95,6 +96,33 @@ class SsfRequiredAuthenticationListenerTests {
     }
 
     @Test
+    void userOfTheSameNameFromAnotherClientRegistrationIsAnotherUser() {
+        // a login without an ID token names no issuer: the registration it came through
+        // is what tells two providers apart that both have an "alice"
+        MockHttpSession session = new MockHttpSession();
+        this.terminator.sessionCreated(new HttpSessionEvent(session));
+        session.setAttribute("cart", "3 items");
+        session.setAttribute(KEY, new SecurityContextImpl(oauth2("github", "alice")));
+        session.setAttribute(SsfRequiredAuthentication.ATTRIBUTE,
+                SsfRequiredAuthentication.of(oauth2("github", "alice"), List.of("cart")));
+        session.removeAttribute(KEY);
+
+        login(session, oauth2("gitlab", "alice"));
+        assertThat(session.getAttribute("cart")).isNull();
+        assertThat(session.getAttribute(SsfRequiredAuthentication.ATTRIBUTE)).isNull();
+    }
+
+    @Test
+    void sameUserOfALoginWithoutAnIssuerGoesOnWithTheSession() {
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute("cart", "3 items");
+        session.setAttribute(SsfRequiredAuthentication.ATTRIBUTE,
+                SsfRequiredAuthentication.of(oauth2("github", "alice"), List.of("cart")));
+        login(session, oauth2("github", "alice"));
+        assertThat(session.getAttribute("cart")).isEqualTo("3 items");
+    }
+
+    @Test
     void sameUserGoesOnWithTheSession() {
         MockHttpSession session = sessionOfAliceWhoHasToLogInAgain();
         login(session, oidc(IDP, "alice"));
@@ -112,6 +140,15 @@ class SsfRequiredAuthenticationListenerTests {
         // nor does a login outside of a request
         RequestContextHolder.resetRequestAttributes();
         this.listener.onApplicationEvent(new InteractiveAuthenticationSuccessEvent(oidc(IDP, "mallory"), getClass()));
+    }
+
+    /**
+     * A login with OAuth 2.0 alone: a user of the user info endpoint, no ID token.
+     */
+    private static Authentication oauth2(String registrationId, String name) {
+        DefaultOAuth2User user = new DefaultOAuth2User(AuthorityUtils.createAuthorityList("OAUTH2_USER"),
+                Map.of("login", name), "login");
+        return new OAuth2AuthenticationToken(user, user.getAuthorities(), registrationId);
     }
 
     private static Authentication oidc(String issuer, String subject) {
