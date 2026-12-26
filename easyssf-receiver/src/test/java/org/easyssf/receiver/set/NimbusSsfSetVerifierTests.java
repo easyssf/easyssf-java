@@ -5,6 +5,7 @@ import java.security.Signature;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -267,6 +268,19 @@ class NimbusSsfSetVerifierTests {
                 SsfSetVerificationException.INVALID_REQUEST);
         assertRejected(transmitter.signSet(sessionRevoked().claim("events", null).build()),
                 SsfSetVerificationException.INVALID_REQUEST);
+    }
+
+    @Test
+    void rejectsSetWithAnEventThatHasNoType() {
+        // RFC 8417, section 2.2: the name of a member of events is a URI. An empty one
+        // next to a real event must not get as far as the handlers
+        for (String name : List.of("", "  ")) {
+            Map<String, Object> events = new LinkedHashMap<>();
+            events.put(name, Map.of());
+            events.put(SsfEventTypes.CAEP_SESSION_REVOKED, Map.of());
+            assertRejected(transmitter.signSet(sessionRevoked().claim("events", events).build()),
+                    SsfSetVerificationException.INVALID_REQUEST);
+        }
     }
 
     @Test

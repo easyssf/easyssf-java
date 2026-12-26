@@ -356,6 +356,12 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         if (!(claims.getClaim("events") instanceof Map<?, ?> events) || events.isEmpty()) {
             throw invalid(SsfSetVerificationException.INVALID_REQUEST, "The SET has no events claim", null);
         }
+        // RFC 8417, section 2.2: the name of an event is a URI. One without a name is
+        // refused here, rather than failing in every handler and coming back forever
+        if (events.keySet().stream().anyMatch((eventType) -> !(eventType instanceof String name) || name.isBlank())) {
+            throw invalid(SsfSetVerificationException.INVALID_REQUEST, "The SET has an event without an event type",
+                    null);
+        }
         if (this.subjectCompatibility == SubjectCompatibilityMode.STRICT_SSF_1_0
                 && !(claims.getClaim("sub_id") instanceof Map<?, ?> subjectId && !subjectId.isEmpty())) {
             throw invalid(SsfSetVerificationException.INVALID_REQUEST,

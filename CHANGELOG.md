@@ -254,6 +254,9 @@ The notable changes of every release. The section of a version is the text of it
   `NimbusSsfSetVerifier`, see Fixed. It is Unicode and JSON writes it as `\u0000` (RFC 8259,
   section 7), so this is a limit of the receiver like the 255 characters of a `jti`, not a rule of
   a specification.
+- A SET with an event whose name in `events` is empty or blank is rejected as `invalid_request` by
+  `NimbusSsfSetVerifier` (RFC 8417, section 2.2: the name of an event is a URI). It was accepted
+  before, and the event without a type was handed to the handlers next to the real ones.
 - The Keycloak of the examples is 26.8.4 (was 26.8.2-3).
 
 ### Fixed
