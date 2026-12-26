@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.InstantSource;
 import java.util.Collection;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -69,27 +70,37 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     private final InstantSource clock;
 
+    /**
+     * A delivery that is not started: {@link Builder#build()} starts the one it built,
+     * and a subclass that is made without it calls {@link #start()} once it is complete.
+     */
     protected SsfOutboxSetDelivery(Builder builder) {
         this.store = builder.store;
         this.clock = builder.clock;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         this.observations = builder.observations;
-        SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
-        this.pushDrainer = builder.pushDrainerEnabled ? drainer(builder, builder.pushSettings,
-                SsfPushDeliveryHandler.builder(builder.streamStore, pusher)
-                    .metrics(builder.metrics)
-                    .statusIndependentEventTypes(builder.statusIndependentEventTypes)
-                    .pushEndpointRefusal(builder.pushEndpointRefusal)
-                    .secretStore(builder.secretStore)
-                    .observations(builder.observations)
-                    .receiverRegistrationStore(builder.receiverRegistrationStore)
-                    .build())
-                : null;
+        this.pushDrainer = pushDrainer(builder);
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
         this.afterCommit = builder.afterCommit;
-        if (builder.started) {
-            start();
+    }
+
+    /**
+     * The drainer that pushes, {@code null} where this delivery does not push.
+     */
+    private static SsfOutboxDrainer pushDrainer(Builder builder) {
+        if (!builder.pushDrainerEnabled) {
+            return null;
         }
+        SsfSetPusher pusher = Objects.requireNonNullElseGet(builder.pusher, JdkSsfSetPusher::new);
+        SsfPushDeliveryHandler pushDeliveryHandler = SsfPushDeliveryHandler.builder(builder.streamStore, pusher)
+            .metrics(builder.metrics)
+            .statusIndependentEventTypes(builder.statusIndependentEventTypes)
+            .pushEndpointRefusal(builder.pushEndpointRefusal)
+            .secretStore(builder.secretStore)
+            .observations(builder.observations)
+            .receiverRegistrationStore(builder.receiverRegistrationStore)
+            .build();
+        return drainer(builder, builder.pushSettings, pushDeliveryHandler);
     }
 
     private static SsfOutboxDrainer drainer(Builder builder, SsfOutboxSettings settings,
@@ -549,7 +560,11 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
             if (this.store == null) {
                 this.store = new InMemorySsfOutboxStore(this.clock);
             }
-            return new SsfOutboxSetDelivery(this);
+            SsfOutboxSetDelivery delivery = new SsfOutboxSetDelivery(this);
+            if (this.started) {
+                delivery.start();
+            }
+            return delivery;
         }
 
     }
