@@ -193,4 +193,36 @@ class SsfLegacyProfileTests {
                 JSONObjectUtils.toJSONString(body)));
     }
 
+    @Test
+    void legacyReceiverThatAsksToBePushedToIsPushedTo() throws Exception {
+        RecordingSetPusher pusher = new RecordingSetPusher();
+        try (SsfTransmitter pushing = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder(ISSUER).profiles(SsfProfile.SSF_1_0, SsfProfile.SSE_CAEP).build(),
+                    NimbusSsfSetSigner.generate())
+            .receiverRegistrationStore(this.registrations)
+            .pusher(pusher)
+            .pushExecutor(Runnable::run)
+            .build()) {
+            String legacyPush = SsfDeliveryMethod.PUSH.legacyUri();
+            SsfEndpointResponse created = call(endpoints(pushing), "POST", "/streams", "legacy",
+                    Map.of("delivery", Map.of("method", legacyPush, "endpoint_url", "https://receiver.example/push")));
+            assertThat(created.status()).as(created.body()).isEqualTo(201);
+            Map<String, Object> stream = JSONObjectUtils.parse(created.body());
+            assertThat(JSONObjectUtils.getJSONObject(stream, "delivery")).containsEntry("method", legacyPush);
+            assertThat(pushing.streamAdministrationService()
+                .findEventStream((String) stream.get("stream_id"))
+                .orElseThrow()
+                .isPush()).isTrue();
+
+            pushing.publish(SsfCaepEvent.of("CaepSessionRevoked", Map.of("event_timestamp", 1798000000L)),
+                    SsfSubject.from(SsfSubjectIdentifiers.email("alice@example.com")));
+            // pushed, not left for a poll nobody makes
+            assertThat(pusher.pushes).hasSize(1);
+            assertThat(pusher.pushes.get(0).endpoint()).isEqualTo(URI.create("https://receiver.example/push"));
+            assertThat(
+                    call(endpoints(pushing), "POST", "/poll/" + stream.get("stream_id"), "legacy", Map.of()).status())
+                .isEqualTo(404);
+        }
+    }
+
 }

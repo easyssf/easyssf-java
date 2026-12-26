@@ -111,8 +111,14 @@ public final class SsfEventStream {
         return this.configuration.streamId();
     }
 
+    /**
+     * Whether the stream is pushed to, by either name of the method: {@code
+     * urn:ietf:rfc:8935} of SSF 1.0 or the one of the drafts before it (see
+     * {@link SsfDeliveryMethod#legacyUri()}), which a receiver of the SSE profile asks
+     * for.
+     */
     public boolean isPush() {
-        return SsfDeliveryMethod.PUSH.uri().equals(this.configuration.deliveryMethod());
+        return SsfDeliveryMethod.fromUri(this.configuration.deliveryMethod()) == SsfDeliveryMethod.PUSH;
     }
 
     public boolean isEnabled() {
