@@ -29,6 +29,7 @@ import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.stream.SsfStreamVerification;
+import org.easyssf.receiver.thread.SsfReceiverThreads;
 import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfClientAssertionProvider;
 import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
@@ -98,7 +99,9 @@ public final class SsfReceiverAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(SsfHttpClient.class)
-    JdkSsfHttpClient ssfHttpClient(SsfReceiverProperties properties, ObjectProvider<SslBundles> sslBundles) {
+    JdkSsfHttpClient ssfHttpClient(SsfReceiverProperties properties, ObjectProvider<SslBundles> sslBundles,
+            ObjectProvider<SsfReceiverThreads> threads) {
+        threads.ifAvailable((managed) -> JdkSsfHttpClient.setTimeoutThreadFactory(managed.httpTimeout()));
         SsfReceiverProperties.Http http = properties.getHttp();
         SslBundle sslBundle = SsfRemoteTransmitterFactory.sslBundle(http, sslBundles.getIfAvailable());
         JdkSsfHttpClient httpClient = new JdkSsfHttpClient(
@@ -206,7 +209,8 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnMissingBean
     SsfSetProcessor ssfSetProcessor(SsfReceiverProperties properties,
             ObjectProvider<SsfRemoteTransmitters> transmitters, ObjectProvider<SsfJtiDedupStore> dedupStore,
-            ObjectProvider<SsfEventHandler> handlers, ObjectProvider<SsfReceiverMetrics> metrics) {
+            ObjectProvider<SsfEventHandler> handlers, ObjectProvider<SsfReceiverMetrics> metrics,
+            ObjectProvider<SsfReceiverThreads> threads) {
         SsfJtiDedupStore store = properties.getDedup().isEnabled() ? dedupStore.getIfAvailable() : null;
         // the transmitters are created after the processor, hence not a reference to
         // their verifier
@@ -228,6 +232,7 @@ public final class SsfReceiverAutoConfiguration {
             // a handler may run longer than the lease: the claim is renewed meanwhile
             processor.setClaimRenewal(properties.getDedup().getLease().dividedBy(3));
         }
+        threads.ifAvailable((managed) -> processor.setClaimRenewalThreadFactory(managed.claimRenewal()));
         processor.setMetrics(metrics.getIfAvailable(() -> SsfReceiverMetrics.NOOP));
         processor.setStreamVerifications((issuer) -> transmitters.getObject().streamVerification(issuer));
         processor.setUnderstoodSubjectMembers(Set.copyOf(properties.getUnderstoodSubjectMembers()));
@@ -249,7 +254,7 @@ public final class SsfReceiverAutoConfiguration {
             ObjectProvider<SsfReceiverStream> receiverStream, ObjectProvider<SsfStreamVerification> streamVerification,
             ObjectProvider<SsfStreamRegistrar> streamRegistrar, ObjectProvider<SsfPoller> poller,
             ObjectProvider<SsfRemoteTransmitterCustomizer> customizers, ObjectProvider<SsfPollAckStore> ackStore,
-            ObjectProvider<SslBundles> sslBundles) {
+            ObjectProvider<SslBundles> sslBundles, ObjectProvider<SsfReceiverThreads> threads) {
         SslBundle sslBundle = SsfRemoteTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable());
         Map<String, SsfRemoteTransmitterProperties> configured;
         try {
@@ -285,6 +290,15 @@ public final class SsfReceiverAutoConfiguration {
                 builder = SsfRemoteTransmitterFactory.builder(name, transmitterProperties, httpClient, processor,
                         metrics.getIfAvailable(), ackStore.getIfAvailable(), properties.getHttp(), sslBundle);
             }
+            // before the customizers, which may know better for one transmitter
+            threads.ifAvailable((managed) -> {
+                if (builder.poller() != null) {
+                    builder.poller().setThreadFactory(managed.poller());
+                }
+                if (builder.streamRegistrar() != null) {
+                    builder.streamRegistrar().setThreadFactory(managed.streamRegistrar());
+                }
+            });
             customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
             transmitters.add(builder.build());
         });

@@ -132,6 +132,16 @@ The notable changes of every release. The section of a version is the text of it
   `spec_version` of a transmitter as one of them: the first draft if it names none (SSF 1.0,
   section 7.1), `null` for a version easyssf does not know.
   `SsfTransmitterMetadata.SPEC_VERSION_1_0` is deprecated in its favour.
+- `SsfReceiverThreads` in `easyssf-receiver` (`org.easyssf.receiver.thread`) says where the threads
+  come from that a receiver starts, a method for each: the poller, the stream registrar, the
+  renewal of claims, the HTTP timeout and the cleanup of the JDBC stores. The parts take the
+  factories with `SsfStreamRegistrar.setThreadFactory`, `SsfSetProcessor.setClaimRenewalThreadFactory`,
+  `JdkSsfHttpClient.setTimeoutThreadFactory` and `JdbcSsfStoreCleanup.setThreadFactory`, next to
+  `SsfPoller.setThreadFactory` that was there. The threads are what they were, but for their names,
+  which all start with `easyssf-receiver-` now (`ssf-poller` is `easyssf-receiver-poller`): a
+  dashboard or an alert that goes by thread names needs the new ones. The
+  Spring Boot starter takes a `SsfReceiverThreads` bean; the Quarkus extension can hand the
+  factories of its container to the same setters.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

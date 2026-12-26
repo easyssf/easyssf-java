@@ -26,6 +26,7 @@
             --add-opens org.easyssf.receiver/org.easyssf.receiver.session=org.junit.platform.commons
             --add-opens org.easyssf.receiver/org.easyssf.receiver.set=org.junit.platform.commons
             --add-opens org.easyssf.receiver/org.easyssf.receiver.stream=org.junit.platform.commons
+            --add-opens org.easyssf.receiver/org.easyssf.receiver.thread=org.junit.platform.commons
             --add-opens org.easyssf.receiver/org.easyssf.receiver.transmitter=org.junit.platform.commons
         </ide.test.add-opens>
     </properties>

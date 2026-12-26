@@ -111,7 +111,7 @@ class SsfPollerTests {
     }
 
     private static List<Thread> pollerThreads() {
-        return pollerThreads("ssf-poller");
+        return pollerThreads("easyssf-receiver-poller");
     }
 
     private static List<Thread> pollerThreads(String name) {
@@ -125,21 +125,21 @@ class SsfPollerTests {
 
     @Test
     void pollsOnTheThreadOfTheGivenFactory() {
-        this.poller.setThreadFactory(Thread.ofPlatform().name("ssf-poller-idp").daemon().factory());
+        this.poller.setThreadFactory(Thread.ofPlatform().name("easyssf-receiver-poller-idp").daemon().factory());
         this.poller.setInitialDelay(Duration.ofHours(1));
         this.poller.start();
-        assertThat(pollerThreads("ssf-poller-idp")).hasSize(1);
+        assertThat(pollerThreads("easyssf-receiver-poller-idp")).hasSize(1);
         assertThat(pollerThreads()).isEmpty();
         this.poller.stop();
         await().atMost(Duration.ofSeconds(5))
-            .untilAsserted(() -> assertThat(pollerThreads("ssf-poller-idp")).isEmpty());
+            .untilAsserted(() -> assertThat(pollerThreads("easyssf-receiver-poller-idp")).isEmpty());
     }
 
     @Test
     void pollsOnAVirtualThreadIfTheFactoryMakesOne() {
         transmitter.setLongPollHold(Duration.ofSeconds(5));
         this.poller.setLongPolling(Duration.ofSeconds(5));
-        this.poller.setThreadFactory(Thread.ofVirtual().name("ssf-poller-virtual").factory());
+        this.poller.setThreadFactory(Thread.ofVirtual().name("easyssf-receiver-poller-virtual").factory());
         this.poller.start();
         await().atMost(Duration.ofSeconds(5)).until(() -> transmitter.pollRequests() >= 1);
         String jti = queue("session-1");

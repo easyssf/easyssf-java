@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.easyssf.core.event.SsfEventTypes;
@@ -14,6 +15,7 @@ import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.receiver.thread.SsfReceiverThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -55,6 +57,8 @@ public class SsfStreamRegistrar {
 
     /** how long stop() waits for a registration in flight; the tests shorten it */
     private Duration stopTimeout = Duration.ofSeconds(5);
+
+    private volatile ThreadFactory threadFactory = SsfReceiverThreads.DEFAULTS.streamRegistrar();
 
     /**
      * The thread of the current registration; a registration that finds another thread
@@ -209,6 +213,17 @@ public class SsfStreamRegistrar {
     }
 
     /**
+     * Sets what creates the thread {@link #start()} registers on, for a framework that
+     * manages its threads. By default a virtual thread named
+     * {@code easyssf-receiver-stream-registrar}. {@link #stop()} interrupts the thread,
+     * so the factory must not hand out threads that swallow interrupts.
+     */
+    public void setThreadFactory(ThreadFactory threadFactory) {
+        SsfAssert.notNull(threadFactory, "threadFactory must not be null");
+        this.threadFactory = threadFactory;
+    }
+
+    /**
      * Starts looking up or registering the stream in the background. Calling it again
      * while a registration runs has no effect.
      */
@@ -219,7 +234,7 @@ public class SsfStreamRegistrar {
                 return;
             }
             this.state = State.REGISTERING;
-            Thread thread = Thread.ofVirtual().name("ssf-stream-registrar").unstarted(this::registerWithRetries);
+            Thread thread = this.threadFactory.newThread(this::registerWithRetries);
             this.publication.lock();
             try {
                 this.thread = thread;
@@ -451,10 +466,10 @@ public class SsfStreamRegistrar {
         catch (SsfStreamException ex) {
             // the transmitter allows a single stream per receiver and it is configured
             // differently
-            if (ex.getStatusCode() != 409 || streams.size() != 1 || deleting.contains(streams.get(0).streamId())) {
+            if (ex.getStatusCode() != 409 || streams.size() != 1 || deleting.contains(streams.getFirst().streamId())) {
                 throw ex;
             }
-            return new Registration(this.streamClient.updateStream(streams.get(0).streamId(), this.desiredStream),
+            return new Registration(this.streamClient.updateStream(streams.getFirst().streamId(), this.desiredStream),
                     "Updated", false);
         }
     }

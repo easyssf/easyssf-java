@@ -22,5 +22,6 @@ module org.easyssf.receiver {
     exports org.easyssf.receiver.session;
     exports org.easyssf.receiver.set;
     exports org.easyssf.receiver.stream;
+    exports org.easyssf.receiver.thread;
     exports org.easyssf.receiver.transmitter;
 }

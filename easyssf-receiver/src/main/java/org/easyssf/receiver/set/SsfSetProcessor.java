@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
@@ -23,6 +24,7 @@ import org.easyssf.receiver.event.SsfSetInProgressException;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics.SetOutcome;
 import org.easyssf.receiver.stream.SsfStreamVerification;
+import org.easyssf.receiver.thread.SsfReceiverThreads;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -79,6 +81,8 @@ public class SsfSetProcessor implements AutoCloseable {
     /** created with the first renewal, a daemon thread shared by all SETs in progress */
     private volatile ScheduledExecutorService renewals;
 
+    private volatile ThreadFactory claimRenewalThreadFactory = SsfReceiverThreads.DEFAULTS.claimRenewal();
+
     /** a lock rather than synchronized, which pins virtual threads before JDK 24 */
     private final ReentrantLock renewalsLock = new ReentrantLock();
 
@@ -98,6 +102,17 @@ public class SsfSetProcessor implements AutoCloseable {
     public void setMetrics(SsfReceiverMetrics metrics) {
         SsfAssert.notNull(metrics, "metrics must not be null");
         this.metrics = metrics;
+    }
+
+    /**
+     * Sets what creates the thread the claims are renewed on, for a framework that
+     * manages its threads. By default a platform daemon thread named
+     * {@code easyssf-receiver-claim-renewal}. Set it before the first SET is processed:
+     * the thread is created with the first renewal.
+     */
+    public void setClaimRenewalThreadFactory(ThreadFactory claimRenewalThreadFactory) {
+        SsfAssert.notNull(claimRenewalThreadFactory, "claimRenewalThreadFactory must not be null");
+        this.claimRenewalThreadFactory = claimRenewalThreadFactory;
     }
 
     /**
@@ -296,11 +311,7 @@ public class SsfSetProcessor implements AutoCloseable {
             try {
                 renewals = this.renewals;
                 if (renewals == null) {
-                    renewals = Executors.newSingleThreadScheduledExecutor((task) -> {
-                        Thread thread = new Thread(task, "easyssf-claim-renewal");
-                        thread.setDaemon(true);
-                        return thread;
-                    });
+                    renewals = Executors.newSingleThreadScheduledExecutor(this.claimRenewalThreadFactory);
                     this.renewals = renewals;
                 }
             }

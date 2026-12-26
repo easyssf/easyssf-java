@@ -10,11 +10,13 @@ import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.receiver.thread.SsfReceiverThreads;
 
 /**
  * {@link SsfHttpClient} that uses the HTTP client of the JDK. A response body larger than
@@ -116,9 +118,21 @@ public class JdkSsfHttpClient implements SsfHttpClient {
         return this.maxResponseSize;
     }
 
+    /**
+     * Sets what creates the thread that ends requests which take longer than their
+     * timeout, for a framework that manages its threads. The thread is shared by all
+     * clients of the JVM, so this is set once for all of them; it counts for the threads
+     * that are created from then on. By default a platform daemon thread named
+     * {@code easyssf-receiver-http-timeout}.
+     */
+    public static void setTimeoutThreadFactory(ThreadFactory threadFactory) {
+        SsfAssert.notNull(threadFactory, "threadFactory must not be null");
+        TIMEOUTS.setThreadFactory(threadFactory);
+    }
+
     private static ScheduledThreadPoolExecutor timeouts() {
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1,
-                Thread.ofPlatform().daemon().name("easyssf-http-timeout")::unstarted);
+                SsfReceiverThreads.DEFAULTS.httpTimeout());
         // a response that came in time leaves nothing behind in the queue
         executor.setRemoveOnCancelPolicy(true);
         executor.setKeepAliveTime(10, TimeUnit.SECONDS);

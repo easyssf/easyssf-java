@@ -29,6 +29,7 @@ import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetClaims;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
+import org.easyssf.receiver.thread.SsfReceiverThreads;
 import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.receiver.transmitter.SsfTransmitterUriPolicy;
@@ -145,7 +146,7 @@ public class SsfPoller {
 
     private final AtomicBoolean emptyResponseSeen = new AtomicBoolean();
 
-    private ThreadFactory threadFactory = Thread.ofPlatform().name("ssf-poller").daemon().factory();
+    private ThreadFactory threadFactory = SsfReceiverThreads.DEFAULTS.poller();
 
     private int maxEvents = 100;
 
@@ -310,10 +311,10 @@ public class SsfPoller {
     /**
      * Sets what creates the thread {@link #start()} polls on, for a framework that
      * manages its threads, names them per transmitter or prefers virtual threads
-     * ({@code Thread.ofVirtual().name("ssf-poller").factory()} works: the loop only
-     * blocks in the HTTP call and in sleeps). By default a platform daemon thread named
-     * {@code ssf-poller}. {@link #stop()} interrupts the thread, so the factory must not
-     * hand out threads that swallow interrupts.
+     * ({@code Thread.ofVirtual().name("easyssf-receiver-poller").factory()} works: the
+     * loop only blocks in the HTTP call and in sleeps). By default a platform daemon
+     * thread named {@code easyssf-receiver-poller}. {@link #stop()} interrupts the
+     * thread, so the factory must not hand out threads that swallow interrupts.
      */
     public void setThreadFactory(ThreadFactory threadFactory) {
         SsfAssert.notNull(threadFactory, "threadFactory must not be null");

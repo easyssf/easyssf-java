@@ -399,6 +399,13 @@ the issuer of the tokens, tell the processor which issuers it is responsible for
 with `SsfSetProcessor.setSubjectIssuers` or `SsfRemoteTransmitter.Builder.subjectIssuers`; your own
 handlers find them in `eventContext.subjectIssuers()`.
 
+The receiver starts few threads of its own, and each part that does takes a `ThreadFactory`:
+`SsfPoller.setThreadFactory`, `SsfStreamRegistrar.setThreadFactory`,
+`SsfSetProcessor.setClaimRenewalThreadFactory`, `JdkSsfHttpClient.setTimeoutThreadFactory` and, for
+the JDBC stores, `JdbcSsfStoreCleanup.setThreadFactory`. `SsfReceiverThreads` names them in one
+place, a method for each with the default, for a framework that hands out the threads of its
+container.
+
 The Spring Boot starter (`easyssf-receiver-spring-boot-autoconfigure`) and the Quarkus extension are
 such integrations; read either to see the parts assembled.
 
