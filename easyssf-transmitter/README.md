@@ -201,7 +201,7 @@ outbox as an entry owned by its stream, and an entry is in one of four states:
 | `PENDING` | waits to be pushed, or to be fetched with the next poll |
 | `HELD` | its stream is paused; it becomes pending when the stream is enabled again |
 | `DELIVERED` | the receiver accepted the push or acknowledged it in a poll request; kept for an hour so that the same SET is not queued twice |
-| `DEAD_LETTER` | given up: the receiver refused it (`setErrs`, or an error response to a push), every attempt failed, or it waited too long; kept for a week for whoever operates the transmitter |
+| `DEAD_LETTER` | given up: the receiver refused it (`setErrs`, or an error response to a push), every attempt failed, or it waited too long; kept for a week from then on for whoever operates the transmitter, with the time (`SETTLED_AT`) and the cause (`DEAD_LETTER_CAUSE`: `ATTEMPTS_EXHAUSTED`, `HANDLER` for a refusal, `ORPHANED`, `PENDING_MAX_AGE`, `RECEIVER_ERROR` for an error the receiver reported when it fetched the SET) |
 
 A disabled stream drops what waits and what comes (SSF 1.0, section 8.1.2), and so does a stream
 that is deleted. Two events are about the stream itself and are not held or dropped with the rest:
@@ -234,9 +234,7 @@ entry to be pushed again when its claim has run out, and receivers ignore a `jti
 backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch
 so that one stream cannot fill it, to how many streams a tick pushes at the same time, and how
 long entries may wait and are kept. A polled SET nobody fetched is given up after a week. How long
-an entry that was given up is kept (`deadLetterRetention`) counts from when it was queued, as
-`pendingMaxAge` does, so it has to be the longer of the two; settings that say otherwise are
-refused.
+a settled entry is kept counts from when it was settled: delivered, or given up.
 
 ### Another store, another transport
 

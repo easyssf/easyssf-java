@@ -35,14 +35,14 @@ public interface SsfTransmitterJdbcStatements {
      */
     List<String> OUTBOX_COLUMNS = List.of("ID", "KIND", "ISSUER_KEY", "ISSUER", "OWNER_KEY", "OWNER_NAME", "CONTAINER",
             "DEDUP_KEY", "CORRELATION_ID", "ENTRY_TYPE", "STATUS", "PAYLOAD", "METADATA", "ATTEMPTS", "NEXT_ATTEMPT_AT",
-            "LAST_ERROR", "CREATED_AT", "DELIVERED_AT", "CLAIM_TOKEN", "CLAIMED_UNTIL");
+            "LAST_ERROR", "DEAD_LETTER_CAUSE", "CREATED_AT", "SETTLED_AT", "CLAIM_TOKEN", "CLAIMED_UNTIL");
 
     /**
      * The start of every query for entries of the outbox, up to the name of the table:
      * the columns an entry is read from.
      */
     String OUTBOX_SELECT = "SELECT ID, KIND, ISSUER, OWNER_NAME, CONTAINER, CORRELATION_ID, ENTRY_TYPE,"
-            + " STATUS, PAYLOAD, METADATA, ATTEMPTS, NEXT_ATTEMPT_AT, LAST_ERROR, CREATED_AT, DELIVERED_AT,"
+            + " STATUS, PAYLOAD, METADATA, ATTEMPTS, NEXT_ATTEMPT_AT, LAST_ERROR, DEAD_LETTER_CAUSE, CREATED_AT, SETTLED_AT,"
             + " CLAIM_TOKEN, CLAIMED_UNTIL FROM ";
 
     /**
@@ -183,7 +183,7 @@ public interface SsfTransmitterJdbcStatements {
      * An update that settles an entry the tick still holds: the changes, and that no tick
      * holds it any more. The four statements that record what became of an entry are made
      * of it.
-     * @param changes what is set, as in {@code STATUS = 'DELIVERED', DELIVERED_AT = ?}
+     * @param changes what is set, as in {@code STATUS = 'DELIVERED', SETTLED_AT = ?}
      * @return the statement; its last parameters are ID and CLAIM_TOKEN
      */
     default String outboxSettle(String changes) {
@@ -327,10 +327,10 @@ public interface SsfTransmitterJdbcStatements {
      * Records a delivery for an entry the tick still holds.
      *
      * <p>
-     * Parameters: DELIVERED_AT, ID, CLAIM_TOKEN.
+     * Parameters: SETTLED_AT, ID, CLAIM_TOKEN.
      */
     default String outboxMarkDelivered() {
-        return outboxSettle("STATUS = 'DELIVERED', ATTEMPTS = ATTEMPTS + 1, DELIVERED_AT = ?, LAST_ERROR = NULL");
+        return outboxSettle("STATUS = 'DELIVERED', ATTEMPTS = ATTEMPTS + 1, SETTLED_AT = ?, LAST_ERROR = NULL");
     }
 
     /**
@@ -357,10 +357,12 @@ public interface SsfTransmitterJdbcStatements {
      * Gives an entry up.
      *
      * <p>
-     * Parameters: what to add to ATTEMPTS (1 or 0), LAST_ERROR, ID, CLAIM_TOKEN.
+     * Parameters: what to add to ATTEMPTS (1 or 0), LAST_ERROR, DEAD_LETTER_CAUSE,
+     * SETTLED_AT, ID, CLAIM_TOKEN.
      */
     default String outboxMarkDeadLetter() {
-        return outboxSettle("STATUS = 'DEAD_LETTER', ATTEMPTS = ATTEMPTS + ?, LAST_ERROR = ?");
+        return outboxSettle(
+                "STATUS = 'DEAD_LETTER', ATTEMPTS = ATTEMPTS + ?, LAST_ERROR = ?, DEAD_LETTER_CAUSE = ?, SETTLED_AT = ?");
     }
 
     /**
@@ -456,10 +458,10 @@ public interface SsfTransmitterJdbcStatements {
      * 2.4).
      *
      * <p>
-     * Parameters: DELIVERED_AT, DEDUP_KEY, KIND.
+     * Parameters: SETTLED_AT, DEDUP_KEY, KIND.
      */
     default String outboxAcknowledge() {
-        return "UPDATE " + outboxTable() + " SET STATUS = 'DELIVERED', DELIVERED_AT = ?, LAST_ERROR = NULL, "
+        return "UPDATE " + outboxTable() + " SET STATUS = 'DELIVERED', SETTLED_AT = ?, LAST_ERROR = NULL, "
                 + OUTBOX_UNCLAIMED + " WHERE DEDUP_KEY = ? AND KIND = ? AND STATUS = 'PENDING'";
     }
 
@@ -467,10 +469,11 @@ public interface SsfTransmitterJdbcStatements {
      * Gives an entry up that a receiver reported an error for in a poll request.
      *
      * <p>
-     * Parameters: LAST_ERROR, DEDUP_KEY, KIND.
+     * Parameters: LAST_ERROR, SETTLED_AT, DEDUP_KEY, KIND.
      */
     default String outboxReject() {
-        return "UPDATE " + outboxTable() + " SET STATUS = 'DEAD_LETTER', LAST_ERROR = ?, " + OUTBOX_UNCLAIMED
+        return "UPDATE " + outboxTable() + " SET STATUS = 'DEAD_LETTER', LAST_ERROR = ?, SETTLED_AT = ?,"
+                + " DEAD_LETTER_CAUSE = 'RECEIVER_ERROR', " + OUTBOX_UNCLAIMED
                 + " WHERE DEDUP_KEY = ? AND KIND = ? AND STATUS = 'PENDING'";
     }
 
@@ -491,24 +494,25 @@ public interface SsfTransmitterJdbcStatements {
      * Gives one entry up that waited too long, if it still does.
      *
      * <p>
-     * Parameters: LAST_ERROR, ID, the CREATED_AT it has to be older than, now.
+     * Parameters: LAST_ERROR, SETTLED_AT, ID, the CREATED_AT it has to be older than,
+     * now.
      */
     default String outboxExpire() {
-        return "UPDATE " + outboxTable() + " SET STATUS = 'DEAD_LETTER', LAST_ERROR = ?, " + OUTBOX_UNCLAIMED
-                + " WHERE ID = ?" + OUTBOX_EXPIRED;
+        return "UPDATE " + outboxTable() + " SET STATUS = 'DEAD_LETTER', LAST_ERROR = ?, SETTLED_AT = ?,"
+                + " DEAD_LETTER_CAUSE = 'PENDING_MAX_AGE', " + OUTBOX_UNCLAIMED + " WHERE ID = ?" + OUTBOX_EXPIRED;
     }
 
     /**
-     * Removes settled entries that were kept long enough: delivered ones by the time of
-     * their delivery, the others by the time they were queued.
+     * Removes settled entries that were kept long enough, counted from when they were
+     * settled: delivered, or given up.
      *
      * <p>
-     * Parameters: KIND, STATUS, the time they have to be older than, and ISSUER_KEY if
-     * for an issuer.
+     * Parameters: KIND, STATUS, the SETTLED_AT they have to be older than, and ISSUER_KEY
+     * if for an issuer.
      */
-    default String outboxPurge(boolean delivered, boolean forIssuer) {
-        return "DELETE FROM " + outboxTable() + " WHERE KIND = ? AND STATUS = ? AND "
-                + (delivered ? "DELIVERED_AT" : "CREATED_AT") + " < ?" + (forIssuer ? " AND ISSUER_KEY = ?" : "");
+    default String outboxPurge(boolean forIssuer) {
+        return "DELETE FROM " + outboxTable() + " WHERE KIND = ? AND STATUS = ? AND SETTLED_AT < ?"
+                + (forIssuer ? " AND ISSUER_KEY = ?" : "");
     }
 
     /**
@@ -519,8 +523,8 @@ public interface SsfTransmitterJdbcStatements {
      */
     default String outboxRequeue() {
         return "UPDATE " + outboxTable() + " SET STATUS = 'PENDING', ATTEMPTS = 0, CREATED_AT = ?, NEXT_ATTEMPT_AT = ?,"
-                + " DELIVERED_AT = NULL, LAST_ERROR = NULL, " + OUTBOX_UNCLAIMED + " WHERE ID = ? AND KIND = ?"
-                + " AND STATUS IN " + OUTBOX_TERMINAL;
+                + " SETTLED_AT = NULL, LAST_ERROR = NULL, DEAD_LETTER_CAUSE = NULL, " + OUTBOX_UNCLAIMED
+                + " WHERE ID = ? AND KIND = ?" + " AND STATUS IN " + OUTBOX_TERMINAL;
     }
 
     /**

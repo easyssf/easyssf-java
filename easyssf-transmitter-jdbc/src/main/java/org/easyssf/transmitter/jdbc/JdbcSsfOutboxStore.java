@@ -24,6 +24,7 @@ import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.outbox.SsfOutboxClaim;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
+import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -121,7 +122,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             inserted = this.jdbc.update(this.sql.outboxInsert(), id, entry.kind(), SsfJdbcKeys.of(entry.issuer()),
                     entry.issuer(), ownerKey(entry.ownedBy()), entry.owner(), entry.container(), dedupKey,
                     entry.correlationId(), entry.type(), entry.status().name(), entry.payload(), entry.metadata(), 0,
-                    nextAttemptAt, null, now, null, null, null);
+                    nextAttemptAt, null, null, now, null, null, null);
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             inserted = 0;
@@ -277,8 +278,11 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted) {
-        return settle(id, token, this.sql.outboxMarkDeadLetter(), attempted ? 1 : 0, truncate(error));
+    public Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted,
+            DeadLetterCause cause) {
+        SsfAssert.notNull(cause, "cause must not be null");
+        return settle(id, token, this.sql.outboxMarkDeadLetter(), attempted ? 1 : 0, truncate(error), cause.name(),
+                now());
     }
 
     /**
@@ -377,15 +381,16 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public Set<String> reject(SsfOutboxOwner owner, Map<String, String> reasons) {
+    public List<SsfOutboxEntry> reject(SsfOutboxOwner owner, Map<String, String> reasons) {
         SsfAssert.notNull(owner, "owner must not be null");
-        Set<String> rejected = new LinkedHashSet<>();
+        List<SsfOutboxEntry> rejected = new ArrayList<>();
         if (reasons == null) {
             return rejected;
         }
         reasons.forEach((correlationId, reason) -> {
-            if (update(this.sql.outboxReject(), truncate(reason), dedupKey(owner, correlationId), owner.kind()) == 1) {
-                rejected.add(correlationId);
+            String dedupKey = dedupKey(owner, correlationId);
+            if (update(this.sql.outboxReject(), truncate(reason), now(), dedupKey, owner.kind()) == 1) {
+                findByDedupKey(dedupKey).ifPresent(rejected::add);
             }
         });
         return rejected;
@@ -407,7 +412,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         List<SsfOutboxEntry> expired = new ArrayList<>();
         for (String id : this.jdbc.query(this.sql.outboxSelectExpired(issuer != null), limit, (row) -> row.getString(1),
                 args.toArray())) {
-            if (update(this.sql.outboxExpire(), truncate(reason), id, createdBefore.toEpochMilli(), now) == 1) {
+            if (update(this.sql.outboxExpire(), truncate(reason), now, id, createdBefore.toEpochMilli(), now) == 1) {
                 find(id).ifPresent(expired::add);
             }
         }
@@ -424,7 +429,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         if (issuer != null) {
             args.add(SsfJdbcKeys.of(issuer));
         }
-        return update(this.sql.outboxPurge(status == SsfOutboxStatus.DELIVERED, issuer != null), args.toArray());
+        return update(this.sql.outboxPurge(issuer != null), args.toArray());
     }
 
     @Override
@@ -574,10 +579,27 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             .attempts(row.getInt("ATTEMPTS"))
             .nextAttemptAt(instant(row, "NEXT_ATTEMPT_AT"))
             .lastError(row.getString("LAST_ERROR"))
+            .deadLetterCause(deadLetterCause(row.getString("DEAD_LETTER_CAUSE")))
             .createdAt(instant(row, "CREATED_AT"))
-            .deliveredAt(instant(row, "DELIVERED_AT"))
+            .settledAt(instant(row, "SETTLED_AT"))
             .claim(claimToken, instant(row, "CLAIMED_UNTIL"))
             .build();
+    }
+
+    /**
+     * The cause as the store wrote it; none for a value a later version wrote and this
+     * one does not know.
+     */
+    private static DeadLetterCause deadLetterCause(String name) {
+        if (name == null) {
+            return null;
+        }
+        try {
+            return DeadLetterCause.valueOf(name);
+        }
+        catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     private static Instant instant(ResultSet row, String column) throws SQLException {

@@ -463,7 +463,7 @@ public class SsfOutboxDrainer implements AutoCloseable {
 
     private void deadLetter(SsfOutboxEntry entry, String token, String message, boolean attempted,
             DeadLetterCause cause, Counters counters) {
-        this.store.markDeadLetter(entry.id(), token, message, attempted).ifPresent((dead) -> {
+        this.store.markDeadLetter(entry.id(), token, message, attempted, cause).ifPresent((dead) -> {
             counters.deadLettered.incrementAndGet();
             told(dead, cause, message);
         });

@@ -47,7 +47,14 @@ public interface SsfOutboxListener {
         /**
          * The entry waited longer than {@link SsfOutboxSettings#pendingMaxAge()}.
          */
-        PENDING_MAX_AGE
+        PENDING_MAX_AGE,
+
+        /**
+         * The receiver reported an error for the entry when it fetched it (RFC 8936,
+         * section 2.4, {@code setErrs}). A drainer does not come by it: the poll service
+         * that takes the report tells the listener.
+         */
+        RECEIVER_ERROR
 
     }
 

@@ -1,6 +1,7 @@
 package org.easyssf.transmitter.contract;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,6 +14,7 @@ import java.util.concurrent.Executors;
 import org.easyssf.transmitter.outbox.SsfOutboxClaim;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -326,7 +328,7 @@ public abstract class SsfOutboxStoreContract {
         SsfOutboxEntry delivered = this.store.markDelivered(entry.id(), "t1").orElseThrow();
         assertThat(delivered.status()).isEqualTo(SsfOutboxStatus.DELIVERED);
         assertThat(delivered.attempts()).isEqualTo(1);
-        assertThat(delivered.deliveredAt()).isEqualTo(this.clock.instant());
+        assertThat(delivered.settledAt()).isEqualTo(this.clock.instant());
         assertThat(delivered.claimToken()).isNull();
         assertThat(claim("t2", 10)).isEmpty();
     }
@@ -487,7 +489,7 @@ public abstract class SsfOutboxStoreContract {
         assertThat(this.store.acknowledge(alice, List.of("a1", "unknown"))).containsExactly("a1");
         SsfOutboxEntry acknowledged = this.store.find(own.id()).orElseThrow();
         assertThat(acknowledged.status()).isEqualTo(SsfOutboxStatus.DELIVERED);
-        assertThat(acknowledged.deliveredAt()).isEqualTo(this.clock.instant());
+        assertThat(acknowledged.settledAt()).isEqualTo(this.clock.instant());
         // once only
         assertThat(this.store.acknowledge(alice, List.of("a1"))).isEmpty();
         assertThat(this.store.acknowledge(alice, null)).isEmpty();
@@ -498,7 +500,11 @@ public abstract class SsfOutboxStoreContract {
         SsfOutboxOwner alice = ALICE.withKind(SsfOutboxKinds.POLL);
         SsfOutboxEntry entry = enqueue(alice, "a1");
         enqueue(BOB.withKind(SsfOutboxKinds.POLL), "b1");
-        assertThat(this.store.reject(alice, Map.of("a1", "invalid_key", "b1", "not yours"))).containsExactly("a1");
+        // the entries as they are now, for whoever is told of them
+        List<SsfOutboxEntry> refused = this.store.reject(alice, Map.of("a1", "invalid_key", "b1", "not yours"));
+        assertThat(refused).extracting(SsfOutboxEntry::correlationId).containsExactly("a1");
+        assertThat(refused.get(0).status()).isEqualTo(SsfOutboxStatus.DEAD_LETTER);
+        assertThat(refused.get(0).deadLetterCause()).isEqualTo(DeadLetterCause.RECEIVER_ERROR);
         SsfOutboxEntry rejected = this.store.find(entry.id()).orElseThrow();
         assertThat(rejected.status()).isEqualTo(SsfOutboxStatus.DEAD_LETTER);
         assertThat(rejected.lastError()).isEqualTo("invalid_key");
@@ -526,6 +532,62 @@ public abstract class SsfOutboxStoreContract {
     }
 
     @Test
+    public void entryGivenUpForItsAgeOrByItsReceiverIsKeptFromThenOn() {
+        SsfOutboxEntry old = enqueue(ALICE, "a1");
+        SsfOutboxEntry refused = enqueue(ALICE.withKind(SsfOutboxKinds.POLL), "p1");
+        this.clock.advance(Duration.ofDays(3));
+        Instant givenUp = this.clock.instant();
+        assertThat(this.store.expireQueued(SsfOutboxKinds.PUSH, null, givenUp, 10, "too old")).hasSize(1);
+        assertThat(this.store.reject(ALICE.withKind(SsfOutboxKinds.POLL), Map.of("p1", "invalid_request")))
+            .extracting(SsfOutboxEntry::correlationId)
+            .containsExactly("p1");
+        assertThat(this.store.find(old.id()).orElseThrow().settledAt()).isEqualTo(givenUp);
+        assertThat(this.store.find(refused.id()).orElseThrow().settledAt()).isEqualTo(givenUp);
+        // and it says why, as a value: for its age, or because its receiver said so
+        assertThat(this.store.find(old.id()).orElseThrow().deadLetterCause())
+            .isEqualTo(DeadLetterCause.PENDING_MAX_AGE);
+        assertThat(this.store.find(refused.id()).orElseThrow().deadLetterCause())
+            .isEqualTo(DeadLetterCause.RECEIVER_ERROR);
+
+        // not by when it was queued, three days ago
+        Instant aDayAgo = givenUp.minus(Duration.ofDays(1));
+        assertThat(this.store.purge(SsfOutboxKinds.PUSH, null, SsfOutboxStatus.DEAD_LETTER, aDayAgo)).isZero();
+        assertThat(this.store.purge(SsfOutboxKinds.POLL, null, SsfOutboxStatus.DEAD_LETTER, aDayAgo)).isZero();
+        this.clock.advance(Duration.ofMinutes(1));
+        assertThat(this.store.purge(SsfOutboxKinds.PUSH, null, SsfOutboxStatus.DEAD_LETTER, this.clock.instant()))
+            .isEqualTo(1);
+        assertThat(this.store.purge(SsfOutboxKinds.POLL, null, SsfOutboxStatus.DEAD_LETTER, this.clock.instant()))
+            .isEqualTo(1);
+    }
+
+    @Test
+    public void entryThatIsGivenUpKeepsWhyUntilItIsQueuedAgain() {
+        SsfOutboxEntry exhausted = enqueue(ALICE, "a1");
+        SsfOutboxEntry refused = enqueue(BOB, "b1");
+        SsfOutboxEntry delivered = enqueue(new SsfOutboxOwner(SsfOutboxKinds.PUSH, ISSUER, "carol"), "c1");
+        claim("t1", 10);
+        this.store.markDeadLetter(exhausted.id(), "t1", "HTTP 503", true, DeadLetterCause.ATTEMPTS_EXHAUSTED);
+        // without a cause: the destination refused it
+        this.store.markDeadLetter(refused.id(), "t1", "HTTP 400 invalid_key", true);
+        this.store.markDelivered(delivered.id(), "t1");
+
+        assertThat(this.store.find(exhausted.id()).orElseThrow().deadLetterCause())
+            .isEqualTo(DeadLetterCause.ATTEMPTS_EXHAUSTED);
+        assertThat(this.store.find(refused.id()).orElseThrow().deadLetterCause()).isEqualTo(DeadLetterCause.HANDLER);
+        // an entry that was delivered was not given up
+        SsfOutboxEntry settled = this.store.find(delivered.id()).orElseThrow();
+        assertThat(settled.status()).isEqualTo(SsfOutboxStatus.DELIVERED);
+        assertThat(settled.deadLetterCause()).isNull();
+        assertThat(settled.settledAt()).isNotNull();
+
+        assertThat(this.store.requeue(SsfOutboxKinds.PUSH, List.of(exhausted.id()))).isEqualTo(1);
+        SsfOutboxEntry again = this.store.find(exhausted.id()).orElseThrow();
+        assertThat(again.status()).isEqualTo(SsfOutboxStatus.PENDING);
+        assertThat(again.deadLetterCause()).isNull();
+        assertThat(again.settledAt()).isNull();
+    }
+
+    @Test
     public void entryThatIsUnderWayIsNotGivenUpForItsAge() {
         enqueue(ALICE, "a1");
         claim("t1", 10);
@@ -543,6 +605,10 @@ public abstract class SsfOutboxStoreContract {
         this.store.markDeadLetter(dead.id(), "t1", "refused", true);
 
         assertThat(this.store.purge(SsfOutboxKinds.PUSH, ISSUER, SsfOutboxStatus.DELIVERED, this.clock.instant()))
+            .isZero();
+        // an entry that was given up is kept from then on too, however long it waited
+        assertThat(this.store.find(dead.id()).orElseThrow().settledAt()).isEqualTo(this.clock.instant());
+        assertThat(this.store.purge(SsfOutboxKinds.PUSH, null, SsfOutboxStatus.DEAD_LETTER, this.clock.instant()))
             .isZero();
         this.clock.advance(Duration.ofHours(1));
         assertThat(this.store.purge(SsfOutboxKinds.PUSH, ISSUER, SsfOutboxStatus.DELIVERED, this.clock.instant()))

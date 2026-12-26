@@ -4,6 +4,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -16,7 +17,9 @@ import org.easyssf.transmitter.delivery.push.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Result;
 import org.easyssf.transmitter.metrics.MicrometerSsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxListener;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
@@ -52,12 +55,24 @@ class SsfTransmitterMetricsTests {
 
     private SsfTransmitter transmitter;
 
+    /**
+     * What the listener of the outbox was told was given up: the SET and the cause.
+     */
+    private final List<String> givenUp = new CopyOnWriteArrayList<>();
+
     private SsfTransmitter transmitter() {
         this.metrics.setOutboxCountsMaxAge(Duration.ZERO);
         this.transmitter = SsfTransmitter
             // the test asks for verifications in quick succession
             .builder(SsfTransmitterSettings.builder(ISSUER).minVerificationInterval(Duration.ZERO).build(), signer)
             .metrics(this.metrics)
+            .outboxListener(new SsfOutboxListener() {
+                @Override
+                public void onDeadLetter(SsfOutboxEntry entry, DeadLetterCause cause, String reason) {
+                    SsfTransmitterMetricsTests.this.givenUp
+                        .add(entry.correlationId() + " " + cause + " " + entry.deadLetterCause());
+                }
+            })
             .pushSettings(SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
                 .backoff(new SsfOutboxBackoff(2, List.of(Duration.ofSeconds(1))))
                 .build())
@@ -157,6 +172,11 @@ class SsfTransmitterMetricsTests {
         // what the receiver names without having it is not counted
         assertThat(count("poll.acknowledged", "receiver", "acme")).isEqualTo(1);
         assertThat(count("poll.rejected", "receiver", "acme")).isEqualTo(1);
+        // and what the receiver refused is a dead letter like any other
+        assertThat(count("dead.letters", "receiver", "acme", "delivery", "poll", "cause", "receiver_error"))
+            .isEqualTo(1);
+        // the listener hears of it with the entry as it is stored
+        assertThat(this.givenUp).containsExactly(second + " RECEIVER_ERROR RECEIVER_ERROR");
         assertThat(entries("poll", "pending")).isZero();
     }
 

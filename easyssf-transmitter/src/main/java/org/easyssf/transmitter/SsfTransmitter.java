@@ -136,7 +136,8 @@ public class SsfTransmitter implements AutoCloseable {
             .build();
         this.pollService = (builder.pollService != null) ? builder.pollService
                 : new DefaultSsfPollService(this.settings, this.streamService, builder.outboxStore, builder.metrics,
-                        statusIndependentEventTypes(this.settings, this.receiverRegistrations));
+                        statusIndependentEventTypes(this.settings, this.receiverRegistrations),
+                        (builder.outboxListener != null) ? builder.outboxListener : SsfOutboxListener.NOOP);
         this.metrics = builder.metrics;
         this.threads = builder.threads;
         // for all receivers, or for one that is registered with a timeout of its own;

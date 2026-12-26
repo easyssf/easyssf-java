@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 
 /**
  * One entry of the outbox: something that has to reach a destination, and what became of
@@ -49,9 +50,11 @@ public final class SsfOutboxEntry {
 
     private final String lastError;
 
+    private final DeadLetterCause deadLetterCause;
+
     private final Instant createdAt;
 
-    private final Instant deliveredAt;
+    private final Instant settledAt;
 
     private final String claimToken;
 
@@ -79,8 +82,9 @@ public final class SsfOutboxEntry {
         this.attempts = builder.attempts;
         this.nextAttemptAt = builder.nextAttemptAt;
         this.lastError = builder.lastError;
+        this.deadLetterCause = builder.deadLetterCause;
         this.createdAt = builder.createdAt;
-        this.deliveredAt = builder.deliveredAt;
+        this.settledAt = builder.settledAt;
         this.claimToken = builder.claimToken;
         this.claimedUntil = builder.claimedUntil;
     }
@@ -124,8 +128,9 @@ public final class SsfOutboxEntry {
         builder.attempts = this.attempts;
         builder.nextAttemptAt = this.nextAttemptAt;
         builder.lastError = this.lastError;
+        builder.deadLetterCause = this.deadLetterCause;
         builder.createdAt = this.createdAt;
-        builder.deliveredAt = this.deliveredAt;
+        builder.settledAt = this.settledAt;
         builder.claimToken = this.claimToken;
         builder.claimedUntil = this.claimedUntil;
         return builder;
@@ -215,15 +220,25 @@ public final class SsfOutboxEntry {
         return this.lastError;
     }
 
+    /**
+     * @return why the entry was given up, as a value to tell entries apart by, where
+     * {@link #lastError()} says it in words; {@code null} for an entry that was not given
+     * up
+     */
+    public DeadLetterCause deadLetterCause() {
+        return this.deadLetterCause;
+    }
+
     public Instant createdAt() {
         return this.createdAt;
     }
 
     /**
-     * @return when the entry was delivered, {@code null} before
+     * @return when the entry was settled: delivered, or given up; {@code null} while it
+     * waits. How long a settled entry is kept counts from here
      */
-    public Instant deliveredAt() {
-        return this.deliveredAt;
+    public Instant settledAt() {
+        return this.settledAt;
     }
 
     /**
@@ -249,8 +264,8 @@ public final class SsfOutboxEntry {
                 && this.type.equals(that.type) && this.status == that.status && this.payload.equals(that.payload)
                 && Objects.equals(this.metadata, that.metadata) && this.attempts == that.attempts
                 && Objects.equals(this.nextAttemptAt, that.nextAttemptAt)
-                && Objects.equals(this.lastError, that.lastError) && Objects.equals(this.createdAt, that.createdAt)
-                && Objects.equals(this.deliveredAt, that.deliveredAt)
+                && Objects.equals(this.lastError, that.lastError) && this.deadLetterCause == that.deadLetterCause
+                && Objects.equals(this.createdAt, that.createdAt) && Objects.equals(this.settledAt, that.settledAt)
                 && Objects.equals(this.claimToken, that.claimToken)
                 && Objects.equals(this.claimedUntil, that.claimedUntil);
     }
@@ -304,9 +319,11 @@ public final class SsfOutboxEntry {
 
         private String lastError;
 
+        private DeadLetterCause deadLetterCause;
+
         private Instant createdAt;
 
-        private Instant deliveredAt;
+        private Instant settledAt;
 
         private String claimToken;
 
@@ -366,13 +383,22 @@ public final class SsfOutboxEntry {
             return this;
         }
 
+        /**
+         * @param deadLetterCause why the entry was given up, {@code null} for an entry
+         * that was not
+         */
+        public Builder deadLetterCause(DeadLetterCause deadLetterCause) {
+            this.deadLetterCause = deadLetterCause;
+            return this;
+        }
+
         public Builder createdAt(Instant createdAt) {
             this.createdAt = createdAt;
             return this;
         }
 
-        public Builder deliveredAt(Instant deliveredAt) {
-            this.deliveredAt = deliveredAt;
+        public Builder settledAt(Instant settledAt) {
+            this.settledAt = settledAt;
             return this;
         }
 

@@ -21,6 +21,7 @@ import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 
 /**
  * Keeps the outbox in memory: what was not delivered is lost when the process ends, and
@@ -70,8 +71,9 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
                 .createdAt(now)
                 .nextAttemptAt((entry.nextAttemptAt() != null && entry.nextAttemptAt().isAfter(now))
                         ? entry.nextAttemptAt() : now)
-                .deliveredAt(null)
+                .settledAt(null)
                 .lastError(null)
+                .deadLetterCause(null)
                 .claim(null, null)
                 .build();
             this.entries.put(stored.id(), stored);
@@ -197,7 +199,7 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
                 (entry) -> entry.toBuilder()
                     .status(SsfOutboxStatus.DELIVERED)
                     .attempts(entry.attempts() + 1)
-                    .deliveredAt(this.clock.instant())
+                    .settledAt(this.clock.instant())
                     .lastError(null));
     }
 
@@ -218,10 +220,14 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted) {
+    public Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted,
+            DeadLetterCause cause) {
+        SsfAssert.notNull(cause, "cause must not be null");
         return settle(id, token,
                 (entry) -> entry.toBuilder()
                     .status(SsfOutboxStatus.DEAD_LETTER)
+                    .deadLetterCause(cause)
+                    .settledAt(this.clock.instant())
                     .attempts(entry.attempts() + (attempted ? 1 : 0))
                     .lastError(error));
     }
@@ -372,22 +378,30 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
         return settleByOwner(owner, none,
                 (entry) -> entry.toBuilder()
                     .status(SsfOutboxStatus.DELIVERED)
-                    .deliveredAt(now)
+                    .settledAt(now)
                     .lastError(null)
                     .claim(null, null)
                     .build());
     }
 
     @Override
-    public Set<String> reject(SsfOutboxOwner owner, Map<String, String> reasons) {
+    public List<SsfOutboxEntry> reject(SsfOutboxOwner owner, Map<String, String> reasons) {
         SsfAssert.notNull(owner, "owner must not be null");
         Map<String, String> given = (reasons != null) ? reasons : Map.of();
-        return settleByOwner(owner, given,
-                (entry) -> entry.toBuilder()
-                    .status(SsfOutboxStatus.DEAD_LETTER)
-                    .lastError(given.get(entry.correlationId()))
-                    .claim(null, null)
-                    .build());
+        Instant now = this.clock.instant();
+        List<SsfOutboxEntry> rejected = new ArrayList<>();
+        settleByOwner(owner, given, (entry) -> {
+            SsfOutboxEntry dead = entry.toBuilder()
+                .status(SsfOutboxStatus.DEAD_LETTER)
+                .deadLetterCause(DeadLetterCause.RECEIVER_ERROR)
+                .settledAt(now)
+                .lastError(given.get(entry.correlationId()))
+                .claim(null, null)
+                .build();
+            rejected.add(dead);
+            return dead;
+        });
+        return rejected;
     }
 
     private Set<String> settleByOwner(SsfOutboxOwner owner, Map<String, String> correlationIds,
@@ -427,6 +441,8 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
                         && entry.createdAt().isBefore(createdBefore) && !isClaimed(entry, now)) {
                     SsfOutboxEntry dead = entry.toBuilder()
                         .status(SsfOutboxStatus.DEAD_LETTER)
+                        .deadLetterCause(DeadLetterCause.PENDING_MAX_AGE)
+                        .settledAt(now)
                         .lastError(reason)
                         .claim(null, null)
                         .build();
@@ -452,7 +468,7 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
             int purged = 0;
             for (Iterator<SsfOutboxEntry> all = this.entries.values().iterator(); all.hasNext();) {
                 SsfOutboxEntry entry = all.next();
-                Instant since = (status == SsfOutboxStatus.DELIVERED) ? entry.deliveredAt() : entry.createdAt();
+                Instant since = entry.settledAt();
                 if (entry.kind().equals(kind) && matches(issuer, entry) && entry.status() == status && since != null
                         && since.isBefore(before)) {
                     all.remove();
@@ -481,8 +497,9 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
                     .attempts(0)
                     .createdAt(now)
                     .nextAttemptAt(now)
-                    .deliveredAt(null)
+                    .settledAt(null)
                     .lastError(null)
+                    .deadLetterCause(null)
                     .claim(null, null)
                     .build());
     }

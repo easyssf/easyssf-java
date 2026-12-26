@@ -102,10 +102,12 @@ class SsfTransmitterJdbcStatementsTests {
         assertThat(placeholders(sql.outboxSelectDue(true))).isEqualTo(4);
         assertThat(placeholders(sql.outboxSelectHeads(true, 3))).isEqualTo(3 + 1 + 3 + 2);
         assertThat(placeholders(sql.outboxMarkDelivered())).isEqualTo(3);
-        assertThat(placeholders(sql.outboxMarkDeadLetter())).isEqualTo(4);
-        assertThat(placeholders(sql.outboxPurge(true, true))).isEqualTo(4);
-        assertThat(sql.outboxPurge(true, false)).contains("DELIVERED_AT < ?");
-        assertThat(sql.outboxPurge(false, false)).contains("CREATED_AT < ?");
+        assertThat(placeholders(sql.outboxMarkDeadLetter())).isEqualTo(6);
+        assertThat(placeholders(sql.outboxExpire())).isEqualTo(5);
+        assertThat(placeholders(sql.outboxReject())).isEqualTo(4);
+        assertThat(placeholders(sql.outboxPurge(true))).isEqualTo(4);
+        // delivered or given up: kept from when it was settled
+        assertThat(sql.outboxPurge(false)).contains("SETTLED_AT < ?").doesNotContain("CREATED_AT");
         assertThat(placeholders(sql.subjectSelectStreams(5))).isEqualTo(2 + 5);
     }
 

@@ -3,6 +3,7 @@ package org.easyssf.transmitter.delivery.poll;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -10,7 +11,10 @@ import java.util.function.Function;
 import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxListener;
+import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -47,6 +51,8 @@ public class DefaultSsfPollService implements SsfPollService {
 
     private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
+    private final SsfOutboxListener outboxListener;
+
     /**
      * @param settings the settings of the transmitter: its issuer, and the most SETs a
      * poll response carries
@@ -75,6 +81,19 @@ public class DefaultSsfPollService implements SsfPollService {
     public DefaultSsfPollService(SsfTransmitterSettings settings, SsfStreamReaderService streams,
             SsfOutboxStore outboxStore, SsfTransmitterMetrics metrics,
             Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
+        this(settings, streams, outboxStore, metrics, statusIndependentEventTypes, SsfOutboxListener.NOOP);
+    }
+
+    /**
+     * @param outboxListener is told of a SET the receiver reported an error for (RFC
+     * 8936, section 2.4, {@code setErrs}): it is given up with the cause
+     * {@link DeadLetterCause#RECEIVER_ERROR}
+     */
+    public DefaultSsfPollService(SsfTransmitterSettings settings, SsfStreamReaderService streams,
+            SsfOutboxStore outboxStore, SsfTransmitterMetrics metrics,
+            Function<SsfEventStream, Set<String>> statusIndependentEventTypes, SsfOutboxListener outboxListener) {
+        SsfAssert.notNull(outboxListener, "outboxListener must not be null");
+        this.outboxListener = outboxListener;
         SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
         this.statusIndependentEventTypes = statusIndependentEventTypes;
         SsfAssert.notNull(metrics, "metrics must not be null");
@@ -108,10 +127,9 @@ public class DefaultSsfPollService implements SsfPollService {
             // the receiver would report the same error for the same SET again
             Map<String, String> reasons = new LinkedHashMap<>();
             errors.forEach((jti, error) -> reasons.put(String.valueOf(jti), String.valueOf(error)));
-            Set<String> refused = this.outboxStore.reject(owner, reasons);
+            List<SsfOutboxEntry> refused = this.outboxStore.reject(owner, reasons);
             rejected = refused.size();
-            refused.forEach((jti) -> logger.warn("The receiver of stream " + stream.streamId()
-                    + " reported an error for SET " + jti + ": " + reasons.get(jti) + "; it is not sent again"));
+            refused.forEach((dead) -> givenUp(stream, dead, reasons.get(dead.correlationId())));
         }
         int maxEvents = this.settings.maxPollEvents();
         if (poll.get(SsfDeliveryProtocol.MAX_EVENTS) != null) {
@@ -135,6 +153,24 @@ public class DefaultSsfPollService implements SsfPollService {
         response.put(SsfDeliveryProtocol.MORE_AVAILABLE,
                 stream.isEnabled() && this.outboxStore.count(owner, SsfOutboxStatus.PENDING) > sets.size());
         return response;
+    }
+
+    /**
+     * A SET the receiver reported an error for counts as a dead letter like one that was
+     * given up for another cause, and the listener of the outbox is told of it.
+     */
+    private void givenUp(SsfEventStream stream, SsfOutboxEntry dead, String reason) {
+        logger.warn("The receiver of stream " + stream.streamId() + " reported an error for SET " + dead.correlationId()
+                + ": " + reason + "; it is not sent again");
+        this.metrics.deadLettered(this.settings.issuer(), stream.receiver(), "poll",
+                DeadLetterCause.RECEIVER_ERROR.name().toLowerCase(Locale.ROOT));
+        try {
+            this.outboxListener.onDeadLetter(dead, DeadLetterCause.RECEIVER_ERROR, reason);
+        }
+        catch (RuntimeException ex) {
+            // as with the drainer: what a listener throws changes nothing
+            logger.warn("A listener of the outbox failed", ex);
+        }
     }
 
     private static List<String> strings(Object value, String name) {

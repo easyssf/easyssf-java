@@ -123,7 +123,8 @@ public class SsfTransmitterOutboxEndpoint {
         described.put("lastError", entry.lastError());
         described.put("createdAt", entry.createdAt());
         described.put("nextAttemptAt", entry.nextAttemptAt());
-        described.put("deliveredAt", entry.deliveredAt());
+        described.put("settledAt", entry.settledAt());
+        described.put("deadLetterCause", entry.deadLetterCause());
         return described;
     }
 

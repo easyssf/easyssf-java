@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
+
 /**
  * The outbox of a transmitter: what has to reach a destination, kept until it did or will
  * not. Push delivery works through it with a {@link SsfOutboxDrainer drainer}, poll
@@ -98,12 +100,23 @@ public interface SsfOutboxStore {
     Optional<SsfOutboxEntry> defer(String id, String token, Instant notBefore, String reason);
 
     /**
+     * Gives an entry up because its destination refused it, see
+     * {@link #markDeadLetter(String, String, String, boolean, DeadLetterCause)}.
+     */
+    default Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted) {
+        return markDeadLetter(id, token, error, attempted, DeadLetterCause.HANDLER);
+    }
+
+    /**
      * Gives an entry up: it becomes a {@link SsfOutboxStatus#DEAD_LETTER}.
-     * @param error why
+     * @param error why, in words
      * @param attempted whether a delivery was tried, which is counted then
+     * @param cause why, as the value the entry keeps
+     * ({@link SsfOutboxEntry#deadLetterCause()})
      * @return the entry as it is now, empty if it was not that tick's any more
      */
-    Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted);
+    Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted,
+            DeadLetterCause cause);
 
     /**
      * Hands entries back that a tick claimed and did not get to: they are due as before.
@@ -193,9 +206,9 @@ public interface SsfOutboxStore {
      * {@link SsfOutboxStatus#DEAD_LETTER}, as it would refuse them again (RFC 8936,
      * section 2.4, {@code setErrs}). Only pending entries of that owner are touched.
      * @param reasons why, by correlation identifier
-     * @return the correlation identifiers of the entries that were pending
+     * @return the entries that were pending, as they are now
      */
-    Set<String> reject(SsfOutboxOwner owner, Map<String, String> reasons);
+    List<SsfOutboxEntry> reject(SsfOutboxOwner owner, Map<String, String> reasons);
 
     // -- housekeeping and operation
 
