@@ -18,6 +18,21 @@ public interface SsfSetPusher {
     Result push(URI endpoint, String authorizationHeader, String encodedSet);
 
     /**
+     * Sends a SET of a stream: what the handler of pushes calls. A pusher that authorizes
+     * its pushes by the stream they are for overrides this, as {@link SsfHttpSetPusher}
+     * does with its {@link SsfPushAuthorizer}; by default the stream is left aside and
+     * its header sent, see {@link #push(URI, String, String)}.
+     * @param endpoint the push endpoint of the receiver
+     * @param encodedSet the SET in JWS compact serialization
+     * @param context the stream, with the {@code Authorization} header its receiver asked
+     * for
+     * @return what became of it; does not throw for a receiver that cannot be reached
+     */
+    default Result push(URI endpoint, String encodedSet, SsfPushAuthorizer.Context context) {
+        return push(endpoint, context.authorizationHeader(), encodedSet);
+    }
+
+    /**
      * What became of a push.
      */
     enum Outcome {

@@ -41,6 +41,8 @@ public class SsfHttpSetPusher implements SsfSetPusher {
 
     private Duration timeout = Duration.ofSeconds(10);
 
+    private volatile SsfPushAuthorizer authorizer = SsfPushAuthorizer.header();
+
     /**
      * @param httpClient the client to push with, which decides what TLS certificates of
      * receivers are trusted and how much of a response is read
@@ -58,17 +60,63 @@ public class SsfHttpSetPusher implements SsfSetPusher {
         this.timeout = timeout;
     }
 
+    /**
+     * Sets what sends the pushes of a stream in the way its receiver takes them for
+     * authorized, {@link SsfPushAuthorizer#header()} by default.
+     */
+    public void setAuthorizer(SsfPushAuthorizer authorizer) {
+        SsfAssert.notNull(authorizer, "authorizer must not be null");
+        this.authorizer = authorizer;
+    }
+
+    /**
+     * @return what authorizes the pushes of a stream; {@link SsfPushAuthorizer#header()}
+     * itself unless another one was set
+     */
+    public SsfPushAuthorizer getAuthorizer() {
+        return this.authorizer;
+    }
+
+    /**
+     * A push that is for no stream the pusher is told of: the header is sent, and the
+     * {@link SsfPushAuthorizer} is not asked.
+     */
     @Override
     public Result push(URI endpoint, String authorizationHeader, String encodedSet) {
-        SsfHttpRequest request = SsfHttpRequest.of("POST", endpoint)
+        SsfHttpRequest request = request(endpoint, encodedSet);
+        return push((authorizationHeader != null) ? request.withHeader("Authorization", authorizationHeader) : request,
+                this.httpClient::execute);
+    }
+
+    @Override
+    public Result push(URI endpoint, String encodedSet, SsfPushAuthorizer.Context context) {
+        SsfAssert.notNull(context, "context must not be null");
+        return push(request(endpoint, encodedSet),
+                (request) -> this.authorizer.push(request, context, this.httpClient));
+    }
+
+    private SsfHttpRequest request(URI endpoint, String encodedSet) {
+        return SsfHttpRequest.of("POST", endpoint)
             .withBody(CONTENT_TYPE, encodedSet)
             .withHeader("Accept", "application/json")
             .withTimeout(this.timeout);
-        if (authorizationHeader != null) {
-            request = request.withHeader("Authorization", authorizationHeader);
-        }
+    }
+
+    /**
+     * Sends a request and says what its answer means for the SET.
+     */
+    private interface Exchange {
+
+        SsfHttpResponse send(SsfHttpRequest request) throws IOException;
+
+    }
+
+    private Result push(SsfHttpRequest request, Exchange exchange) {
         try {
-            SsfHttpResponse response = this.httpClient.execute(request);
+            SsfHttpResponse response = exchange.send(request);
+            if (response == null) {
+                return new Result(Outcome.FAILED, 0, "no response", null);
+            }
             int status = response.status();
             if (response.isSuccessful()) {
                 return Result.accepted(status);

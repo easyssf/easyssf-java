@@ -14,6 +14,8 @@ import org.easyssf.transmitter.outbox.SsfOutboxDeliveryHandler;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxResult;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfSecretStore;
@@ -48,6 +50,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
     private final Function<SsfEventStream, Optional<String>> pushEndpointRefusal;
 
     private final SsfSecretStore secretStore;
+
+    private final SsfReceiverRegistrationStore receiverRegistrations;
 
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher) {
         this(streamStore, pusher, SsfTransmitterMetrics.NOOP);
@@ -98,6 +102,7 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         this.pushEndpointRefusal = builder.pushEndpointRefusal;
         this.secretStore = builder.secretStore;
+        this.receiverRegistrations = builder.receiverRegistrationStore;
     }
 
     /**
@@ -129,6 +134,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
 
         private SsfSecretStore secretStore = SsfSecretStore.plain();
+
+        private SsfReceiverRegistrationStore receiverRegistrationStore = new InMemorySsfReceiverRegistrationStore();
 
         private Builder(SsfStreamStore streamStore, SsfSetPusher pusher) {
             SsfAssert.notNull(streamStore, "streamStore must not be null");
@@ -180,6 +187,17 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         public Builder secretStore(SsfSecretStore secretStore) {
             SsfAssert.notNull(secretStore, "secretStore must not be null");
             this.secretStore = secretStore;
+            return this;
+        }
+
+        /**
+         * @param receiverRegistrationStore what is known of the receivers, which the
+         * pusher is told with every push, for an {@link SsfPushAuthorizer} that goes by
+         * it. By default nothing is known
+         */
+        public Builder receiverRegistrationStore(SsfReceiverRegistrationStore receiverRegistrationStore) {
+            SsfAssert.notNull(receiverRegistrationStore, "receiverRegistrationStore must not be null");
+            this.receiverRegistrationStore = receiverRegistrationStore;
             return this;
         }
 
@@ -251,7 +269,9 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
                 }
             }
             long started = System.nanoTime();
-            SsfSetPusher.Result push = this.pusher.push(endpoint, authorizationHeader, encodedSet);
+            SsfSetPusher.Result push = this.pusher.push(endpoint, encodedSet,
+                    new SsfPushAuthorizer.Context(entry.issuer(), receiver, stream.streamId(),
+                            this.receiverRegistrations.findByName(entry.issuer(), receiver), authorizationHeader));
             this.metrics.pushed(entry.issuer(), receiver, outcomeOf(push),
                     Duration.ofNanos(System.nanoTime() - started));
             return resultOf(push);

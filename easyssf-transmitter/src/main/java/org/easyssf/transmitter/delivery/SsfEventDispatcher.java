@@ -674,6 +674,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                 .statusIndependentEventTypes(this.statusIndependentEventTypes)
                 .pushEndpointRefusal(this.pushEndpointRefusal)
                 .secretStore(this.secretStore)
+                .receiverRegistrationStore(this.receiverRegistrationStore)
                 .clock(this.clock)
                 .metrics(this.metrics);
             if (this.pushSettings != null) {

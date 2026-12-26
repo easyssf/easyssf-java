@@ -114,6 +114,7 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfStreamSubjectStore`, in memory | Which stream follows or leaves out which subject, asked from the subject | keep thousands of registrations in a database, or at the user as an identity provider does |
 | `SsfPushEndpointPolicy`, `standard()` | Whether the transmitter pushes to the URL a receiver names for its stream, asked with the receiver and its registration when a stream is created or its delivery changed, and again before every push | allow the hosts of a customer only; `SsfPushEndpointPolicy.standard().and(...)` keeps the rules of the library (https, the patterns of the registration), see [Where the transmitter pushes](#where-the-transmitter-pushes) |
 | `SsfSecretStore`, `plain()` | Where the `authorization_header` a receiver wants on its pushes is kept: the stream is stored with what `store` returns in its place, and the header is asked for right before a push | keep the header in a vault and a reference with the stream, see [The header of a push](#the-header-of-a-push) |
+| `SsfPushAuthorizer`, `header()` | Sends the request of a push in the way its receiver takes it for authorized; set on the pusher (`SsfHttpSetPusher.setAuthorizer`) | an access token of the transmitter's own, DPoP, a client certificate per receiver, see [Authorizing a push](#authorizing-a-push) |
 | `SsfStreamEventFilter`, accepts all | Whether an event about a subject is one for a stream at all | say which receiver may learn of which subject |
 | `SsfSubjectMapper`, the subject as it is (`stream`) | The subject a receiver is told for a subject of the application, and back for the subjects it adds and removes | give every receiver identifiers of its own, see [Subjects as a receiver knows them](#subjects-as-a-receiver-knows-them) |
 | `SsfEventMapper`, the payload as it is (`stream`) | The payload of an event for a receiver; both mappers get an `SsfEventMappingContext` | map subjects inside the payload, leave members out for a receiver |
@@ -315,6 +316,36 @@ The stream holds the reference only, in memory and wherever it is stored, and
 again like a push that failed, and is never sent without the header. A receiver that reads its
 stream is shown neither the header nor the reference, as before. An `SsfSetDelivery` of the
 application that pushes by itself resolves the reference with the same store.
+
+### Authorizing a push
+
+SSF knows one way to authorize a push: the `Authorization` header the receiver names for its
+stream. An `SsfPushAuthorizer` on the pusher is handed the whole exchange and does whatever a
+receiver needs beyond that:
+
+```java
+JdkSsfSetPusher pusher = new JdkSsfSetPusher();
+pusher.setAuthorizer((request, context, client) -> {
+    // the request has no authorization yet; context names the stream, its receiver with its
+    // registration, and the header the receiver asked for
+    SsfHttpResponse first = client.execute(request.withHeader("DPoP", proof(request, null)));
+    String nonce = first.header("DPoP-Nonce");
+    if (first.status() != 401 || nonce == null) {
+        return first;
+    }
+    return client.execute(request.withHeader("DPoP", proof(request, nonce)));   // send again
+});
+SsfTransmitter.builder(settings, signer).pusher(pusher)
+```
+
+It may add headers, send again when the first answer asks for something, or send with another
+client, one that presents a client certificate for this receiver. A certificate for all receivers
+needs no authorizer: `new JdkSsfSetPusher(httpClient)` takes a client with that `SSLContext`. The
+answer it returns is the one the push is judged by, and an `IOException` it throws is a push that
+failed and is tried again. `SsfPushAuthorizer.header()` is the default and sends the header of the
+stream. A pusher of the application gets the same context with
+`push(endpoint, encodedSet, context)`; one that implements the method with three arguments only
+is handed the header as before. The library ships no DPoP and no certificate per receiver.
 
 ## Streams of a receiver
 

@@ -18,6 +18,8 @@ import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.delivery.SsfSetDelivery;
 import org.easyssf.transmitter.delivery.poll.SsfPollService;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
+import org.easyssf.transmitter.delivery.push.SsfHttpSetPusher;
+import org.easyssf.transmitter.delivery.push.SsfPushAuthorizer;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
@@ -52,6 +54,7 @@ import org.easyssf.transmitter.stream.SsfSubjectMapper;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -214,6 +217,27 @@ public final class SsfTransmitterAutoConfiguration {
     @ConditionalOnMissingBean
     SsfSetPusher ssfSetPusher() {
         return new JdkSsfSetPusher();
+    }
+
+    /**
+     * Sets the {@link SsfPushAuthorizer} of the application on every pusher that sends
+     * over HTTP, the one above or one the application declares, unless that pusher was
+     * given an authorizer of its own. As a post-processor, so that the pusher has it
+     * before a transmitter is built with it and pushes what waits.
+     */
+    @Bean
+    static BeanPostProcessor ssfPushAuthorizerPostProcessor(ObjectProvider<SsfPushAuthorizer> authorizer) {
+        return new BeanPostProcessor() {
+
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean instanceof SsfHttpSetPusher pusher && pusher.getAuthorizer() == SsfPushAuthorizer.header()) {
+                    authorizer.ifAvailable(pusher::setAuthorizer);
+                }
+                return bean;
+            }
+
+        };
     }
 
     /**

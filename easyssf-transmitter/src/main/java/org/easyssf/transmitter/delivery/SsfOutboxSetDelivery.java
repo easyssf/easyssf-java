@@ -26,6 +26,8 @@ import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfSecretStore;
@@ -75,6 +77,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
                     .statusIndependentEventTypes(builder.statusIndependentEventTypes)
                     .pushEndpointRefusal(builder.pushEndpointRefusal)
                     .secretStore(builder.secretStore)
+                    .receiverRegistrationStore(builder.receiverRegistrationStore)
                     .build())
                 : null;
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
@@ -309,6 +312,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
         private SsfSecretStore secretStore = SsfSecretStore.plain();
 
+        private SsfReceiverRegistrationStore receiverRegistrationStore = new InMemorySsfReceiverRegistrationStore();
+
         private boolean started = true;
 
         private Builder(SsfStreamStore streamStore) {
@@ -335,6 +340,16 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
             this.statusIndependentEventTypes = statusIndependentEventTypes;
+            return this;
+        }
+
+        /**
+         * @param receiverRegistrationStore what is known of the receivers, which the
+         * pusher is told with every push; by default nothing is known
+         */
+        public Builder receiverRegistrationStore(SsfReceiverRegistrationStore receiverRegistrationStore) {
+            SsfAssert.notNull(receiverRegistrationStore, "receiverRegistrationStore must not be null");
+            this.receiverRegistrationStore = receiverRegistrationStore;
             return this;
         }
 

@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.spring.boot.autoconfigure;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,10 @@ import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
+import org.easyssf.transmitter.delivery.push.SsfHttpSetPusher;
+import org.easyssf.transmitter.delivery.push.SsfPushAuthorizer;
+import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -481,6 +486,46 @@ class SsfTransmitterAutoConfigurationTests {
                                 SsfStreamRequest.push(URI.create("https://10.0.0.1/ssf/push"), null,
                                         List.of("CaepSessionRevoked"), null)))
                     .withMessageContaining("must not lead into a private network");
+            });
+    }
+
+    @Test
+    void authorizerOfTheApplicationIsSetOnEveryPusherThatHasNoneOfItsOwn() {
+        SsfPushAuthorizer ofTheApplication = (request, context, client) -> client.execute(request);
+        SsfPushAuthorizer ofThePusher = (request, context, client) -> client.execute(request);
+        // without one, the pusher of the starter sends the header of the stream
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER).run((context) -> {
+            assertThat(((SsfHttpSetPusher) context.getBean(SsfSetPusher.class)).getAuthorizer())
+                .isSameAs(SsfPushAuthorizer.header());
+        });
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER)
+            .withBean(SsfPushAuthorizer.class, () -> ofTheApplication)
+            .run((context) -> {
+                assertThat(((SsfHttpSetPusher) context.getBean(SsfSetPusher.class)).getAuthorizer())
+                    .isSameAs(ofTheApplication);
+            });
+        // a pusher of the application, with a client of its own
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER)
+            .withBean(SsfPushAuthorizer.class, () -> ofTheApplication)
+            .withBean(SsfSetPusher.class, () -> new SsfHttpSetPusher((request) -> {
+                throw new IOException("nobody there");
+            }))
+            .run((context) -> {
+                assertThat(context).hasSingleBean(SsfSetPusher.class);
+                assertThat(((SsfHttpSetPusher) context.getBean(SsfSetPusher.class)).getAuthorizer())
+                    .isSameAs(ofTheApplication);
+            });
+        // one that was given an authorizer keeps it
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER)
+            .withBean(SsfPushAuthorizer.class, () -> ofTheApplication)
+            .withBean(SsfSetPusher.class, () -> {
+                JdkSsfSetPusher pusher = new JdkSsfSetPusher();
+                pusher.setAuthorizer(ofThePusher);
+                return pusher;
+            })
+            .run((context) -> {
+                assertThat(((SsfHttpSetPusher) context.getBean(SsfSetPusher.class)).getAuthorizer())
+                    .isSameAs(ofThePusher);
             });
     }
 
