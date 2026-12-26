@@ -79,6 +79,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.default-subjects` | `all` | `all`: a stream gets the events of all subjects but the ones its receiver removes. `none`: only of the ones it adds (SSF 1.0, section 7.1). |
 | `easyssf.transmitter.authorization-schemes` | `urn:ietf:rfc:6750` | The `spec_urn` values published in the metadata (SSF 1.0, section 7.1.1). |
 | `easyssf.transmitter.max-poll-events` | `100` | The most SETs one poll response carries. |
+| `easyssf.transmitter.max-set-size` | `65535B` | How large a signed SET may be. An event that makes a larger one is refused when it is published (`IllegalArgumentException`). The default, 64 KB less a byte, is what the outbox holds on MySQL and MariaDB; a larger value needs `PAYLOAD` to be `MEDIUMTEXT` there, and receivers that take it (the receiver of this library takes 256 KB in a push). |
 | `easyssf.transmitter.profiles` | `ssf-1-0` | The versions of the protocol the transmitter speaks; with `sse-caep` also the legacy one, see [the legacy profile](../easyssf-transmitter/README.md#the-legacy-profile-sse). |
 | `easyssf.transmitter.receivers.<name>.access-token` | | The bearer token of the receiver (RFC 6750). Without it the receiver is a client of the authorization server the application is. |
 | `easyssf.transmitter.receivers.<name>.client-id` | the name | The OAuth 2.0 client that is this receiver. |
@@ -187,7 +188,7 @@ deleted there; it cannot authenticate any more, as its token was in the configur
 | Meter | Counts | Tags besides `transmitter` |
 |---|---|---|
 | `easyssf.transmitter.events` | SETs made for a stream | `receiver`, `delivery`, `event` |
-| `easyssf.transmitter.events.suppressed` | events a stream did not get | `receiver`, `reason`: `stream_disabled`, `event_not_requested`, `subject`, `filter`, `duplicate` (published before under the same idempotency key) |
+| `easyssf.transmitter.events.suppressed` | events a stream did not get | `receiver`, `reason`: `stream_disabled`, `event_not_requested`, `subject`, `filter`, `duplicate` (published before under the same idempotency key), `too_large` (the SET exceeds `max-set-size`; the publish failed) |
 | `easyssf.transmitter.push` (timer) | push requests and how long receivers took | `receiver`, `outcome`: `delivered`, `refused`, `deferred`, `retry`, `orphaned`, `not_allowed` (the `SsfPushEndpointPolicy` refused the endpoint) |
 | `easyssf.transmitter.dead.letters` | SETs that were given up | `receiver`, `delivery`, `cause`: `attempts_exhausted`, `handler`, `orphaned`, `pending_max_age`, `receiver_error` |
 | `easyssf.transmitter.poll.requests`, `.poll.served`, `.poll.acknowledged`, `.poll.rejected` | poll requests and the SETs they fetched, acknowledged and reported an error for | `receiver` |

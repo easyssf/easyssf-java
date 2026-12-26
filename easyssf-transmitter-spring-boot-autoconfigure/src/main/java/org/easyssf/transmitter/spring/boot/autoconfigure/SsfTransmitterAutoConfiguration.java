@@ -373,6 +373,7 @@ public final class SsfTransmitterAutoConfiguration {
             .defaultSubjects(properties.getDefaultSubjects().value())
             .authorizationSchemes(properties.getAuthorizationSchemes())
             .maxPollEvents(properties.getMaxPollEvents())
+            .maxSetSize(Math.toIntExact(properties.getMaxSetSize().toBytes()))
             .minVerificationInterval(properties.getMinVerificationInterval())
             .verifyStreamAfterCreation(properties.isVerifyStreamAfterCreation())
             .verifyStreamAfterCreationDelay(properties.getVerifyStreamAfterCreationDelay())

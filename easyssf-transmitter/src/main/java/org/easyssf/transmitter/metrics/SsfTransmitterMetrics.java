@@ -50,7 +50,13 @@ public interface SsfTransmitterMetrics {
          * The event was published before under the same idempotency key, and the stream
          * has its SET from then.
          */
-        DUPLICATE
+        DUPLICATE,
+
+        /**
+         * The SET of the event is larger than the transmitter allows
+         * ({@code SsfTransmitterSettings.maxSetSize}); publishing the event failed.
+         */
+        TOO_LARGE
 
     }
 

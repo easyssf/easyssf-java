@@ -358,21 +358,20 @@ class SsfTransmitterAutoConfigurationTests {
 
     @Test
     void buildsTheTransmitterOfTheProperties() {
-        this.runner
-            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
-                    "easyssf.transmitter.events-supported=CaepSessionRevoked,CaepCredentialChange",
-                    "easyssf.transmitter.delivery-methods=poll", "easyssf.transmitter.default-subjects=none",
-                    "easyssf.transmitter.authorization-schemes=urn:ietf:rfc:6749",
-                    "easyssf.transmitter.max-poll-events=7", "easyssf.transmitter.verify-stream-after-creation=true",
-                    "easyssf.transmitter.verify-stream-after-creation-delay=250ms",
-                    "easyssf.transmitter.receivers.other.verify-stream-after-creation=false",
-                    "easyssf.transmitter.receivers.other.default-stream-status=paused",
-                    "easyssf.transmitter.receivers.other.inactivity-timeout=30m",
-                    "easyssf.transmitter.receivers.other.verification-regardless-of-status=false",
-                    "easyssf.transmitter.receivers.other.trace-propagation=true",
-                    "easyssf.transmitter.receivers.acme.access-token=secret",
-                    "easyssf.transmitter.receivers.acme.audience=https://acme.example",
-                    "easyssf.transmitter.receivers.other.access-token=other-secret")
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                "easyssf.transmitter.events-supported=CaepSessionRevoked,CaepCredentialChange",
+                "easyssf.transmitter.delivery-methods=poll", "easyssf.transmitter.default-subjects=none",
+                "easyssf.transmitter.authorization-schemes=urn:ietf:rfc:6749", "easyssf.transmitter.max-poll-events=7",
+                "easyssf.transmitter.max-set-size=128KB", "easyssf.transmitter.verify-stream-after-creation=true",
+                "easyssf.transmitter.verify-stream-after-creation-delay=250ms",
+                "easyssf.transmitter.receivers.other.verify-stream-after-creation=false",
+                "easyssf.transmitter.receivers.other.default-stream-status=paused",
+                "easyssf.transmitter.receivers.other.inactivity-timeout=30m",
+                "easyssf.transmitter.receivers.other.verification-regardless-of-status=false",
+                "easyssf.transmitter.receivers.other.trace-propagation=true",
+                "easyssf.transmitter.receivers.acme.access-token=secret",
+                "easyssf.transmitter.receivers.acme.audience=https://acme.example",
+                "easyssf.transmitter.receivers.other.access-token=other-secret")
             .run((context) -> {
                 SsfTransmitterSettings settings = context.getBean(SsfTransmitter.class).getSettings();
                 assertThat(settings.issuer()).isEqualTo(ISSUER);
@@ -382,6 +381,7 @@ class SsfTransmitterAutoConfigurationTests {
                 assertThat(settings.deliversRegisteredSubjectsOnly()).isTrue();
                 assertThat(settings.authorizationSchemes()).containsExactly("urn:ietf:rfc:6749");
                 assertThat(settings.maxPollEvents()).isEqualTo(7);
+                assertThat(settings.maxSetSize()).isEqualTo(128 * 1024);
                 assertThat(settings.verifyStreamAfterCreation()).isTrue();
                 assertThat(settings.verifyStreamAfterCreationDelay()).isEqualTo(java.time.Duration.ofMillis(250));
                 SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);

@@ -30,6 +30,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * What a transmitter records with Micrometer. The pushes run on the calling thread and
@@ -114,6 +115,17 @@ class SsfTransmitterMetricsTests {
 
         assertThat(count("events.suppressed", "receiver", "other", "reason", "event_not_requested")).isEqualTo(1);
         assertThat(count("events.suppressed", "receiver", "disabled", "reason", "stream_disabled")).isEqualTo(1);
+        assertThat(this.registry.find("easyssf.transmitter.events").counter()).isNull();
+    }
+
+    @Test
+    void eventWhoseSetIsTooLargeIsCountedAndNotAsQueued() {
+        SsfTransmitter transmitter = transmitter();
+        transmitter.streamManagementService()
+            .createStream("acme", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+        Map<String, Object> large = Map.of("reason_admin", Map.of("en", "x".repeat(70_000)));
+        assertThatIllegalArgumentException().isThrownBy(() -> transmitter.publish("CaepSessionRevoked", USER, large));
+        assertThat(count("events.suppressed", "receiver", "acme", "reason", "too_large")).isEqualTo(1);
         assertThat(this.registry.find("easyssf.transmitter.events").counter()).isNull();
     }
 

@@ -77,6 +77,13 @@ public class SsfTransmitterProperties {
     private int maxPollEvents = 100;
 
     /**
+     * How large a SET may be once it is signed. An event that makes a larger one is
+     * refused when it is published. The default is what the outbox holds on MySQL and
+     * MariaDB.
+     */
+    private DataSize maxSetSize = DataSize.ofBytes(SsfTransmitterSettings.DEFAULT_MAX_SET_SIZE);
+
+    /**
      * How long a receiver has to wait between two verification requests for a stream; a
      * request that comes sooner is answered with 429. 0 for no limit.
      */
@@ -286,6 +293,14 @@ public class SsfTransmitterProperties {
 
     public void setMaxPollEvents(int maxPollEvents) {
         this.maxPollEvents = maxPollEvents;
+    }
+
+    public DataSize getMaxSetSize() {
+        return this.maxSetSize;
+    }
+
+    public void setMaxSetSize(DataSize maxSetSize) {
+        this.maxSetSize = maxSetSize;
     }
 
     public Map<String, Receiver> getReceivers() {

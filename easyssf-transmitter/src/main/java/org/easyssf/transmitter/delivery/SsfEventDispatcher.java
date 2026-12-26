@@ -79,6 +79,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final SsfSetFactory setFactory;
 
+    private final int maxSetSize;
+
     private final SsfStreamStore streamStore;
 
     private final SsfStreamSubjectStore subjectStore;
@@ -109,6 +111,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         this.observations = builder.observations;
         this.signer = builder.signer;
         this.setFactory = builder.setFactory;
+        this.maxSetSize = builder.maxSetSize;
         this.streamStore = builder.streamStore;
         this.subjectStore = builder.subjectStore;
         this.eventFilter = builder.eventFilter;
@@ -327,7 +330,16 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         SsfProfile profile = registration.map(SsfReceiverRegistration::profile).orElse(SsfProfile.SSF_1_0);
         SsfEventToken token = this.setFactory.create(profile, this.issuer, stream.configuration().audience(), eventType,
                 subjectId, payload, txn, jti);
-        this.delivery.deliver(stream, token.jti(), eventType, this.signer.sign(token.claims()), delay);
+        String encoded = this.signer.sign(token.claims());
+        // a JWS in compact serialization is ASCII: its length is its size in bytes
+        if (encoded.length() > this.maxSetSize) {
+            this.metrics.eventSuppressed(this.issuer, stream.receiver(),
+                    SsfTransmitterMetrics.SuppressReason.TOO_LARGE);
+            throw new IllegalArgumentException("The SET of the event " + eventType + " for the stream "
+                    + stream.streamId() + " is " + encoded.length() + " bytes, more than the " + this.maxSetSize
+                    + " a SET of this transmitter may be (maxSetSize)");
+        }
+        this.delivery.deliver(stream, token.jti(), eventType, encoded, delay);
         this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
         return token.jti();
     }
@@ -404,6 +416,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private SsfSetFactory setFactory = new SsfSetFactory();
 
+        private int maxSetSize = SsfTransmitterSettings.DEFAULT_MAX_SET_SIZE;
+
         private SsfStreamStore streamStore = new InMemorySsfStreamStore();
 
         private SsfStreamSubjectStore subjectStore = new InMemorySsfStreamSubjectStore();
@@ -458,6 +472,16 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         public Builder setFactory(SsfSetFactory setFactory) {
             SsfAssert.notNull(setFactory, "setFactory must not be null");
             this.setFactory = setFactory;
+            return this;
+        }
+
+        /**
+         * @param maxSetSize how large a signed SET may be, in bytes, see
+         * {@link SsfTransmitterSettings#maxSetSize()}
+         */
+        public Builder maxSetSize(int maxSetSize) {
+            SsfAssert.isTrue(maxSetSize > 0, "maxSetSize must be positive");
+            this.maxSetSize = maxSetSize;
             return this;
         }
 

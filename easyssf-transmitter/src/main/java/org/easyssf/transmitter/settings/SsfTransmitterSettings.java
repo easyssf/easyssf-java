@@ -39,6 +39,13 @@ public final class SsfTransmitterSettings {
      */
     public static final String DEFAULT_SUBJECTS_NONE = "NONE";
 
+    /**
+     * The largest SET a transmitter makes unless its settings say otherwise, in bytes: 64
+     * KB less one, which is what the {@code TEXT} column of the outbox holds on MySQL and
+     * MariaDB, and well below what a receiver takes in a push.
+     */
+    public static final int DEFAULT_MAX_SET_SIZE = 65_535;
+
     private final String issuer;
 
     private final List<String> eventsSupported;
@@ -54,6 +61,8 @@ public final class SsfTransmitterSettings {
     private final Function<String, List<String>> audience;
 
     private final int maxPollEvents;
+
+    private final int maxSetSize;
 
     private final Duration minVerificationInterval;
 
@@ -78,6 +87,7 @@ public final class SsfTransmitterSettings {
         this.authorizationSchemes = builder.authorizationSchemes;
         this.audience = builder.audience;
         this.maxPollEvents = builder.maxPollEvents;
+        this.maxSetSize = builder.maxSetSize;
         this.minVerificationInterval = builder.minVerificationInterval;
         this.verifyStreamAfterCreation = builder.verifyStreamAfterCreation;
         this.verifyStreamAfterCreationDelay = builder.verifyStreamAfterCreationDelay;
@@ -115,6 +125,7 @@ public final class SsfTransmitterSettings {
         builder.authorizationSchemes = this.authorizationSchemes;
         builder.audience = this.audience;
         builder.maxPollEvents = this.maxPollEvents;
+        builder.maxSetSize = this.maxSetSize;
         builder.minVerificationInterval = this.minVerificationInterval;
         builder.verifyStreamAfterCreation = this.verifyStreamAfterCreation;
         builder.verifyStreamAfterCreationDelay = this.verifyStreamAfterCreationDelay;
@@ -201,6 +212,14 @@ public final class SsfTransmitterSettings {
      */
     public int maxPollEvents() {
         return this.maxPollEvents;
+    }
+
+    /**
+     * How large a SET may be once it is signed, in bytes. An event that makes a larger
+     * one is refused when it is published.
+     */
+    public int maxSetSize() {
+        return this.maxSetSize;
     }
 
     /**
@@ -354,6 +373,8 @@ public final class SsfTransmitterSettings {
 
         private int maxPollEvents = 100;
 
+        private int maxSetSize = DEFAULT_MAX_SET_SIZE;
+
         private Duration minVerificationInterval = Duration.ofSeconds(60);
 
         private boolean verifyStreamAfterCreation;
@@ -476,6 +497,19 @@ public final class SsfTransmitterSettings {
         public Builder maxPollEvents(int maxPollEvents) {
             SsfAssert.isTrue(maxPollEvents > 0, "maxPollEvents must be positive");
             this.maxPollEvents = maxPollEvents;
+            return this;
+        }
+
+        /**
+         * @param maxSetSize how large a SET may be once it is signed (JWS compact
+         * serialization), in bytes; {@value SsfTransmitterSettings#DEFAULT_MAX_SET_SIZE}
+         * by default. An event that makes a larger one is refused when it is published. A
+         * larger value needs an outbox that holds it, {@code MEDIUMTEXT} on MySQL and
+         * MariaDB, and receivers that take it.
+         */
+        public Builder maxSetSize(int maxSetSize) {
+            SsfAssert.isTrue(maxSetSize > 0, "maxSetSize must be positive");
+            this.maxSetSize = maxSetSize;
             return this;
         }
 

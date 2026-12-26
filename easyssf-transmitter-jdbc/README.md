@@ -89,8 +89,10 @@ tests run on. A script that was released is never changed. The mechanism itself,
   `authorization_header` the transmitter sends with its pushes. Protect the table like one that
   holds secrets.
 - **`PAYLOAD` is `TEXT`,** which holds 64 KB on MySQL and MariaDB. A SET is far smaller unless an
-  event carries a large document; an installation that expects such events makes the column
-  `MEDIUMTEXT`.
+  event carries a large document, a SCIM resource for instance, and the transmitter makes none
+  that is larger: `SsfTransmitterSettings.maxSetSize`, 65,535 bytes by default, refuses the event
+  when it is published, on every database alike. An installation that raises it makes the column
+  `MEDIUMTEXT` on MySQL and MariaDB.
 
 ## How the outbox works on a table
 
