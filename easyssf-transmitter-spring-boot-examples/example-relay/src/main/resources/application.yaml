@@ -55,6 +55,9 @@ easyssf:
     issuer: ${BASE_URL:http://localhost:9004}
     # what it passes on; an event of another type is received and stays here
     events-supported: CaepSessionRevoked, CaepCredentialChange
+    # the services of this example are on the same machine and have no certificate: a service
+    # that wants its SETs pushed gets them without TLS. Not for production
+    insecure-push-endpoint-urls: ${INSECURE_PUSH_URLS:http://*}
     receivers:
       example-resource-server:
         access-token: ${RESOURCE_SERVER_TOKEN:example-resource-server-token}

@@ -92,6 +92,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.receivers.<name>.access` | `manage` | The most the receiver may do: `manage` everything, or `read`, see [What a receiver may do](#what-a-receiver-may-do). |
 | `easyssf.transmitter.receivers.<name>.profile` | `ssf-1-0` | The version of the protocol the receiver speaks. |
 | `easyssf.transmitter.receivers.<name>.min-verification-interval` | the one of the transmitter | How long this receiver has to wait between two verification requests. `0` for no limit. |
+| `easyssf.transmitter.insecure-push-endpoint-urls` | none | Patterns of the `http` URLs the transmitter pushes SETs to; without them it pushes over https only. For development: `http://localhost:9001/ssf/*`, or `http://*` for any. See [Development without TLS](#development-without-tls). |
 | `easyssf.transmitter.min-verification-interval` | `60s` | How long a receiver has to wait between two verification requests for a stream; a request that comes sooner is answered with 429. `0` for no limit. |
 | `easyssf.transmitter.stream-per-delivery-method` | `false` | Whether a receiver may have a stream that is pushed to and a stream it polls, with different event types, rather than one stream. |
 | `easyssf.transmitter.inactivity-timeout` | | How long a receiver may stay away from its stream: no poll and no call to the stream management API. Published as `inactivity_timeout` (SSF 1.0, section 8.1.1). Without it streams do not expire. |
@@ -375,8 +376,24 @@ client certificate.
 
 SSF requires https (SSF 1.0, section 7.2). A transmitter whose issuer is an `http` URL of a
 loopback address (`http://localhost:9000`) is accepted all the same, for a developer's machine:
-its endpoints are published with `http`, and it pushes to `http` URLs of loopback addresses as
-well. A transmitter with an https issuer never pushes without TLS, also not to its own machine.
+its endpoints are published with `http`.
+
+SETs are pushed over https and nothing else (RFC 8935, section 5.1), whatever the issuer is. Where
+the transmitter pushes without TLS has to be named, and a warning is logged at startup when it is:
+
+```yaml
+easyssf:
+  transmitter:
+    insecure-push-endpoint-urls:
+      - http://localhost:9001/ssf/*            # one receiver on the same machine
+      - http://host.docker.internal:8082/ssf/* # one in a container
+    # or, to try things out: every http URL
+    # insecure-push-endpoint-urls: http://*
+```
+
+A pattern is an `http` URL the push endpoint has to be, such a URL with `*` at its end that it has
+to begin with, or `http://*` for all of them; scheme, host and port are always the ones of the
+pattern. What a single receiver may name of these is `receivers.<name>.push-endpoint-urls`.
 
 ## Beans
 

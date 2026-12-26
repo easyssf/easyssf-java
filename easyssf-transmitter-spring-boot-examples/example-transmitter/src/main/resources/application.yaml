@@ -13,6 +13,9 @@ easyssf:
     # where the receivers reach the application; http is accepted for a loopback address only
     issuer: ${BASE_URL:http://localhost:9003}
     events-supported: CaepSessionRevoked, CaepCredentialChange
+    # SETs are pushed over https and nothing else, unless a URL is named here. This lets a
+    # receiver on any machine be pushed to without TLS, to try things out. Not for production
+    insecure-push-endpoint-urls: ${INSECURE_PUSH_URLS:http://*}
     receivers:
       # one receiver, known by a token; see the authorization server example for OAuth 2.0 clients
       demo:

@@ -63,6 +63,8 @@ public final class SsfTransmitterSettings {
 
     private final InactivityAction inactivityAction;
 
+    private final List<String> insecurePushEndpointPatterns;
+
     private SsfTransmitterSettings(Builder builder) {
         this.issuer = builder.issuer;
         this.eventsSupported = builder.eventsSupported;
@@ -76,6 +78,7 @@ public final class SsfTransmitterSettings {
         this.streamPerDeliveryMethod = builder.streamPerDeliveryMethod;
         this.inactivityTimeout = builder.inactivityTimeout;
         this.inactivityAction = builder.inactivityAction;
+        this.insecurePushEndpointPatterns = builder.insecurePushEndpointPatterns;
     }
 
     /**
@@ -110,6 +113,7 @@ public final class SsfTransmitterSettings {
         builder.streamPerDeliveryMethod = this.streamPerDeliveryMethod;
         builder.inactivityTimeout = this.inactivityTimeout;
         builder.inactivityAction = this.inactivityAction;
+        builder.insecurePushEndpointPatterns = this.insecurePushEndpointPatterns;
         return builder;
     }
 
@@ -123,8 +127,8 @@ public final class SsfTransmitterSettings {
     /**
      * Whether this is a transmitter on the machine of a developer: its issuer is an
      * {@code http} URL of a loopback address, which SSF 1.0, section 7.2 does not allow
-     * and nothing but a receiver on the same machine reaches. Such a transmitter pushes
-     * to {@code http} URLs of loopback addresses as well.
+     * and nothing but a receiver on the same machine reaches. Where it pushes without TLS
+     * is said apart, see {@link #insecurePushEndpointPatterns()}.
      */
     public boolean isLocal() {
         return this.issuer.regionMatches(true, 0, "http:", 0, 5);
@@ -229,6 +233,29 @@ public final class SsfTransmitterSettings {
     }
 
     /**
+     * @return the patterns of the {@code http} URLs the transmitter pushes to, empty by
+     * default: it pushes over https only
+     */
+    public List<String> insecurePushEndpointPatterns() {
+        return this.insecurePushEndpointPatterns;
+    }
+
+    /**
+     * Whether the transmitter pushes to a URL: to an https URL, and to an http URL only
+     * if it fits one of the {@link #insecurePushEndpointPatterns()}. What a receiver may
+     * name of these is its registration's to say.
+     * @param endpointUrl the push endpoint a stream asks for
+     */
+    public boolean allowsPushEndpoint(URI endpointUrl) {
+        SsfAssert.notNull(endpointUrl, "endpointUrl must not be null");
+        if ("https".equalsIgnoreCase(endpointUrl.getScheme())) {
+            return true;
+        }
+        return "http".equalsIgnoreCase(endpointUrl.getScheme())
+                && SsfPushEndpointPatterns.matches(this.insecurePushEndpointPatterns, endpointUrl);
+    }
+
+    /**
      * What a transmitter does with a stream whose receiver went quiet. The specification
      * leaves the choice to the transmitter (SSF 1.0, section 8.1.1).
      */
@@ -293,6 +320,8 @@ public final class SsfTransmitterSettings {
         private Duration inactivityTimeout;
 
         private InactivityAction inactivityAction = InactivityAction.PAUSE;
+
+        private List<String> insecurePushEndpointPatterns = List.of();
 
         private Builder(String issuer) {
             this.issuer = issuer;
@@ -445,6 +474,30 @@ public final class SsfTransmitterSettings {
             SsfAssert.notNull(inactivityAction, "inactivityAction must not be null");
             this.inactivityAction = inactivityAction;
             return this;
+        }
+
+        /**
+         * Says to which URLs the transmitter pushes without TLS. By default to none: a
+         * SET is pushed over https and nothing else (RFC 8935, section 5.1), also by a
+         * transmitter on the machine of a developer. The patterns are for development,
+         * where the receiver is another process without a certificate:
+         * {@code http://localhost:9001/ssf/*} for one, {@code http://*} for any.
+         * @param insecurePushEndpointPatterns patterns for {@code http} URLs, see
+         * {@link SsfPushEndpointPatterns}; none by default
+         * @throws IllegalArgumentException if one of them is no pattern for http URLs
+         */
+        public Builder insecurePushEndpointPatterns(Collection<String> insecurePushEndpointPatterns) {
+            SsfPushEndpointPatterns.validate(insecurePushEndpointPatterns);
+            for (String pattern : insecurePushEndpointPatterns) {
+                SsfAssert.isTrue("http".equals(SsfPushEndpointPatterns.schemeOf(pattern)),
+                        "A pattern for insecure push endpoints is one for http URLs: " + pattern);
+            }
+            this.insecurePushEndpointPatterns = List.copyOf(insecurePushEndpointPatterns);
+            return this;
+        }
+
+        public Builder insecurePushEndpointPatterns(String... insecurePushEndpointPatterns) {
+            return insecurePushEndpointPatterns(List.of(insecurePushEndpointPatterns));
         }
 
         public SsfTransmitterSettings build() {

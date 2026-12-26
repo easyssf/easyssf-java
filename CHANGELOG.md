@@ -141,7 +141,9 @@ The notable changes of every release. The section of a version is the text of it
   identifiers go, and an `SsfEventMapper` does the same for subjects inside the payload of an
   event; both are told the client the receiver is, so that an identity provider gives it the
   `sub` of its ID tokens. An event that is published under an idempotency key is the same SET
-  with the same `jti` however often it is published. The threads a transmitter starts come from
+  with the same `jti` however often it is published. A transmitter pushes over https only, also one
+  on the machine of a developer: the `http` URLs it pushes to are named with
+  `easyssf.transmitter.insecure-push-endpoint-urls`, `http://*` for any, for development. The threads a transmitter starts come from
   `SsfTransmitterThreads`, and every SQL statement of the JDBC stores is a method of
   `SsfTransmitterJdbcStatements` that an installation can override; a `SsfJdbcDialect` hands out its
   statements.
@@ -160,14 +162,6 @@ The notable changes of every release. The section of a version is the text of it
   it in a constructor next to the ones with a table prefix, and the Spring Boot starter takes a
   bean; an installation overrides the method of the statement it needs changed. The Quarkus
   extension can offer the same through the new constructors.
-- `SsfTypeUtil` in `org.easyssf.core.support` reads members of parsed JSON leniently: a string, a
-  URI, the strings of an array, an object as a map. The value objects of `easyssf-core` use it in
-  place of private helpers of their own.
-- `SsfVersion` in `easyssf-core` names the versions of the specification, `SSF_1_0` and the
-  implementer's drafts `1_0-ID1` to `1_0-ID3`, and `SsfTransmitterMetadata.version()` reads the
-  `spec_version` of a transmitter as one of them: the first draft if it names none (SSF 1.0,
-  section 7.1), `null` for a version easyssf does not know.
-  `SsfTransmitterMetadata.SPEC_VERSION_1_0` is deprecated in its favour.
 - `easyssf.receiver.oauth2.client-registration` in the Spring Boot starter names a client
   registration of Spring Security, and the receiver takes its token endpoint, client id and client
   secret from it: an application that logs users in as the client that manages its stream no longer
@@ -187,6 +181,14 @@ The notable changes of every release. The section of a version is the text of it
   it is mapped to, and `SsfSessionTerminationEventHandler` has a builder, with the event types that
   ask for a new login and those that are only logged; the Quarkus extension can offer the same
   mapping.
+- `SsfTypeUtil` in `org.easyssf.core.support` reads members of parsed JSON leniently: a string, a
+  URI, the strings of an array, an object as a map. The value objects of `easyssf-core` use it in
+  place of private helpers of their own.
+- `SsfVersion` in `easyssf-core` names the versions of the specification, `SSF_1_0` and the
+  implementer's drafts `1_0-ID1` to `1_0-ID3`, and `SsfTransmitterMetadata.version()` reads the
+  `spec_version` of a transmitter as one of them: the first draft if it names none (SSF 1.0,
+  section 7.1), `null` for a version easyssf does not know.
+  `SsfTransmitterMetadata.SPEC_VERSION_1_0` is deprecated in its favour.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

@@ -325,6 +325,17 @@ public final class SsfTransmitterAutoConfiguration {
                         "The transmitter does not speak this profile, see easyssf.transmitter.profiles");
             }
         });
+        try {
+            settings.insecurePushEndpointPatterns(properties.getInsecurePushEndpointUrls());
+        }
+        catch (IllegalArgumentException ex) {
+            throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.insecure-push-endpoint-urls",
+                    properties.getInsecurePushEndpointUrls(), ex.getMessage());
+        }
+        if (!properties.getInsecurePushEndpointUrls().isEmpty()) {
+            logger.warn("The SSF transmitter pushes SETs without TLS to " + properties.getInsecurePushEndpointUrls()
+                    + " (easyssf.transmitter.insecure-push-endpoint-urls), which is for development only");
+        }
         return settings.deliveryMethods(properties.getDeliveryMethods())
             .profiles(properties.getProfiles())
             .defaultSubjects(properties.getDefaultSubjects().value())

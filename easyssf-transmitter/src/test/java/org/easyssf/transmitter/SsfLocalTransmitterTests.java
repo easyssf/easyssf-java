@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import com.nimbusds.jose.util.JSONObjectUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * A transmitter on the machine of a developer, whose issuer is an http URL of a loopback
@@ -39,11 +40,55 @@ class SsfLocalTransmitterTests {
     }
 
     @Test
-    void doesNotPushWithoutTlsToAnotherMachine() {
-        for (String endpoint : new String[] { "http://receiver.example/push", "http://127.attacker.example/push",
-                "http://192.168.1.10:9001/push" }) {
-            assertThat(createPushStream(endpoint).status()).as(endpoint).isEqualTo(400);
+    void doesNotPushWithoutTlsUnlessItIsToldTo() {
+        // not to a receiver on the same machine either: where it pushes without TLS is
+        // said, and not concluded from its own issuer
+        for (String endpoint : new String[] { "http://localhost:9001/ssf/push", "http://127.0.0.1:9001/ssf/push",
+                "http://receiver.example/push", "http://127.attacker.example/push", "http://192.168.1.10:9001/push" }) {
+            assertThat(createPushStream(this.endpoints, endpoint).status()).as(endpoint).isEqualTo(400);
         }
+    }
+
+    @Test
+    void pushesWithoutTlsToTheUrlsItIsToldAndToNoOther() {
+        try (SsfTransmitter told = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder(ISSUER)
+                .insecurePushEndpointPatterns("http://localhost:9001/ssf/*")
+                .build(), NimbusSsfSetSigner.generate())
+            .pusher(new RecordingSetPusher())
+            .build()) {
+            SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(told,
+                    new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+            for (String endpoint : new String[] { "http://localhost:9002/ssf/push", "http://localhost:9001/other",
+                    "http://localhost.attacker.example:9001/ssf/push", "http://localhost:9001/ssf/../admin",
+                    "http://user@localhost:9001/ssf/push" }) {
+                assertThat(createPushStream(endpoints, endpoint).status()).as(endpoint).isEqualTo(400);
+            }
+            assertThat(createPushStream(endpoints, "http://localhost:9001/ssf/push").status()).isEqualTo(201);
+        }
+    }
+
+    @Test
+    void pushesWithoutTlsAnywhereIfItIsToldSo() {
+        // for development, with a receiver in a container for instance
+        SsfTransmitterSettings anywhere = SsfTransmitterSettings.builder("https://transmitter.example")
+            .insecurePushEndpointPatterns("http://*")
+            .build();
+        assertThat(anywhere.allowsPushEndpoint(URI.create("http://host.docker.internal:8082/ssf/push"))).isTrue();
+        assertThat(anywhere.allowsPushEndpoint(URI.create("https://receiver.example/ssf/push"))).isTrue();
+        assertThat(anywhere.allowsPushEndpoint(URI.create("ftp://receiver.example/ssf/push"))).isFalse();
+        // and by default over https only
+        SsfTransmitterSettings settings = SsfTransmitterSettings.builder("https://transmitter.example").build();
+        assertThat(settings.insecurePushEndpointPatterns()).isEmpty();
+        assertThat(settings.allowsPushEndpoint(URI.create("http://localhost:9001/ssf/push"))).isFalse();
+    }
+
+    @Test
+    void patternForUrlsWithTlsIsNoneForInsecureOnes() {
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfTransmitterSettings.builder(ISSUER)
+            .insecurePushEndpointPatterns("https://receiver.example/*"));
+        assertThatIllegalArgumentException().isThrownBy(
+                () -> SsfTransmitterSettings.builder(ISSUER).insecurePushEndpointPatterns("http://*.example/*"));
     }
 
     @Test
@@ -61,13 +106,8 @@ class SsfLocalTransmitterTests {
         assertThat(metadata.body()).contains("\"jwks_uri\":\"http://localhost:9000/jwks\"");
     }
 
-    @Test
-    void pushesWithoutTlsToAReceiverOnTheSameMachine() {
-        assertThat(createPushStream("http://localhost:9001/ssf/push").status()).isEqualTo(201);
-    }
-
-    private SsfEndpointResponse createPushStream(String endpointUrl) {
-        return this.endpoints.handle(new SsfEndpointRequest("POST", URI.create(ISSUER + "/streams"), "Bearer token",
+    private static SsfEndpointResponse createPushStream(SsfTransmitterEndpoints endpoints, String endpointUrl) {
+        return endpoints.handle(new SsfEndpointRequest("POST", URI.create(ISSUER + "/streams"), "Bearer token",
                 JSONObjectUtils.toJSONString(Map.of("delivery",
                         Map.of("method", SsfDeliveryMethod.PUSH.uri(), "endpoint_url", endpointUrl)))));
     }

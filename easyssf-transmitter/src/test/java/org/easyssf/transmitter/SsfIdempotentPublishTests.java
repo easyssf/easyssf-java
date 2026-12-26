@@ -107,11 +107,11 @@ class SsfIdempotentPublishTests {
     }
 
     @Test
-    void jtiOfAKeyLooksLikeTheOthersAndTellsNothingOfTheKey() {
+    void jtiOfAKeyIsAHashThatTellsNothingOfTheKey() {
         pushStream("acme");
         String jti = this.transmitter.publish(REVOKED, USER, "logout-4711").get(0);
-        assertThat(jti).matches("[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-            .doesNotContain("4711");
+        // SHA-256 in hexadecimal
+        assertThat(jti).matches("[0-9a-f]{64}").doesNotContain("4711");
     }
 
 }

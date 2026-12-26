@@ -100,6 +100,13 @@ public class SsfTransmitterProperties {
     private SsfTransmitterSettings.InactivityAction inactivityAction = SsfTransmitterSettings.InactivityAction.PAUSE;
 
     /**
+     * Patterns of the http URLs the transmitter pushes SETs to. None by default: it
+     * pushes over https only. For development: 'http://localhost:9001/ssf/*' for one
+     * receiver, 'http://*' for any.
+     */
+    private List<String> insecurePushEndpointUrls = new ArrayList<>();
+
+    /**
      * The receivers that may call the transmitter, by name: with a fixed token each, or
      * as clients of the authorization server the application is. Without any, and without
      * an authorization server or an SsfReceiverAuthenticator bean, every request to the
@@ -199,6 +206,14 @@ public class SsfTransmitterProperties {
 
     public void setInactivityTimeout(Duration inactivityTimeout) {
         this.inactivityTimeout = inactivityTimeout;
+    }
+
+    public List<String> getInsecurePushEndpointUrls() {
+        return this.insecurePushEndpointUrls;
+    }
+
+    public void setInsecurePushEndpointUrls(List<String> insecurePushEndpointUrls) {
+        this.insecurePushEndpointUrls = insecurePushEndpointUrls;
     }
 
     public SsfTransmitterSettings.InactivityAction getInactivityAction() {

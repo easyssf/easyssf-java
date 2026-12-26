@@ -26,7 +26,6 @@ import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
@@ -186,7 +185,7 @@ public class DefaultSsfStreamService
             // the event types it asks for now and did not ask for before are the ones it
             // may take from the other stream of its receiver
             Set<String> asked = new HashSet<>(supplied.eventsRequested().orElse(List.of()));
-            asked.removeAll(stream.request().eventsRequested().orElse(List.of()));
+            stream.request().eventsRequested().orElse(List.of()).forEach(asked::remove);
             configuration = shareEventTypes(receiver, configuration, supplied, asked);
             changed = stream.toBuilder()
                 .configuration(configuration)
@@ -459,9 +458,9 @@ public class DefaultSsfStreamService
     public void sendVerification(String streamId) {
         SsfEventStream stream = existing(streamId);
         SsfStreamEvent verification = SsfStreamEvent.verification(null);
-        this.dispatcher.dispatch(stream, verification.eventType(), SsfSubjectIdentifiers.opaque(stream.streamId()),
-                verification.payload());
-        logger.debug("SsfStreamVerification: sent to stream " + stream.streamId());
+        String jti = this.dispatcher.dispatch(stream, verification.eventType(),
+                SsfSubjectIdentifiers.opaque(stream.streamId()), verification.payload());
+        logger.debug("SsfStreamVerification: sent to stream " + stream.streamId() + " jti=" + jti);
     }
 
     @Override
@@ -540,19 +539,6 @@ public class DefaultSsfStreamService
             this.streamStore.touch(this.settings.issuer(), stream.streamId(), now);
         }
         return stream;
-    }
-
-    /**
-     * https, and for a transmitter on the machine of a developer plain http to a loopback
-     * address as well: a receiver must not make any other transmitter call what listens
-     * on its own machine without TLS.
-     */
-    private boolean isAcceptedScheme(URI endpointUrl) {
-        if ("https".equalsIgnoreCase(endpointUrl.getScheme())) {
-            return true;
-        }
-        return this.settings.isLocal() && "http".equalsIgnoreCase(endpointUrl.getScheme())
-                && SsfUris.isLoopback(endpointUrl);
     }
 
     /**
@@ -653,7 +639,8 @@ public class DefaultSsfStreamService
     /**
      * What is this transmitter's to decide about a request: whether it offers the
      * delivery method, and where it is willing to push. It calls that URL, which the
-     * receiver chose: nothing but https is accepted (RFC 8935, section 5.1).
+     * receiver chose: nothing but https is accepted (RFC 8935, section 5.1), unless the
+     * settings name http URLs it pushes to, for development.
      */
     private void checkDelivery(String receiver, SsfStreamRequest request) {
         SsfStreamDelivery delivery = request.delivery().orElseGet(SsfStreamDelivery::poll);
@@ -672,7 +659,7 @@ public class DefaultSsfStreamService
         }
         URI endpointUrl = delivery.endpointUrl();
         if (delivery.isPush() && (endpointUrl == null || endpointUrl.getHost() == null
-                || endpointUrl.getFragment() != null || !isAcceptedScheme(endpointUrl))) {
+                || endpointUrl.getFragment() != null || !this.settings.allowsPushEndpoint(endpointUrl))) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "delivery.endpoint_url must be an https URL");
         }
         // of all the places it could push to, the ones this receiver may name

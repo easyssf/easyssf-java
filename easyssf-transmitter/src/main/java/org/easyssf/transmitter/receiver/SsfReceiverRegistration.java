@@ -6,7 +6,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -17,6 +16,7 @@ import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
+import org.easyssf.transmitter.settings.SsfPushEndpointPatterns;
 
 /**
  * What a transmitter knows of one of its receivers apart from its streams: who it is and
@@ -177,36 +177,7 @@ public final class SsfReceiverRegistration {
         if (this.pushEndpointPatterns.isEmpty()) {
             return true;
         }
-        String path = endpointUrl.getRawPath();
-        // nothing that names another place than it looks like
-        if (endpointUrl.getHost() == null || endpointUrl.getRawUserInfo() != null || path == null
-                || endpointUrl.getRawFragment() != null || path.contains("/../") || path.endsWith("/..")
-                || path.contains("/./") || path.toLowerCase(Locale.ROOT).contains("%2e") || path.contains("\\")) {
-            return false;
-        }
-        String pathAndQuery = path + ((endpointUrl.getRawQuery() != null) ? "?" + endpointUrl.getRawQuery() : "");
-        for (String pattern : this.pushEndpointPatterns) {
-            boolean prefix = pattern.endsWith("*");
-            URI allowed = URI.create(prefix ? pattern.substring(0, pattern.length() - 1) : pattern);
-            if (!allowed.getScheme().equalsIgnoreCase(endpointUrl.getScheme())
-                    || !allowed.getHost().equalsIgnoreCase(endpointUrl.getHost())
-                    || port(allowed) != port(endpointUrl)) {
-                continue;
-            }
-            String allowedPath = allowed.getRawPath()
-                    + ((allowed.getRawQuery() != null) ? "?" + allowed.getRawQuery() : "");
-            if (prefix ? path.startsWith(allowedPath) : pathAndQuery.equals(allowedPath)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static int port(URI uri) {
-        if (uri.getPort() >= 0) {
-            return uri.getPort();
-        }
-        return "http".equalsIgnoreCase(uri.getScheme()) ? 80 : 443;
+        return SsfPushEndpointPatterns.matches(this.pushEndpointPatterns, endpointUrl);
     }
 
     /**
@@ -351,30 +322,17 @@ public final class SsfReceiverRegistration {
          * exactly, or such a URL followed by {@code *}, which it has to begin with:
          * {@code https://receiver.example/ssf/push} or
          * {@code https://receiver.example/ssf/*}. Scheme, host and port always have to be
-         * the ones of the pattern; there is no wildcard for a host.
+         * the ones of the pattern; there is no wildcard for a host. Whether the
+         * transmitter pushes without TLS at all is not the receiver's to say: an
+         * {@code http} pattern counts where the settings of the transmitter allow such
+         * URLs.
          * @param pushEndpointPatterns the patterns; empty for no limit, which is the
          * default
          * @throws IllegalArgumentException if one of them is no such pattern
          */
         public Builder pushEndpointPatterns(Collection<String> pushEndpointPatterns) {
             SsfAssert.notNull(pushEndpointPatterns, "pushEndpointPatterns must not be null");
-            for (String pattern : pushEndpointPatterns) {
-                SsfAssert.hasText(pattern, "a push endpoint pattern must not be empty");
-                String url = pattern.endsWith("*") ? pattern.substring(0, pattern.length() - 1) : pattern;
-                URI uri;
-                try {
-                    uri = URI.create(url);
-                }
-                catch (IllegalArgumentException ex) {
-                    throw new IllegalArgumentException("The push endpoint pattern is no URL: " + pattern, ex);
-                }
-                SsfAssert.isTrue(
-                        !url.contains("*") && uri.getScheme() != null && uri.getHost() != null
-                                && uri.getRawUserInfo() == null && uri.getRawFragment() == null
-                                && uri.getRawPath() != null && uri.getRawPath().startsWith("/"),
-                        "A push endpoint pattern is a URL with scheme, host and path, with * at its end at most: "
-                                + pattern);
-            }
+            SsfPushEndpointPatterns.validate(pushEndpointPatterns);
             this.pushEndpointPatterns = List.copyOf(pushEndpointPatterns);
             return this;
         }

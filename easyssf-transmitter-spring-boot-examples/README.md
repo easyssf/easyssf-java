@@ -74,8 +74,9 @@ curl -s "$T/actuator/metrics/easyssf.transmitter.outbox.entries?tag=delivery:pol
 Stop the application and start it again: the stream is still there
 (`curl -s $T/streams -H 'Authorization: Bearer demo-token' | jq`), and so is a SET that was not
 fetched yet. For a stream that is pushed to, give `delivery` the method `urn:ietf:rfc:8935` and an
-`endpoint_url`; the transmitter pushes to `http` only on a loopback address, and tries a push that
-failed again after 2 s, 10 s and a minute, as `outbox.*` says.
+`endpoint_url`. A transmitter pushes over https only; this example lets it push to any `http` URL
+(`insecure-push-endpoint-urls: http://*`), which is for trying things out. A push that failed is
+tried again after 2 s, 10 s and a minute, as `outbox.*` says.
 
 ## Authorization server and client
 
@@ -362,9 +363,10 @@ that tenant has for them, OAuth 2.0 clients for example.
 ## Without TLS
 
 All applications use `http://localhost`. SSF requires https; easyssf makes the one exception a
-developer needs: a transmitter whose issuer is an `http` URL of a loopback address, which pushes to
-`http` URLs of loopback addresses and to no other without TLS, and a receiver that accepts such a
-transmitter. For anything but `localhost` both need https.
+developer needs: a transmitter whose issuer is an `http` URL of a loopback address, and a receiver
+that accepts such a transmitter. A transmitter still pushes over https only: the examples name the
+`http` URLs they push to with `easyssf.transmitter.insecure-push-endpoint-urls`, the authorization
+server the push endpoints of its two clients. For anything but `localhost` all of this needs https.
 
 Both run on `localhost`, where cookies do not tell ports apart: each application names its
 session cookie (`server.servlet.session.cookie.name`), or one login would end the other.

@@ -80,6 +80,11 @@ easyssf:
     # the authorization server is the SSF transmitter: one issuer for ID tokens and SETs
     issuer: ${spring.security.oauth2.authorizationserver.issuer}
     events-supported: CaepSessionRevoked, CaepCredentialChange
+    # SETs are pushed over https and nothing else, unless a URL is named here. For this example on
+    # one machine: the push endpoints of the two clients. Not for production
+    insecure-push-endpoint-urls:
+      - ${CLIENT_URL:http://localhost:9001}/ssf/*
+      - ${RELAY_URL:http://localhost:9004}/ssf/*
     # receivers authenticate with an OAuth 2.0 access token (SSF 1.0, section 7.1.1)
     authorization-schemes: urn:ietf:rfc:6749
     # The starter sees the authorization server and signs with its key. Its clients become

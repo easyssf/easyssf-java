@@ -373,7 +373,7 @@ is the same SET every time. The outbox takes it once for as long as it keeps the
 after delivery by default (`deliveredRetention`). A receiver that is handed it again after that
 is handed a SET it had before, which a transmitter may do (RFC 8935, section 2) and a receiver
 tells by the `jti`. The same holds for an `SsfSetDelivery` that is no outbox. A stream that is created between the two calls gets the SET with the second.
-The `jti` is a hash and tells nothing of the key.
+The `jti` is the SHA-256 of the three in hexadecimal and tells nothing of the key.
 
 ## Administering streams
 
@@ -425,10 +425,14 @@ in which several instances get the same keys, and change them together.
   are accepted. Unless the receiver is registered with `pushEndpointPatterns` there is no
   allow-list, and a receiver can make the transmitter send a request to any https host it can
   reach.
+- **No push without TLS, unless the settings name where.** `insecurePushEndpointPatterns` lists
+  the `http` URLs the transmitter pushes to, none by default: `http://localhost:9001/ssf/*` for
+  one receiver, `http://*` for any, for development (`SsfPushEndpointPatterns` has the forms). A
+  receiver's own patterns still decide which of them that receiver may name.
 - **https, but for a transmitter on the machine of a developer.** An issuer may be an `http` URL
   of a loopback address (`http://localhost:9000`). Such a transmitter publishes its endpoints
-  with `http` and pushes to `http` URLs of loopback addresses as well; a transmitter with an
-  https issuer does neither.
+  with `http`. Where it pushes without TLS is said apart, as above; its issuer does not decide
+  that.
 - **`authorization_header` of a push stream is write-only:** it is used for the pushes and not
   returned when the stream is read.
 - Members the transmitter supplies (`iss`, `aud`, `events_supported`, `events_delivered`) are

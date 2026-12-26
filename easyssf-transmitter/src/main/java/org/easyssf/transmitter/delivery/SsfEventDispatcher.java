@@ -1,17 +1,16 @@
 package org.easyssf.transmitter.delivery;
 
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.Executor;
 
 import org.easyssf.core.SsfProfile;
@@ -288,23 +287,19 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     /**
      * The {@code jti} of the SET a stream gets for an event with an idempotency key: the
      * same for the same key, event type and stream, and another for every other stream,
-     * as a {@code jti} is unique for its issuer (RFC 7519, section 4.1.7). A hash, so
-     * that nothing of the key can be read from it, in the layout of a UUID (RFC 9562,
-     * section 5.8) like the identifiers that are not derived.
+     * as a {@code jti} is unique for its issuer (RFC 7519, section 4.1.7). The SHA-256 of
+     * the three in hexadecimal, so that nothing of the key can be read from it.
      */
     static String jti(SsfEventStream stream, String eventType, String idempotencyKey) {
+        StringBuilder input = new StringBuilder();
+        for (String part : List.of(stream.streamId(), eventType, idempotencyKey)) {
+            // with its length, so that no two lists of parts make the same input
+            input.append(part.length()).append(':').append(part);
+        }
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            for (String part : List.of(stream.streamId(), eventType, idempotencyKey)) {
-                byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
-                // with its length, so that no two lists of parts make the same input
-                digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
-                digest.update(bytes);
-            }
-            ByteBuffer hash = ByteBuffer.wrap(digest.digest());
-            long high = (hash.getLong() & ~0xF000L) | 0x8000L;
-            long low = (hash.getLong() & ~(0xC0L << 56)) | (0x80L << 56);
-            return new UUID(high, low).toString();
+            return HexFormat.of()
+                .formatHex(
+                        MessageDigest.getInstance("SHA-256").digest(input.toString().getBytes(StandardCharsets.UTF_8)));
         }
         catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);
