@@ -14,7 +14,7 @@ spring:
       authorizationserver:
         issuer: ${ISSUER:http://localhost:9000}
         client:
-          # the one client: a confidential web application (OpenID Connect relying party) that is
+          # the first client: a confidential web application (OpenID Connect relying party) that is
           # the SSF receiver as well
           example-oauth2-client:
             registration:
@@ -35,6 +35,26 @@ spring:
             # PKCE (RFC 7636) for the authorization code, also for a confidential client
             require-proof-key: true
             # a first-party application: the user is not asked whether it may know their name
+            require-authorization-consent: false
+            token:
+              access-token-time-to-live: 5m
+              refresh-token-time-to-live: 8h
+              reuse-refresh-tokens: false
+              id-token-signature-algorithm: RS256
+          # example-relay: a web application like the first, which passes the events on to the
+          # services behind it. The authorization server knows nothing of those
+          example-relay:
+            registration:
+              client-id: example-relay
+              client-name: Example relay
+              # bcrypt of "example-relay-secret"
+              client-secret: "{bcrypt}$2a$10$3f97dgPKGf18hWK6NZ2UweM3H95Uu9Sq8DAPmsbl8u4KGqkHXvC56"
+              client-authentication-methods: client_secret_basic
+              authorization-grant-types: authorization_code, refresh_token, client_credentials
+              redirect-uris: ${RELAY_URL:http://localhost:9004}/login/oauth2/code/example
+              post-logout-redirect-uris: ${RELAY_URL:http://localhost:9004}/
+              scopes: openid, profile, ssf.read, ssf.manage
+            require-proof-key: true
             require-authorization-consent: false
             token:
               access-token-time-to-live: 5m
@@ -67,6 +87,8 @@ easyssf:
     receivers:
       # the name of a receiver is the identifier of its client, unless 'client-id' names another
       example-oauth2-client:
+        events: CaepSessionRevoked, CaepCredentialChange
+      example-relay:
         events: CaepSessionRevoked, CaepCredentialChange
       example-audit-client:
         # it is told about passwords, not about sessions, and fetches its events itself

@@ -123,7 +123,9 @@ The notable changes of every release. The section of a version is the text of it
   deliver in turns, or at the same time with `easyssf.transmitter.outbox.parallel`. The transmitter
   is measured with Micrometer (`easyssf.transmitter.*`) and has a health indicator.
   [`example-transmitter`](easyssf-transmitter-spring-boot-examples/example-transmitter) is an
-  application that is a transmitter and nothing else.
+  application that is a transmitter and nothing else, and
+  [`example-relay`](easyssf-transmitter-spring-boot-examples/example-relay) one that is a receiver
+  of its identity provider and a transmitter for the services behind it.
   The application pauses, disables and deletes streams itself and the receiver is told with a
   stream updated event; the outbox is there for operators, in code and as an Actuator endpoint;
   a SET published in a transaction is pushed right after its commit; and the signing key can be

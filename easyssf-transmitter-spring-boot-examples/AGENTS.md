@@ -21,6 +21,15 @@ them.
   `ExampleAuthorizationServerApplicationTests` compares the `sid` of a real ID token with the
   session of the event: when that test fails after an update of Spring Security, the derivation
   changed.
+- `example-relay` (port 9004) is the one application with both starters: a receiver of the
+  authorization server and a transmitter for the services behind it. Its `EventRelay` is its only
+  SSF code. Its client `example-relay` is registered in the `application.yaml` of the
+  authorization server, with a bcrypt hash of its secret. Its profile `keycloak` takes the place
+  of `example-oidc-client` of the receiver examples (that client, port 8082): a change to that
+  client in the realm export is a change here. `ExampleRelayApplicationTests` plays the identity
+  provider with a `TestTransmitter` and a service with HTTP requests. If the two starters do not
+  start together, a bean name or a path of theirs clashes: fix the transmitter starter, the
+  receiver starter is published.
 - `example-multi-tenant-transmitter` has no `easyssf.transmitter.*` configuration on purpose:
   the properties describe one transmitter. Its `TenantDirectory` is the `SsfTransmitterResolver`
   and the `SsfReceiverAuthenticator` bean, and every answer of it depends on the issuer. Keep it

@@ -1,0 +1,68 @@
+server:
+  port: 9004
+  servlet:
+    session:
+      cookie:
+        # the examples run on localhost, where cookies do not tell ports apart
+        name: RELAY_SESSION
+
+spring:
+  application:
+    name: example-relay
+  security:
+    oauth2:
+      client:
+        registration:
+          example:
+            provider: example
+            client-name: Example authorization server
+            client-id: example-relay
+            client-secret: ${CLIENT_SECRET:example-relay-secret}
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: openid, profile
+        provider:
+          example:
+            issuer-uri: ${ISSUER:http://localhost:9000}
+            user-name-attribute: sub
+
+easyssf:
+  # Upstream: the application is a receiver of its identity provider, as example-oauth2-client is
+  receiver:
+    transmitter-issuer: ${spring.security.oauth2.client.provider.example.issuer-uri}
+    stream:
+      management: receiver
+      events-requested: CaepSessionRevoked, CaepCredentialChange
+      description: example-relay
+    push:
+      endpoint-path: /ssf/push
+      delivery-endpoint-url: ${SSF_PUSH_URL:http://localhost:9004/ssf/push}
+      expected-auth-header: Bearer example-relay-push-secret
+    oauth2:
+      token-uri: ${spring.security.oauth2.client.provider.example.issuer-uri}/oauth2/token
+      client-id: ${spring.security.oauth2.client.registration.example.client-id}
+      client-secret: ${spring.security.oauth2.client.registration.example.client-secret}
+      scopes: ssf.manage
+    oidc-client:
+      # the application ends its own sessions first
+      session-event-types: CaepSessionRevoked
+      user-event-types: CaepCredentialChange
+
+  # Downstream: the same application is a transmitter, with an issuer of its own. Its receivers
+  # are the services behind it, which the identity provider does not know and need not reach
+  transmitter:
+    issuer: ${BASE_URL:http://localhost:9004}
+    # what it passes on; an event of another type is received and stays here
+    events-supported: CaepSessionRevoked, CaepCredentialChange
+    receivers:
+      example-resource-server:
+        access-token: ${RESOURCE_SERVER_TOKEN:example-resource-server-token}
+        events: CaepSessionRevoked, CaepCredentialChange
+    outbox:
+      max-attempts: 4
+      backoff: 2s, 10s, 1m
+
+logging:
+  level:
+    org.easyssf: debug

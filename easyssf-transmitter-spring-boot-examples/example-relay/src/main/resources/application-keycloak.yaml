@@ -1,0 +1,36 @@
+# The application behind Keycloak, in place of the example authorization server: start it with
+# --spring.profiles.active=keycloak and the Keycloak of easyssf-receiver-spring-boot-examples.
+# It takes the place of example-oidc-client there, as the client of that name and on its port, so
+# that the realm needs no change. Do not run the two at the same time.
+server:
+  port: 8082
+
+spring:
+  security:
+    oauth2:
+      client:
+        registration:
+          example:
+            client-name: Keycloak
+            client-id: example-oidc-client
+            client-secret: ${KEYCLOAK_CLIENT_SECRET:example-oidc-client-secret}
+            # the redirect URI the realm knows for that client
+            redirect-uri: "{baseUrl}/login/oauth2/code/keycloak"
+            scope: openid, profile, email
+        provider:
+          example:
+            issuer-uri: ${KEYCLOAK_ISSUER:http://localhost:8080/realms/ssf-demo}
+
+easyssf:
+  receiver:
+    stream:
+      description: example-relay
+    push:
+      # how Keycloak (in Docker) reaches the push endpoint, as 'ssf.validPushUrls' of the client allows
+      delivery-endpoint-url: ${SSF_PUSH_URL:http://host.docker.internal:8082/ssf/push}
+      expected-auth-header: Bearer example-oidc-client-push-secret
+    oauth2:
+      token-uri: ${spring.security.oauth2.client.provider.example.issuer-uri}/protocol/openid-connect/token
+      scopes: ssf.read, ssf.manage
+  transmitter:
+    issuer: ${BASE_URL:http://localhost:8082}

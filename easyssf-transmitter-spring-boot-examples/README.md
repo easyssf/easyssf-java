@@ -3,8 +3,9 @@
 An application that is an SSF transmitter and nothing else; a
 [Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/overview.html)
 that is an SSF transmitter, and a web application that logs users in with it and ends their
-sessions when it says so; and an application with a transmitter for each of its tenants. No
-Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
+sessions when it says so; a web application that does the same and passes the events on to the
+services behind it, as a transmitter of its own; and an application with a transmitter for each
+of its tenants. No Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
 they show.
 
 | | Port | |
@@ -12,6 +13,7 @@ they show.
 | [`example-transmitter/`](example-transmitter) | 9003 | The place to start: a Spring Boot application with the starter, one receiver and a database. Stands on its own, see [Just a transmitter](#just-a-transmitter). |
 | [`example-authorization-server/`](example-authorization-server) | 9000 | Spring Authorization Server with [`easyssf-transmitter-spring-boot-starter`](../easyssf-transmitter-spring-boot-starter). Tells its clients when a session ends and when a password changes. |
 | [`example-oauth2-client/`](example-oauth2-client) | 9001 | Web application with Spring Security OAuth 2.0 Client and [`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter). Ends the local session on those events. |
+| [`example-relay/`](example-relay) | 9004 | Web application that is a receiver and a transmitter: it hears from the authorization server, or from Keycloak, and tells the services behind it. See [Receiver and transmitter in one](#receiver-and-transmitter-in-one). |
 | [`example-multi-tenant-transmitter/`](example-multi-tenant-transmitter) | 9002 | One application, a transmitter for each tenant, added and removed while it runs. Stands on its own, see [Several tenants](#several-tenants). |
 
 ```
@@ -111,6 +113,95 @@ memory, so restart the client after you restarted the authorization server.
 
 Logging out at the client logs out at the authorization server as well (OpenID Connect
 RP-Initiated Logout), which again sends `session-revoked`, for every other client of that session.
+
+## Receiver and transmitter in one
+
+`example-relay` is an application between an identity provider and the services it calls. Towards
+the identity provider it is what `example-oauth2-client` is: it logs users in, has a stream there
+and ends its sessions when it is told. Towards its services it is a transmitter with an issuer of
+its own, and they are its receivers:
+
+```
+ authorization server ── SETs, pushed ──▶ example-relay ── SETs, pushed or polled ──▶ resource servers
+   (or Keycloak)            iss: :9000      receiver and transmitter     iss: :9004
+```
+
+That is for services the identity provider does not know as clients, cannot reach, or is not to
+be asked for a stream each: the application has the one stream at the identity provider, and
+decides what the services behind it hear. Both starters are on the class path, and each has its
+half of [`application.yaml`](example-relay/src/main/resources/application.yaml):
+`easyssf.receiver` for upstream, `easyssf.transmitter` for downstream. The one class of SSF code is
+[`EventRelay`](example-relay/src/main/java/org/easyssf/examples/relay/EventRelay.java), an
+`SsfEventHandler` that publishes every event of a verified SET again:
+
+```java
+this.transmitter.publish(eventType, eventContext.subjectFor(eventType), eventContext.eventFor(eventType),
+        eventContext.idempotencyKey());
+```
+
+A service gets a new SET: issued and signed by the application, with a `jti` of its own, about the
+subject the identity provider named. That subject is the `iss` and `sub` of the access tokens the
+application calls its services with, so they know whom it is about. An application whose services
+know users in another way maps the subject in the handler or with an `SsfSubjectMapper`.
+
+```sh
+./mvnw -pl easyssf-transmitter-spring-boot-examples/example-authorization-server spring-boot:run
+./mvnw -pl easyssf-transmitter-spring-boot-examples/example-relay spring-boot:run   # second terminal
+```
+
+A service behind the application, played with `curl`, creates a stream at the application and
+polls it:
+
+```sh
+R=http://localhost:9004
+STREAM=$(curl -s -X POST $R/streams -H 'Authorization: Bearer example-resource-server-token' -H 'Content-Type: application/json' \
+  -d '{"delivery":{"method":"urn:ietf:rfc:8936"},"events_requested":["https://schemas.openid.net/secevent/caep/event-type/session-revoked"]}')
+POLL=$(echo "$STREAM" | jq -r .delivery.endpoint_url)
+```
+
+Open <http://localhost:9004>, log in as `alice` / `alice`, and log out on the account page of the
+authorization server, <http://localhost:9000>. The application ends its session and passes the
+event on:
+
+```
+relay   Received SET 399bd12a-… (PUSH) with events [CaepSessionRevoked]
+relay   CaepSessionRevoked: terminated 1 session(s) of session gYxs…
+relay   CaepSessionRevoked of SET 399bd12a-… passed on as 1 SET(s) [92a09507-…]
+```
+
+```sh
+curl -s -X POST "$POLL" -H 'Authorization: Bearer example-resource-server-token' -H 'Content-Type: application/json' -d '{}' \
+  | jq -r '.sets[]' | cut -d. -f2 | jq -R 'gsub("-";"+") | gsub("_";"/") | (. + "==="[0:((4 - (length % 4)) % 4)]) | @base64d | fromjson'
+```
+
+The SET has `"iss": "http://localhost:9004"` and the `sub_id` of the authorization server. A
+service that is a Spring Boot application is a receiver with
+[`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter) and
+`easyssf.receiver.transmitter-issuer: http://localhost:9004`, like the resource server of
+[the receiver examples](../easyssf-receiver-spring-boot-examples).
+
+**Behind Keycloak.** The profile `keycloak` puts the application behind the Keycloak of
+[the receiver examples](../easyssf-receiver-spring-boot-examples) (`docker compose up` in its
+`keycloak` folder). It takes the place of `example-oidc-client` there, as that client and on its
+port 8082, so that the realm needs no change; do not run the two at the same time.
+
+```sh
+./mvnw -pl easyssf-transmitter-spring-boot-examples/example-relay spring-boot:run -Dspring-boot.run.profiles=keycloak
+```
+
+Then `R=http://localhost:8082`, log in as `tester` / `test`, and end the session in Keycloak.
+
+What to know before copying it:
+
+- **A SET that is delivered twice is passed on once.** A handler is called again when another
+  handler failed for the SET. The relay publishes under the idempotency key of the SET it
+  received, so the transmitter makes the same SET of it both times, with the same `jti`, and a
+  service gets it once.
+- **The event is passed on when the SET is handled, and kept in memory.** The example has no
+  database: with one, and both starters on it, the outbox of the transmitter survives a restart.
+- **Trust moves.** A service believes the application, not the identity provider: the application
+  can say anything about anybody. That is the point of putting it there, and the reason to give
+  each service a token of its own.
 
 ## The authorization server
 
