@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfVersion;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,13 +15,45 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SsfTransmitterMetadataTests {
 
     @Test
+    void versionEasyssfDoesNotKnowIsNoVersionAndStaysReadable() {
+        SsfTransmitterMetadata metadata = new SsfTransmitterMetadata("https://tr.example", null,
+                Map.of("spec_version", "2_0"));
+        assertThat(metadata.version()).isNull();
+        assertThat(metadata.specVersion()).isEqualTo("2_0");
+        assertThat(SsfVersion.from("1_0-id1")).isNull();
+        assertThat(SsfVersion.from("")).isNull();
+    }
+
+    @Test
+    void transmitterThatNamesNoVersionImplementsTheFirstDraft() {
+        // SSF 1.0, section 7.1
+        SsfTransmitterMetadata metadata = new SsfTransmitterMetadata("https://tr.example", null, Map.of());
+        assertThat(metadata.specVersion()).isNull();
+        assertThat(metadata.version()).isSameAs(SsfVersion.SSF_1_0_ID1);
+    }
+
+    @Test
+    void versionIsTheFinalSpecificationOrAnImplementersDraft() {
+        assertThat(SsfVersion.from("1_0")).isSameAs(SsfVersion.SSF_1_0);
+        assertThat(SsfVersion.SSF_1_0.value()).isEqualTo("1_0");
+        assertThat(SsfVersion.SSF_1_0.isDraft()).isFalse();
+        assertThat(new SsfTransmitterMetadata("https://tr.example", null, Map.of("spec_version", "1_0-ID2")).version())
+            .isSameAs(SsfVersion.SSF_1_0_ID2);
+        assertThat(SsfVersion.from("1_0-ID3")).isSameAs(SsfVersion.SSF_1_0_ID3);
+        assertThat(SsfVersion.SSF_1_0_ID1.isDraft()).isTrue();
+        // in the order they were published
+        assertThat(SsfVersion.SSF_1_0_ID3).isLessThan(SsfVersion.SSF_1_0);
+    }
+
+    @Test
     void exposesTheMembersOfTheFinalSpecification() {
         Map<String, Object> claims = Map.of("issuer", "https://tr.example", "spec_version", "1_0",
                 "delivery_methods_supported", List.of(SsfDeliveryMethod.PUSH.uri()), "critical_subject_members",
                 List.of("user", "tenant"), "authorization_schemes", List.of(Map.of("spec_urn", "urn:ietf:rfc:6749")),
                 "default_subjects", "ALL");
         SsfTransmitterMetadata metadata = new SsfTransmitterMetadata("https://tr.example", null, claims);
-        assertThat(metadata.specVersion()).isEqualTo(SsfTransmitterMetadata.SPEC_VERSION_1_0);
+        assertThat(metadata.specVersion()).isEqualTo("1_0");
+        assertThat(metadata.version()).isEqualTo(SsfVersion.SSF_1_0);
         assertThat(metadata.deliveryMethodsSupported()).containsExactly(SsfDeliveryMethod.PUSH.uri());
         assertThat(metadata.supportsDeliveryMethod(SsfDeliveryMethod.PUSH)).isTrue();
         assertThat(metadata.supportsDeliveryMethod(SsfDeliveryMethod.POLL)).isFalse();

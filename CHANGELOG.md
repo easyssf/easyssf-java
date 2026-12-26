@@ -127,6 +127,11 @@ The notable changes of every release. The section of a version is the text of it
 - `SsfTypeUtil` in `org.easyssf.core.support` reads members of parsed JSON leniently: a string, a
   URI, the strings of an array, an object as a map. The value objects of `easyssf-core` use it in
   place of private helpers of their own.
+- `SsfVersion` in `easyssf-core` names the versions of the specification, `SSF_1_0` and the
+  implementer's drafts `1_0-ID1` to `1_0-ID3`, and `SsfTransmitterMetadata.version()` reads the
+  `spec_version` of a transmitter as one of them: the first draft if it names none (SSF 1.0,
+  section 7.1), `null` for a version easyssf does not know.
+  `SsfTransmitterMetadata.SPEC_VERSION_1_0` is deprecated in its favour.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

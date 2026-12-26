@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfVersion;
 import org.easyssf.core.support.SsfCollections;
+import org.easyssf.core.support.SsfTypeUtil;
 
 /**
  * The transmitter configuration metadata published at
@@ -23,7 +25,9 @@ public record SsfTransmitterMetadata(
 
     /**
      * The {@code spec_version} of the final SSF 1.0 specification.
+     * @deprecated use {@link SsfVersion#SSF_1_0}, where further versions will stand
      */
+    @Deprecated(since = "0.10.0", forRemoval = true)
     public static final String SPEC_VERSION_1_0 = "1_0";
 
     public SsfTransmitterMetadata {
@@ -35,7 +39,18 @@ public record SsfTransmitterMetadata(
      * ({@code spec_version}), {@code null} if the transmitter does not say
      */
     public String specVersion() {
-        return string("spec_version");
+        return SsfTypeUtil.string(this.claims, "spec_version");
+    }
+
+    /**
+     * @return the version of the specification the transmitter implements, the final one
+     * or an implementer's draft; {@link SsfVersion#SSF_1_0_ID1} if the transmitter does
+     * not say, which is what it is taken to implement then (SSF 1.0, section 7.1);
+     * {@code null} for a version easyssf does not know
+     * @see #specVersion()
+     */
+    public SsfVersion version() {
+        return SsfVersion.from(specVersion());
     }
 
     /**
@@ -43,7 +58,7 @@ public record SsfTransmitterMetadata(
      * ({@code delivery_methods_supported}), empty if the transmitter does not say
      */
     public List<String> deliveryMethodsSupported() {
-        return strings("delivery_methods_supported");
+        return SsfTypeUtil.strings(this.claims, "delivery_methods_supported");
     }
 
     /**
@@ -60,7 +75,7 @@ public record SsfTransmitterMetadata(
      * ({@code critical_subject_members}), empty if none
      */
     public List<String> criticalSubjectMembers() {
-        return strings("critical_subject_members");
+        return SsfTypeUtil.strings(this.claims, "critical_subject_members");
     }
 
     /**
@@ -72,7 +87,7 @@ public record SsfTransmitterMetadata(
         if (!(this.claims.get("authorization_schemes") instanceof List<?> schemes)) {
             return List.of();
         }
-        return schemes.stream().filter(Map.class::isInstance).map(SsfTransmitterMetadata::asMap).toList();
+        return schemes.stream().filter(Map.class::isInstance).map(SsfTypeUtil::asMap).toList();
     }
 
     /**
@@ -81,62 +96,42 @@ public record SsfTransmitterMetadata(
      * transmitter does not say
      */
     public String defaultSubjects() {
-        return string("default_subjects");
+        return SsfTypeUtil.string(this.claims, "default_subjects");
     }
 
     /**
      * Endpoint to create, read, update and delete streams, may be {@code null}.
      */
     public URI configurationEndpoint() {
-        return uri("configuration_endpoint");
+        return SsfTypeUtil.uri(this.claims, "configuration_endpoint");
     }
 
     /**
      * Endpoint to read and update the status of a stream, may be {@code null}.
      */
     public URI statusEndpoint() {
-        return uri("status_endpoint");
+        return SsfTypeUtil.uri(this.claims, "status_endpoint");
     }
 
     /**
      * Endpoint to add subjects to a stream, may be {@code null}.
      */
     public URI addSubjectEndpoint() {
-        return uri("add_subject_endpoint");
+        return SsfTypeUtil.uri(this.claims, "add_subject_endpoint");
     }
 
     /**
      * Endpoint to remove subjects from a stream, may be {@code null}.
      */
     public URI removeSubjectEndpoint() {
-        return uri("remove_subject_endpoint");
+        return SsfTypeUtil.uri(this.claims, "remove_subject_endpoint");
     }
 
     /**
      * Endpoint to request a verification event, may be {@code null}.
      */
     public URI verificationEndpoint() {
-        return uri("verification_endpoint");
-    }
-
-    private URI uri(String name) {
-        return (this.claims.get(name) instanceof String value && !value.isBlank()) ? URI.create(value) : null;
-    }
-
-    private String string(String name) {
-        return (this.claims.get(name) instanceof String value && !value.isBlank()) ? value : null;
-    }
-
-    private List<String> strings(String name) {
-        if (!(this.claims.get(name) instanceof List<?> values)) {
-            return List.of();
-        }
-        return values.stream().filter(String.class::isInstance).map(String.class::cast).toList();
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> asMap(Object value) {
-        return (Map<String, Object>) value;
+        return SsfTypeUtil.uri(this.claims, "verification_endpoint");
     }
 
 }
