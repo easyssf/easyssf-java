@@ -111,6 +111,10 @@ The notable changes of every release. The section of a version is the text of it
   doing the work. `JdbcSsfSchema.migrate(jdbc, tablePrefix)` applies the ones of the receiver,
   `JdbcSsfSchema.mismatch` says whether the tables are behind, and `JdbcSsfSchema.migrations` lists
   them; the Quarkus extension calls `migrate` where it creates the tables today.
+- `SsfJdbcScripts` in `easyssf-core` reads such migrations from scripts that are named as Flyway
+  names them (`V2__what_it_does.sql`, `V2__what_it_does.mysql.sql` for one database), which is
+  where the receiver has its own from, and `SsfJdbcKeys` makes the key of a row from what it is
+  looked up by, as a SHA-256 in hex that compares the same under every collation.
 - `SsfDeliveryProtocol` in `easyssf-core` holds the names of the delivery methods as constants: the
   media type and the `typ` of a SET, the members of a poll request and response (RFC 8936), the
   members of an error and the error codes (RFC 8935). The receiver, the transmitter and

@@ -8,13 +8,15 @@ The JDBC stores of the receiver in plain SQL, over the small `SsfJdbcOperations`
   `JdbcSsfSchema.migrations` lists the migrations in their order (1 is the schema of 0.9.0), and
   `JdbcSsfSchema.migrate` applies the ones a database has not seen through `SsfJdbcMigrator` of
   `easyssf-core`, which notes them in `EASYSSF_SCHEMA_VERSION` as the component `receiver`. Every
-  schema change is one more migration at the end of that list, a script
-  `migration/V<n>__<topic>.sql` with the same statements for the default prefix (and
-  `V<n>__<topic>.<database>.sql` where the SQL differs; `numberedScriptsHoldTheStatementsOfTheMigrations`
-  compares them), and the same change in `schema.sql`. A migration that was released is never
-  changed, which holds for the statements `createProcessedSetTable` and the other two return as
-  well: they are migration 1. Give a migration that takes long (an index on a large table, a
-  rebuild) a `patience`. The scripts `V0_1_0` to `V0_4_0` and the `*Upgrades` lists are the way of
+  schema change is one more migration: a script `migration/V<n>__<topic>.sql` for the default
+  prefix (and `V<n>__<topic>.<database>.sql` where the SQL differs), its name at the end of
+  `JdbcSsfSchema.MIGRATIONS`, and the same change in `schema.sql`. The migrations are read from the
+  scripts by `SsfJdbcScripts` of `easyssf-core`;
+  `migrationsAreReadFromTheNumberedScriptsAndAreWhatTheStoresCreate` compares the first two with
+  what the code of the stores creates. A migration that was released is never changed, which holds
+  for the statements `createProcessedSetTable` and the other two return as well: they are
+  migration 1. Give a script that takes long (an index on a large table, a rebuild) a line
+  `-- patience: PT30M`. The scripts `V0_1_0` to `V0_4_0` and the `*Upgrades` lists are the way of
   tables older than 0.9.0 to the baseline and get no new entries. Prefer standard SQL to dialect
   features; a result limit goes through `SsfJdbcOperations.query(sql, maxRows, ...)` (the driver's
   `setMaxRows`), not through `FETCH FIRST` or `LIMIT`.

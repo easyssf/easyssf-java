@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcKeys;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
@@ -60,7 +61,7 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
         SsfAssert.notNull(subject, "subject must not be null");
         SsfAssert.notNull(kind, "kind must not be null");
         String issuerKey = SsfJdbcKeys.of(issuer);
-        String subjectKey = SsfJdbcKeys.ofSubject(subject);
+        String subjectKey = SsfJdbcSubjectKeys.of(subject);
         if (setKind(issuerKey, subjectKey, streamId, kind) > 0) {
             return;
         }
@@ -86,7 +87,7 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
         if (issuer == null || streamId == null || subject == null) {
             return false;
         }
-        return this.jdbc.update(this.sql.subjectDelete(), SsfJdbcKeys.of(issuer), SsfJdbcKeys.ofSubject(subject),
+        return this.jdbc.update(this.sql.subjectDelete(), SsfJdbcKeys.of(issuer), SsfJdbcSubjectKeys.of(subject),
                 streamId) > 0;
     }
 
@@ -96,7 +97,7 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
         if (issuer == null || subjects == null || subjects.isEmpty() || kind == null) {
             return streams;
         }
-        List<String> keys = subjects.stream().map(SsfJdbcKeys::ofSubject).distinct().toList();
+        List<String> keys = subjects.stream().map(SsfJdbcSubjectKeys::of).distinct().toList();
         for (int from = 0; from < keys.size(); from += CHUNK) {
             List<String> chunk = keys.subList(from, Math.min(from + CHUNK, keys.size()));
             List<Object> args = new ArrayList<>(List.of(SsfJdbcKeys.of(issuer), kind.name()));

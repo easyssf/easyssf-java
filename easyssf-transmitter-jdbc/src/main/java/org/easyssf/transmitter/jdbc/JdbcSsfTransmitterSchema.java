@@ -4,15 +4,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.easyssf.core.jdbc.SsfJdbcMigrator;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcScripts;
 import org.easyssf.core.support.SsfAssert;
 
 /**
@@ -72,14 +70,6 @@ public final class JdbcSsfTransmitterSchema {
      * What the rows of the transmitter are marked with in the version table.
      */
     public static final String COMPONENT = SsfJdbcMigrator.TRANSMITTER;
-
-    /**
-     * The line of a script that says how long other nodes wait for it, as an ISO-8601
-     * duration: {@code -- patience: PT30M}.
-     */
-    private static final Pattern PATIENCE = Pattern.compile("(?m)^--\\s*patience:\\s*(\\S+)\\s*$");
-
-    private static final Pattern MIGRATION = Pattern.compile("V(\\d+)__(\\w+)");
 
     private JdbcSsfTransmitterSchema() {
     }
@@ -164,42 +154,8 @@ public final class JdbcSsfTransmitterSchema {
      */
     public static List<SsfJdbcMigrator.Migration> migrations(String tablePrefix, String databaseProductName) {
         validPrefix(tablePrefix);
-        String database = database(databaseProductName);
-        List<SsfJdbcMigrator.Migration> migrations = new ArrayList<>();
-        for (String name : MIGRATIONS) {
-            Matcher parts = MIGRATION.matcher(name);
-            SsfAssert.isTrue(parts.matches(), "not the name of a migration: " + name);
-            // the script for this database, or the one for all
-            String script = read("migration/" + name + "." + database + ".sql");
-            if (script == null) {
-                script = read("migration/" + name + ".sql");
-            }
-            SsfAssert.notNull(script, "the script is missing: " + MIGRATION_RESOURCES + name);
-            // a script that takes long says how long the other nodes wait for it
-            Matcher patience = PATIENCE.matcher(script);
-            migrations.add(new SsfJdbcMigrator.Migration(Integer.parseInt(parts.group(1)),
-                    parts.group(2).replace('_', ' '), statementsOf(script, MIGRATION_RESOURCES + name, tablePrefix),
-                    patience.find() ? Duration.parse(patience.group(1)) : null));
-        }
-        return migrations;
-    }
-
-    /**
-     * The name a variant of a script carries for a database: {@code h2},
-     * {@code postgresql}, {@code mysql}, {@code mariadb}, {@code oracle} or
-     * {@code sqlserver}.
-     */
-    private static String database(String databaseProductName) {
-        String name = (databaseProductName != null) ? databaseProductName.toLowerCase(Locale.ROOT) : "";
-        if (name.contains("sql server")) {
-            return "sqlserver";
-        }
-        for (String known : List.of("oracle", "postgresql", "mariadb", "mysql", "h2")) {
-            if (name.contains(known)) {
-                return known;
-            }
-        }
-        return "unknown";
+        return SsfJdbcScripts.migrations(MIGRATIONS, databaseProductName, (script) -> read("migration/" + script),
+                (statement) -> statement.replace(DEFAULT_TABLE_PREFIX, tablePrefix));
     }
 
     /**
@@ -218,13 +174,10 @@ public final class JdbcSsfTransmitterSchema {
 
     private static List<String> statementsOf(String script, String location, String tablePrefix) {
         SsfAssert.notNull(script, "the script is missing: " + location);
-        List<String> statements = new ArrayList<>();
-        for (String statement : script.replaceAll("(?m)^--.*$", "").split(";")) {
-            if (!statement.isBlank()) {
-                statements.add(statement.strip().replace(DEFAULT_TABLE_PREFIX, tablePrefix));
-            }
-        }
-        return statements;
+        return SsfJdbcScripts.statements(script)
+            .stream()
+            .map((statement) -> statement.replace(DEFAULT_TABLE_PREFIX, tablePrefix))
+            .toList();
     }
 
     /**

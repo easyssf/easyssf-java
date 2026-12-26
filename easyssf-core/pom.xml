@@ -18,6 +18,7 @@
             --add-opens org.easyssf.core/org.easyssf.core=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.caep=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.event=org.junit.platform.commons
+            --add-opens org.easyssf.core/org.easyssf.core.jdbc=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.metadata=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.risc=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.scim=org.junit.platform.commons

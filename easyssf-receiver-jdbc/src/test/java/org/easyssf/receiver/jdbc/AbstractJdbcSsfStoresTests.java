@@ -9,7 +9,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
@@ -201,25 +200,35 @@ abstract class AbstractJdbcSsfStoresTests {
     }
 
     @Test
-    void numberedScriptsHoldTheStatementsOfTheMigrations() throws Exception {
+    void migrationsAreReadFromTheNumberedScriptsAndAreWhatTheStoresCreate() {
         List<SsfJdbcMigrator.Migration> onAny = JdbcSsfSchema.migrations(PREFIX, "PostgreSQL");
         assertThat(onAny).extracting(SsfJdbcMigrator.Migration::version).containsExactly(1, 2);
-        assertThat(statements("migration/V1__baseline.sql").stream().map(AbstractJdbcSsfStoresTests::normalize))
-            .containsExactlyElementsOf(
-                    onAny.get(0).statements().stream().map(AbstractJdbcSsfStoresTests::normalize).toList());
+        assertThat(onAny).extracting(SsfJdbcMigrator.Migration::description)
+            .containsExactly("baseline", "exact identifiers");
+        // the baseline is the tables as the stores create them
+        List<String> tables = new ArrayList<>(JdbcSsfSchema.createProcessedSetTable(PREFIX));
+        tables.addAll(JdbcSsfSchema.createRevocationTable(PREFIX));
+        tables.addAll(JdbcSsfSchema.createPollAckTable(PREFIX));
+        assertThat(onAny.get(0).statements().stream().map(AbstractJdbcSsfStoresTests::normalize))
+            .containsExactlyElementsOf(tables.stream().map(AbstractJdbcSsfStoresTests::normalize).toList());
         // nothing to run where identifiers are compared exactly by default
-        assertThat(statements("migration/V2__exact_identifiers.sql")).isEmpty();
         assertThat(onAny.get(1).statements()).isEmpty();
         for (String database : List.of("MySQL", "MariaDB")) {
-            String script = "migration/V2__exact_identifiers." + database.toLowerCase(Locale.ROOT) + ".sql";
-            assertThat(statements(script).stream().map(AbstractJdbcSsfStoresTests::normalize)).as(database)
-                .containsExactlyElementsOf(JdbcSsfSchema.migrations(PREFIX, database)
-                    .get(1)
-                    .statements()
-                    .stream()
-                    .map(AbstractJdbcSsfStoresTests::normalize)
-                    .toList());
+            SsfJdbcMigrator.Migration exact = JdbcSsfSchema.migrations(PREFIX, database).get(1);
+            List<String> statements = new ArrayList<>();
+            for (String table : List.of(JdbcSsfSchema.processedSetTable(PREFIX), JdbcSsfSchema.revocationTable(PREFIX),
+                    JdbcSsfSchema.pollAckTable(PREFIX))) {
+                statements.addAll(JdbcSsfSchema.exactIdentifierStatements(table, database));
+            }
+            assertThat(exact.statements().stream().map(AbstractJdbcSsfStoresTests::normalize)).as(database)
+                .containsExactlyElementsOf(statements.stream().map(AbstractJdbcSsfStoresTests::normalize).toList());
+            // it rebuilds the tables: the nodes that wait for it wait longer
+            assertThat(exact.patience()).as(database).isEqualTo(Duration.ofMinutes(30));
         }
+        // and with the prefix of the installation
+        assertThat(JdbcSsfSchema.migrations("MY_", "MySQL"))
+            .allSatisfy((migration) -> assertThat(migration.statements()).isNotEmpty()
+                .allSatisfy((statement) -> assertThat(statement).contains("MY_").doesNotContain("EASYSSF_")));
     }
 
     /**

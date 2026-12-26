@@ -1,6 +1,9 @@
 package org.easyssf.receiver.jdbc;
 
-import java.time.Duration;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -10,6 +13,7 @@ import java.util.UUID;
 import org.easyssf.core.jdbc.SsfJdbcException;
 import org.easyssf.core.jdbc.SsfJdbcMigrator;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcScripts;
 import org.easyssf.core.support.SsfAssert;
 
 /**
@@ -75,6 +79,12 @@ public final class JdbcSsfSchema {
 
     private static final String SCHEMA_VERSION = "SCHEMA_VERSION";
 
+    /**
+     * The migrations in their order, by the name of their script without the suffix. A
+     * new one is added at the end and never changed after its release.
+     */
+    private static final List<String> MIGRATIONS = List.of("V1__baseline", "V2__exact_identifiers");
+
     private static final String MYSQL = "MySQL";
 
     private static final String MARIADB = "MariaDB";
@@ -128,8 +138,8 @@ public final class JdbcSsfSchema {
     }
 
     /**
-     * The migrations of this release in their order, as the scripts under
-     * {@link #MIGRATION_LOCATION} have them for the default prefix.
+     * The migrations of this release in their order, read from the scripts under
+     * {@link #MIGRATION_LOCATION}.
      * <ol>
      * <li>The tables as release 0.9.0 has them.</li>
      * <li>The identifiers are compared exactly: the statements of
@@ -142,16 +152,24 @@ public final class JdbcSsfSchema {
      * which chooses the statements where they differ; may be {@code null}
      */
     public static List<SsfJdbcMigrator.Migration> migrations(String tablePrefix, String databaseProductName) {
-        List<String> baseline = new ArrayList<>(createProcessedSetTable(tablePrefix));
-        baseline.addAll(createRevocationTable(tablePrefix));
-        baseline.addAll(createPollAckTable(tablePrefix));
-        List<String> exact = new ArrayList<>();
-        for (String table : tables(tablePrefix)) {
-            exact.addAll(exactIdentifierStatements(table, databaseProductName));
+        // refuses a prefix that is no part of a name
+        tables(tablePrefix);
+        return SsfJdbcScripts.migrations(MIGRATIONS, databaseProductName, JdbcSsfSchema::script,
+                (statement) -> statement.replace(DEFAULT_TABLE_PREFIX, tablePrefix));
+    }
+
+    /**
+     * @return the text of a migration script, {@code null} if there is none
+     */
+    private static String script(String name) {
+        // through the class: the script is in a package of the module, which a class
+        // loader does not hand out
+        try (InputStream stream = JdbcSsfSchema.class.getResourceAsStream("migration/" + name)) {
+            return (stream != null) ? new String(stream.readAllBytes(), StandardCharsets.UTF_8) : null;
         }
-        return List.of(new SsfJdbcMigrator.Migration(1, "baseline", baseline),
-                // it rebuilds the tables: the nodes that wait for it wait longer
-                new SsfJdbcMigrator.Migration(2, "exact identifiers", exact, Duration.ofMinutes(30)));
+        catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
     }
 
     private static List<String> tables(String tablePrefix) {
