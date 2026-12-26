@@ -445,7 +445,11 @@ public final class SsfTransmitterAutoConfiguration {
         metrics.ifAvailable(builder::metrics);
         subjectMapper.ifAvailable(builder::subjectMapper);
         eventMapper.ifAvailable(builder::eventMapper);
-        pushEndpointPolicy.ifAvailable(builder::pushEndpointPolicy);
+        // the policy of the application, or the rules of the library; the property
+        // adds to either
+        SsfPushEndpointPolicy policy = pushEndpointPolicy.getIfAvailable(SsfPushEndpointPolicy::standard);
+        builder.pushEndpointPolicy(properties.isPublicPushEndpointsOnly()
+                ? policy.and(SsfPushEndpointPolicy.publicAddressesOnly()) : policy);
         threads.ifAvailable(builder::threads);
         if (ClassUtils.isPresent("org.springframework.transaction.support.TransactionSynchronizationManager",
                 SsfTransmitterAutoConfiguration.class.getClassLoader())) {

@@ -121,6 +121,14 @@ public class SsfTransmitterProperties {
     private List<String> insecurePushEndpointUrls = new ArrayList<>();
 
     /**
+     * Whether the transmitter pushes to public addresses only: a push endpoint whose host
+     * is, or leads to, a loopback, private or link-local address is refused, when a
+     * stream is created and before every push. Off by default, as a transmitter may push
+     * to receivers next to it.
+     */
+    private boolean publicPushEndpointsOnly;
+
+    /**
      * The receivers that may call the transmitter, by name: with a fixed token each, or
      * as clients of the authorization server the application is. Without any, and without
      * an authorization server or an SsfReceiverAuthenticator bean, every request to the
@@ -236,6 +244,14 @@ public class SsfTransmitterProperties {
 
     public void setInactivityTimeout(Duration inactivityTimeout) {
         this.inactivityTimeout = inactivityTimeout;
+    }
+
+    public boolean isPublicPushEndpointsOnly() {
+        return this.publicPushEndpointsOnly;
+    }
+
+    public void setPublicPushEndpointsOnly(boolean publicPushEndpointsOnly) {
+        this.publicPushEndpointsOnly = publicPushEndpointsOnly;
     }
 
     public List<String> getInsecurePushEndpointUrls() {

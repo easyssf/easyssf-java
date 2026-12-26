@@ -5,11 +5,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
@@ -24,7 +26,9 @@ import org.easyssf.transmitter.spring.boot.SsfReceiverAuthenticatorContribution;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterCustomizer;
 import org.easyssf.transmitter.spring.boot.web.SsfTransmitterMvcEndpoints;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
+import org.easyssf.transmitter.stream.SsfPushEndpointPolicy;
 import org.easyssf.transmitter.stream.SsfStreamStore;
+import org.easyssf.transmitter.stream.SsfTransmitterException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -50,6 +54,7 @@ import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 class SsfTransmitterAutoConfigurationTests {
 
@@ -420,6 +425,62 @@ class SsfTransmitterAutoConfigurationTests {
                 assertThat(context.getBean(SsfTransmitter.class).jwkSet())
                     .isEqualTo(context.getBean(SsfSetSigner.class).jwkSet());
                 assertThat(OwnParts.customized.get()).isNotNull();
+            });
+    }
+
+    @Test
+    void pushesToPublicAddressesOnlyWhereThatIsAsked() {
+        SsfStreamRequest inside = SsfStreamRequest.push(URI.create("https://127.0.0.1/ssf/push"), null,
+                List.of("CaepSessionRevoked"), null);
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.public-push-endpoints-only=true")
+            .run((context) -> {
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                assertThatExceptionOfType(SsfTransmitterException.class)
+                    .isThrownBy(() -> transmitter.streamManagementService().createStream("acme", inside))
+                    .withMessageContaining("must not lead into a private network");
+                // the rules of the library hold as before
+                assertThatExceptionOfType(SsfTransmitterException.class)
+                    .isThrownBy(() -> transmitter.streamManagementService()
+                        .createStream("acme",
+                                SsfStreamRequest.push(URI.create("http://93.184.216.34/ssf/push"), null,
+                                        List.of("CaepSessionRevoked"), null)))
+                    .withMessageContaining("must be an https URL");
+                assertThat(transmitter.streamManagementService()
+                    .createStream("acme", SsfStreamRequest.push(URI.create("https://93.184.216.34/ssf/push"), null,
+                            List.of("CaepSessionRevoked"), null)))
+                    .isNotNull();
+            });
+        // not by default: a transmitter may push to receivers next to it
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER).run((context) -> {
+            assertThat(context.getBean(SsfTransmitter.class).streamManagementService().createStream("acme", inside))
+                .isNotNull();
+        });
+    }
+
+    @Test
+    void propertyAddsToThePushEndpointPolicyOfTheApplication() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.public-push-endpoints-only=true")
+            .withBean(SsfPushEndpointPolicy.class,
+                    () -> (endpointUrl, policyContext) -> endpointUrl.getPath().startsWith("/ssf/") ? Optional.empty()
+                            : Optional.of("not a path of ours"))
+            .run((context) -> {
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                assertThatExceptionOfType(SsfTransmitterException.class)
+                    .isThrownBy(() -> transmitter.streamManagementService()
+                        .createStream("acme",
+                                SsfStreamRequest.push(URI.create("https://93.184.216.34/other"), null,
+                                        List.of("CaepSessionRevoked"), null)))
+                    .withMessageContaining("not a path of ours");
+                assertThatExceptionOfType(SsfTransmitterException.class)
+                    .isThrownBy(() -> transmitter.streamManagementService()
+                        .createStream("acme",
+                                SsfStreamRequest.push(URI.create("https://10.0.0.1/ssf/push"), null,
+                                        List.of("CaepSessionRevoked"), null)))
+                    .withMessageContaining("must not lead into a private network");
             });
     }
 
