@@ -68,6 +68,42 @@ class HttpSessionSsfSessionTerminatorTests {
     }
 
     @Test
+    void sessionOfAnotherUserKeepsItsLoginWhenOneHasToLogInAgain() {
+        MockHttpSession alice = session(this.terminator);
+        MockHttpSession bob = session(this.terminator);
+        login(this.terminator, alice, oidc(IDP, "alice", "sid-1"));
+        login(this.terminator, bob, oidc(IDP, "bob", "sid-2"));
+
+        assertThat(this.terminator.requireAuthentication(SsfSubject.from(issSub(IDP, "alice")), Set.of(OTHER)))
+            .isZero();
+        assertThat(this.terminator.requireAuthentication(SsfSubject.from(issSub(IDP, "alice")), Set.of(IDP)))
+            .isEqualTo(1);
+        assertThat(bob.getAttribute(KEY)).isNotNull();
+        assertThat(alice.getAttribute(KEY)).isNull();
+    }
+
+    @Test
+    void sessionWhoseUserHasToLogInAgainStaysWithWhatElseItHolds() {
+        MockHttpSession session = session(this.terminator);
+        session.setAttribute("cart", "3 items");
+        login(this.terminator, session, oidc(IDP, "alice", "sid-1"));
+
+        assertThat(
+                this.terminator.requireAuthentication(SsfSubject.from(Map.of("session", opaque("sid-1"))), Set.of(IDP)))
+            .isEqualTo(1);
+        // nobody is logged in, and the session is the one it was
+        assertThat(session.isInvalid()).isFalse();
+        assertThat(session.getAttribute(KEY)).isNull();
+        assertThat(session.getAttribute("cart")).isEqualTo("3 items");
+        // what the servlet container tells of the attribute that was removed
+        this.terminator.attributeRemoved(new HttpSessionBindingEvent(session, KEY));
+        assertThat(this.terminator.indexedSessions()).isZero();
+        // a second event finds no login to take away, and nothing to end
+        assertThat(this.terminator.requireAuthentication(SsfSubject.from(issSub(IDP, "alice")), Set.of(IDP))).isZero();
+        assertThat(this.terminator.terminateSessions(SsfSubject.from(issSub(IDP, "alice")), Set.of(IDP))).isZero();
+    }
+
+    @Test
     void sessionThatLoggedOutIsNotTerminated() {
         MockHttpSession session = session(this.terminator);
         login(this.terminator, session, oidc(IDP, "alice", "sid-1"));

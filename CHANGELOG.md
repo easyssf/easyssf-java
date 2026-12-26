@@ -173,6 +173,20 @@ The notable changes of every release. The section of a version is the text of it
   secret from it: an application that logs users in as the client that manages its stream no longer
   repeats the three. Properties that are set besides win, and the scopes stay the receiver's own.
   Also per transmitter, `easyssf.receiver.transmitters.<name>.oauth2.client-registration`.
+- `easyssf.receiver.oidc-client.event-actions` maps an event type to what it does to the local
+  sessions of an OIDC client: `terminate-session`, `logout-user`, `require-authentication`, `log` or
+  `ignore`, or the name of an action of the application, a `SsfEventAction` bean.
+  `require-authentication` takes the login out of a session and keeps the session
+  (`SsfSessionTerminator.requireAuthentication`, which ends the session for a terminator that does
+  not override it). A session whose user had to log in again goes on for that user only: for
+  another user who logs in to it, what it held is removed. The action does not yet make the
+  identity provider ask the user again. It replaces the two lists
+  `session-event-types` and `user-event-types`, which are deprecated and still work: a list that is
+  set replaces the events mapped to its action. In `easyssf-receiver`, `SsfEventAction` and
+  `SsfEventActionHandler` (`org.easyssf.receiver.event`) apply an action to the events of the types
+  it is mapped to, and `SsfSessionTerminationEventHandler` has a builder, with the event types that
+  ask for a new login and those that are only logged; the Quarkus extension can offer the same
+  mapping.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

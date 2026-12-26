@@ -3,6 +3,7 @@ package org.easyssf.receiver.spring.boot.oidcclient;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -219,6 +220,35 @@ public class HttpSessionSsfSessionTerminator
             }
         }
         return terminated;
+    }
+
+    /**
+     * Takes the security context out of the sessions of the subject: the sessions stay,
+     * with what else they hold, and their next request finds nobody logged in. Each
+     * remembers whose it was ({@link SsfRequiredAuthentication}), so that it goes on for
+     * that user only.
+     */
+    @Override
+    public int requireAuthentication(SsfSubject subject, Set<String> issuers) {
+        int sessions = 0;
+        for (HttpSession session : candidates(subject)) {
+            try {
+                if (belongsTo(subject, session, issuers)) {
+                    Authentication authentication = authentication(session);
+                    List<String> names = Collections.list(session.getAttributeNames());
+                    names.remove(this.securityContextAttributeName);
+                    session.setAttribute(SsfRequiredAuthentication.ATTRIBUTE,
+                            SsfRequiredAuthentication.of(authentication, names));
+                    // the listener of this attribute takes the session out of the index
+                    session.removeAttribute(this.securityContextAttributeName);
+                    sessions++;
+                }
+            }
+            catch (IllegalStateException ex) {
+                // the session was invalidated concurrently
+            }
+        }
+        return sessions;
     }
 
     /**

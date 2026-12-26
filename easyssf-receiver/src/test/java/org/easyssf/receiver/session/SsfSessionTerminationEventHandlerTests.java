@@ -81,6 +81,71 @@ class SsfSessionTerminationEventHandlerTests {
     }
 
     @Test
+    void eventThatIsOnlyLoggedEndsNoSession() {
+        List<SsfSubject> terminated = new ArrayList<>();
+        SsfSessionTerminationEventHandler handler = SsfSessionTerminationEventHandler.builder((subject) -> {
+            terminated.add(subject);
+            return 1;
+        }).loggedEventTypes(List.of("CaepSessionRevoked")).build();
+        handler.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED, issSub("https://idp.example", "alice")));
+        assertThat(terminated).isEmpty();
+    }
+
+    @Test
+    void eventThatAsksForANewLoginIsNotActedOnForASubjectOfAnotherIssuer() {
+        List<SsfSubject> asked = new ArrayList<>();
+        SsfSessionTerminationEventHandler handler = SsfSessionTerminationEventHandler
+            .builder(reauthenticating(asked, new ArrayList<>()))
+            .reauthenticationEventTypes(List.of("CaepCredentialChange"))
+            .build();
+        handler.handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, issSub("https://other.example", "alice")));
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
+    void eventThatAsksForANewLoginEndsNoSession() {
+        List<SsfSubject> asked = new ArrayList<>();
+        List<SsfSubject> terminated = new ArrayList<>();
+        SsfSessionTerminationEventHandler handler = SsfSessionTerminationEventHandler
+            .builder(reauthenticating(asked, terminated))
+            .reauthenticationEventTypes(List.of("CaepCredentialChange"))
+            .build();
+        handler.handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, issSub("https://idp.example", "alice")));
+        assertThat(asked).hasSize(1);
+        assertThat(terminated).isEmpty();
+    }
+
+    @Test
+    void terminatorThatCannotTakeTheLoginOutOfASessionEndsIt() {
+        List<SsfSubject> terminated = new ArrayList<>();
+        SsfSessionTerminationEventHandler handler = SsfSessionTerminationEventHandler.builder((subject) -> {
+            terminated.add(subject);
+            return 1;
+        }).reauthenticationEventTypes(List.of("CaepCredentialChange")).build();
+        handler.handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, issSub("https://idp.example", "alice")));
+        // nobody stays logged in who should not
+        assertThat(terminated).hasSize(1);
+    }
+
+    private static SsfSessionTerminator reauthenticating(List<SsfSubject> asked, List<SsfSubject> terminated) {
+        return new SsfSessionTerminator() {
+
+            @Override
+            public int terminateSessions(SsfSubject subject) {
+                terminated.add(subject);
+                return 1;
+            }
+
+            @Override
+            public int requireAuthentication(SsfSubject subject, Set<String> issuers) {
+                asked.add(subject);
+                return 1;
+            }
+
+        };
+    }
+
+    @Test
     void sessionEventTerminatesTheSessionNamed() {
         this.handler.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED,
                 complex(issSub("https://idp.example", "alice"), opaque("session-1"))));

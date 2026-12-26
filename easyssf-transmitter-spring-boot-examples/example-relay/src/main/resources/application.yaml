@@ -45,8 +45,9 @@ easyssf:
       scopes: ssf.manage
     oidc-client:
       # the application ends its own sessions first
-      session-event-types: CaepSessionRevoked
-      user-event-types: CaepCredentialChange
+      event-actions:
+        CaepSessionRevoked: terminate-session
+        CaepCredentialChange: logout-user
 
   # Downstream: the same application is a transmitter, with an issuer of its own. Its receivers
   # are the services behind it, which the identity provider does not know and need not reach

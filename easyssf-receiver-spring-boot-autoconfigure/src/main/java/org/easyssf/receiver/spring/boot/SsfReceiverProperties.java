@@ -4,14 +4,17 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.receiver.http.SsfHttpResponse;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;
 import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -606,16 +609,29 @@ public class SsfReceiverProperties extends SsfRemoteTransmitterProperties {
         private boolean enabled = true;
 
         /**
-         * Event types (alias or URI) that terminate the sessions identified by the
-         * event's subject (session id and / or user).
+         * What an event does to the local sessions, by event type (alias, or URI in
+         * brackets): 'terminate-session' ends the session the event names, or all
+         * sessions of the user if it names none; 'logout-user' ends all sessions of the
+         * user; 'require-authentication' makes the user log in again and keeps the
+         * session; 'log' logs the event and its subject and changes nothing; 'ignore'
+         * does nothing, which also takes a default away; any other name is that of a
+         * SsfEventAction bean of the application. Entries add to the defaults.
          */
-        private List<String> sessionEventTypes = new ArrayList<>(List.of("CaepSessionRevoked"));
+        private Map<String, String> eventActions = new LinkedHashMap<>(defaultEventActions());
+
+        /**
+         * Event types (alias or URI) that terminate the sessions identified by the
+         * event's subject (session id and / or user). If set, the events that
+         * 'event-actions' gives 'terminate-session' are not looked at.
+         */
+        private List<String> sessionEventTypes;
 
         /**
          * Event types (alias or URI) that terminate all sessions of the user identified
-         * by the event's subject.
+         * by the event's subject. If set, the events that 'event-actions' gives
+         * 'logout-user' are not looked at.
          */
-        private List<String> userEventTypes = new ArrayList<>(List.of("CaepCredentialChange"));
+        private List<String> userEventTypes;
 
         /**
          * Attributes of the 'scim' subject of a SCIM Event (RFC 9967) and the claim of
@@ -634,6 +650,54 @@ public class SsfReceiverProperties extends SsfRemoteTransmitterProperties {
             this.enabled = enabled;
         }
 
+        public Map<String, String> getEventActions() {
+            return this.eventActions;
+        }
+
+        public void setEventActions(Map<String, String> eventActions) {
+            this.eventActions = eventActions;
+        }
+
+        /**
+         * What every event type does, by its URI: the entries of 'event-actions' with the
+         * names of their actions in lower case, and in place of the events of
+         * 'terminate-session' and 'logout-user' those of the lists that were there
+         * before, where one of them is set.
+         * @return the name of the action of each event type URI; no entry for 'ignore'
+         */
+        public Map<String, String> resolvedEventActions() {
+            // by URI: an alias and its URI are one event type, and the entry that was
+            // bound last says what it does
+            Map<String, String> resolved = new LinkedHashMap<>();
+            this.eventActions.forEach((eventType, action) -> {
+                if (action != null && !action.isBlank()) {
+                    resolved.put(SsfEventTypes.resolve(eventType),
+                            action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
+                }
+            });
+            replace(resolved, SessionAction.TERMINATE_SESSION, this.sessionEventTypes);
+            replace(resolved, SessionAction.LOGOUT_USER, this.userEventTypes);
+            resolved.values().removeIf(SessionAction.IGNORE.actionName()::equals);
+            return resolved;
+        }
+
+        private static void replace(Map<String, String> resolved, SessionAction action, List<String> eventTypes) {
+            if (eventTypes == null) {
+                return;
+            }
+            resolved.values().removeIf(action.actionName()::equals);
+            eventTypes.forEach((eventType) -> resolved.put(SsfEventTypes.resolve(eventType), action.actionName()));
+        }
+
+        private static Map<String, String> defaultEventActions() {
+            Map<String, String> actions = new LinkedHashMap<>();
+            actions.put("CaepSessionRevoked", SessionAction.TERMINATE_SESSION.actionName());
+            actions.put("CaepCredentialChange", SessionAction.LOGOUT_USER.actionName());
+            return actions;
+        }
+
+        @Deprecated(since = "0.10.0")
+        @DeprecatedConfigurationProperty(replacement = "easyssf.receiver.oidc-client.event-actions", since = "0.10.0")
         public List<String> getSessionEventTypes() {
             return this.sessionEventTypes;
         }
@@ -642,6 +706,8 @@ public class SsfReceiverProperties extends SsfRemoteTransmitterProperties {
             this.sessionEventTypes = sessionEventTypes;
         }
 
+        @Deprecated(since = "0.10.0", forRemoval = true)
+        @DeprecatedConfigurationProperty(replacement = "easyssf.receiver.oidc-client.event-actions", since = "0.10.0")
         public List<String> getUserEventTypes() {
             return this.userEventTypes;
         }
@@ -656,6 +722,54 @@ public class SsfReceiverProperties extends SsfRemoteTransmitterProperties {
 
         public void setScimAttributeClaims(Map<String, String> scimAttributeClaims) {
             this.scimAttributeClaims = scimAttributeClaims;
+        }
+
+        /**
+         * The actions the starter has for the events of an application that logs users
+         * in. An application adds others as SsfEventAction beans.
+         */
+        public enum SessionAction {
+
+            /**
+             * The session the event names is ended, the one whose ID token has the
+             * {@code sid} of the subject; if the event names a user and no session, all
+             * sessions of that user are.
+             */
+            TERMINATE_SESSION,
+
+            /**
+             * All sessions of the user the event names are ended, whatever session it
+             * names besides.
+             */
+            LOGOUT_USER,
+
+            /**
+             * The user of the session the event names has to log in again, or of all
+             * sessions of the user if it names none: the login is taken out of the
+             * session, and what else the session holds stays.
+             */
+            REQUIRE_AUTHENTICATION,
+
+            /**
+             * The event and its subject are logged and no session is ended: to see what a
+             * transmitter sends before acting on it.
+             */
+            LOG,
+
+            /**
+             * The event does nothing to the sessions: for a default that is not wanted,
+             * and an event the application handles itself.
+             */
+            IGNORE;
+
+            /**
+             * @return the name of the action in 'event-actions', 'logout-user' for
+             * instance
+             */
+            public String actionName() {
+                return name().toLowerCase(Locale.ROOT).replace('_', '-');
+            }
+
         }
 
     }

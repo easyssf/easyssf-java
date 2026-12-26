@@ -107,6 +107,16 @@ and invalidates those whose authenticated `OidcUser` matches the subject of the 
 
 Things to know:
 
+- **The client that manages the stream** is, as a rule, the client users log in as. Name its
+  registration and the receiver takes the token endpoint, the client id and the secret from it:
+
+  ```yaml
+  easyssf:
+    receiver:
+      oauth2:
+        client-registration: keycloak   # spring.security.oauth2.client.registration.keycloak
+        scopes: ssf.read, ssf.manage    # its own: the scopes of the registration are for the login
+  ```
 - **Several instances**: the default only sees the container sessions of the instance that received
   the SET. If the application keeps its sessions with Spring Session, the starter terminates them in
   the store instead, for all instances, see [Sessions in Spring
@@ -130,9 +140,60 @@ Things to know:
   against `sub` and `userName` against `preferred_username`. Matching can be customized with a
   `SsfSessionMatcher` bean; its `matches(subject, authentication, issuers)` decides which issuer a
   session belongs to, for logins without an `iss` claim for instance.
+- **What an event does** is a mapping of event types to actions, with the table above as its default:
+
+  ```yaml
+  easyssf:
+    receiver:
+      oidc-client:
+        event-actions:
+          CaepSessionRevoked: terminate-session   # the session the event names, or all of the user if it names none
+          CaepCredentialChange: logout-user       # all sessions of the user
+          CaepTokenClaimsChange: log              # logged with its subject, nothing ended
+          CaepAssuranceLevelChange: require-authentication   # the login is taken out of the session, the session stays
+  ```
+
+  `require-authentication` takes the login out of the session and keeps what else it holds; the
+  next request is sent to the identity provider. The session goes on for the same user only: if
+  another user logs in to it, everything it held for the first is removed before the second gets
+  to see it. Whether the user has to prove who they are is the identity provider's decision: one
+  that still has its own session for the user logs them in again without asking. The starter does
+  not yet ask it to (`prompt=login`, `max_age`, `acr_values`) and does not check what came back.
+
+  `ignore` does nothing and takes a default away. An event type is named by its alias, or by its URI
+  in brackets (`"[https://events.example/account-locked]": logout-user`). Entries add to the
+  defaults.
+- **Actions of your own** have a name of their own. Declare a `SsfEventAction` bean and map events
+  to its name; a bean with the name of an action of the starter replaces that one. A name nobody has
+  fails the start and lists the names there are.
+
+  ```java
+  @Bean
+  SsfEventAction requireAuthentication(MyReauthentication reauthentication) {
+      return new SsfEventAction() {
+          public String name() {
+              return "require-authentication";
+          }
+
+          public void apply(SsfEvent event, SsfEventContext eventContext) {
+              reauthentication.require(eventContext.subjectFor(event.eventType()));
+          }
+      };
+  }
+  ```
+
+  ```yaml
+  easyssf.receiver.oidc-client.event-actions.CaepAssuranceLevelChange: require-authentication
+  ```
+
+  An action is called once for each event of its types, is idempotent, and has the SET delivered
+  again when it throws. An application that would rather not map at all declares a
+  `SsfEventHandler` bean, which is called for every verified SET next to the handlers of the starter
+  (see [Handling events yourself](../README.md#handling-events-yourself)), and sets the events it
+  takes over to `ignore`.
 - `credential-change` terminates sessions for every kind of change (including a newly added
-  credential). To be more selective, set `easyssf.receiver.oidc-client.user-event-types` to an empty list
-  and call `SsfSessionTerminator` from your own handler.
+  credential). To be more selective, set `event-actions.CaepCredentialChange: ignore` and call
+  `SsfSessionTerminator` from your own handler.
 
 ### Sessions in Spring Session
 
@@ -195,7 +256,9 @@ the `email` claim match ignoring case:
 easyssf:
   receiver:
     oidc-client:
-      user-event-types: CaepCredentialChange, ScimProvDeactivate, ScimProvDelete
+      event-actions:
+        ScimProvDeactivate: logout-user
+        ScimProvDelete: logout-user
       scim-attribute-claims:
         externalId: sub
         emails: email
@@ -842,6 +905,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.http.max-response-size` | `4MB` | Largest response body accepted from the transmitter (metadata, JWK Set, stream configuration, poll response); a larger one fails the call. |
 | `easyssf.receiver.http.ssl.bundle` | | Name of the SSL bundle (`spring.ssl.bundle.*`) for calls to the transmitter and the token endpoint: trust material and, for mutual TLS, the client certificate. Unset, `spring.http.clients.ssl.bundle` applies to the `RestClient` and the default of the JDK otherwise. |
 | `easyssf.receiver.transmitter-access-token` | | Static access token for stream management and polling. |
+| `easyssf.receiver.oauth2.client-registration` | | Name of a client registration under `spring.security.oauth2.client.registration` whose token endpoint, client id and client secret the receiver uses, in place of the three properties below; what is set there besides wins. The scopes are not taken over. Needs `spring-security-oauth2-client`. |
 | `easyssf.receiver.oauth2.token-uri` | | Token endpoint for the client credentials grant. `https`, or `http` on the loopback interface, unless `allow-insecure-http` is set: the client secret or assertion is sent there. |
 | `easyssf.receiver.oauth2.client-id` / `client-secret` | | No secret with `private-key-jwt`, `client-assertion` and `tls-client-auth`; the client id is optional with `client-assertion`. |
 | `easyssf.receiver.oauth2.scopes` | | |
@@ -897,8 +961,9 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.resource-server.event-types` | `CaepSessionRevoked` | Events that revoke access tokens. `CaepSessionRevoked` revokes the tokens of the session its subject names; every other event revokes all tokens of the user issued before it, even if its subject names a session as well. |
 | `easyssf.receiver.resource-server.revocation-ttl` | `24h` | At least the maximum lifetime of the tokens it guards. |
 | `easyssf.receiver.oidc-client.enabled` | `true` | |
-| `easyssf.receiver.oidc-client.session-event-types` | `CaepSessionRevoked` | Events that terminate the session (or user sessions) of their subject. |
-| `easyssf.receiver.oidc-client.user-event-types` | `CaepCredentialChange` | Events that terminate all sessions of their subject's user. |
+| `easyssf.receiver.oidc-client.event-actions.<event>` | `CaepSessionRevoked: terminate-session`, `CaepCredentialChange: logout-user` | What an event does to the local sessions: `terminate-session` (the session it names, or all sessions of the user if it names none), `logout-user` (all sessions of the user), `require-authentication` (the login is taken out of the session, which stays), `log` (logged, nothing ended), `ignore`, or the name of a `SsfEventAction` bean of the application. Entries add to the defaults. |
+| `easyssf.receiver.oidc-client.session-event-types` | | Deprecated, use `event-actions`. Events that terminate the session (or user sessions) of their subject; if set, it replaces the events mapped to `terminate-session`. |
+| `easyssf.receiver.oidc-client.user-event-types` | | Deprecated, use `event-actions`. Events that terminate all sessions of their subject's user; if set, it replaces the events mapped to `logout-user`. |
 | `easyssf.receiver.oidc-client.scim-attribute-claims.*` | `externalId: sub`, `id: sub`, `userName: preferred_username` | Attributes of the `scim` subject of a SCIM Event and the claim of the logged-in user each is compared with. |
 
 Beans you can replace: `SsfSetVerifier`, `SsfTransmitterMetadataResolver`, `SsfJtiDedupStore`,

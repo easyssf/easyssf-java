@@ -56,6 +56,34 @@ class SpringSessionSsfSessionTerminatorTests {
     }
 
     @Test
+    void sessionWhoseUserHasToLogInAgainStaysInTheStoreWithoutItsLogin() {
+        String named = login(oidc(IDP, "alice", "sid-1", "sub"));
+        String other = login(oidc(IDP, "alice", "sid-2", "sub"));
+        String there = login(oidc(OTHER, "alice", "sid-1", "sub"));
+        this.sessions.findById(named).setAttribute("cart", "3 items");
+
+        assertThat(this.terminator
+            .requireAuthentication(SsfSubject.from(complex(issSub(IDP, "alice"), opaque("sid-1"))), Set.of(IDP)))
+            .isEqualTo(1);
+        // no session is gone
+        assertThat(this.sessions.ids()).containsExactlyInAnyOrder(named, other, there);
+        MapSession session = this.sessions.findById(named);
+        assertThat((Object) session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY))
+            .isNull();
+        assertThat((String) session.getAttribute("cart")).isEqualTo("3 items");
+        // the other sessions keep their login
+        assertThat((Object) this.sessions.findById(other)
+            .getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY)).isNotNull();
+        assertThat((Object) this.sessions.findById(there)
+            .getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY)).isNotNull();
+        // it remembers whose it was and what it held, for the login that follows
+        assertThat((List<Object>) session.getAttribute(SsfRequiredAuthentication.ATTRIBUTE)).containsExactly("alice",
+                IDP, "cart");
+        // and the session is found under the name of its user no more
+        assertThat(this.sessions.findByPrincipalName("alice")).doesNotContainKey(named).containsKey(other);
+    }
+
+    @Test
     void sessionEventEndsTheSessionItNamesAndNoOtherOfTheUser() {
         String named = login(oidc(IDP, "alice", "sid-1", "sub"));
         String other = login(oidc(IDP, "alice", "sid-2", "sub"));

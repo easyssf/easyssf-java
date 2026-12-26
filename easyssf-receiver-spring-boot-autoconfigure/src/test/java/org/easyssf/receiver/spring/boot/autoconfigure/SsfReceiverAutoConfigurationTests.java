@@ -9,6 +9,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.interfaces.RSAPublicKey;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +19,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.event.SsfEvent;
+import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.receiver.event.SsfEventAction;
+import org.easyssf.receiver.event.SsfEventActionHandler;
+import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.http.JdkSsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpClient;
 import org.easyssf.receiver.http.SsfHttpRequest;
@@ -49,6 +57,7 @@ import org.easyssf.receiver.spring.boot.oidcclient.DefaultSsfPrincipalNameResolv
 import org.easyssf.receiver.spring.boot.oidcclient.HttpSessionSsfSessionTerminator;
 import org.easyssf.receiver.spring.boot.oidcclient.SpringSessionSsfSessionTerminator;
 import org.easyssf.receiver.spring.boot.oidcclient.SsfPrincipalNameResolver;
+import org.easyssf.receiver.spring.boot.oidcclient.SsfRequiredAuthenticationListener;
 import org.easyssf.receiver.spring.boot.resourceserver.SsfRevokedTokenValidator;
 import org.easyssf.receiver.spring.boot.web.SsfPushEndpoint;
 import org.easyssf.receiver.stream.SsfReceiverStream;
@@ -317,7 +326,44 @@ class SsfReceiverAutoConfigurationTests {
             assertThat(context).hasSingleBean(SsfTokenRevocationEventHandler.class);
             assertThat(context).hasSingleBean(SsfSessionTerminator.class);
             assertThat(context).hasSingleBean(SsfSessionTerminationEventHandler.class);
+            assertThat(context).hasSingleBean(SsfRequiredAuthenticationListener.class);
         });
+    }
+
+    @Test
+    void eventMappedToAnActionNobodyHasIsRefused() {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.oidc-client.event-actions.CaepCredentialChange=lock-account")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.receiver.oidc-client.event-actions.CaepCredentialChange")
+                    .hasMessageContaining("lock-account")
+                    .hasMessageContaining("logout-user");
+            });
+    }
+
+    @Test
+    void applicationAddsActionsOfItsOwnAndReplacesThoseOfTheStarter() {
+        this.webContextRunner.withUserConfiguration(EventActionsConfiguration.class)
+            .withPropertyValues("easyssf.receiver.oidc-client.event-actions.CaepCredentialChange=lock-account",
+                    "easyssf.receiver.oidc-client.event-actions.CaepSessionRevoked=logout-user")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                List<String> applied = context.getBean("appliedActions", List.class);
+                SsfEventContext set = new SsfEventContext(new SsfEventToken("jti-1", "https://idp.example/realms/test",
+                        Instant.now(), List.of(),
+                        Map.of(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, Map.of(), SsfEventTypes.CAEP_SESSION_REVOKED,
+                                Map.of(), SsfEventTypes.CAEP_TOKEN_CLAIMS_CHANGE, Map.of()),
+                        SsfSubjectIdentifiers.issSub("https://idp.example/realms/test", "alice"), null, Map.of()));
+                context.getBean(SsfEventActionHandler.class).handle(set);
+                // each event by the action of its type; the third has none
+                assertThat(applied).containsExactlyInAnyOrder("lock-account CaepCredentialChange",
+                        "logout-user CaepSessionRevoked");
+                // the starter leaves an event alone whose action the application replaced
+                context.getBean(SsfSessionTerminationEventHandler.class).handle(set);
+                assertThat(context.getBean("terminatedSubjects", List.class)).isEmpty();
+            });
     }
 
     @Test
@@ -1044,6 +1090,56 @@ class SsfReceiverAutoConfigurationTests {
         SecurityFilterChain applicationSecurityFilterChain(HttpSecurity http) {
             http.authorizeHttpRequests((requests) -> requests.anyRequest().authenticated());
             return http.build();
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class EventActionsConfiguration {
+
+        @Bean
+        List<String> appliedActions() {
+            return new CopyOnWriteArrayList<>();
+        }
+
+        @Bean
+        List<SsfSubject> terminatedSubjects() {
+            return new CopyOnWriteArrayList<>();
+        }
+
+        @Bean
+        SsfSessionTerminator recordingSessionTerminator(List<SsfSubject> terminatedSubjects) {
+            return (subject) -> {
+                terminatedSubjects.add(subject);
+                return 1;
+            };
+        }
+
+        @Bean
+        SsfEventAction lockAccount(List<String> appliedActions) {
+            return action("lock-account", appliedActions);
+        }
+
+        /**
+         * In place of the action of the starter with that name.
+         */
+        @Bean
+        SsfEventAction logoutUser(List<String> appliedActions) {
+            return action("logout-user", appliedActions);
+        }
+
+        private static SsfEventAction action(String name, List<String> applied) {
+            return new SsfEventAction() {
+                @Override
+                public String name() {
+                    return name;
+                }
+
+                @Override
+                public void apply(SsfEvent event, SsfEventContext eventContext) {
+                    applied.add(name + " " + event.alias());
+                }
+            };
         }
 
     }

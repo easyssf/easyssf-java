@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -77,6 +78,34 @@ public class SpringSessionSsfSessionTerminator<S extends Session> implements Ssf
 
     @Override
     public int terminateSessions(SsfSubject subject, Set<String> issuers) {
+        return forSessionsOf(subject, issuers, (sessionId, session) -> this.sessions.deleteById(sessionId));
+    }
+
+    /**
+     * Takes the security context out of the sessions of the subject and stores them: the
+     * sessions stay, with what else they hold, and their next request finds nobody logged
+     * in, on whichever instance it arrives.
+     */
+    @Override
+    public int requireAuthentication(SsfSubject subject, Set<String> issuers) {
+        return forSessionsOf(subject, issuers, (sessionId, session) -> {
+            // remembered in the session, so that it goes on for this user only
+            if (session.getAttribute(this.securityContextAttributeName) instanceof SecurityContext securityContext
+                    && securityContext.getAuthentication() != null) {
+                Set<String> names = new LinkedHashSet<>(session.getAttributeNames());
+                names.remove(this.securityContextAttributeName);
+                names.remove(FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME);
+                session.setAttribute(SsfRequiredAuthentication.ATTRIBUTE,
+                        SsfRequiredAuthentication.of(securityContext.getAuthentication(), names));
+            }
+            session.removeAttribute(this.securityContextAttributeName);
+            // the name the repository finds the session by goes with the login
+            session.removeAttribute(FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME);
+            this.sessions.save(session);
+        });
+    }
+
+    private int forSessionsOf(SsfSubject subject, Set<String> issuers, BiConsumer<String, S> action) {
         Collection<String> principalNames = this.principalNameResolver.principalNames(subject);
         if (principalNames == null || principalNames.isEmpty()) {
             logger.warn("The subject of the event does not name its user in a way the sessions can be looked up "
@@ -84,18 +113,18 @@ public class SpringSessionSsfSessionTerminator<S extends Session> implements Ssf
                     + "such a subject.");
             return 0;
         }
-        // a session found under two names is terminated once
-        Set<String> terminated = new LinkedHashSet<>();
+        // a session found under two names is handled once
+        Set<String> handled = new LinkedHashSet<>();
         for (String principalName : principalNames) {
             Map<String, S> found = this.sessions.findByPrincipalName(principalName);
             for (Map.Entry<String, S> session : found.entrySet()) {
-                if (!terminated.contains(session.getKey()) && belongsTo(subject, session.getValue(), issuers)) {
-                    this.sessions.deleteById(session.getKey());
-                    terminated.add(session.getKey());
+                if (!handled.contains(session.getKey()) && belongsTo(subject, session.getValue(), issuers)) {
+                    action.accept(session.getKey(), session.getValue());
+                    handled.add(session.getKey());
                 }
             }
         }
-        return terminated.size();
+        return handled.size();
     }
 
     /**

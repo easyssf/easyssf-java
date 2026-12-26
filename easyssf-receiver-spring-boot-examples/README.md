@@ -137,8 +137,8 @@ Other things to try:
   of the user end (`session-revoked` for the user, `credential-change`).
 - *Log out* in the application logs the user out of Keycloak as well (RP-initiated logout), Keycloak
   then sends a `session-revoked` event for that session to both applications.
-- Which events end local sessions is configured with `easyssf.receiver.oidc-client.session-event-types`
-  and `easyssf.receiver.oidc-client.user-event-types`, see the `application.yaml` of the application.
+- What an event does to the local sessions is configured with `easyssf.receiver.oidc-client.event-actions`,
+  an action for each event type, see the `application.yaml` of the application.
 - If the login fails, the login page only says "Invalid credentials". The reason is in the log of the
   application (`Login with Keycloak failed: [invalid_request] …`).
 

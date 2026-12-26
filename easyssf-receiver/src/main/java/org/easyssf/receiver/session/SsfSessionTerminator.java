@@ -40,4 +40,22 @@ public interface SsfSessionTerminator {
         return terminateSessions(subject);
     }
 
+    /**
+     * Makes the users of the sessions that belong to the given subject log in again,
+     * without ending their sessions: the session with the subject's session identifier if
+     * it has one, otherwise all sessions of its user, among those of users of the given
+     * issuers. What a session holds besides the login stays, a cart or a form that was
+     * begun; the next request finds nobody logged in.
+     *
+     * <p>
+     * The default ends the sessions, which is the safe answer of a terminator that cannot
+     * take the login out of a session: nobody stays logged in who should not.
+     * @param subject the subject of the event
+     * @param issuers the issuers whose sessions may be changed
+     * @return the number of sessions whose user has to log in again
+     */
+    default int requireAuthentication(SsfSubject subject, Set<String> issuers) {
+        return terminateSessions(subject, issuers);
+    }
+
 }
