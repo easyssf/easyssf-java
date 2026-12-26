@@ -13,12 +13,14 @@ public interface SsfStreamDispatch {
     /**
      * Sends an event to one stream, whatever its receiver registered: an event about the
      * stream itself, such as a verification event (SSF 1.0, section 8.1.4.1). A disabled
-     * stream gets nothing.
+     * stream gets the event that says so and, unless the transmitter holds it back, a
+     * verification event; nothing else.
      * @param stream the stream
      * @param eventType the event type (alias or URI)
      * @param subjectId the subject identifier of the SET
      * @param payload the event payload, may be {@code null}
-     * @return the {@code jti} of the SET, {@code null} if the stream is disabled
+     * @return the {@code jti} of the SET, {@code null} if the stream is disabled and does
+     * not get the event
      */
     String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload);

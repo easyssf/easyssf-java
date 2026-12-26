@@ -399,6 +399,27 @@ public abstract class SsfOutboxStoreContract {
     }
 
     @Test
+    public void holdingAndDiscardingLeaveEntriesOfSomeTypesAlone() {
+        enqueue(ALICE, "a1");
+        SsfOutboxEntry aboutTheStream = this.store
+            .enqueue(SsfOutboxEntry.builder(ALICE, "a2", "urn:example:about-the-stream", "set").build());
+        enqueue(BOB, "b1");
+
+        assertThat(this.store.hold(ALICE, Set.of("urn:example:about-the-stream", "urn:example:other"))).isEqualTo(1);
+        assertThat(this.store.find(aboutTheStream.id()).orElseThrow().status()).isEqualTo(SsfOutboxStatus.PENDING);
+        assertThat(this.store.count(ALICE, SsfOutboxStatus.HELD)).isEqualTo(1);
+        // again, as for every later change of a paused stream
+        assertThat(this.store.hold(ALICE, Set.of("urn:example:about-the-stream"))).isZero();
+
+        assertThat(this.store.discardQueued(ALICE, Set.of("urn:example:about-the-stream"))).isEqualTo(1);
+        assertThat(this.store.find(aboutTheStream.id())).isPresent();
+        assertThat(this.store.count(ALICE, SsfOutboxStatus.HELD)).isZero();
+        assertThat(this.store.count(BOB, SsfOutboxStatus.PENDING)).isEqualTo(1);
+        // without an exception everything goes
+        assertThat(this.store.discardQueued(ALICE)).isEqualTo(1);
+    }
+
+    @Test
     public void holdingTakesAnEntryFromTheTickThatHasIt() {
         SsfOutboxEntry entry = enqueue(ALICE, "a1");
         claim("t1", 10);

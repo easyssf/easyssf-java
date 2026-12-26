@@ -2,8 +2,9 @@ package org.easyssf.transmitter.delivery.push;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.Set;
 
-import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxDelivery;
@@ -11,6 +12,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxDeliveryHandler;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxResult;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 
@@ -37,6 +39,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
 
     private final SsfTransmitterMetrics metrics;
 
+    private final Set<String> statusIndependentEventTypes;
+
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher) {
         this(streamStore, pusher, SsfTransmitterMetrics.NOOP);
     }
@@ -45,6 +49,18 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      * @param metrics is told of every push and how long the receiver took
      */
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics) {
+        this(streamStore, pusher, metrics, SsfTransmitterSettings.statusIndependentEventTypes(false));
+    }
+
+    /**
+     * @param statusIndependentEventTypes the event types that are pushed to a paused and
+     * a disabled stream too, see
+     * {@link SsfTransmitterSettings#statusIndependentEventTypes()}
+     */
+    public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics,
+            Collection<String> statusIndependentEventTypes) {
+        SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
+        this.statusIndependentEventTypes = Set.copyOf(statusIndependentEventTypes);
         SsfAssert.notNull(streamStore, "streamStore must not be null");
         SsfAssert.notNull(pusher, "pusher must not be null");
         SsfAssert.notNull(metrics, "metrics must not be null");
@@ -64,8 +80,9 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         if (stream == null || (entry.container() != null && !entry.container().equals(stream.receiver()))) {
             return orphaned(entry, "the stream is gone");
         }
-        // the event that tells of a status goes to a paused and a disabled stream too
-        boolean aboutStatus = SsfEventTypes.SSF_STREAM_UPDATED.equals(entry.type());
+        // the event that tells of a status goes to a paused and a disabled stream too,
+        // and so does a verification event unless the transmitter holds it back
+        boolean aboutStatus = this.statusIndependentEventTypes.contains(entry.type());
         if (stream.isDisabled() && !aboutStatus) {
             return orphaned(entry, "the stream is disabled");
         }

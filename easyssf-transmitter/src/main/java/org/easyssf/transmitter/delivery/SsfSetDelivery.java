@@ -24,8 +24,12 @@ import org.easyssf.transmitter.stream.SsfEventStream;
 public interface SsfSetDelivery extends AutoCloseable {
 
     /**
-     * Takes a SET for a stream. Called for streams that are enabled or paused; a paused
-     * stream gets the SET when it is enabled again.
+     * Takes a SET for a stream. A paused stream gets the SET when it is enabled again,
+     * and a disabled one is not called for, with one exception: a SET about the stream
+     * itself is delivered whatever the status. That is the stream updated event, which
+     * tells the receiver of the status (SSF 1.0, section 8.1.5), and the verification
+     * event unless the transmitter holds it back
+     * ({@code SsfTransmitterSettings#statusIndependentEventTypes()}).
      *
      * <p>
      * An implementation on a database may take part in a transaction of the caller, so

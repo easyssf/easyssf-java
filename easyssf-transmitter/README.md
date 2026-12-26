@@ -204,7 +204,9 @@ outbox as an entry owned by its stream, and an entry is in one of four states:
 | `DEAD_LETTER` | given up: the receiver refused it (`setErrs`, or an error response to a push), every attempt failed, or it waited too long; kept for a week for whoever operates the transmitter |
 
 A disabled stream drops what waits and what comes (SSF 1.0, section 8.1.2), and so does a stream
-that is deleted. Poll requests are answered at once, also with `returnImmediately: false`.
+that is deleted. Two events are about the stream itself and are not held or dropped with the rest:
+the stream updated event that tells the receiver of the status, and a verification event if the
+transmitter sends those whatever the status (`verificationRegardlessOfStatus`). Poll requests are answered at once, also with `returnImmediately: false`.
 
 ### Push
 
@@ -288,6 +290,15 @@ default, which the stream configuration tells it as `min_verification_interval`.
 comes sooner is answered with 429 and `Retry-After` (SSF 1.0, sections 8.1.1 and 8.1.4.2). A
 verification the application sends by itself is not counted. `Duration.ZERO` takes the limit
 away, and the registration of a receiver may give it an interval of its own.
+
+A verification event follows the status of the stream like any other event: SSF 1.0, section
+8.1.2 says a paused or disabled stream transmits no events and exempts none, and the conformance
+suite tests exactly that with a verification event. The one for a paused stream waits until the
+stream is enabled; a request for a disabled stream is answered 204, does nothing and is not
+counted for the interval. With `verificationRegardlessOfStatus(true)` in the settings a
+verification event is sent to a paused and a disabled stream too, as Keycloak does, going by
+section 8.1.4, which lets a transmitter send one at any time; such a transmitter does not pass
+the suite's tests of paused and disabled streams.
 
 ### Receivers that went quiet
 
@@ -388,6 +399,10 @@ The `jti` is the SHA-256 of the three in hexadecimal and tells nothing of the ke
 with a stream updated event (SSF 1.0, section 8.1.5). That event goes out whatever the status is:
 a paused stream gets it while everything else is held, a disabled stream gets it and nothing
 else, pushed or with its next poll. A receiver that changes its status itself is not told.
+
+The status is the receiver's to change as well (SSF 1.0, section 8.1.2.2): a stream the
+application paused or disabled can be enabled by its receiver. An application that has to keep a
+receiver out takes its access away or deletes its registration.
 
 ## The outbox for operators
 

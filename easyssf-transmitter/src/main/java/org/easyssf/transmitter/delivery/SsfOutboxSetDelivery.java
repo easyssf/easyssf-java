@@ -2,10 +2,11 @@ package org.easyssf.transmitter.delivery;
 
 import java.time.Duration;
 import java.time.InstantSource;
+import java.util.Collection;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
-import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
@@ -21,6 +22,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
@@ -53,11 +55,16 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     private final Executor afterCommit;
 
+    private final Set<String> statusIndependentEventTypes;
+
     protected SsfOutboxSetDelivery(Builder builder) {
         this.store = builder.store;
+        this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         SsfSetPusher pusher = (builder.pusher != null) ? builder.pusher : new JdkSsfSetPusher();
-        this.pushDrainer = builder.pushDrainerEnabled ? drainer(builder, builder.pushSettings,
-                new SsfPushDeliveryHandler(builder.streamStore, pusher, builder.metrics)) : null;
+        this.pushDrainer = builder.pushDrainerEnabled
+                ? drainer(builder, builder.pushSettings, new SsfPushDeliveryHandler(builder.streamStore, pusher,
+                        builder.metrics, builder.statusIndependentEventTypes))
+                : null;
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
         this.afterCommit = builder.afterCommit;
         if (builder.started) {
@@ -147,8 +154,9 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     public void deliver(SsfEventStream stream, String jti, String eventType, String encodedSet) {
         SsfAssert.notNull(stream, "stream must not be null");
         // the event that tells of a status goes out whatever the status is (SSF 1.0,
-        // section 8.1.5); anything else waits for a paused stream to be enabled
-        boolean due = stream.isEnabled() || SsfEventTypes.SSF_STREAM_UPDATED.equals(eventType);
+        // section 8.1.5), and a verification event unless the transmitter holds it
+        // back; anything else waits for a paused stream to be enabled
+        boolean due = stream.isEnabled() || this.statusIndependentEventTypes.contains(eventType);
         this.store.enqueue(SsfOutboxEntry.builder(ownerOf(stream), jti, eventType, encodedSet)
             .container(stream.receiver())
             .status(due ? SsfOutboxStatus.PENDING : SsfOutboxStatus.HELD)
@@ -161,22 +169,25 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     @Override
     public void streamChanged(SsfEventStream stream) {
         SsfAssert.notNull(stream, "stream must not be null");
-        if (stream.isDisabled()) {
-            streamDeleted(stream);
-            return;
-        }
         SsfOutboxOwner owner = ownerOf(stream);
         // what waited under the other delivery method goes the way of the stream
         this.store.changeKind(owner.withKind(stream.isPush() ? SsfOutboxKinds.POLL : SsfOutboxKinds.PUSH),
                 owner.kind());
-        if (stream.isEnabled()) {
+        if (stream.isDisabled()) {
+            // a disabled stream keeps nothing (SSF 1.0, section 8.1.2), but for what
+            // tells its receiver that it is disabled: this is called for every change of
+            // the stream, and that event may not have been fetched yet
+            this.store.discardQueued(owner, this.statusIndependentEventTypes);
+        }
+        else if (stream.isEnabled()) {
             this.store.release(owner);
             if (stream.isPush()) {
                 wake();
             }
         }
         else {
-            this.store.hold(owner);
+            // the same for a paused stream: the event that says so stays due
+            this.store.hold(owner, this.statusIndependentEventTypes);
         }
     }
 
@@ -244,10 +255,24 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
         private boolean pushDrainerEnabled = true;
 
+        private Set<String> statusIndependentEventTypes = SsfTransmitterSettings.statusIndependentEventTypes(false);
+
         private boolean started = true;
 
         private Builder(SsfStreamStore streamStore) {
             this.streamStore = streamStore;
+        }
+
+        /**
+         * @param statusIndependentEventTypes the event types a paused and a disabled
+         * stream get too, see
+         * {@link SsfTransmitterSettings#statusIndependentEventTypes()}; by default the
+         * stream updated event
+         */
+        public Builder statusIndependentEventTypes(Collection<String> statusIndependentEventTypes) {
+            SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
+            this.statusIndependentEventTypes = Set.copyOf(statusIndependentEventTypes);
+            return this;
         }
 
         /**

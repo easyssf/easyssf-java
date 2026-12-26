@@ -57,6 +57,8 @@ public final class SsfTransmitterSettings {
 
     private final Duration minVerificationInterval;
 
+    private final boolean verificationRegardlessOfStatus;
+
     private final boolean streamPerDeliveryMethod;
 
     private final Duration inactivityTimeout;
@@ -75,6 +77,7 @@ public final class SsfTransmitterSettings {
         this.audience = builder.audience;
         this.maxPollEvents = builder.maxPollEvents;
         this.minVerificationInterval = builder.minVerificationInterval;
+        this.verificationRegardlessOfStatus = builder.verificationRegardlessOfStatus;
         this.streamPerDeliveryMethod = builder.streamPerDeliveryMethod;
         this.inactivityTimeout = builder.inactivityTimeout;
         this.inactivityAction = builder.inactivityAction;
@@ -110,6 +113,7 @@ public final class SsfTransmitterSettings {
         builder.audience = this.audience;
         builder.maxPollEvents = this.maxPollEvents;
         builder.minVerificationInterval = this.minVerificationInterval;
+        builder.verificationRegardlessOfStatus = this.verificationRegardlessOfStatus;
         builder.streamPerDeliveryMethod = this.streamPerDeliveryMethod;
         builder.inactivityTimeout = this.inactivityTimeout;
         builder.inactivityAction = this.inactivityAction;
@@ -202,6 +206,45 @@ public final class SsfTransmitterSettings {
      */
     public Duration minVerificationInterval() {
         return this.minVerificationInterval;
+    }
+
+    /**
+     * Whether a verification event is sent to a stream whatever its status. It is not by
+     * default: SSF 1.0, section 8.1.2 says a paused or disabled stream transmits no
+     * events and exempts none, which is how the conformance suite of the OpenID
+     * Foundation reads it. A paused stream keeps the verification event for when it is
+     * enabled, and a disabled one gets none.
+     *
+     * <p>
+     * With {@code true} a receiver that asks whether its stream delivers gets an answer
+     * for a paused and a disabled stream too, as some transmitters do, Keycloak among
+     * them, going by section 8.1.4, which lets a transmitter send a verification event at
+     * any time. Such a transmitter does not pass the suite's tests of paused and disabled
+     * streams.
+     */
+    public boolean verificationRegardlessOfStatus() {
+        return this.verificationRegardlessOfStatus;
+    }
+
+    /**
+     * The event types a stream gets whatever its status, because they are about the
+     * stream itself: the stream updated event, which tells of the status (SSF 1.0,
+     * section 8.1.5), and the verification event if it is sent
+     * {@link #verificationRegardlessOfStatus() regardless of the status}.
+     */
+    public Set<String> statusIndependentEventTypes() {
+        return statusIndependentEventTypes(this.verificationRegardlessOfStatus);
+    }
+
+    /**
+     * @param verificationRegardlessOfStatus whether the verification event is one of them
+     * @return the event types a stream gets whatever its status
+     * @see #statusIndependentEventTypes()
+     */
+    public static Set<String> statusIndependentEventTypes(boolean verificationRegardlessOfStatus) {
+        return verificationRegardlessOfStatus
+                ? Set.of(SsfEventTypes.SSF_STREAM_UPDATED, SsfEventTypes.SSF_STREAM_VERIFICATION)
+                : Set.of(SsfEventTypes.SSF_STREAM_UPDATED);
     }
 
     /**
@@ -314,6 +357,8 @@ public final class SsfTransmitterSettings {
         private int maxPollEvents = 100;
 
         private Duration minVerificationInterval = Duration.ofSeconds(60);
+
+        private boolean verificationRegardlessOfStatus;
 
         private boolean streamPerDeliveryMethod;
 
@@ -441,6 +486,16 @@ public final class SsfTransmitterSettings {
             SsfAssert.isTrue(minVerificationInterval != null && !minVerificationInterval.isNegative(),
                     "minVerificationInterval must not be negative");
             this.minVerificationInterval = minVerificationInterval;
+            return this;
+        }
+
+        /**
+         * @param verificationRegardlessOfStatus {@code true} to send a verification event
+         * to a paused and a disabled stream too; by default a paused stream gets it when
+         * it is enabled and a disabled one gets none (SSF 1.0, section 8.1.2)
+         */
+        public Builder verificationRegardlessOfStatus(boolean verificationRegardlessOfStatus) {
+            this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
             return this;
         }
 

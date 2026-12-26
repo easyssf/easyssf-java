@@ -193,4 +193,48 @@ class SsfStreamAdministrationTests {
         assertThat(event(verification, SsfEventTypes.SSF_STREAM_VERIFICATION)).doesNotContainKey("state");
     }
 
+    @Test
+    void receiverMayChangeAStatusTheTransmitterSet() {
+        // SSF 1.0, section 8.1.2.2 lets the receiver update the status and does not
+        // tell apart who set it before
+        SsfStreamConfiguration stream = pushStream("acme");
+        this.administration.updateStatus(stream.streamId(), SsfStreamStatus.DISABLED, "maintenance");
+        assertThat(this.transmitter.streamManagementService()
+            .updateStatus("acme", stream.streamId(), SsfStreamStatus.ENABLED, null)
+            .status()).isEqualTo(SsfStreamStatus.ENABLED);
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        // the event that told of the status, and the one since
+        assertThat(this.pusher.pushes).hasSize(2);
+    }
+
+    @Test
+    void pausedStreamStillLearnsOfItWhenItsReceiverChangedTheStreamBeforeItFetched() throws Exception {
+        SsfStreamConfiguration stream = pollStream("acme");
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        this.administration.updateStatus(stream.streamId(), SsfStreamStatus.PAUSED, "maintenance");
+        // every change of the stream holds what waits again; not the event about the
+        // status (SSF 1.0, section 8.1.5)
+        this.transmitter.streamManagementService()
+            .updateStream("acme", stream.streamId(), SsfStreamRequest.poll(List.of("CaepSessionRevoked"), "changed"));
+
+        Map<String, String> sets = poll("acme", stream);
+        assertThat(sets).hasSize(1);
+        assertThat(event(claims(sets.values().iterator().next()), SsfEventTypes.SSF_STREAM_UPDATED))
+            .containsEntry("status", "paused");
+    }
+
+    @Test
+    void disabledStreamStillLearnsOfItWhenItsReceiverChangedTheStreamBeforeItFetched() throws Exception {
+        SsfStreamConfiguration stream = pollStream("acme");
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        this.administration.updateStatus(stream.streamId(), SsfStreamStatus.DISABLED, "contract ended");
+        this.transmitter.streamManagementService()
+            .updateStream("acme", stream.streamId(), SsfStreamRequest.poll(List.of("CaepSessionRevoked"), "changed"));
+
+        Map<String, String> sets = poll("acme", stream);
+        assertThat(sets).hasSize(1);
+        assertThat(event(claims(sets.values().iterator().next()), SsfEventTypes.SSF_STREAM_UPDATED))
+            .containsEntry("status", "disabled");
+    }
+
 }

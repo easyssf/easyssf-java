@@ -82,6 +82,12 @@ public class SsfTransmitterProperties {
     private Duration minVerificationInterval = Duration.ofSeconds(60);
 
     /**
+     * Whether a verification event is sent to a paused and a disabled stream too. By
+     * default a paused stream gets it when it is enabled and a disabled one gets none.
+     */
+    private boolean verificationRegardlessOfStatus;
+
+    /**
      * Whether a receiver may have a stream that is pushed to and a stream it polls, with
      * different event types, rather than one stream.
      */
@@ -198,6 +204,14 @@ public class SsfTransmitterProperties {
 
     public void setMinVerificationInterval(Duration minVerificationInterval) {
         this.minVerificationInterval = minVerificationInterval;
+    }
+
+    public boolean isVerificationRegardlessOfStatus() {
+        return this.verificationRegardlessOfStatus;
+    }
+
+    public void setVerificationRegardlessOfStatus(boolean verificationRegardlessOfStatus) {
+        this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
     }
 
     public Duration getInactivityTimeout() {

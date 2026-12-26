@@ -87,7 +87,10 @@ public interface SsfStreamManagementService {
 
     /**
      * Queues a verification event for a stream (SSF 1.0, section 8.1.4.2). Its subject is
-     * the stream (section 8.1.4.1). A disabled stream gets none.
+     * the stream (section 8.1.4.1). A paused stream gets it when it is enabled, and a
+     * disabled one gets none and the request does nothing (section 8.1.2), unless the
+     * transmitter sends verification events whatever the status
+     * ({@code SsfTransmitterSettings#verificationRegardlessOfStatus()}).
      * @param state the state the event echoes, may be {@code null}
      */
     void requestVerification(String receiver, String streamId, String state);

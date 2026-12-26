@@ -219,7 +219,8 @@ A receiver manages its stream through the endpoints. The application manages the
 receivers through `SsfTransmitter.streamAdministrationService()`: look at them, pause, disable and
 enable one, delete one, send a verification event. A status the application changes is told to
 the receiver with a stream updated event (SSF 1.0, section 8.1.5), also to a stream that was just
-paused or disabled, which gets nothing else:
+paused or disabled. The receiver may change that status again, as the specification lets it.
+Pausing a stream:
 
 ```java
 transmitter.streamAdministrationService()

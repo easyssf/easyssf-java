@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +32,7 @@ import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfEventMapper;
@@ -65,6 +67,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final boolean registeredSubjectsOnly;
 
+    private final Set<String> statusIndependentEventTypes;
+
     private final SsfSetSigner signer;
 
     private final SsfSetFactory setFactory;
@@ -95,6 +99,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     protected SsfEventDispatcher(Builder builder) {
         this.issuer = builder.issuer;
         this.registeredSubjectsOnly = builder.registeredSubjectsOnly;
+        this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         this.signer = builder.signer;
         this.setFactory = builder.setFactory;
         this.streamStore = builder.streamStore;
@@ -183,13 +188,14 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     /**
      * Dispatches an event to one stream, whatever its receiver registered and whatever
      * the filter says: an event about the stream itself, such as a verification event
-     * (SSF 1.0, section 8.1.4.1). A disabled stream gets nothing.
+     * (SSF 1.0, section 8.1.4.1). A disabled stream gets the event that says so and,
+     * unless the transmitter holds it back, a verification event; nothing else.
      * @param stream the stream
      * @param eventType the event type (alias or URI)
      * @param subjectId the subject identifier of the SET
      * @param payload the event payload, may be {@code null}
      * @return the {@code jti} of the SET that was queued, {@code null} if the stream is
-     * disabled
+     * disabled and does not get the event
      */
     @Override
     public String dispatch(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
@@ -197,7 +203,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         SsfAssert.notNull(stream, "stream must not be null");
         String resolved = SsfEventTypes.resolve(eventType);
         // a disabled stream gets nothing, but for the event that says it was disabled
-        if (stream.isDisabled() && !SsfEventTypes.SSF_STREAM_UPDATED.equals(resolved)) {
+        // and a verification event that is sent whatever the status
+        if (stream.isDisabled() && !this.statusIndependentEventTypes.contains(resolved)) {
             return null;
         }
         if (SsfEventTypes.SSF_STREAM_VERIFICATION.equals(resolved)) {
@@ -344,6 +351,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         private final SsfSetSigner signer;
 
         private boolean registeredSubjectsOnly;
+
+        private Set<String> statusIndependentEventTypes = SsfTransmitterSettings.statusIndependentEventTypes(false);
 
         private SsfSetFactory setFactory = new SsfSetFactory();
 
@@ -577,10 +586,23 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             return this;
         }
 
+        /**
+         * @param statusIndependentEventTypes the event types a paused and a disabled
+         * stream get too, see
+         * {@link SsfTransmitterSettings#statusIndependentEventTypes()}; by default the
+         * stream updated event
+         */
+        public Builder statusIndependentEventTypes(Collection<String> statusIndependentEventTypes) {
+            SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
+            this.statusIndependentEventTypes = Set.copyOf(statusIndependentEventTypes);
+            return this;
+        }
+
         private SsfOutboxSetDelivery outboxDelivery() {
             // an outbox may be shared by the transmitters of an application, each with
             // streams of its own: this one drains what is its issuer's
             SsfOutboxSetDelivery.Builder outbox = SsfOutboxSetDelivery.builder(this.streamStore)
+                .statusIndependentEventTypes(this.statusIndependentEventTypes)
                 .clock(this.clock)
                 .metrics(this.metrics);
             if (this.pushSettings != null) {

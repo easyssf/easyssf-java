@@ -214,6 +214,54 @@ class SsfStreamRulesTests {
         assertThat(JSONObjectUtils.parse(refused.body())).containsEntry("err", "too_many_requests");
     }
 
+    @Test
+    void verificationRequestForADisabledStreamDoesNothingAndIsNotCounted() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER));
+        SsfStreamConfiguration stream = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        transmitter.streamManagementService().updateStatus("acme", stream.streamId(), SsfStreamStatus.DISABLED, null);
+        // SSF 1.0, section 8.1.2: a disabled stream transmits nothing and keeps nothing
+        transmitter.streamManagementService().requestVerification("acme", stream.streamId(), "disabled");
+        transmitter.streamAdministrationService().sendVerification(stream.streamId());
+        transmitter.streamManagementService().updateStatus("acme", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(this.pusher.pushes).isEmpty();
+        // nothing was sent that the receiver could ask for too often
+        transmitter.streamManagementService().requestVerification("acme", stream.streamId(), "enabled");
+        assertThat(this.pusher.pushes).hasSize(1);
+    }
+
+    @Test
+    void transmitterMaySendVerificationEventsWhateverTheStatusOfTheStream() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER)
+            .verificationRegardlessOfStatus(true)
+            .minVerificationInterval(Duration.ZERO));
+        SsfStreamConfiguration pushed = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("globex", poll("CaepSessionRevoked"));
+        SsfSubject user = SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com"));
+
+        // SSF 1.0, section 8.1.4: a verification event may be sent at any time. Nothing
+        // else goes to a paused stream
+        transmitter.streamManagementService().updateStatus("acme", pushed.streamId(), SsfStreamStatus.PAUSED, null);
+        transmitter.streamManagementService().updateStatus("globex", polled.streamId(), SsfStreamStatus.PAUSED, null);
+        transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), user);
+        transmitter.streamManagementService().requestVerification("acme", pushed.streamId(), "paused");
+        transmitter.streamManagementService().requestVerification("globex", polled.streamId(), "paused");
+        assertThat(this.pusher.pushes).hasSize(1);
+        assertThat(sets(transmitter, "globex", polled)).hasSize(1);
+        // and a later change of the stream does not hold it after all
+        transmitter.streamManagementService()
+            .updateStream("globex", polled.streamId(), SsfStreamRequest.poll(List.of("CaepSessionRevoked"), "changed"));
+        assertThat(sets(transmitter, "globex", polled)).hasSize(1);
+
+        // nor to a disabled one, which drops what was held
+        transmitter.streamManagementService().updateStatus("acme", pushed.streamId(), SsfStreamStatus.DISABLED, null);
+        transmitter.streamManagementService().requestVerification("acme", pushed.streamId(), "disabled");
+        transmitter.streamAdministrationService().sendVerification(pushed.streamId());
+        assertThat(this.pusher.pushes).hasSize(3);
+    }
+
     // ---- streams whose receiver went quiet
 
     private SsfTransmitterSettings.Builder quietAfterAnHour() {

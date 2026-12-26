@@ -342,6 +342,7 @@ public final class SsfTransmitterAutoConfiguration {
             .authorizationSchemes(properties.getAuthorizationSchemes())
             .maxPollEvents(properties.getMaxPollEvents())
             .minVerificationInterval(properties.getMinVerificationInterval())
+            .verificationRegardlessOfStatus(properties.isVerificationRegardlessOfStatus())
             .streamPerDeliveryMethod(properties.isStreamPerDeliveryMethod())
             .inactivityTimeout(properties.getInactivityTimeout())
             .inactivityAction(properties.getInactivityAction())

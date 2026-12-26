@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamEvent;
@@ -128,11 +129,12 @@ public class DefaultSsfStreamService
         SsfAssert.notNull(request, "request must not be null");
         checkDelivery(receiver, request);
         String changing = lockStreams();
+        SsfEventStream stream;
         try {
             String streamId = UUID.randomUUID().toString();
             SsfStreamConfiguration configuration = configuration(streamId, receiver, request);
             checkOtherStreams(receiver, configuration, true);
-            SsfEventStream stream = SsfEventStream.builder(receiver)
+            stream = SsfEventStream.builder(receiver)
                 .configuration(configuration)
                 .request(request)
                 .metadata(SsfStreamMetadata.createdAt(this.clock.instant()))
@@ -140,11 +142,11 @@ public class DefaultSsfStreamService
             this.streamStore.save(stream);
             logger.info("Created stream " + streamId + " of receiver " + receiver + " ("
                     + stream.configuration().deliveryMethod() + ")");
-            return stream.configuration();
         }
         finally {
             unlockStreams(changing);
         }
+        return stream.configuration();
     }
 
     @Override
@@ -284,6 +286,9 @@ public class DefaultSsfStreamService
     }
 
     /**
+     * Sets the status of a stream. Either side may: the receiver through the stream
+     * management API (SSF 1.0, section 8.1.2.2), also for a status the transmitter set,
+     * which the specification does not forbid, and the transmitter by itself.
      * @param byTransmitter whether the transmitter changes the status by itself, which
      * the receiver is told with a stream updated event (SSF 1.0, section 8.1.5)
      */
@@ -460,6 +465,10 @@ public class DefaultSsfStreamService
         SsfStreamEvent verification = SsfStreamEvent.verification(null);
         String jti = this.dispatcher.dispatch(stream, verification.eventType(),
                 SsfSubjectIdentifiers.opaque(stream.streamId()), verification.payload());
+        if (jti == null) {
+            logger.info("SsfStreamVerification: not sent to stream " + stream.streamId() + ", which is disabled");
+            return;
+        }
         logger.debug("SsfStreamVerification: sent to stream " + stream.streamId() + " jti=" + jti);
     }
 
@@ -500,14 +509,38 @@ public class DefaultSsfStreamService
 
     @Override
     public void requestVerification(String receiver, String streamId, String state) {
+        // a disabled stream gets a verification event only if the transmitter sends
+        // them whatever the status. If it does not, the request is not counted for the
+        // interval either: nothing was sent that the receiver could ask for too often
+        if (!sendsVerification(getEventStream(receiver, streamId))) {
+            logger
+                .debug("SsfStreamVerification: requested for stream " + streamId + ", which is disabled and gets none");
+            return;
+        }
         SsfEventStream stream = allowVerification(receiver, streamId);
         // SSF 1.0, section 4.1.9 asks for a txn; a verification is a transaction of its
         // own
         SsfStreamEvent verification = SsfStreamEvent.verification(state);
-        this.dispatcher.dispatch(stream, verification.eventType(), SsfSubjectIdentifiers.opaque(stream.streamId()),
-                verification.payload());
-        logger.debug("SsfStreamVerification: requested for stream " + stream.streamId());
+        String jti = this.dispatcher.dispatch(stream, verification.eventType(),
+                SsfSubjectIdentifiers.opaque(stream.streamId()), verification.payload());
+        if (jti == null) {
+            // disabled meanwhile, or the dispatcher holds verification events back
+            logger.debug("SsfStreamVerification: requested for stream " + stream.streamId() + ", not sent");
+            return;
+        }
+        logger.debug("SsfStreamVerification: requested for stream " + stream.streamId() + " jti=" + jti);
         this.verificationListener.accept(stream);
+    }
+
+    /**
+     * Whether a verification event is sent to the stream as it is: to a disabled one only
+     * if the transmitter sends them
+     * {@link SsfTransmitterSettings#verificationRegardlessOfStatus() whatever the
+     * status}.
+     */
+    private boolean sendsVerification(SsfEventStream stream) {
+        return !stream.isDisabled()
+                || this.settings.statusIndependentEventTypes().contains(SsfEventTypes.SSF_STREAM_VERIFICATION);
     }
 
     @Override

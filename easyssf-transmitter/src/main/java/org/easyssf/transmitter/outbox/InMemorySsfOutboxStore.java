@@ -274,8 +274,9 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int hold(SsfOutboxOwner owner) {
-        return change(ownedBy(owner, SsfOutboxStatus.PENDING),
+    public int hold(SsfOutboxOwner owner, Collection<String> exceptTypes) {
+        SsfAssert.notNull(exceptTypes, "exceptTypes must not be null");
+        return change(ownedBy(owner, SsfOutboxStatus.PENDING).and((entry) -> !exceptTypes.contains(entry.type())),
                 (entry) -> entry.toBuilder().status(SsfOutboxStatus.HELD).claim(null, null).build());
     }
 
@@ -287,14 +288,15 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int discardQueued(SsfOutboxOwner owner) {
+    public int discardQueued(SsfOutboxOwner owner, Collection<String> exceptTypes) {
         SsfAssert.notNull(owner, "owner must not be null");
+        SsfAssert.notNull(exceptTypes, "exceptTypes must not be null");
         this.lock.lock();
         try {
             int discarded = 0;
             for (Iterator<SsfOutboxEntry> all = this.entries.values().iterator(); all.hasNext();) {
                 SsfOutboxEntry entry = all.next();
-                if (entry.ownedBy().equals(owner) && entry.status().isQueued()) {
+                if (entry.ownedBy().equals(owner) && entry.status().isQueued() && !exceptTypes.contains(entry.type())) {
                     all.remove();
                     this.byCorrelationId.remove(Key.of(owner, entry.correlationId()));
                     discarded++;

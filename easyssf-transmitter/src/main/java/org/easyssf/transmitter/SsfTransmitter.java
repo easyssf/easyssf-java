@@ -725,6 +725,7 @@ public class SsfTransmitter implements AutoCloseable {
             }
             SsfEventDispatcher.Builder dispatcher = SsfEventDispatcher.builder(this.settings.issuer(), this.signer)
                 .registeredSubjectsOnly(this.settings.deliversRegisteredSubjectsOnly())
+                .statusIndependentEventTypes(this.settings.statusIndependentEventTypes())
                 .setFactory(this.setFactory)
                 .streamStore(this.streamStore)
                 .subjectStore(this.subjectStore)

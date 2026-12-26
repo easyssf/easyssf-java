@@ -377,11 +377,22 @@ public interface SsfTransmitterJdbcStatements {
      * Holds what waits for an owner: its stream was paused.
      *
      * <p>
-     * Parameters: KIND, OWNER_KEY.
+     * Parameters: KIND, OWNER_KEY, an ENTRY_TYPE for each type that is left as it is.
+     * @param exceptTypes how many types are left as they are
      */
-    default String outboxHold() {
+    default String outboxHold(int exceptTypes) {
         return "UPDATE " + outboxTable() + " SET STATUS = 'HELD', " + OUTBOX_UNCLAIMED
-                + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'PENDING'";
+                + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'PENDING'" + outboxExceptTypes(exceptTypes);
+    }
+
+    /**
+     * The end of a statement that leaves entries of some types alone; nothing for no
+     * type. An entry without a type is none of them.
+     * @param exceptTypes how many types
+     */
+    default String outboxExceptTypes(int exceptTypes) {
+        return (exceptTypes > 0) ? " AND (ENTRY_TYPE IS NULL OR ENTRY_TYPE NOT IN (" + placeholders(exceptTypes) + "))"
+                : "";
     }
 
     /**
@@ -399,10 +410,12 @@ public interface SsfTransmitterJdbcStatements {
      * Drops what waits or is held for an owner.
      *
      * <p>
-     * Parameters: KIND, OWNER_KEY.
+     * Parameters: KIND, OWNER_KEY, an ENTRY_TYPE for each type that is left as it is.
+     * @param exceptTypes how many types are left as they are
      */
-    default String outboxDiscardQueued() {
-        return "DELETE FROM " + outboxTable() + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS IN " + OUTBOX_QUEUED;
+    default String outboxDiscardQueued(int exceptTypes) {
+        return "DELETE FROM " + outboxTable() + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS IN " + OUTBOX_QUEUED
+                + outboxExceptTypes(exceptTypes);
     }
 
     /**

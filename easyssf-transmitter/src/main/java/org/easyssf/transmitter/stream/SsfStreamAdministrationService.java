@@ -35,6 +35,10 @@ public interface SsfStreamAdministrationService {
      * Changes the status of a stream and tells its receiver with a stream updated event
      * (SSF 1.0, section 8.1.5). A stream that has the status already is left as it is and
      * no event is sent.
+     *
+     * <p>
+     * The status is the receiver's to change as well (section 8.1.2.2): a stream that is
+     * paused or disabled here can be enabled by its receiver.
      * @param streamId the identifier of the stream
      * @param status {@code enabled}, {@code paused} or {@code disabled}
      * @param reason why, for the receiver to read; may be {@code null}
@@ -66,7 +70,9 @@ public interface SsfStreamAdministrationService {
     /**
      * Sends a verification event to a stream that its receiver did not ask for, to see
      * that the stream delivers (SSF 1.0, section 8.1.4.1: a transmitter may send one at
-     * any time). It has no {@code state}.
+     * any time). It has no {@code state}. A disabled stream gets one only if the
+     * transmitter sends verification events whatever the status, see
+     * {@code SsfTransmitterSettings#verificationRegardlessOfStatus()}.
      * @param streamId the identifier of the stream
      * @throws SsfTransmitterException if there is no such stream
      */

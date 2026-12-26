@@ -120,7 +120,18 @@ public interface SsfOutboxStore {
      * ends.
      * @return how many entries are held now that were not
      */
-    int hold(SsfOutboxOwner owner);
+    default int hold(SsfOutboxOwner owner) {
+        return hold(owner, Set.of());
+    }
+
+    /**
+     * Holds what is pending for an owner, but for entries of some types: its stream was
+     * paused, and what tells the receiver so still has to reach it.
+     * @param exceptTypes the {@link SsfOutboxEntry#type() types} of the entries that stay
+     * pending
+     * @return how many entries are held now that were not
+     */
+    int hold(SsfOutboxOwner owner, Collection<String> exceptTypes);
 
     /**
      * Makes what is held for an owner pending and due again, in the order it was queued:
@@ -130,11 +141,20 @@ public interface SsfOutboxStore {
     int release(SsfOutboxOwner owner);
 
     /**
-     * Removes what waits for an owner, pending or held: its stream was deleted or
-     * disabled.
+     * Removes what waits for an owner, pending or held: its stream was deleted.
      * @return how many entries were removed
      */
-    int discardQueued(SsfOutboxOwner owner);
+    default int discardQueued(SsfOutboxOwner owner) {
+        return discardQueued(owner, Set.of());
+    }
+
+    /**
+     * Removes what waits for an owner, pending or held, but for entries of some types:
+     * its stream was disabled, and what tells the receiver so still has to reach it.
+     * @param exceptTypes the {@link SsfOutboxEntry#type() types} of the entries that stay
+     * @return how many entries were removed
+     */
+    int discardQueued(SsfOutboxOwner owner, Collection<String> exceptTypes);
 
     /**
      * Makes what waits for an owner entries of another kind: its stream is delivered in

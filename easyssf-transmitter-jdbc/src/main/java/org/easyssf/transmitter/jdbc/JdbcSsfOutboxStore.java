@@ -304,8 +304,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int hold(SsfOutboxOwner owner) {
-        return update(this.sql.outboxHold(), owner.kind(), ownerKey(owner));
+    public int hold(SsfOutboxOwner owner, Collection<String> exceptTypes) {
+        return update(this.sql.outboxHold(exceptTypes.size()), ofOwner(owner, exceptTypes));
     }
 
     @Override
@@ -314,8 +314,19 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int discardQueued(SsfOutboxOwner owner) {
-        return update(this.sql.outboxDiscardQueued(), owner.kind(), ownerKey(owner));
+    public int discardQueued(SsfOutboxOwner owner, Collection<String> exceptTypes) {
+        return update(this.sql.outboxDiscardQueued(exceptTypes.size()), ofOwner(owner, exceptTypes));
+    }
+
+    /**
+     * The parameters of a statement about the entries of an owner but for some types.
+     */
+    private static Object[] ofOwner(SsfOutboxOwner owner, Collection<String> exceptTypes) {
+        SsfAssert.notNull(owner, "owner must not be null");
+        SsfAssert.notNull(exceptTypes, "exceptTypes must not be null");
+        List<Object> args = new ArrayList<>(List.of(owner.kind(), ownerKey(owner)));
+        args.addAll(exceptTypes);
+        return args.toArray();
     }
 
     @Override
