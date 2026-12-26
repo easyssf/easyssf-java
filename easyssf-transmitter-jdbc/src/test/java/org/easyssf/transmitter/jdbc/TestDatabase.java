@@ -1,8 +1,14 @@
 package org.easyssf.transmitter.jdbc;
 
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import javax.sql.DataSource;
 
@@ -39,19 +45,74 @@ enum TestDatabase {
     SQLSERVER;
 
     private static final List<String> TABLES = List.of("EASYSSF_OUTBOX", "EASYSSF_LOCK", "EASYSSF_STREAM",
-            "EASYSSF_STREAM_SUBJECT", "EASYSSF_RECEIVER", "APP_OUTBOX", "APP_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT",
-            "APP_RECEIVER");
+            "EASYSSF_STREAM_SUBJECT", "EASYSSF_RECEIVER", "EASYSSF_SCHEMA_VERSION", "APP_OUTBOX", "APP_LOCK",
+            "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER", "APP_SCHEMA_VERSION", "FULL_OUTBOX", "FULL_LOCK",
+            "FULL_STREAM", "FULL_STREAM_SUBJECT", "FULL_RECEIVER", "MIG_THING", "MIG_SCHEMA_VERSION");
 
     private JdbcDatabaseContainer<?> container;
 
     /** one pool for all tests of a database in a container */
     private DataSource pool;
 
+    /** the database of the test that runs */
+    private DataSource current;
+
+    /**
+     * What the database says of the tables under a prefix: for each table its columns
+     * with type, size and whether they may be empty, and its indexes with their columns.
+     * Names are in upper case and without the prefix, so that the tables under two
+     * prefixes can be compared.
+     */
+    Map<String, List<String>> describe(String prefix) {
+        Map<String, List<String>> tables = new TreeMap<>();
+        try (Connection connection = this.current.getConnection()) {
+            DatabaseMetaData metaData = connection.getMetaData();
+            for (String suffix : List.of("OUTBOX", "LOCK", "STREAM", "STREAM_SUBJECT", "RECEIVER")) {
+                List<String> described = new ArrayList<>();
+                // a database keeps names as they were written, or in one case
+                for (String table : List.of(prefix + suffix, (prefix + suffix).toLowerCase(Locale.ROOT))) {
+                    try (ResultSet columns = metaData.getColumns(connection.getCatalog(), null, table, null)) {
+                        while (columns.next()) {
+                            described.add(columns.getInt("ORDINAL_POSITION") + " "
+                                    + columns.getString("COLUMN_NAME").toUpperCase(Locale.ROOT) + " "
+                                    + columns.getString("TYPE_NAME").toUpperCase(Locale.ROOT) + "("
+                                    + columns.getInt("COLUMN_SIZE") + ") " + columns.getString("IS_NULLABLE"));
+                        }
+                    }
+                    Map<String, String> indexes = new TreeMap<>();
+                    try (ResultSet index = metaData.getIndexInfo(connection.getCatalog(), null, table, false, true)) {
+                        while (index.next()) {
+                            if (index.getString("INDEX_NAME") != null && index.getString("COLUMN_NAME") != null) {
+                                // by what it is on: a name the database made up differs
+                                indexes.merge(
+                                        index.getString("INDEX_NAME") + " unique=" + !index.getBoolean("NON_UNIQUE"),
+                                        index.getString("COLUMN_NAME").toUpperCase(Locale.ROOT),
+                                        (columns, column) -> columns + "," + column);
+                            }
+                        }
+                    }
+                    indexes.entrySet()
+                        .stream()
+                        .map((index) -> "index" + index.getKey().substring(index.getKey().lastIndexOf(" unique="))
+                                + " on " + index.getValue())
+                        .sorted()
+                        .forEach(described::add);
+                }
+                tables.put(suffix, described);
+            }
+        }
+        catch (SQLException ex) {
+            throw new IllegalStateException(ex);
+        }
+        return tables;
+    }
+
     /**
      * @return a database without the tables of the transmitter
      */
     SsfJdbcOperations empty() {
-        SsfJdbcOperations jdbc = new DataSourceSsfJdbcOperations(pooled());
+        this.current = pooled();
+        SsfJdbcOperations jdbc = new DataSourceSsfJdbcOperations(this.current);
         if (this != H2) {
             for (String table : TABLES) {
                 jdbc.execute("DROP TABLE IF EXISTS " + table);
@@ -65,7 +126,7 @@ enum TestDatabase {
      */
     SsfJdbcOperations withTables() {
         SsfJdbcOperations jdbc = empty();
-        JdbcSsfTransmitterSchema.createTables(jdbc, JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
+        JdbcSsfTransmitterSchema.migrate(jdbc, JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
         return jdbc;
     }
 

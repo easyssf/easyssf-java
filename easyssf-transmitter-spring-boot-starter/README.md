@@ -111,7 +111,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.endpoints.max-request-size` | `256KB` | The largest request body the endpoints read; a larger one is answered with 413. |
 | `easyssf.transmitter.endpoints.security.enabled` | `true` | Whether a security filter chain lets receivers through to the endpoints. |
 | `easyssf.transmitter.jdbc.enabled` | `true` | Whether streams, their subjects and undelivered SETs are kept in the database if the application has a `JdbcTemplate`. Otherwise in memory. |
-| `easyssf.transmitter.jdbc.initialize-schema` | `embedded` | When the tables are created if they do not exist: `embedded` for embedded databases only, `always` or `never`. |
+| `easyssf.transmitter.jdbc.initialize-schema` | `embedded` | When the tables are created and brought to the schema of the release, by the numbered migration scripts of `easyssf-transmitter-jdbc`: `embedded` for embedded databases only, `always` or `never`. With `never` the application stops if a table is missing, or if the version table of the library says the tables are behind; an installation that applies the scripts with a migration tool has no such table. See [Versions of the schema](../easyssf-transmitter-jdbc/README.md#versions-of-the-schema). |
 | `easyssf.transmitter.jdbc.table-prefix` | `EASYSSF_` | The prefix of the table names. |
 | `easyssf.transmitter.jdbc.store-receivers` | `false` | Whether the receivers are kept in the database as well; the receivers of `receivers.*` are written there on startup. |
 | `easyssf.transmitter.outbox.interval` | `5s` | How often the outbox is looked through for SETs that are due again. A SET is pushed at once when it is published. |

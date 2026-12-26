@@ -11,7 +11,7 @@ from one outbox, and an event is queued in the transaction of what caused it.
 
 ```java
 SsfJdbcOperations jdbc = new DataSourceSsfJdbcOperations(dataSource);
-JdbcSsfTransmitterSchema.createTables(jdbc, "EASYSSF_");   // or run schema.sql with a migration tool
+JdbcSsfTransmitterSchema.migrate(jdbc, "EASYSSF_");   // creates or updates the tables; or run the scripts with a migration tool
 
 SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer)
     .streamStore(new JdbcSsfStreamStore(jdbc))
@@ -39,9 +39,44 @@ PostgreSQL, MySQL, MariaDB and H2. Oracle Database and Microsoft SQL Server name
 differently and have a script each, with the same tables:
 [`schema-oracle.sql`](src/main/resources/org/easyssf/transmitter/jdbc/schema-oracle.sql) and
 [`schema-sqlserver.sql`](src/main/resources/org/easyssf/transmitter/jdbc/schema-sqlserver.sql).
-The script is chosen by the name the JDBC driver reports. `JdbcSsfTransmitterSchema.createTables` runs it for the tables
-that do not exist; `statements(prefix)` gives the statements for a migration tool. The table names
-start with `EASYSSF_`, or with a prefix every store is given.
+The script is chosen by the name the JDBC driver reports; `statements(prefix, database)` gives its
+statements. The table names start with `EASYSSF_`, or with a prefix every store is given.
+
+### Versions of the schema
+
+The schema has versions, and what changed from one to the next is a numbered script under
+[`migration/`](src/main/resources/org/easyssf/transmitter/jdbc/migration): `V1__baseline.sql`,
+`V2__...sql` and so on, named as Flyway names its scripts. Where the SQL of a change differs for a
+database the script has a variant for it, `V2__....oracle.sql` (`h2`, `postgresql`, `mysql`,
+`mariadb`, `oracle`, `sqlserver`).
+
+`JdbcSsfTransmitterSchema.migrate(jdbc, prefix)` brings a database to the schema of the release:
+it creates the tables in a database that is new and applies the scripts a database has not seen,
+in their order. It notes each in the table `EASYSSF_SCHEMA_VERSION` (component, version, description,
+when it started and finished) as the component `transmitter`. A receiver in the same database keeps
+its versions in the same table as `receiver`, and neither applies a migration of the other. It is safe to call from every node on every start: of several that start at
+once, one applies a migration and the others wait for it.
+
+- **A migration that fails stays noted as started.** Most databases do not undo a schema change
+  when a later statement fails, so nothing is undone and nothing after it is applied. Every later
+  start refuses and names the version, until somebody has looked at the tables, finished or undone
+  the change, and removed its row from `EASYSSF_SCHEMA_VERSION` (or set its `FINISHED_AT`).
+- **A migration that takes long**, an index on a large table for instance, says how long the other
+  nodes wait for it with a line `-- patience: PT30M` in its script; they wait two minutes otherwise.
+  The node that applies it is not held to that.
+- **A migration tool of the application** runs the same scripts, `schema*.sql` for a database that
+  is new and the numbered ones after that, replacing `EASYSSF_` if it uses another prefix. Then
+  nothing calls `migrate` and `EASYSSF_SCHEMA_VERSION` has no row of the transmitter; the tool keeps
+  the versions.
+  `JdbcSsfTransmitterSchema.mismatch(jdbc, prefix)` says whether tables the library versioned are
+  where the release needs them, without changing anything.
+- **Tables without a version table** are taken to be at version 1.
+
+To change the schema: add `V<n>__what_it_does.sql` (and variants where needed), add its name to
+`MIGRATIONS` in `JdbcSsfTransmitterSchema`, and make the same change in the three `schema*.sql`. A
+test applies all migrations and compares the result with the full script, on every database the
+tests run on. A script that was released is never changed. The mechanism itself,
+`SsfJdbcMigrator`, is in `easyssf-core` and knows nothing of these tables.
 
 - **Keys are hashes.** Everything that is looked up is looked up by a `_KEY` column, the SHA-256 of
   what it stands for. An issuer is a URL of any length, a subject a JSON object, and the default

@@ -5,6 +5,7 @@ import javax.sql.DataSource;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.jdbc.SsfJdbcMigrator;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfReceiverRegistrationStore;
@@ -70,9 +71,13 @@ public final class SsfTransmitterJdbcAutoConfiguration {
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         String tablePrefix = properties.getJdbc().getTablePrefix();
         if (createTables(properties, dataSource)) {
-            List<String> created = JdbcSsfTransmitterSchema.createTables(operations, tablePrefix);
-            if (!created.isEmpty()) {
-                logger.info("Created the tables of the SSF transmitter: " + created);
+            List<SsfJdbcMigrator.Migration> applied = JdbcSsfTransmitterSchema.migrate(operations, tablePrefix);
+            if (!applied.isEmpty()) {
+                logger.info("Brought the tables of the SSF transmitter to schema version " + applied.getLast().version()
+                        + ": "
+                        + applied.stream()
+                            .map((migration) -> migration.version() + " " + migration.description())
+                            .toList());
             }
         }
         else {
@@ -88,6 +93,15 @@ public final class SsfTransmitterJdbcAutoConfiguration {
                                     + "startup, or set easyssf.transmitter.jdbc.enabled=false to keep the state of the "
                                     + "transmitter in memory");
                 }
+            }
+            // tables the library brought to a version are checked against this release;
+            // an installation with a migration tool has no such table and is trusted
+            String mismatch = JdbcSsfTransmitterSchema.mismatch(operations, tablePrefix);
+            if (mismatch != null) {
+                throw new IllegalStateException("The tables of the SSF transmitter are not at the schema of this "
+                        + "release: " + mismatch + ". Apply the scripts under "
+                        + JdbcSsfTransmitterSchema.MIGRATION_RESOURCES
+                        + ", or set easyssf.transmitter.jdbc.initialize-schema=always to have them applied on startup");
             }
         }
         logger.info("Streams and undelivered SETs of the SSF transmitter are kept in the tables " + tablePrefix + "*");

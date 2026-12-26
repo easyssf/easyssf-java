@@ -1,14 +1,22 @@
 package org.easyssf.transmitter.jdbc;
 
 import java.net.URI;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.jdbc.SsfJdbcException;
+import org.easyssf.core.jdbc.SsfJdbcMigrator;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
@@ -23,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
@@ -329,12 +338,180 @@ class JdbcSsfStreamStoresTests {
         assertThatIllegalArgumentException().isThrownBy(() -> JdbcSsfTransmitterSchema.statements(""));
     }
 
+    private static final List<SsfJdbcMigrator.Migration> THINGS = List.of(
+            new SsfJdbcMigrator.Migration(1, "things", List.of("CREATE TABLE MIG_THING (ID INTEGER NOT NULL)")),
+            new SsfJdbcMigrator.Migration(2, "things have names",
+                    List.of("ALTER TABLE MIG_THING ADD NAME VARCHAR(20)")),
+            new SsfJdbcMigrator.Migration(3, "things are found by name",
+                    List.of("CREATE INDEX MIG_THING_IX1 ON MIG_THING (NAME)")));
+
+    private SsfJdbcMigrator migrator() {
+        SsfJdbcMigrator migrator = new SsfJdbcMigrator(this.jdbc, "MIG_SCHEMA_VERSION", SsfJdbcMigrator.COMMON);
+        // a test does not wait for a migration nobody is running
+        migrator.setPatience(Duration.ZERO);
+        return migrator;
+    }
+
+    @Test
+    void migrationThatFailsStaysUnfinishedAndNothingAfterItIsApplied() {
+        List<SsfJdbcMigrator.Migration> broken = List.of(THINGS.get(0), new SsfJdbcMigrator.Migration(2, "broken",
+                List.of("ALTER TABLE MIG_NO_SUCH_TABLE ADD NAME VARCHAR(20)")), THINGS.get(2));
+        assertThatExceptionOfType(SsfJdbcException.class).isThrownBy(() -> migrator().migrate(broken))
+            .withMessageContaining("Migration 2 of 'common' (broken) failed at: ALTER TABLE MIG_NO_SUCH_TABLE")
+            .withMessageContaining("remove the row of version 2 of the component 'common' from MIG_SCHEMA_VERSION");
+        assertThat(migrator().version()).hasValue(1);
+        assertThat(migrator().mismatch(broken))
+            .isEqualTo("migration 2 of 'common' (broken) was started and did not finish");
+
+        // every later start refuses, with the migration as it should be as well
+        assertThatExceptionOfType(SsfJdbcException.class).isThrownBy(() -> migrator().migrate(THINGS))
+            .withMessageContaining("Migration 2 of 'common' (things have names) was started and did not finish");
+        assertThat(migrator().version()).hasValue(1);
+
+        // somebody looked at it and removed the row
+        this.jdbc.update("DELETE FROM MIG_SCHEMA_VERSION WHERE VERSION = 2");
+        assertThat(migrator().migrate(THINGS)).extracting(SsfJdbcMigrator.Migration::version).containsExactly(2, 3);
+        assertThat(migrator().mismatch(THINGS)).isNull();
+    }
+
+    @Test
+    void migrationsAreAppliedInOrderAndEachOnce() {
+        assertThat(migrator().version()).isEmpty();
+        assertThat(migrator().mismatch(THINGS)).isEqualTo("there is no table MIG_SCHEMA_VERSION");
+        // in whatever order they are handed over
+        List<SsfJdbcMigrator.Migration> shuffled = List.of(THINGS.get(2), THINGS.get(0), THINGS.get(1));
+        assertThat(migrator().migrate(shuffled)).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(1, 2, 3);
+        assertThat(migrator().version()).hasValue(3);
+        this.jdbc.update("INSERT INTO MIG_THING (ID, NAME) VALUES (?, ?)", 1, "one");
+
+        assertThat(migrator().migrate(THINGS)).isEmpty();
+        // a release that brings one more applies that one
+        List<SsfJdbcMigrator.Migration> next = new ArrayList<>(THINGS);
+        next.add(new SsfJdbcMigrator.Migration(4, "things have a colour",
+                List.of("ALTER TABLE MIG_THING ADD COLOUR VARCHAR(20)")));
+        assertThat(migrator().mismatch(next))
+            .isEqualTo("migration 4 of 'common' (things have a colour) was not applied");
+        assertThat(migrator().migrate(next)).extracting(SsfJdbcMigrator.Migration::version).containsExactly(4);
+        assertThat(this.jdbc.query("SELECT NAME, COLOUR FROM MIG_THING", (row) -> row.getString(1) + row.getString(2)))
+            .containsExactly("onenull");
+    }
+
+    @Test
+    void nodesThatStartAtTheSameTimeApplyAMigrationOnce() throws Exception {
+        List<String> failures = new CopyOnWriteArrayList<>();
+        List<Integer> applied = new CopyOnWriteArrayList<>();
+        try (ExecutorService nodes = Executors.newFixedThreadPool(4)) {
+            CountDownLatch start = new CountDownLatch(1);
+            for (int node = 0; node < 4; node++) {
+                nodes.submit(() -> {
+                    try {
+                        start.await();
+                        SsfJdbcMigrator migrator = new SsfJdbcMigrator(this.jdbc, "MIG_SCHEMA_VERSION",
+                                SsfJdbcMigrator.COMMON);
+                        migrator.migrate(THINGS).forEach((migration) -> applied.add(migration.version()));
+                    }
+                    catch (Exception ex) {
+                        failures.add(ex.toString());
+                    }
+                });
+            }
+            start.countDown();
+        }
+        // a table or an index that is created twice would have failed
+        assertThat(failures).isEmpty();
+        assertThat(applied).containsExactlyInAnyOrder(1, 2, 3);
+        assertThat(migrator().version()).hasValue(3);
+    }
+
+    @Test
+    void nodeWaitsForAMigrationAsLongAsTheMigrationSays() throws Exception {
+        // another node has started the second migration and is still at it
+        migrator().migrate(THINGS.subList(0, 1));
+        this.jdbc.update(
+                "INSERT INTO MIG_SCHEMA_VERSION (COMPONENT, VERSION, DESCRIPTION, STARTED_AT) VALUES (?, ?, ?, ?)",
+                SsfJdbcMigrator.COMMON, 2, "things have names", 1L);
+        // not with the patience of the migrator, which is none here
+        assertThatExceptionOfType(SsfJdbcException.class).isThrownBy(() -> migrator().migrate(THINGS))
+            .withMessageContaining("was started and did not finish");
+
+        // a migration that takes long says so: the node waits, and goes on when it is
+        // done
+        List<SsfJdbcMigrator.Migration> patient = List.of(THINGS.get(0),
+                new SsfJdbcMigrator.Migration(2, "things have names", THINGS.get(1).statements(),
+                        Duration.ofSeconds(30)),
+                new SsfJdbcMigrator.Migration(3, "things have a size",
+                        List.of("ALTER TABLE MIG_THING ADD SIZE_OF INTEGER")));
+        try (ExecutorService other = Executors.newSingleThreadExecutor()) {
+            other.submit(() -> {
+                Thread.sleep(600);
+                return this.jdbc.update("UPDATE MIG_SCHEMA_VERSION SET FINISHED_AT = ? WHERE VERSION = 2", 2L);
+            });
+            assertThat(migrator().migrate(patient)).extracting(SsfJdbcMigrator.Migration::version).containsExactly(3);
+        }
+        assertThat(migrator().version()).hasValue(3);
+    }
+
+    @Test
+    void componentsShareTheVersionTableAndApplyOnlyTheirOwnMigrations() {
+        // a receiver in the same database, under the same prefix, at a version of its own
+        SsfJdbcMigrator receiver = new SsfJdbcMigrator(this.jdbc, "EASYSSF_SCHEMA_VERSION", SsfJdbcMigrator.RECEIVER);
+        List<SsfJdbcMigrator.Migration> ofTheReceiver = List.of(
+                new SsfJdbcMigrator.Migration(1, "things", List.of("CREATE TABLE MIG_THING (ID INTEGER NOT NULL)")),
+                new SsfJdbcMigrator.Migration(2, "more", List.of("ALTER TABLE MIG_THING ADD NAME VARCHAR(20)")),
+                new SsfJdbcMigrator.Migration(3, "broken", List.of("ALTER TABLE MIG_NO_SUCH_TABLE ADD X INTEGER")));
+        assertThatExceptionOfType(SsfJdbcException.class).isThrownBy(() -> receiver.migrate(ofTheReceiver));
+        assertThat(receiver.version()).hasValue(2);
+
+        // the transmitter is where it was, and neither held up nor moved by that
+        SsfJdbcMigrator transmitter = new SsfJdbcMigrator(this.jdbc, "EASYSSF_SCHEMA_VERSION",
+                JdbcSsfTransmitterSchema.COMPONENT);
+        assertThat(transmitter.version()).hasValue(1);
+        assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "EASYSSF_")).isEmpty();
+        assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "EASYSSF_")).isNull();
+        assertThat(this.jdbc.query("SELECT COMPONENT, VERSION FROM EASYSSF_SCHEMA_VERSION ORDER BY COMPONENT, VERSION",
+                (row) -> row.getString(1) + " " + row.getInt(2)))
+            .containsExactly("receiver 1", "receiver 2", "receiver 3", "transmitter 1");
+        // a name that is no component is refused
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new SsfJdbcMigrator(this.jdbc, "EASYSSF_SCHEMA_VERSION", "Receiver; DROP"));
+    }
+
+    @Test
+    void tablesThatAreThereWithoutAVersionTableAreTakenForTheFirstVersion() {
+        JdbcSsfTransmitterSchema.statements("APP_", this.jdbc.databaseProductName()).forEach(this.jdbc::execute);
+        assertThat(this.jdbc.tableExists("APP_SCHEMA_VERSION")).isFalse();
+        // nothing is run against them: creating them again would fail
+        assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "APP_")).isEmpty();
+        assertThat(new SsfJdbcMigrator(this.jdbc, "APP_SCHEMA_VERSION", JdbcSsfTransmitterSchema.COMPONENT).version())
+            .hasValue(1);
+        assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "APP_")).isNull();
+    }
+
+    @Test
+    void migrationsLeadToTheSchemaOfTheFullScript() {
+        // the tables of this test came by the migrations; these by the script for a
+        // database that is new, which every migration has to be written into as well
+        JdbcSsfTransmitterSchema.statements("FULL_", this.jdbc.databaseProductName()).forEach(this.jdbc::execute);
+        Map<String, List<String>> migrated = database().describe("EASYSSF_");
+        assertThat(migrated.get("OUTBOX")).hasSizeGreaterThan(20);
+        assertThat(migrated).isEqualTo(database().describe("FULL_"));
+        // and an installation that applies the scripts itself is not held up for having
+        // no version table of the library
+        assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "FULL_")).isNull();
+        assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "EASYSSF_")).isNull();
+    }
+
     @Test
     void tablesAreCreatedOnceAndUnderThePrefixOfTheApplication() {
         // the default ones are there already
-        assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "EASYSSF_")).isEmpty();
-        assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "APP_")).containsExactly("APP_OUTBOX", "APP_LOCK",
-                "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER");
+        assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "EASYSSF_")).isEmpty();
+        assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "APP_")).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(1);
+        for (String table : List.of("APP_OUTBOX", "APP_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER",
+                "APP_SCHEMA_VERSION")) {
+            assertThat(this.jdbc.tableExists(table)).as(table).isTrue();
+        }
         JdbcSsfStreamStore own = new JdbcSsfStreamStore(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
                 "APP_");
         own.save(stream(ISSUER, "s1", "alice"));

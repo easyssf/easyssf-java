@@ -119,6 +119,40 @@ class SsfTransmitterJdbcAutoConfigurationTests {
     }
 
     @Test
+    void tablesThatAreNotAtTheSchemaOfTheReleaseStopTheApplicationThatDoesNotMigrate() {
+        // one database for the starts of this test
+        ApplicationContextRunner database = this.runner
+            .withPropertyValues("spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        database.run((context) -> {
+            assertThat(context).hasNotFailed();
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+            // the tables were brought to the version of the release and say so
+            assertThat(jdbc.queryForObject("SELECT MAX(VERSION) FROM EASYSSF_SCHEMA_VERSION", Integer.class))
+                .isEqualTo(1);
+            // as a migration leaves them that failed half way
+            jdbc.update("UPDATE EASYSSF_SCHEMA_VERSION SET FINISHED_AT = NULL");
+        });
+        database.withPropertyValues("easyssf.transmitter.jdbc.initialize-schema=never").run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .hasMessageContaining("not at the schema of this release")
+                .hasMessageContaining("migration 1 of 'transmitter' (baseline) was started and did not finish")
+                .hasMessageContaining("org/easyssf/transmitter/jdbc/migration/");
+        });
+        // nor does one that migrates go on over it
+        database.withPropertyValues("easyssf.transmitter.jdbc.initialize-schema=always")
+            .run((context) -> assertThat(context).hasFailed());
+
+        // an installation whose migration tool keeps the versions has no such table
+        database
+            .withPropertyValues("easyssf.transmitter.jdbc.initialize-schema=never",
+                    "easyssf.transmitter.jdbc.enabled=false")
+            .run((context) -> context.getBean(JdbcTemplate.class).execute("DROP TABLE EASYSSF_SCHEMA_VERSION"));
+        database.withPropertyValues("easyssf.transmitter.jdbc.initialize-schema=never")
+            .run((context) -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
     void tablesGetThePrefixOfTheApplication() {
         this.runner.withPropertyValues("easyssf.transmitter.jdbc.table-prefix=APP_").run((context) -> {
             assertThat(context).hasNotFailed();
