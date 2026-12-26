@@ -122,7 +122,7 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfTransmitterThreads`, virtual threads (`thread`) | Where the threads come from that the transmitter starts: the timers and ticks of the outbox, its deliveries, the check for streams that went quiet; a method for each | name them, use platform threads, take them from a factory of the container |
 | `SsfTransmitterMetrics`, none; `MicrometerSsfTransmitterMetrics` (`metrics`) | Is told which streams got an event and which did not, of pushes and their duration, polls, verification events and refused verification requests, and SETs that were given up; the Micrometer one adds a gauge of the outbox | record in another way |
 | `SsfPushDeliveryHandler` (`delivery.push`) | Pushes an entry of the outbox to where its stream points now | |
-| `SsfSetPusher`, `JdkSsfSetPusher` (`delivery.push`) | One RFC 8935 request | use another HTTP client, trust other certificates |
+| `SsfSetPusher`, `SsfHttpSetPusher`, `JdkSsfSetPusher` (`delivery.push`) | One RFC 8935 request | push with the `SsfHttpClient` of a framework (`new SsfHttpSetPusher(client)`), trust other certificates |
 | `SsfReceiverAuthenticator`, fixed token, `anyOf` for several, `forIssuer` for the receivers of one tenant | Tells which receiver is calling which transmitter and what it may do there (`SsfReceiverAccess`), from the request: method, URL, headers, client certificate | validate OAuth 2.0 access tokens, also ones bound to a certificate or a key |
 | `SsfTransmitterEndpoints` | Maps HTTP requests onto the transmitters | |
 
@@ -219,7 +219,7 @@ result if the entry is still its own:
 |---|---|
 | accepts the SET | is delivered |
 | refuses it with 400 (RFC 8935, section 2.3) | is given up, as it would be refused again |
-| answers with more than `JdkSsfSetPusher` reads, 64 KiB by default (`setMaxResponseSize`) | is treated by the status of the response alone; the body is not read to its end |
+| answers with more than `JdkSsfSetPusher` reads, 64 KiB by default (`setMaxResponseSize`), or takes longer than its timeout, body included | is tried again like any failed push; the body is not read to its end |
 | answers 429 or 503 with `Retry-After` | is put off until then; no attempt is counted |
 | fails in another way, or cannot be reached | is tried again after 1 s, 5 s, 30 s, 2 min, 10 min, 1 h and 6 h, and given up after the eighth attempt |
 

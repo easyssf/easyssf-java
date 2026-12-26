@@ -97,13 +97,14 @@ class JdkSsfSetPusherTests {
     }
 
     @Test
-    void refusalThatIsLongerThanTheMaximumIsARefusalWithoutAReason() {
+    void answerThatIsLongerThanTheMaximumIsAPushThatFailed() {
         this.pusher.setMaxResponseSize(1024);
+        // not a refusal: what the receiver said is not read, so the SET is tried again
         this.answer.set(answer(400, "{\"err\":\"invalid_key\",\"description\":\"" + "x".repeat(4096) + "\"}"));
         Result result = this.pusher.push(this.endpoint, null, "set");
-        assertThat(result.outcome()).isEqualTo(Outcome.REFUSED);
-        assertThat(result.error()).isEqualTo("invalid_request");
-        assertThat(result.description()).isNull();
+        assertThat(result.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(result.status()).isZero();
+        assertThat(result.error()).contains("larger than the 1024 bytes accepted");
     }
 
     @Test
@@ -123,7 +124,7 @@ class JdkSsfSetPusherTests {
         long started = System.nanoTime();
         Result result = this.pusher.push(this.endpoint, null, "set");
         assertThat(result.outcome()).isEqualTo(Outcome.FAILED);
-        assertThat(result.status()).isEqualTo(500);
+        assertThat(result.status()).isZero();
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
     }
 
