@@ -95,6 +95,9 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfEventFamily` (SSF, CAEP, RISC, SCIM) and, on `SsfEventTypes`, `familyOf(aliasOrUri)`,
+  `eventTypes(family)` and `eventTypes()`, the event types a stream can deliver, in the order of
+  their specifications.
 - **Builders for events**, for code that publishes them: `SsfCaepEvent.builder(eventType)`,
   `SsfRiscEvent.builder(eventType)` and `SsfScimEvent.builder(eventType, subject)` have a method
   for each claim the record reads, under the same name, and `member(name, value)` for any other.

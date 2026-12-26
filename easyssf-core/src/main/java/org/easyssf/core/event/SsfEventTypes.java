@@ -1,9 +1,14 @@
 package org.easyssf.core.event;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.easyssf.core.support.SsfAssert;
 
 /**
  * Event type URIs defined by OpenID SSF, CAEP and RISC, and by SCIM Events (RFC 9967),
@@ -12,13 +17,13 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class SsfEventTypes {
 
-    private static final String SSF = "https://schemas.openid.net/secevent/ssf/event-type/";
+    private static final String SSF = SsfEventFamily.SSF.namespace();
 
-    private static final String CAEP = "https://schemas.openid.net/secevent/caep/event-type/";
+    private static final String CAEP = SsfEventFamily.CAEP.namespace();
 
-    private static final String RISC = "https://schemas.openid.net/secevent/risc/event-type/";
+    private static final String RISC = SsfEventFamily.RISC.namespace();
 
-    private static final String SCIM = "urn:ietf:params:scim:event:";
+    private static final String SCIM = SsfEventFamily.SCIM.namespace();
 
     public static final String SSF_STREAM_VERIFICATION = SSF + "verification";
 
@@ -145,6 +150,15 @@ public final class SsfEventTypes {
 
     private static final Map<String, String> ALIAS_BY_URI = new ConcurrentHashMap<>();
 
+    /**
+     * The event types easyssf has a constant for, in the order they are registered below,
+     * which is the order of their specifications. Written by the static block only.
+     */
+    private static final List<String> BUILT_IN = new ArrayList<>();
+
+    /** an alias is registered by one thread at a time */
+    private static final ReentrantLock registration = new ReentrantLock();
+
     static {
         register("SsfStreamVerification", SSF_STREAM_VERIFICATION);
         register("SsfStreamUpdated", SSF_STREAM_UPDATED);
@@ -190,6 +204,7 @@ public final class SsfEventTypes {
     private static void register(String alias, String uri) {
         URI_BY_ALIAS.put(alias, uri);
         ALIAS_BY_URI.put(uri, alias);
+        BUILT_IN.add(uri);
     }
 
     /**
@@ -209,7 +224,7 @@ public final class SsfEventTypes {
      * @throws IllegalArgumentException if the alias or the URI is not well-formed, or the
      * alias is already mapped to another URI
      */
-    public static synchronized void registerAlias(String alias, String uri) {
+    public static void registerAlias(String alias, String uri) {
         if (alias == null || alias.isBlank() || alias.contains(":") || alias.contains("/")
                 || !alias.equals(alias.strip())) {
             throw new IllegalArgumentException(
@@ -219,13 +234,19 @@ public final class SsfEventTypes {
         if (uri == null || uri.isBlank() || !uri.contains(":") || !uri.equals(uri.strip())) {
             throw new IllegalArgumentException("An event type must be an absolute URI: '" + uri + "'");
         }
-        String existing = URI_BY_ALIAS.get(alias);
-        if (existing != null && !existing.equals(uri)) {
-            throw new IllegalArgumentException(
-                    "The event type alias '" + alias + "' is already mapped to " + existing + ", not to " + uri);
+        registration.lock();
+        try {
+            String existing = URI_BY_ALIAS.get(alias);
+            if (existing != null && !existing.equals(uri)) {
+                throw new IllegalArgumentException(
+                        "The event type alias '" + alias + "' is already mapped to " + existing + ", not to " + uri);
+            }
+            URI_BY_ALIAS.put(alias, uri);
+            ALIAS_BY_URI.putIfAbsent(uri, alias);
         }
-        URI_BY_ALIAS.put(alias, uri);
-        ALIAS_BY_URI.putIfAbsent(uri, alias);
+        finally {
+            registration.unlock();
+        }
     }
 
     /**
@@ -243,12 +264,43 @@ public final class SsfEventTypes {
     }
 
     /**
+     * @param aliasOrUri an event type, as alias or URI
+     * @return the specification the event type is of, by its namespace; {@code null} for
+     * an event type of none of them, a vendor specific one for example
+     */
+    public static SsfEventFamily familyOf(String aliasOrUri) {
+        return (aliasOrUri != null) ? SsfEventFamily.of(resolve(aliasOrUri)) : null;
+    }
+
+    /**
+     * The event types of a specification that easyssf has a constant for.
+     * @param family the specification
+     * @return the event type URIs, in the order of the specification
+     */
+    public static List<String> eventTypes(SsfEventFamily family) {
+        SsfAssert.notNull(family, "family must not be null");
+        return BUILT_IN.stream().filter((eventType) -> eventType.startsWith(family.namespace())).toList();
+    }
+
+    /**
+     * The event types a stream can deliver: those of CAEP, RISC and SCIM Events that
+     * easyssf has a constant for. The events about a stream itself
+     * ({@link SsfEventFamily#SSF}) are not among them, as nobody asks for them, and
+     * neither is what {@link #registerAlias(String, String)} added: an application that
+     * offers event types of its own names them.
+     * @return the event type URIs, family by family in the order of their specifications
+     */
+    public static List<String> eventTypes() {
+        return BUILT_IN.stream().filter((eventType) -> !eventType.startsWith(SSF)).toList();
+    }
+
+    /**
      * @return whether the event type is in the CAEP namespace
      * ({@code https://schemas.openid.net/secevent/caep/event-type/}), one of the events
      * of CAEP 1.0 or a later one
      */
     public static boolean isCaepEvent(String aliasOrUri) {
-        return aliasOrUri != null && resolve(aliasOrUri).startsWith(CAEP);
+        return familyOf(aliasOrUri) == SsfEventFamily.CAEP;
     }
 
     /**
@@ -257,7 +309,7 @@ public final class SsfEventTypes {
      * of RISC 1.0 or a later one
      */
     public static boolean isRiscEvent(String aliasOrUri) {
-        return aliasOrUri != null && resolve(aliasOrUri).startsWith(RISC);
+        return familyOf(aliasOrUri) == SsfEventFamily.RISC;
     }
 
     /**

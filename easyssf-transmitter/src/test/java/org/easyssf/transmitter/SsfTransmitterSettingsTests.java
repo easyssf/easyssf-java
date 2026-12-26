@@ -100,4 +100,18 @@ class SsfTransmitterSettingsTests {
         assertThat(acme.eventsSupported()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED);
     }
 
+    @Test
+    void eventTypesOfTheApplicationAreOfferedWhenTheyAreNamedByAliasOrUri() {
+        SsfEventTypes.registerAlias("VendorDoorOpened", "https://vendor.example/events/door-opened");
+        // not by default: the default is what the specifications define
+        assertThat(SsfTransmitterSettings.builder("https://transmitter.example").build().eventsSupported())
+            .isEqualTo(SsfEventTypes.eventTypes())
+            .doesNotContain("https://vendor.example/events/door-opened");
+        SsfTransmitterSettings settings = SsfTransmitterSettings.builder("https://transmitter.example")
+            .eventsSupported("CaepSessionRevoked", "VendorDoorOpened", "https://vendor.example/events/other")
+            .build();
+        assertThat(settings.eventsSupported()).containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED,
+                "https://vendor.example/events/door-opened", "https://vendor.example/events/other");
+    }
+
 }

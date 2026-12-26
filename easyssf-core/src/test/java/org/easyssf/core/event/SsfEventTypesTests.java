@@ -68,4 +68,50 @@ class SsfEventTypesTests {
         assertThatIllegalArgumentException().isThrownBy(() -> SsfEventTypes.registerAlias("Acme", null));
     }
 
+    @Test
+    void eventTypeIsOfTheFamilyWhoseNamespaceItIsIn() {
+        assertThat(SsfEventTypes.familyOf("CaepSessionRevoked")).isEqualTo(SsfEventFamily.CAEP);
+        assertThat(SsfEventTypes.familyOf(SsfEventTypes.RISC_ACCOUNT_DISABLED)).isEqualTo(SsfEventFamily.RISC);
+        assertThat(SsfEventTypes.familyOf("ScimProvDeactivate")).isEqualTo(SsfEventFamily.SCIM);
+        assertThat(SsfEventTypes.familyOf(SsfEventTypes.SSF_STREAM_VERIFICATION)).isEqualTo(SsfEventFamily.SSF);
+        // a later event of a specification, before there is a constant for it
+        assertThat(SsfEventTypes.familyOf(SsfEventFamily.CAEP.namespace() + "something-new"))
+            .isEqualTo(SsfEventFamily.CAEP);
+        assertThat(SsfEventTypes.isCaepEvent(SsfEventFamily.CAEP.namespace() + "something-new")).isTrue();
+        // and what is of no specification
+        assertThat(SsfEventTypes.familyOf("https://vendor.example/events/thing")).isNull();
+        assertThat(SsfEventTypes.familyOf("NoSuchAlias")).isNull();
+        assertThat(SsfEventTypes.familyOf(null)).isNull();
+        assertThat(SsfEventTypes.isRiscEvent(null)).isFalse();
+    }
+
+    @Test
+    void eventTypesAreListedByFamilyInTheOrderOfTheirSpecifications() {
+        assertThat(SsfEventTypes.eventTypes(SsfEventFamily.SSF)).containsExactly(SsfEventTypes.SSF_STREAM_VERIFICATION,
+                SsfEventTypes.SSF_STREAM_UPDATED);
+        assertThat(SsfEventTypes.eventTypes(SsfEventFamily.CAEP))
+            .startsWith(SsfEventTypes.CAEP_SESSION_REVOKED, SsfEventTypes.CAEP_TOKEN_CLAIMS_CHANGE)
+            .allMatch(SsfEventTypes::isCaepEvent)
+            .hasSize(8);
+        assertThat(SsfEventTypes.eventTypes(SsfEventFamily.RISC)).allMatch(SsfEventTypes::isRiscEvent)
+            .contains(SsfEventTypes.RISC_ACCOUNT_DISABLED);
+        assertThat(SsfEventTypes.eventTypes(SsfEventFamily.SCIM)).contains(SsfEventTypes.SCIM_PROV_DEACTIVATE);
+    }
+
+    @Test
+    void whatAStreamCanDeliverIsWithoutTheEventsAboutTheStreamAndWithoutAliasesOfTheApplication() {
+        SsfEventTypes.registerAlias("VendorThingHappened", "https://vendor.example/events/thing-happened");
+        java.util.List<String> all = SsfEventTypes.eventTypes();
+        assertThat(all).doesNotContain(SsfEventTypes.SSF_STREAM_VERIFICATION, SsfEventTypes.SSF_STREAM_UPDATED,
+                "https://vendor.example/events/thing-happened");
+        // family by family
+        java.util.List<String> byFamily = new java.util.ArrayList<>(SsfEventTypes.eventTypes(SsfEventFamily.CAEP));
+        byFamily.addAll(SsfEventTypes.eventTypes(SsfEventFamily.RISC));
+        byFamily.addAll(SsfEventTypes.eventTypes(SsfEventFamily.SCIM));
+        assertThat(all).containsExactlyElementsOf(byFamily);
+        // the alias is there to be named all the same
+        assertThat(SsfEventTypes.resolve("VendorThingHappened"))
+            .isEqualTo("https://vendor.example/events/thing-happened");
+    }
+
 }

@@ -74,7 +74,7 @@ endpoints, and every other request is left to the application. With the issuer
 |---|---|---|
 | `easyssf.transmitter.enabled` | `true` | Whether the transmitter is enabled. |
 | `easyssf.transmitter.issuer` | | The issuer, an https URL without query and fragment; `http` for a loopback address, see [Development without TLS](#development-without-tls). Without it there is no transmitter of the properties. |
-| `easyssf.transmitter.events-supported` | all event types easyssf knows | The event types the transmitter can deliver, as URIs or aliases. |
+| `easyssf.transmitter.events-supported` | every CAEP, RISC and SCIM event type easyssf knows | The event types the transmitter can deliver, as URIs or aliases. An event type of the application is offered when it is named here, by its URI or by an alias registered with `SsfEventTypes.registerAlias`. |
 | `easyssf.transmitter.delivery-methods` | `push`, `poll` | The delivery methods a receiver may ask for. |
 | `easyssf.transmitter.default-subjects` | `all` | `all`: a stream gets the events of all subjects but the ones its receiver removes. `none`: only of the ones it adds (SSF 1.0, section 7.1). |
 | `easyssf.transmitter.authorization-schemes` | `urn:ietf:rfc:6750` | The `spec_urn` values published in the metadata (SSF 1.0, section 7.1.1). |

@@ -369,13 +369,7 @@ public final class SsfTransmitterSettings {
 
         private final String issuer;
 
-        private List<String> eventsSupported = SsfEventTypes.aliases()
-            .values()
-            .stream()
-            .filter((eventType) -> !eventType.equals(SsfEventTypes.SSF_STREAM_VERIFICATION)
-                    && !eventType.equals(SsfEventTypes.SSF_STREAM_UPDATED))
-            .distinct()
-            .toList();
+        private List<String> eventsSupported = SsfEventTypes.eventTypes();
 
         private Set<SsfDeliveryMethod> deliveryMethods = EnumSet.allOf(SsfDeliveryMethod.class);
 
@@ -411,8 +405,10 @@ public final class SsfTransmitterSettings {
 
         /**
          * @param eventsSupported the event types the transmitter can send (alias or URI).
-         * By default every CAEP, RISC and SCIM event type that {@link SsfEventTypes}
-         * knows.
+         * By default {@link SsfEventTypes#eventTypes()}: every CAEP, RISC and SCIM event
+         * type easyssf has a constant for. An event type of the application, one with an
+         * alias of {@link SsfEventTypes#registerAlias} included, is offered when it is
+         * named here.
          */
         public Builder eventsSupported(Collection<String> eventsSupported) {
             SsfAssert.notEmpty(eventsSupported, "eventsSupported must not be empty");
