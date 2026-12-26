@@ -2,12 +2,16 @@ package org.easyssf.transmitter.jdbc;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.easyssf.core.jdbc.SsfJdbcException;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
+import org.easyssf.core.jdbc.SsfJdbcRowMapper;
 import org.easyssf.transmitter.contract.SsfOutboxStoreContract;
 import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
+import org.easyssf.transmitter.outbox.SsfOutboxClaim;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
@@ -135,6 +139,75 @@ class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
         assertThat(deadlocks.get()).isLessThanOrEqualTo(0);
         assertThat(JdbcSsfOutboxStore.isDeadlock(new SsfJdbcException("ORA-00060", "61000", null))).isTrue();
         assertThat(JdbcSsfOutboxStore.isDeadlock(new SsfJdbcException("syntax error", "42000", null))).isFalse();
+    }
+
+    @Test
+    void claimYieldsAnOwnerAnotherNodeClaimedAnEntryOfAtTheSameTime() {
+        SsfOutboxEntry first = enqueue(ALICE, "a1");
+        this.clock.advance(Duration.ofSeconds(1));
+        SsfOutboxEntry second = enqueue(ALICE, "a2");
+        SsfOutboxEntry other = enqueue(BOB, "b1");
+        SsfTransmitterJdbcStatements sql = SsfJdbcDialect.of(this.jdbc.databaseProductName())
+            .statements(JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
+        long now = this.clock.instant().toEpochMilli();
+        // another node takes the second entry of alice the moment this one has taken
+        // its first: what happens when an entry that was put off becomes due between
+        // the reads of two claims, so that each saw another oldest entry
+        AtomicBoolean raced = new AtomicBoolean();
+        SsfJdbcOperations racing = new SsfJdbcOperations() {
+
+            @Override
+            public int update(String statement, Object... args) {
+                int updated = JdbcSsfOutboxStoreTests.this.jdbc.update(statement, args);
+                if (statement.contains("SET CLAIM_TOKEN = ?") && raced.compareAndSet(false, true)) {
+                    assertThat(JdbcSsfOutboxStoreTests.this.jdbc.update(sql.outboxClaim(), "elsewhere",
+                            now + LEASE.toMillis(), second.id(), now))
+                        .isEqualTo(1);
+                }
+                return updated;
+            }
+
+            @Override
+            public <T> List<T> query(String statement, SsfJdbcRowMapper<T> mapper, Object... args) {
+                return JdbcSsfOutboxStoreTests.this.jdbc.query(statement, mapper, args);
+            }
+
+            @Override
+            public <T> List<T> query(String statement, int maxRows, SsfJdbcRowMapper<T> mapper, Object... args) {
+                return JdbcSsfOutboxStoreTests.this.jdbc.query(statement, maxRows, mapper, args);
+            }
+
+            @Override
+            public void execute(String statement) {
+                JdbcSsfOutboxStoreTests.this.jdbc.execute(statement);
+            }
+
+            @Override
+            public boolean tableExists(String table) {
+                return JdbcSsfOutboxStoreTests.this.jdbc.tableExists(table);
+            }
+
+            @Override
+            public String databaseProductName() {
+                return JdbcSsfOutboxStoreTests.this.jdbc.databaseProductName();
+            }
+
+        };
+        SsfOutboxStore node = new JdbcSsfOutboxStore(racing, sql, this.clock);
+
+        // the stream of alice is with the other node: this one gives its entry back
+        assertThat(node.claimDue(SsfOutboxClaim.heads(SsfOutboxKinds.PUSH, null, "here", LEASE, 10, Set.of())))
+            .extracting(SsfOutboxEntry::id)
+            .containsExactly(other.id());
+        assertThat(raced).isTrue();
+        assertThat(this.store.find(first.id()).orElseThrow().claimToken()).isNull();
+        assertThat(this.store.find(second.id()).orElseThrow().claimToken()).isEqualTo("elsewhere");
+        // and takes it when the other node is done with the stream
+        assertThat(this.store.markDelivered(second.id(), "elsewhere")).isPresent();
+        this.clock.advance(Duration.ofSeconds(1));
+        assertThat(node.claimDue(SsfOutboxClaim.heads(SsfOutboxKinds.PUSH, null, "here", LEASE, 10, Set.of())))
+            .extracting(SsfOutboxEntry::id)
+            .containsExactly(first.id());
     }
 
     @Test

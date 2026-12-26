@@ -104,9 +104,12 @@ reads, and claims that ran at the same time ended in deadlocks with each other a
 statements that record a delivery (seen on MariaDB 11.8 with eight nodes).
 
 A stream is with one node at a time, because only its oldest SET can be claimed and nothing of it
-while that is under way. One case escapes: when a SET that was put off becomes due at the moment
-another SET of its stream is being claimed elsewhere, two nodes may push to that stream at once,
-that one time. Nothing is lost or sent twice by it. With the lock this cannot happen.
+while that is under way. One case would escape that: when a SET that was put off becomes due at
+the moment another SET of its stream is being claimed elsewhere, two nodes each see another oldest
+SET and neither sees the claim of the other. So a node looks once more when its claim is stored,
+and gives back what it took of a stream another node has a SET of. Of two claims the one that was
+stored later always sees the other; if both see each other, both give back, and the stream is
+claimed with the next round. That is one more read for every round of claims.
 
 ### The transaction of the application
 

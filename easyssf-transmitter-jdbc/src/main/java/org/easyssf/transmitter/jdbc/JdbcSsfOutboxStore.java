@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
 import org.easyssf.core.jdbc.SsfJdbcException;
@@ -216,8 +217,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             }
             // the entries of this claim, not what the tick may still hold of an earlier
             // one: those have another end of their lease, or are settled by now
-            return this.jdbc.query(this.sql.outboxSelectClaimedBy(), JdbcSsfOutboxStore::entry, claim.kind(),
-                    claim.token(), until);
+            return withoutOwnersClaimedElsewhere(claim, this.jdbc.query(this.sql.outboxSelectClaimedBy(),
+                    JdbcSsfOutboxStore::entry, claim.kind(), claim.token(), until), now);
         }
         List<SsfOutboxEntry> claimed = new ArrayList<>();
         for (String id : this.jdbc.query(this.sql.outboxSelectHeads(forIssuer, claim.excludedOwners().size()),
@@ -226,7 +227,56 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
                 find(id).ifPresent(claimed::add);
             }
         }
-        return claimed;
+        return withoutOwnersClaimedElsewhere(claim, claimed, now);
+    }
+
+    /**
+     * Gives back what was claimed of an owner another claim has taken an entry of at the
+     * same time. Two claims can take different entries of one owner when an entry that
+     * was put off becomes due between their reads: each saw another oldest entry, and
+     * neither saw the claim of the other. So a claim looks again once its own is stored.
+     * Of two claims at least the one that was stored later sees the other, and whoever
+     * sees another one yields; if both do, the owner waits for the next claim, where its
+     * oldest due entry is the only one that can be taken.
+     */
+    private List<SsfOutboxEntry> withoutOwnersClaimedElsewhere(SsfOutboxClaim claim, List<SsfOutboxEntry> claimed,
+            long now) {
+        if (claimed.isEmpty()) {
+            return claimed;
+        }
+        Set<String> busy;
+        try {
+            // a database that locks what a statement reads may end this one to break a
+            // deadlock with the claims of other nodes (seen on SQL Server)
+            busy = new HashSet<>(retrying(() -> this.jdbc.query(this.sql.outboxSelectBusyOwners(),
+                    (row) -> row.getString(1), claim.kind(), claim.token(), now)));
+        }
+        catch (SsfJdbcException ex) {
+            // not known who else has claimed: nothing of this claim is delivered
+            logger.warn("Could not see what other nodes claimed of the outbox, trying again with the next round: "
+                    + ex.getMessage());
+            releaseClaims(claimed.stream().map(SsfOutboxEntry::id).toList(), claim.token());
+            return List.of();
+        }
+        if (busy.isEmpty()) {
+            return claimed;
+        }
+        List<SsfOutboxEntry> kept = new ArrayList<>();
+        List<String> yielded = new ArrayList<>();
+        for (SsfOutboxEntry entry : claimed) {
+            if (busy.contains(ownerKey(entry.ownedBy()))) {
+                yielded.add(entry.id());
+            }
+            else {
+                kept.add(entry);
+            }
+        }
+        if (!yielded.isEmpty()) {
+            releaseClaims(yielded, claim.token());
+            logger.debug("Gave back " + yielded.size()
+                    + " entries of owners another node claimed an entry of at the same time");
+        }
+        return kept;
     }
 
     private static List<SsfOutboxEntry> choose(Map<String, List<SsfOutboxEntry>> owners, int limit, int perOwnerLimit) {
@@ -302,7 +352,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         SsfAssert.notNull(ids, "ids must not be null");
         int released = 0;
         for (String id : ids) {
-            released += this.jdbc.update(this.sql.outboxReleaseClaim(), id, token);
+            released += update(this.sql.outboxReleaseClaim(), id, token);
         }
         return released;
     }
@@ -492,9 +542,13 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
      * statement reads.
      */
     private int update(String sql, Object... args) {
+        return retrying(() -> this.jdbc.update(sql, args));
+    }
+
+    private <T> T retrying(Supplier<T> statement) {
         for (int attempt = 1;; attempt++) {
             try {
-                return this.jdbc.update(sql, args);
+                return statement.get();
             }
             catch (SsfJdbcDuplicateKeyException ex) {
                 throw ex;
