@@ -174,7 +174,7 @@ public class SsfSetFactory {
      * The subject of an event of the legacy profile: the members of a complex subject
      * side by side, and a simple subject as the {@code user}.
      */
-    private static Map<String, Object> sseSubject(Map<String, Object> subjectId) {
+    protected Map<String, Object> sseSubject(Map<String, Object> subjectId) {
         Map<String, Object> subject = new LinkedHashMap<>();
         if ("complex".equals(subjectId.get("format"))) {
             subjectId.forEach((member, value) -> {
