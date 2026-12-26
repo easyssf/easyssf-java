@@ -18,8 +18,16 @@ import org.easyssf.core.support.SsfCollections;
  * @param txn transaction identifier, {@code null} if absent
  * @param claims all claims of the SET
  */
-public record SsfEventToken(String jti, String iss, Instant iat, List<String> aud, Map<String, Object> events,
-        Map<String, Object> subjectId, String txn, Map<String, Object> claims) {
+public record SsfEventToken(
+        String jti,
+        String iss,
+        Instant iat,
+        List<String> aud,
+        Map<String, Object> events,
+        Map<String, Object> subjectId,
+        String txn,
+        Map<String, Object> claims
+) {
 
     public SsfEventToken {
         aud = SsfCollections.copyOf(aud);

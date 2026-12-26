@@ -11,7 +11,11 @@ import org.easyssf.core.support.SsfCollections;
  * @param headers the response headers
  * @param body the response body, {@code null} for none
  */
-public record SsfEndpointResponse(int status, Map<String, String> headers, String body) {
+public record SsfEndpointResponse(
+        int status,
+        Map<String, String> headers,
+        String body
+) {
 
     /**
      * The media type of every response with a body.

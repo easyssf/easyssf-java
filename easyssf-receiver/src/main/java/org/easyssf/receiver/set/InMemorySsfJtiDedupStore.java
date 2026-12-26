@@ -160,10 +160,17 @@ public class InMemorySsfJtiDedupStore implements SsfJtiDedupStore {
         }
     }
 
-    private record Known(State state, Instant since, long token) {
+    private record Known(
+            State state,
+            Instant since,
+            long token
+    ) {
     }
 
-    private record Key(String issuer, String jti) {
+    private record Key(
+            String issuer,
+            String jti
+    ) {
 
         static Key of(SsfEventToken eventToken) {
             return new Key(eventToken.iss(), eventToken.jti());

@@ -11,7 +11,11 @@ import org.easyssf.transmitter.delivery.push.SsfSetPusher;
  */
 final class RecordingSetPusher implements SsfSetPusher {
 
-    record Push(URI endpoint, String authorizationHeader, String encodedSet) {
+    record Push(
+            URI endpoint,
+            String authorizationHeader,
+            String encodedSet
+    ) {
     }
 
     final List<Push> pushes = new CopyOnWriteArrayList<>();

@@ -575,7 +575,11 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     /**
      * An owner has one entry for a correlation identifier whatever its kind.
      */
-    private record Key(String issuer, String owner, String correlationId) {
+    private record Key(
+            String issuer,
+            String owner,
+            String correlationId
+    ) {
 
         static Key of(SsfOutboxOwner owner, String correlationId) {
             return new Key(owner.issuer(), owner.name(), correlationId);

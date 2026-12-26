@@ -198,13 +198,22 @@ public final class ConformanceApiClient {
     /**
      * A created plan.
      */
-    public record Plan(String id, String name, Map<String, String> variant, List<PlanModule> modules, URI url) {
+    public record Plan(
+            String id,
+            String name,
+            Map<String, String> variant,
+            List<PlanModule> modules,
+            URI url
+    ) {
     }
 
     /**
      * A module of a plan with the variant the plan assigns to it.
      */
-    public record PlanModule(String name, Map<String, String> variant) {
+    public record PlanModule(
+            String name,
+            Map<String, String> variant
+    ) {
 
         @Override
         public String toString() {

@@ -94,7 +94,10 @@ public class InMemorySsfStreamSubjectStore implements SsfStreamSubjectStore {
         }
     }
 
-    private record Subject(String issuer, Map<String, Object> subject) {
+    private record Subject(
+            String issuer,
+            Map<String, Object> subject
+    ) {
     }
 
 }

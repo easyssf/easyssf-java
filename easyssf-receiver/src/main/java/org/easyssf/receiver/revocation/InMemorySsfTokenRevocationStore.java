@@ -120,10 +120,16 @@ public class InMemorySsfTokenRevocationStore implements SsfTokenRevocationStore 
      * @param revokedAt the time up to which the tokens of the subject are revoked
      * @param expiresAt when the store forgets the revocation
      */
-    protected record SubjectRevocation(Instant revokedAt, Instant expiresAt) {
+    protected record SubjectRevocation(
+            Instant revokedAt,
+            Instant expiresAt
+    ) {
     }
 
-    private record Key(String issuer, String id) {
+    private record Key(
+            String issuer,
+            String id
+    ) {
     }
 
 }

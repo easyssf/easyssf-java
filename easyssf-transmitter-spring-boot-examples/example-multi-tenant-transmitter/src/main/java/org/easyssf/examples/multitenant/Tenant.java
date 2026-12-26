@@ -10,7 +10,11 @@ import org.easyssf.transmitter.SsfTransmitter;
  * @param receiverToken the bearer token of its one receiver; an application would keep
  * the clients of the tenant and validate their access tokens
  */
-record Tenant(String name, SsfTransmitter transmitter, String receiverToken) {
+record Tenant(
+        String name,
+        SsfTransmitter transmitter,
+        String receiverToken
+) {
 
     String issuer() {
         return this.transmitter.getIssuer();

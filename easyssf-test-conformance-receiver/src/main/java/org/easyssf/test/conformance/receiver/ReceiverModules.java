@@ -27,7 +27,11 @@ final class ReceiverModules {
      * The scenario the receiver plays, the status its run is expected to end with and how
      * long it waits for further events.
      */
-    record Expectation(ConformanceScenario scenario, ConformanceRun.Status runStatus, Duration idleTimeout) {
+    record Expectation(
+            ConformanceScenario scenario,
+            ConformanceRun.Status runStatus,
+            Duration idleTimeout
+    ) {
 
         Expectation(ConformanceScenario scenario, ConformanceRun.Status runStatus) {
             this(scenario, runStatus, IDLE_TIMEOUT);
@@ -40,7 +44,10 @@ final class ReceiverModules {
      * finished run with the usual idle timeout. The scenario comes from
      * {@link ConformanceScenario#forModule(String)}.
      */
-    private record Outcome(ConformanceRun.Status runStatus, Duration idleTimeout) {
+    private record Outcome(
+            ConformanceRun.Status runStatus,
+            Duration idleTimeout
+    ) {
     }
 
     private static final Outcome DEFAULT = new Outcome(ConformanceRun.Status.FINISHED, IDLE_TIMEOUT);

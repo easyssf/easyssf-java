@@ -106,7 +106,11 @@ public class SsfTransmitterEndpoints {
      * The transmitter a request is for and the endpoint below its issuer, or the
      * metadata.
      */
-    private record Target(SsfTransmitter transmitter, String endpoint, boolean metadata) {
+    private record Target(
+            SsfTransmitter transmitter,
+            String endpoint,
+            boolean metadata
+    ) {
     }
 
     /**

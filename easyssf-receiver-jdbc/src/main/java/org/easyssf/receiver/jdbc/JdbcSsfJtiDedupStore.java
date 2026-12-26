@@ -226,7 +226,10 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
         }
     }
 
-    private record Row(String state, long since) {
+    private record Row(
+            String state,
+            long since
+    ) {
     }
 
 }

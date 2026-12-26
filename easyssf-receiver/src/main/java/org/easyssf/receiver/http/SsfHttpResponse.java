@@ -15,7 +15,11 @@ import java.util.Map;
  * @param headers the response headers
  * @param body the response body, empty if there was none
  */
-public record SsfHttpResponse(int status, Map<String, List<String>> headers, String body) {
+public record SsfHttpResponse(
+        int status,
+        Map<String, List<String>> headers,
+        String body
+) {
 
     /**
      * How large a response body may be unless an {@link SsfHttpClient} is configured

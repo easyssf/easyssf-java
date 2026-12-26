@@ -13,7 +13,11 @@ import org.easyssf.core.support.SsfAssert;
  * shared by several transmitters
  * @param name the name of the owner: the identifier of the stream
  */
-public record SsfOutboxOwner(String kind, String issuer, String name) {
+public record SsfOutboxOwner(
+        String kind,
+        String issuer,
+        String name
+) {
 
     public SsfOutboxOwner {
         SsfAssert.hasText(kind, "kind must not be empty");

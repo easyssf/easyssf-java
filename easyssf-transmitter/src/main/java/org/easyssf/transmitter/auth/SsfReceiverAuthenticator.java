@@ -89,7 +89,11 @@ public interface SsfReceiverAuthenticator {
      * @param access what the receiver may do, {@code null} if the request is not
      * authenticated
      */
-    record Result(String receiver, boolean refused, SsfReceiverAccess access) {
+    record Result(
+            String receiver,
+            boolean refused,
+            SsfReceiverAccess access
+    ) {
 
         /**
          * A receiver that may do everything.

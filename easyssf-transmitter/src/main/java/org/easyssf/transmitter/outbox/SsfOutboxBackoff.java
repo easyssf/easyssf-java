@@ -13,7 +13,10 @@ import org.easyssf.core.support.SsfAssert;
  * @param delays how long to wait after the first failed attempt, after the second, and so
  * on; after more failures than there are delays the last one is used
  */
-public record SsfOutboxBackoff(int maxAttempts, List<Duration> delays) {
+public record SsfOutboxBackoff(
+        int maxAttempts,
+        List<Duration> delays
+) {
 
     /**
      * Eight attempts within about 31 hours: an outage of a receiver over a night and a

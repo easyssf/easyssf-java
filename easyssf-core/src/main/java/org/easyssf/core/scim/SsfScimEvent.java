@@ -28,8 +28,12 @@ import org.easyssf.core.support.SsfCollections;
  * of the SET is not a {@code scim} subject identifier (which RFC 9967 requires)
  * @param payload the event payload as received
  */
-public record SsfScimEvent(String eventType, SsfScimOperation operation, SsfScimSubject subject,
-        Map<String, Object> payload) implements SsfEvent {
+public record SsfScimEvent(
+        String eventType,
+        SsfScimOperation operation,
+        SsfScimSubject subject,
+        Map<String, Object> payload
+) implements SsfEvent {
 
     public SsfScimEvent {
         SsfAssert.notNull(eventType, "eventType must not be null");

@@ -37,9 +37,17 @@ public class CtsController {
         this.suiteModules = suiteModules;
     }
 
-    public record RunView(String id, String scenario, String issuer, SsfDeliveryMethod delivery,
-            ConformanceRun.Status status, String streamId, Instant startedAt, List<ConformanceRun.LogEntry> log,
-            List<ConformanceRun.ReceivedSet> receivedSets) {
+    public record RunView(
+            String id,
+            String scenario,
+            String issuer,
+            SsfDeliveryMethod delivery,
+            ConformanceRun.Status status,
+            String streamId,
+            Instant startedAt,
+            List<ConformanceRun.LogEntry> log,
+            List<ConformanceRun.ReceivedSet> receivedSets
+    ) {
 
         static RunView of(ConformanceRun run) {
             return new RunView(run.getId(), run.getScenario().alias(), run.getIssuer(), run.getDeliveryMethod(),
@@ -51,7 +59,10 @@ public class CtsController {
     /**
      * A run started for the module waiting in the suite.
      */
-    public record ModuleRunView(ConformanceSuiteModules.Module module, RunView run) {
+    public record ModuleRunView(
+            ConformanceSuiteModules.Module module,
+            RunView run
+    ) {
     }
 
     @GetMapping(path = "/", produces = MediaType.TEXT_PLAIN_VALUE)

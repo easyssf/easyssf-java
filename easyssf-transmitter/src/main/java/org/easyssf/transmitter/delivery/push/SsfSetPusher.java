@@ -50,7 +50,13 @@ public interface SsfSetPusher {
      * the next one ({@code Retry-After}, RFC 9110, section 10.2.3), {@code null} if it
      * did not say
      */
-    record Result(Outcome outcome, int status, String error, String description, Duration retryAfter) {
+    record Result(
+            Outcome outcome,
+            int status,
+            String error,
+            String description,
+            Duration retryAfter
+    ) {
 
         public Result(Outcome outcome, int status, String error, String description) {
             this(outcome, status, error, description, null);

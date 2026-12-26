@@ -18,8 +18,19 @@ import java.time.Duration;
  * @param purged how many settled entries were removed
  * @param duration how long the tick took
  */
-public record SsfOutboxTickSummary(String kind, boolean ran, int claimed, int delivered, int retried, int deferred,
-        int deadLettered, int released, int expired, int purged, Duration duration) {
+public record SsfOutboxTickSummary(
+        String kind,
+        boolean ran,
+        int claimed,
+        int delivered,
+        int retried,
+        int deferred,
+        int deadLettered,
+        int released,
+        int expired,
+        int purged,
+        Duration duration
+) {
 
     static SsfOutboxTickSummary skipped(String kind) {
         return new SsfOutboxTickSummary(kind, false, 0, 0, 0, 0, 0, 0, 0, 0, Duration.ZERO);

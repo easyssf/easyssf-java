@@ -13,7 +13,10 @@ import org.easyssf.core.support.SsfCollections;
  * @param format the format, never {@code null}
  * @param claims the members of the identifier as received, including {@code format}
  */
-public record SsfSubjectIdentifier(String format, Map<String, Object> claims) {
+public record SsfSubjectIdentifier(
+        String format,
+        Map<String, Object> claims
+) {
 
     public static final String ACCOUNT = "account";
 

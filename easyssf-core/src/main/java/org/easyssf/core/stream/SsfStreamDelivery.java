@@ -21,7 +21,11 @@ import org.easyssf.core.support.SsfAssert;
  * every push (SSF 1.0, section 6.1.1), a secret; {@code null} if the receiver asks for
  * none or the transmitter does not return it
  */
-public record SsfStreamDelivery(String method, URI endpointUrl, String authorizationHeader) {
+public record SsfStreamDelivery(
+        String method,
+        URI endpointUrl,
+        String authorizationHeader
+) {
 
     public SsfStreamDelivery {
         SsfAssert.hasText(method, "method must not be empty");

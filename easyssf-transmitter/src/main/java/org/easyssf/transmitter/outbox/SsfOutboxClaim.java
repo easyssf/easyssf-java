@@ -29,8 +29,16 @@ import org.easyssf.core.support.SsfAssert;
  * @param headsOnly whether to claim the oldest due entry of each owner only
  * @param excludedOwners owners to claim nothing of: the ones a tick has tried in vain
  */
-public record SsfOutboxClaim(String kind, String issuer, String token, Duration lease, int limit, int perOwnerLimit,
-        boolean headsOnly, Set<SsfOutboxOwner> excludedOwners) {
+public record SsfOutboxClaim(
+        String kind,
+        String issuer,
+        String token,
+        Duration lease,
+        int limit,
+        int perOwnerLimit,
+        boolean headsOnly,
+        Set<SsfOutboxOwner> excludedOwners
+) {
 
     public SsfOutboxClaim {
         SsfAssert.hasText(kind, "kind must not be empty");

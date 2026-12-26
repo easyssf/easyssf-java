@@ -57,10 +57,18 @@ public class ConformanceRun implements Runnable {
 
     }
 
-    public record LogEntry(Instant time, String message) {
+    public record LogEntry(
+            Instant time,
+            String message
+    ) {
     }
 
-    public record ReceivedSet(Instant time, String jti, List<String> events, String outcome) {
+    public record ReceivedSet(
+            Instant time,
+            String jti,
+            List<String> events,
+            String outcome
+    ) {
     }
 
     private final String id;

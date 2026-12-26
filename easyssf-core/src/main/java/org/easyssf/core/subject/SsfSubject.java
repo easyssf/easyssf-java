@@ -30,8 +30,11 @@ import org.easyssf.core.support.SsfCollections;
  * subject or none
  * @param members the members of a complex subject by name, empty for a simple subject
  */
-public record SsfSubject(Map<String, Object> raw, SsfSubjectIdentifier identifier,
-        Map<String, SsfSubjectIdentifier> members) {
+public record SsfSubject(
+        Map<String, Object> raw,
+        SsfSubjectIdentifier identifier,
+        Map<String, SsfSubjectIdentifier> members
+) {
 
     /**
      * Session identifier Keycloak uses to refer to all sessions of a user.

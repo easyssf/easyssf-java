@@ -262,7 +262,12 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
      * @param signer signs with it
      * @param others the public keys that are published besides
      */
-    private record Keys(JWK signing, JWSAlgorithm algorithm, JWSSigner signer, List<JWK> others) {
+    private record Keys(
+            JWK signing,
+            JWSAlgorithm algorithm,
+            JWSSigner signer,
+            List<JWK> others
+    ) {
     }
 
 }

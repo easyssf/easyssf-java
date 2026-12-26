@@ -59,8 +59,16 @@ public class ConformanceSuiteModules {
      * @param scenario the scenario the receiver plays for the module
      * @param logUrl the suite's log page of the module
      */
-    public record Module(String id, String name, String alias, String status, SsfDeliveryMethod deliveryMethod,
-            String issuer, ConformanceScenario scenario, URI logUrl) {
+    public record Module(
+            String id,
+            String name,
+            String alias,
+            String status,
+            SsfDeliveryMethod deliveryMethod,
+            String issuer,
+            ConformanceScenario scenario,
+            URI logUrl
+    ) {
 
         public boolean isWaiting() {
             return WAITING.equals(this.status);
@@ -71,7 +79,10 @@ public class ConformanceSuiteModules {
     /**
      * The suite and the alias a transmitter issuer refers to.
      */
-    public record TestInstance(URI suite, String alias) {
+    public record TestInstance(
+            URI suite,
+            String alias
+    ) {
 
         static TestInstance parse(String issuer) {
             Matcher matcher = TEST_INSTANCE.matcher(issuer.trim());

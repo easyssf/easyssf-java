@@ -70,7 +70,10 @@ public class SsfTransmitterHealthIndicator implements HealthIndicator {
         }
     }
 
-    private record Checked(Health health, long at) {
+    private record Checked(
+            Health health,
+            long at
+    ) {
     }
 
 }

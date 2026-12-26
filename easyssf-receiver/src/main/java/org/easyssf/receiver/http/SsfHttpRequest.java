@@ -15,7 +15,13 @@ import java.util.Map;
  * @param timeout how long to wait for the response, {@code null} for the timeout of the
  * client; a long poll (RFC 8936) waits longer than other calls
  */
-public record SsfHttpRequest(String method, URI uri, Map<String, String> headers, String body, Duration timeout) {
+public record SsfHttpRequest(
+        String method,
+        URI uri,
+        Map<String, String> headers,
+        String body,
+        Duration timeout
+) {
 
     public SsfHttpRequest(String method, URI uri, Map<String, String> headers, String body) {
         this(method, uri, headers, body, null);

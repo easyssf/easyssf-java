@@ -413,7 +413,11 @@ public class SsfStreamRegistrar {
     /**
      * The outcome of a look-up: the stream, and whether it was created on the way.
      */
-    private record Registration(SsfStreamConfiguration stream, String action, boolean created) {
+    private record Registration(
+            SsfStreamConfiguration stream,
+            String action,
+            boolean created
+    ) {
     }
 
     private Registration lookUp() {

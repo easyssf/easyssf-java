@@ -7,7 +7,11 @@ package org.easyssf.core.stream;
  * @param status {@code enabled}, {@code paused} or {@code disabled}
  * @param reason why the stream has that status, may be {@code null}
  */
-public record SsfStreamStatus(String streamId, String status, String reason) {
+public record SsfStreamStatus(
+        String streamId,
+        String status,
+        String reason
+) {
 
     public static final String ENABLED = "enabled";
 

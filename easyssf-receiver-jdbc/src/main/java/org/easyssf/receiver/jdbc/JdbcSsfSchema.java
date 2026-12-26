@@ -73,7 +73,10 @@ public final class JdbcSsfSchema {
      * @param statement the {@code ALTER TABLE} that adds it, with a default for the rows
      * that exist
      */
-    public record Upgrade(String column, String statement) {
+    public record Upgrade(
+            String column,
+            String statement
+    ) {
     }
 
     private JdbcSsfSchema() {

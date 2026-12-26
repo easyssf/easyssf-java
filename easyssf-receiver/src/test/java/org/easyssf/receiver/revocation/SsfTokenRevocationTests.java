@@ -212,7 +212,12 @@ class SsfTokenRevocationTests {
         return new Token(ISSUER, subject, sessionId, issuedAt);
     }
 
-    private record Token(String issuer, String subject, String sessionId, Instant issuedAt) {
+    private record Token(
+            String issuer,
+            String subject,
+            String sessionId,
+            Instant issuedAt
+    ) {
     }
 
     private static SsfEventContext sessionRevoked(Map<String, Object> subjectId, String... subjectIssuers) {

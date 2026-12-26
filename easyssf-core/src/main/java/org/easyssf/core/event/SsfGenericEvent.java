@@ -15,7 +15,10 @@ import org.easyssf.core.support.SsfCollections;
  * @param eventType the event type, a URI
  * @param payload the members of the event
  */
-public record SsfGenericEvent(String eventType, Map<String, Object> payload) implements SsfEvent {
+public record SsfGenericEvent(
+        String eventType,
+        Map<String, Object> payload
+) implements SsfEvent {
 
     public SsfGenericEvent {
         SsfAssert.hasText(eventType, "eventType must not be empty");

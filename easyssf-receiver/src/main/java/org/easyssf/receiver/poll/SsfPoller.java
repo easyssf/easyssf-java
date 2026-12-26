@@ -616,7 +616,10 @@ public class SsfPoller {
      * @param key the key the store would keep it under, the transmitter or the endpoint
      * @param jti the {@code jti} of the SET
      */
-    private record UnstoredAck(String key, String jti) {
+    private record UnstoredAck(
+            String key,
+            String jti
+    ) {
     }
 
     /**
@@ -1113,7 +1116,12 @@ public class SsfPoller {
      * @param fetched the number of SETs the transmitter returned
      * @param settled the number of them that were acknowledged or reported as invalid
      */
-    private record PollResult(int fetched, int settled, boolean skipped, boolean endpointUnknown) {
+    private record PollResult(
+            int fetched,
+            int settled,
+            boolean skipped,
+            boolean endpointUnknown
+    ) {
 
         static final PollResult SKIPPED = new PollResult(0, 0, true, false);
 

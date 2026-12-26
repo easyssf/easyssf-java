@@ -212,7 +212,10 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
      * @param text the text or the SHA-256 in hexadecimal digits
      * @param hashed whether it is the SHA-256
      */
-    record Kept(String text, boolean hashed) {
+    record Kept(
+            String text,
+            boolean hashed
+    ) {
 
         static Kept of(String value) {
             if (value.length() <= MAX_LENGTH && value.indexOf('\0') < 0 && SsfUnicode.isWellFormed(value)) {

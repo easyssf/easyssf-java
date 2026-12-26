@@ -387,7 +387,11 @@ public class HttpSessionSsfSessionTerminator
      * @param authentication the authentication the session was indexed with, by which a
      * changed one is told
      */
-    private record IndexEntry(String sid, String subject, Authentication authentication) {
+    private record IndexEntry(
+            String sid,
+            String subject,
+            Authentication authentication
+    ) {
     }
 
 }

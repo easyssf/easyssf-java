@@ -16,7 +16,12 @@ import org.easyssf.core.support.SsfAssert;
  * @param delay for {@link SsfOutboxOutcome#DEFER}: how long to wait from now, used if
  * {@code notBefore} is {@code null}
  */
-public record SsfOutboxResult(SsfOutboxOutcome outcome, String message, Instant notBefore, Duration delay) {
+public record SsfOutboxResult(
+        SsfOutboxOutcome outcome,
+        String message,
+        Instant notBefore,
+        Duration delay
+) {
 
     public SsfOutboxResult {
         SsfAssert.notNull(outcome, "outcome must not be null");

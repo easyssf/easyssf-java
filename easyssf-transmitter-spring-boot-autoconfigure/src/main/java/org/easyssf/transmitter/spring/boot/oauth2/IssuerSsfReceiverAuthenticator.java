@@ -204,7 +204,10 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
      * @param issuer the issuer of the authorization server, the {@code iss} of its tokens
      * @param clientId the identifier of the client there
      */
-    public record Client(String issuer, String clientId) {
+    public record Client(
+            String issuer,
+            String clientId
+    ) {
 
         public Client {
             Assert.hasText(issuer, "issuer must not be empty");

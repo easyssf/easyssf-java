@@ -20,7 +20,10 @@ import org.easyssf.core.support.SsfCollections;
  * {@link SsfEventTypes#SSF_STREAM_UPDATED}
  * @param payload the members of the event
  */
-public record SsfStreamEvent(String eventType, Map<String, Object> payload) implements SsfEvent {
+public record SsfStreamEvent(
+        String eventType,
+        Map<String, Object> payload
+) implements SsfEvent {
 
     public SsfStreamEvent {
         SsfAssert.isTrue(isStreamEvent(eventType), "eventType must be the verification or the stream updated event");

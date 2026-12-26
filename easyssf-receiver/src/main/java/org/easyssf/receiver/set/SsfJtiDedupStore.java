@@ -62,7 +62,10 @@ public interface SsfJtiDedupStore {
      * @param token the token of the claim granted, meaningless unless the state is
      * {@link State#NEW}; a value the store chooses, for example the time of the claim
      */
-    record Claim(State state, long token) {
+    record Claim(
+            State state,
+            long token
+    ) {
 
         private static final Claim IN_PROGRESS = new Claim(State.IN_PROGRESS, 0);
 

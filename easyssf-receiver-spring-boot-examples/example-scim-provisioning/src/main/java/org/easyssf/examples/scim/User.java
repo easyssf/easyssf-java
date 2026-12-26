@@ -9,8 +9,15 @@ import java.util.Map;
  * section 4.1): the attributes this application cares about, and the ETag {@code version}
  * the service provider reported with the last event about the resource.
  */
-public record User(String id, String externalId, String userName, String displayName, List<String> emails,
-        boolean active, String version) {
+public record User(
+        String id,
+        String externalId,
+        String userName,
+        String displayName,
+        List<String> emails,
+        boolean active,
+        String version
+) {
 
     public User {
         emails = List.copyOf(emails);

@@ -31,7 +31,11 @@ import org.easyssf.core.support.SsfCollections;
  * this version does not know
  * @param payload the event payload as received
  */
-public record SsfCaepEvent(String eventType, SsfCaepEventKind kind, Map<String, Object> payload) implements SsfEvent {
+public record SsfCaepEvent(
+        String eventType,
+        SsfCaepEventKind kind,
+        Map<String, Object> payload
+) implements SsfEvent {
 
     public SsfCaepEvent {
         SsfAssert.notNull(eventType, "eventType must not be null");

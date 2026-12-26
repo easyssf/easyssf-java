@@ -306,8 +306,13 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
      * @param ofTheClient whether the client got it for itself
      * @param confirmation the {@code cnf} claim, {@code null} for a bearer token
      */
-    public record AccessToken(String value, String clientId, Set<String> scopes, boolean ofTheClient,
-            Object confirmation) implements OAuth2Token, ClaimAccessor {
+    public record AccessToken(
+            String value,
+            String clientId,
+            Set<String> scopes,
+            boolean ofTheClient,
+            Object confirmation
+    ) implements OAuth2Token, ClaimAccessor {
 
         @Override
         public String getTokenValue() {

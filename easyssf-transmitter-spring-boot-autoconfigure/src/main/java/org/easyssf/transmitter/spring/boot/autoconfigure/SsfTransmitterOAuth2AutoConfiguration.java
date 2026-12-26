@@ -138,7 +138,11 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
     /**
      * What a client registration says of a receiver.
      */
-    record Resolved(String issuer, String jwkSetUri, String clientId) {
+    record Resolved(
+            String issuer,
+            String jwkSetUri,
+            String clientId
+    ) {
     }
 
     /**

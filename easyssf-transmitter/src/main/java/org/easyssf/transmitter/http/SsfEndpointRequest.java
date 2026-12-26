@@ -28,8 +28,13 @@ import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
  * {@code null} if it presented none or whatever serves HTTP does not know; for access
  * tokens that are bound to it (RFC 8705)
  */
-public record SsfEndpointRequest(String method, URI uri, Map<String, String> headers, String body,
-        X509Certificate clientCertificate) {
+public record SsfEndpointRequest(
+        String method,
+        URI uri,
+        Map<String, String> headers,
+        String body,
+        X509Certificate clientCertificate
+) {
 
     public SsfEndpointRequest {
         SsfAssert.hasText(method, "method must not be empty");

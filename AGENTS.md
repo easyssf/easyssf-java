@@ -80,7 +80,8 @@ pins a released version. Consequences for a change here:
   `conformance` tag of the conformance tests (`-Pconformance`, minutes per plan). Run them only when
   a change touches the stores, the termination of sessions or the conformance harness, and say so.
 - Spotless applies the Spring Java Format conventions (`etc/eclipse-formatter.prefs`): 4 spaces,
-  120 columns of code and 90 of javadoc, `this.` for fields, import order `java|javax|jakarta, org, com, others, static`.
+  120 columns of code and 90 of javadoc, `this.` for fields, import order `java|javax|jakarta, org, com, others, static`,
+  every component of a record on a line of its own with the closing parenthesis on the next.
   Run `spotless:apply` rather than formatting by hand.
 
 ## Code conventions

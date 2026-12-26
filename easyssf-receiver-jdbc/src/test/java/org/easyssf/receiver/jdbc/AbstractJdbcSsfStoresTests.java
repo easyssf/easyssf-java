@@ -244,7 +244,11 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void existingTablesRequireExplicitCollationChanges() {
-        record Table(String name, List<String> create, Runnable store) {
+        record Table(
+                String name,
+                List<String> create,
+                Runnable store
+        ) {
         }
         List<Table> tables = List.of(
                 new Table(JdbcSsfSchema.processedSetTable(PREFIX), JdbcSsfSchema.createProcessedSetTable(PREFIX),

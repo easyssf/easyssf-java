@@ -7,7 +7,10 @@ package org.easyssf.receiver.push;
  * @param body the JSON error document, {@code null} if the response has no body; send it
  * with the {@link #CONTENT_TYPE} and {@link #CONTENT_LANGUAGE} headers
  */
-public record SsfPushResponse(int status, String body) {
+public record SsfPushResponse(
+        int status,
+        String body
+) {
 
     /**
      * The content type of {@link #body()}.

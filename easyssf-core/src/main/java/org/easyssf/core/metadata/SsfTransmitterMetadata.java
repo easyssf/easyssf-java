@@ -15,7 +15,11 @@ import org.easyssf.core.support.SsfCollections;
  * @param jwksUri location of the transmitter's JWK Set, may be {@code null}
  * @param claims all members of the metadata document
  */
-public record SsfTransmitterMetadata(String issuer, URI jwksUri, Map<String, Object> claims) {
+public record SsfTransmitterMetadata(
+        String issuer,
+        URI jwksUri,
+        Map<String, Object> claims
+) {
 
     /**
      * The {@code spec_version} of the final SSF 1.0 specification.

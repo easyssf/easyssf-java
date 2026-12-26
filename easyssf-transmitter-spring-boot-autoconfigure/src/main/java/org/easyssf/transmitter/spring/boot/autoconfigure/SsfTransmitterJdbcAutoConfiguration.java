@@ -157,7 +157,11 @@ public final class SsfTransmitterJdbcAutoConfiguration {
      * application, or the one for the database
      * @param tablePrefix the prefix of the table names
      */
-    record SsfTransmitterDatabase(SsfJdbcOperations operations, SsfJdbcDialect dialect, String tablePrefix) {
+    record SsfTransmitterDatabase(
+            SsfJdbcOperations operations,
+            SsfJdbcDialect dialect,
+            String tablePrefix
+    ) {
     }
 
 }

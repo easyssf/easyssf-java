@@ -12,7 +12,11 @@ import org.easyssf.core.support.SsfAssert;
  * {@code null} for an acknowledgement
  * @param errorDescription a description of the error, may be {@code null}
  */
-public record SsfPendingAck(String jti, String errorCode, String errorDescription) {
+public record SsfPendingAck(
+        String jti,
+        String errorCode,
+        String errorDescription
+) {
 
     public SsfPendingAck {
         SsfAssert.notNull(jti, "jti must not be null");

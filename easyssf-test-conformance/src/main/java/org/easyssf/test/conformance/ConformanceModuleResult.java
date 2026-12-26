@@ -11,8 +11,15 @@ import tools.jackson.databind.JsonNode;
 /**
  * The outcome of a module run as the suite reports it.
  */
-public record ConformanceModuleResult(Plan plan, PlanModule module, String moduleId, String status, String result,
-        JsonNode logs, URI url) {
+public record ConformanceModuleResult(
+        Plan plan,
+        PlanModule module,
+        String moduleId,
+        String status,
+        String result,
+        JsonNode logs,
+        URI url
+) {
 
     public boolean finishedWith(String expectedResult) {
         return "FINISHED".equals(this.status) && expectedResult.equals(this.result);
