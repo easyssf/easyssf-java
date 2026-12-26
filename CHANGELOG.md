@@ -17,6 +17,10 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Breaking changes
 
+- `SsfJtiDedupStore.seenBefore` is removed. It was deprecated in 0.3.0 in favour of `claim`, which
+  tells a SET that was processed from one that is being handled: `!store.claim(eventToken).isNew()`
+  is what it returned. The library never called it; a store of your own that overrode it drops
+  the method.
 - **Existing MySQL and MariaDB installations** need a one-time migration before startup, even
   with `easyssf.receiver.jdbc.initialize-schema=always`. Run
   [`schema-mysql.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)

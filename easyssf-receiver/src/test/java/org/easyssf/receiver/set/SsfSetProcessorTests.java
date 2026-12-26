@@ -162,12 +162,12 @@ class SsfSetProcessorTests {
     @Test
     void dedupStoreEvictsOldestEntryWhenFull() {
         InMemorySsfJtiDedupStore store = new InMemorySsfJtiDedupStore(2);
-        assertThat(store.seenBefore(this.verifier.verify("jti-1"))).isFalse();
-        assertThat(store.seenBefore(this.verifier.verify("jti-2"))).isFalse();
-        assertThat(store.seenBefore(this.verifier.verify("jti-3"))).isFalse();
+        assertThat(store.claim(this.verifier.verify("jti-1")).isNew()).isTrue();
+        assertThat(store.claim(this.verifier.verify("jti-2")).isNew()).isTrue();
+        assertThat(store.claim(this.verifier.verify("jti-3")).isNew()).isTrue();
         assertThat(store.size()).isEqualTo(2);
-        assertThat(store.seenBefore(this.verifier.verify("jti-3"))).isTrue();
-        assertThat(store.seenBefore(this.verifier.verify("jti-1"))).isFalse();
+        assertThat(store.claim(this.verifier.verify("jti-3")).isNew()).isFalse();
+        assertThat(store.claim(this.verifier.verify("jti-1")).isNew()).isTrue();
     }
 
     @Test

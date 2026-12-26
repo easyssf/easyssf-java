@@ -64,7 +64,7 @@ class SsfCaepEventHandlerTests {
         assertThat(other.eventType()).isEqualTo(UNKNOWN_CAEP_EVENT);
         assertThat(other.eventTimestamp()).isEqualTo(Instant.ofEpochSecond(1615304991));
         assertThat(other.payload()).containsEntry("zone", "HQ");
-        assertThat(this.handler.contexts.get(0).subject().email()).isEqualTo("someuser@somedomain.com");
+        assertThat(this.handler.contexts.getFirst().subject().email()).isEqualTo("someuser@somedomain.com");
     }
 
     @Test
@@ -85,13 +85,13 @@ class SsfCaepEventHandlerTests {
         assertThat(processor.process(transmitter.signSet(claims))).isEqualTo(SsfSetProcessor.Outcome.HANDLED);
 
         assertThat(this.handler.calls).containsExactly("onAssuranceLevelChange");
-        SsfCaepEvent event = this.handler.events.get(0);
+        SsfCaepEvent event = this.handler.events.getFirst();
         assertThat(event.namespace()).isEqualTo("NIST-AAL");
         assertThat(event.currentLevel()).isEqualTo("nist-aal1");
         assertThat(event.previousLevel()).isEqualTo("nist-aal2");
         assertThat(event.changeDirection()).isEqualTo("decrease");
         assertThat(event.eventTimestamp()).isEqualTo(Instant.ofEpochSecond(1615304991));
-        SsfEventContext eventContext = this.handler.contexts.get(0);
+        SsfEventContext eventContext = this.handler.contexts.getFirst();
         assertThat(eventContext.subject().subject()).isEqualTo("jane.smith@example.com");
         assertThat(eventContext.eventToken().txn()).isEqualTo("8675309");
     }

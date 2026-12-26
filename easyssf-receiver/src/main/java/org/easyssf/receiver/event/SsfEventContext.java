@@ -4,20 +4,23 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.caep.SsfCaepEventKind;
 import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventTimestamps;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfGenericEvent;
 import org.easyssf.core.risc.SsfRiscEvent;
+import org.easyssf.core.risc.SsfRiscEventKind;
 import org.easyssf.core.scim.SsfScimEvent;
+import org.easyssf.core.scim.SsfScimOperation;
+import org.easyssf.core.scim.SsfScimSubject;
 import org.easyssf.core.stream.SsfStreamEvent;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
@@ -104,19 +107,40 @@ public final class SsfEventContext {
     public List<SsfEvent> events() {
         List<SsfEvent> events = this.events;
         if (events == null) {
-            Map<String, SsfEvent> typed = new HashMap<>();
-            SsfCaepEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
-            SsfRiscEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
-            SsfScimEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
-            SsfStreamEvent.in(this.eventToken).forEach((event) -> typed.put(event.eventType(), event));
-            List<SsfEvent> all = new ArrayList<>();
-            for (SsfGenericEvent event : SsfGenericEvent.in(this.eventToken)) {
-                all.add(typed.getOrDefault(event.eventType(), event));
-            }
+            // every event once, and the families one after another until one knows it:
+            // most SETs carry one event
+            List<SsfEvent> all = new ArrayList<>(this.eventToken.events().size());
+            this.eventToken.events().forEach((eventType, payload) -> all.add(typed(eventType, payload)));
             events = List.copyOf(all);
             this.events = events;
         }
         return events;
+    }
+
+    /**
+     * An event of the SET as the type of its family, or as a generic event if no family
+     * has its type.
+     */
+    @SuppressWarnings("unchecked")
+    private SsfEvent typed(String eventType, Object value) {
+        Map<String, Object> payload = (value instanceof Map<?, ?> map) ? (Map<String, Object>) map : Map.of();
+        SsfCaepEventKind caep = SsfCaepEventKind.of(eventType);
+        if (caep != null) {
+            return new SsfCaepEvent(eventType, caep, payload);
+        }
+        SsfRiscEventKind risc = SsfRiscEventKind.of(eventType);
+        if (risc != null) {
+            return new SsfRiscEvent(eventType, risc, payload);
+        }
+        SsfScimOperation scim = SsfScimOperation.of(eventType);
+        if (scim != null) {
+            return new SsfScimEvent(eventType, scim, SsfScimSubject.from(subject()), payload);
+        }
+        if (SsfEventTypes.SSF_STREAM_VERIFICATION.equals(eventType)
+                || SsfEventTypes.SSF_STREAM_UPDATED.equals(eventType)) {
+            return new SsfStreamEvent(eventType, payload);
+        }
+        return new SsfGenericEvent(eventType, payload);
     }
 
     /**

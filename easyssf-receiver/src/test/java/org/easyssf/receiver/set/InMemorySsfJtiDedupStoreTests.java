@@ -125,13 +125,6 @@ class InMemorySsfJtiDedupStoreTests {
         assertThat(small.claim(set("jti-1"))).isEqualTo(Claim.processed());
     }
 
-    @Test
-    @SuppressWarnings("deprecation")
-    void seenBeforeClaimsAndTellsWhetherTheSetWasKnown() {
-        assertThat(this.store.seenBefore(set("jti-1"))).isFalse();
-        assertThat(this.store.seenBefore(set("jti-1"))).isTrue();
-    }
-
     private static SsfEventToken set(String jti) {
         return set("https://idp.example", jti);
     }
