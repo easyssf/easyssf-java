@@ -1,5 +1,7 @@
 package org.easyssf.core.stream;
 
+import java.io.Serial;
+
 /**
  * What a receiver supplied for a stream cannot be read: a member is missing or of the
  * wrong type. A transmitter answers with {@code 400 Bad Request} (SSF 1.0, section
@@ -7,6 +9,7 @@ package org.easyssf.core.stream;
  */
 public class SsfStreamRequestException extends IllegalArgumentException {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     private final String member;

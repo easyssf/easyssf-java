@@ -22,7 +22,26 @@ public class DataSourceSsfJdbcOperations implements SsfJdbcOperations {
 
     /**
      * SQLSTATE classes of a statement the database did not understand, among them a
-     * missing table: standard class 42, and the classes some drivers use instead.
+     * missing table: standard class 42, and the classes some drivers use instead. A class
+     * is the first two characters of a SQLSTATE (ISO/IEC 9075-2, "Status codes").
+     *
+     * <p>
+     * Where to look them up: the list is the {@code BAD_SQL_GRAMMAR_CODES} of Spring's
+     * {@code org.springframework.jdbc.support.SQLStateSQLExceptionTranslator}, which
+     * names each class, and {@code S0} besides.
+     * <ul>
+     * <li>{@code 07} dynamic SQL error, {@code 21} cardinality violation, {@code 2A}
+     * syntax error in direct SQL, {@code 42} syntax error or access rule violation
+     * ({@code 42S02}: table not found): the SQL standard; the tables of SQLSTATE values
+     * in the manuals of PostgreSQL ("PostgreSQL Error Codes"), MySQL and MariaDB list
+     * them</li>
+     * <li>{@code 37} syntax error in dynamic SQL, {@code S0} ({@code S0002}: base table
+     * not found): the classes of X/Open and ODBC 2.x, which ODBC 3 mapped to {@code 42};
+     * Microsoft's "ODBC Error Codes" and "SQLSTATE Mappings" list both. SQL Server still
+     * reports {@code S0002} for a table that is not there</li>
+     * <li>{@code 65} unknown identifier: Oracle Database, see its "Database Error
+     * Messages"</li>
+     * </ul>
      */
     private static final Set<String> BAD_GRAMMAR_CLASSES = Set.of("07", "21", "2A", "37", "42", "65", "S0");
 

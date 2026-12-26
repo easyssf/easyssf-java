@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.easyssf.core.support.SsfCollections;
+import org.easyssf.core.support.SsfTypeUtil;
 
 /**
  * The subject of a SET (its {@code sub_id} claim): a simple subject identifier (RFC
@@ -91,7 +92,7 @@ public record SsfSubject(
         Map<String, SsfSubjectIdentifier> members = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : subjectId.entrySet()) {
             if (entry.getValue() instanceof Map<?, ?> member) {
-                SsfSubjectIdentifier identifier = SsfSubjectIdentifier.from(asMap(member));
+                SsfSubjectIdentifier identifier = SsfSubjectIdentifier.from(SsfTypeUtil.asMap(member));
                 if (identifier != null) {
                     members.put(entry.getKey(), identifier);
                 }
@@ -124,11 +125,6 @@ public record SsfSubject(
 
     private static boolean hasMembers(Map<String, Object> subjectId) {
         return subjectId.values().stream().anyMatch(Map.class::isInstance);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> asMap(Map<?, ?> map) {
-        return (Map<String, Object>) map;
     }
 
     /**

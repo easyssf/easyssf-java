@@ -14,6 +14,7 @@ import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
+import org.easyssf.core.support.SsfTypeUtil;
 
 /**
  * The configuration of an event stream (SSF 1.0, section 8.1.1) as a transmitter returns
@@ -73,19 +74,19 @@ public final class SsfStreamConfiguration {
      */
     public List<String> audience() {
         Object audience = this.claims.get("aud");
-        return (audience instanceof String value) ? List.of(value) : strings(audience);
+        return (audience instanceof String value) ? List.of(value) : SsfTypeUtil.strings(audience);
     }
 
     public List<String> eventsSupported() {
-        return strings(this.claims.get("events_supported"));
+        return SsfTypeUtil.strings(this.claims.get("events_supported"));
     }
 
     public List<String> eventsRequested() {
-        return strings(this.claims.get("events_requested"));
+        return SsfTypeUtil.strings(this.claims.get("events_requested"));
     }
 
     public List<String> eventsDelivered() {
-        return strings(this.claims.get("events_delivered"));
+        return SsfTypeUtil.strings(this.claims.get("events_delivered"));
     }
 
     public String description() {
@@ -204,13 +205,6 @@ public final class SsfStreamConfiguration {
         Set<String> uris = new HashSet<>();
         eventTypes.forEach((eventType) -> uris.add(SsfEventTypes.resolve(eventType)));
         return uris;
-    }
-
-    private static List<String> strings(Object value) {
-        if (value instanceof Collection<?> values) {
-            return values.stream().filter(String.class::isInstance).map(String.class::cast).toList();
-        }
-        return List.of();
     }
 
     @Override

@@ -2,8 +2,10 @@ package org.easyssf.core.subject;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.easyssf.core.support.SsfCollections;
+import org.easyssf.core.support.SsfTypeUtil;
 
 /**
  * A subject identifier (RFC 9493): a {@code format} and the members that format defines.
@@ -123,14 +125,9 @@ public record SsfSubjectIdentifier(
         }
         return identifiers.stream()
             .filter(Map.class::isInstance)
-            .map((identifier) -> from(asMap(identifier)))
-            .filter((identifier) -> identifier != null)
+            .map((identifier) -> from(SsfTypeUtil.asMap(identifier)))
+            .filter(Objects::nonNull)
             .toList();
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> asMap(Object value) {
-        return (Map<String, Object>) value;
     }
 
 }

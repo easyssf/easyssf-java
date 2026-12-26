@@ -74,7 +74,7 @@ public record SsfScimSubject(SsfSubjectIdentifier identifier) {
             return id;
         }
         List<String> segments = segments();
-        return segments.isEmpty() ? null : segments.get(segments.size() - 1);
+        return segments.isEmpty() ? null : segments.getLast();
     }
 
     /**
