@@ -15,6 +15,7 @@ import org.easyssf.core.event.SsfGenericEvent;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.risc.SsfRiscEvent;
 import org.easyssf.core.scim.SsfScimEvent;
+import org.easyssf.core.scim.SsfScimOperation;
 import org.easyssf.core.scim.SsfScimSubject;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
@@ -36,6 +37,7 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 import com.nimbusds.jwt.SignedJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * The stream management API and the poll endpoint, without HTTP.
@@ -488,6 +490,20 @@ class SsfTransmitterEndpointsTests {
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
         assertThat(call("POST", "/subjects:add", null, Map.of("stream_id", stream.streamId(), "subject", Map.of()))
             .status()).isEqualTo(400);
+    }
+
+    @Test
+    void scimEventWithoutAScimSubjectIsRefusedWithAReason() {
+        // what a relay reads from a SET whose sub_id is not a scim identifier
+        SsfScimEvent event = new SsfScimEvent(SsfEventTypes.SCIM_PROV_DEACTIVATE,
+                SsfScimOperation.of(SsfEventTypes.SCIM_PROV_DEACTIVATE), null, Map.of());
+        assertThatIllegalArgumentException().isThrownBy(() -> this.transmitter.publish(event))
+            .withMessageContaining("publish(event, subject)");
+        assertThatIllegalArgumentException().isThrownBy(() -> this.transmitter.publish(event, "key-1"))
+            .withMessageContaining("publish(event, subject)");
+        // and with the subject it is published
+        createPollStream();
+        assertThat(this.transmitter.publish(event, USER)).hasSize(1);
     }
 
 }

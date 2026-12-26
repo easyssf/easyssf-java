@@ -250,9 +250,7 @@ public class SsfTransmitter implements AutoCloseable {
      * @see #publish(String, SsfSubject, Map)
      */
     public List<String> publish(SsfScimEvent event) {
-        SsfAssert.notNull(event, "event must not be null");
-        SsfAssert.notNull(event.subject(), "the event must have a subject");
-        return publish(event.eventType(), SsfSubject.from(event.subject().claims()), event.payload());
+        return publish(event.eventType(), subjectOf(event), event.payload());
     }
 
     /**
@@ -299,9 +297,24 @@ public class SsfTransmitter implements AutoCloseable {
      * @see #publish(SsfEvent, SsfSubject, String)
      */
     public List<String> publish(SsfScimEvent event, String idempotencyKey) {
+        return publish(event.eventType(), subjectOf(event), event.payload(), idempotencyKey);
+    }
+
+    /**
+     * The subject a SCIM event is published about: its SCIM subject. An event has none
+     * when the SET it was read from named its subject in another format than
+     * {@code scim}, an opaque identifier or an email address for example; such an event
+     * is published with {@link #publish(SsfEvent, SsfSubject)}, which is told the
+     * subject.
+     */
+    private static SsfSubject subjectOf(SsfScimEvent event) {
         SsfAssert.notNull(event, "event must not be null");
-        SsfAssert.notNull(event.subject(), "the event must have a subject");
-        return publish(event.eventType(), SsfSubject.from(event.subject().claims()), event.payload(), idempotencyKey);
+        SsfAssert.isTrue(event.subject() != null && event.subject().claims() != null,
+                "the SCIM event has no SCIM subject: publish it with publish(event, subject)");
+        SsfSubject subject = SsfSubject.from(event.subject().claims());
+        SsfAssert.isTrue(subject != null && !subject.isEmpty(),
+                "the SCIM subject of the event is empty: publish it with publish(event, subject)");
+        return subject;
     }
 
     /**
