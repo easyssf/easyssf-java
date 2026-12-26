@@ -113,11 +113,14 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfStreamStore`, in memory | Streams with their status, when they were created and changed, and attributes of the application, by issuer | keep streams in a database |
 | `SsfStreamSubjectStore`, in memory | Which stream follows or leaves out which subject, asked from the subject | keep thousands of registrations in a database, or at the user as an identity provider does |
 | `SsfStreamEventFilter`, accepts all | Whether an event about a subject is one for a stream at all | say which receiver may learn of which subject |
+| `SsfSubjectMapper`, the subject as it is (`stream`) | The subject a receiver is told for a subject of the application, and back for the subjects it adds and removes | give every receiver identifiers of its own, see [Subjects as a receiver knows them](#subjects-as-a-receiver-knows-them) |
+| `SsfEventMapper`, the payload as it is (`stream`) | The payload of an event for a receiver; both mappers get an `SsfEventMappingContext` | map subjects inside the payload, leave members out for a receiver |
 | `SsfOutboxStore`, in memory (`outbox`) | The SETs that wait for delivery and what became of them: attempts, next attempt, last error, by issuer and stream | keep them in a database, as a transactional outbox |
 | `SsfOutboxDrainer`, `SsfOutboxSettings`, `SsfOutboxBackoff` | Claims what is due, has it delivered, records the result; gives up and tidies | change attempts, backoff, retention, batch size |
-| `SsfOutboxLock`, for one process | Keeps the drainers of several nodes from claiming at the same instant | a lock of the database or the cluster |
+| `SsfTransmitterLock`, for one process (`lock`) | Keeps the drainers of several nodes from claiming at the same instant, and two nodes from changing the streams of a transmitter at the same instant | a lock of the database or the cluster |
 | `SsfOutboxListener`, none | Is told what was delivered, tried again, put off and given up | an alarm for dead letters |
-| `SsfTransmitterMetrics`, none; `MicrometerSsfTransmitterMetrics` (`metrics`) | Is told which streams got an event and which did not, of pushes and their duration, polls, verification events and SETs that were given up; the Micrometer one adds a gauge of the outbox | record in another way |
+| `SsfTransmitterThreads`, virtual threads (`thread`) | Where the threads come from that the transmitter starts: the timers and ticks of the outbox, its deliveries, the check for streams that went quiet; a method for each | name them, use platform threads, take them from a factory of the container |
+| `SsfTransmitterMetrics`, none; `MicrometerSsfTransmitterMetrics` (`metrics`) | Is told which streams got an event and which did not, of pushes and their duration, polls, verification events and refused verification requests, and SETs that were given up; the Micrometer one adds a gauge of the outbox | record in another way |
 | `SsfPushDeliveryHandler` (`delivery.push`) | Pushes an entry of the outbox to where its stream points now | |
 | `SsfSetPusher`, `JdkSsfSetPusher` (`delivery.push`) | One RFC 8935 request | use another HTTP client, trust other certificates |
 | `SsfReceiverAuthenticator`, fixed token, `anyOf` for several, `forIssuer` for the receivers of one tenant | Tells which receiver is calling which transmitter and what it may do there (`SsfReceiverAccess`), from the request: method, URL, headers, client certificate | validate OAuth 2.0 access tokens, also ones bound to a certificate or a key |
@@ -146,6 +149,7 @@ An `SsfReceiverRegistration` limits and describes one receiver of one transmitte
 | `audience` | The `aud` of its SETs. |
 | `access` | The most it may do, whatever its credentials allow. |
 | `profile` | The version of the protocol it speaks, see below. |
+| `minVerificationInterval` | How long it has to wait between two verification requests, where that differs from the transmitter's; `Duration.ZERO` for no limit. |
 | `attributes` | What the application keeps with it; the transmitter does not look at it. |
 
 ```java
@@ -231,12 +235,12 @@ long entries may wait and are kept. A polled SET nobody fetched is given up afte
 
 - **A database.** An `SsfOutboxStore` on a database keeps the SETs across restarts, and, with
   `enqueue` taking part in the transaction of the application, queues an event if and only if what
-  caused it was stored. Several nodes then drain one outbox: one at a time under an `SsfOutboxLock`
+  caused it was stored. Several nodes then drain one outbox: one at a time under an `SsfTransmitterLock`
   they share, or all at once with `SsfOutboxSettings.parallel`, each claiming the oldest due SET
   of streams that have nothing under way.
   `SsfOutboxStoreContract` in the tests is what a store has to pass.
-  [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) is that store, for PostgreSQL, MySQL
-  and MariaDB.
+  [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) is that store, for PostgreSQL, MySQL,
+  MariaDB, Oracle Database and Microsoft SQL Server.
 - **A message broker.** A log such as Kafka cannot be an outbox store, which needs entries that
   are found and changed one by one. It replaces the delivery instead: an `SsfSetDelivery` that
   produces each SET to a topic with the receiver as its key, and consumers that push with an
@@ -245,6 +249,131 @@ long entries may wait and are kept. A polled SET nobody fetched is given up afte
   `SsfSetDelivery.routing(push, poll)` keeps the outbox for polled streams.
 - **Change data capture.** `SsfOutboxSetDelivery.builder(...).pushDrainerEnabled(false)` writes the
   entries and pushes nothing; something else reads the table and carries them on.
+
+## Streams of a receiver
+
+A receiver has one stream. A transmitter may give a receiver several (SSF 1.0, section 8.1.1.1),
+and with `streamPerDeliveryMethod(true)` in its settings this one gives it two: one that is pushed
+to and one it polls. What has to arrive at once is pushed; the rest is fetched at the pace of the
+receiver.
+
+The two streams deliver different event types. Each stream gets a SET of its own for an event,
+with a `jti` of its own, so an event type that both delivered would reach the receiver twice and
+its de-duplication by `jti` would not notice. A second stream with the delivery method of the
+first, or with an event type the first delivers, is answered with 409, and so is an update that
+would make a stream one of the two. Everything else is per stream as before: status, subjects,
+verification, and what waits in the outbox.
+
+An event type can move from one stream to the other. The receiver updates the stream that is to
+deliver it from now on and names the type in its `events_requested`; the transmitter takes it out
+of the `events_delivered` of the other stream in the same step, so that the type is never
+delivered by both and never by neither. `events_requested` of the other stream stays what the
+receiver asked for, as SSF 1.0, section 8.1.1 keeps the two apart. A type both streams asked for
+from the start stays with the stream that had it; a type a stream gives up, or that a deleted
+stream delivered, goes to the other stream if that one asked for it. SETs of the type that wait in
+the outbox are delivered the way they were queued: what waits to be polled is still polled.
+
+Creating, changing and deleting a stream, and changing its status, happen under the
+`SsfTransmitterLock` of the transmitter, one at a time per issuer. With the lock of
+[`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) that holds across nodes: two nodes that
+are asked for a stream of one receiver at the same instant create one, and the other request is
+answered with 409.
+
+A receiver may ask for a verification of a stream once in `minVerificationInterval`, a minute by
+default, which the stream configuration tells it as `min_verification_interval`. A request that
+comes sooner is answered with 429 and `Retry-After` (SSF 1.0, sections 8.1.1 and 8.1.4.2). A
+verification the application sends by itself is not counted. `Duration.ZERO` takes the limit
+away, and the registration of a receiver may give it an interval of its own.
+
+### Receivers that went quiet
+
+With `inactivityTimeout` in the settings a stream tells its receiver how long it may stay away
+(`inactivity_timeout`, SSF 1.0, section 8.1.1), and the transmitter acts when it does: it pauses
+the stream, which is the default, disables or deletes it (`inactivityAction`). Activity is a
+request of the receiver for the stream: a poll, or a call to the stream management API, which is
+what a receiver of a pushed stream has. A receiver whose stream was paused or disabled is told
+with a stream updated event, and enables the stream again itself; there is no event for a deleted
+stream.
+
+When a receiver was last seen is kept at the stream (`SsfStreamMetadata.lastActivityAt`), written
+at most once in a tenth of the timeout, so that a receiver that polls every second does not make
+the store write every second. A stream therefore expires up to a tenth of the timeout late.
+Every node looks for quiet streams by itself, every tenth of the timeout and once a minute at
+least; `streamAdministrationService().expireInactiveStreams()` does it on demand. Without a
+timeout, which is the default, nothing is noted and nothing expires.
+
+## Subjects as a receiver knows them
+
+The application publishes an event about a subject as it knows it. An `SsfSubjectMapper` says
+what that subject is for the receiver of a stream, for every SET:
+
+```java
+SsfSubjectMapper pairwise = new SsfSubjectMapper() {
+    public Map<String, Object> toReceiver(SsfEventMappingContext context, SsfSubject subject) {
+        String client = context.clientId().orElse(context.receiver());
+        return Map.of("format", "iss_sub", "iss", issuer, "sub", pairwiseId(client, subject));
+    }
+
+    public Map<String, Object> fromReceiver(SsfEventMappingContext context, Map<String, Object> subject) {
+        return localSubject(context.clientId().orElse(context.receiver()), subject);   // null: not one of its own
+    }
+};
+SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer).subjectMapper(pairwise).build();
+```
+
+That is the place for pairwise subject identifiers (OpenID Connect Core 1.0, section 8.1), for a
+receiver that knows users by email address while the application knows them by id, and for
+leaving a member of a complex subject out. `toReceiver` that returns nothing means the receiver
+gets no SET for the event. `fromReceiver` is the way back for the subjects a receiver adds to and
+removes from its stream (SSF 1.0, section 8.1.3): they are stored as the application knows them,
+which is how they are matched with what it publishes; a subject it does not map is answered with
+404. The default hands every subject on as it is.
+
+The `SsfEventMappingContext` says for whom: the stream, the name of the receiver, its
+registration with the attributes the application keeps there, and the event type. An identity
+provider that gives its clients pairwise identifiers takes `clientId()`, the OAuth 2.0 client the
+receiver is, and computes the identifier as it does for the ID tokens of that client. The
+receiver then finds in its SETs the `sub` it knows from signing in.
+
+The mapper is asked for the subject of the SET. What the payload of an event says besides is the
+`SsfEventMapper`'s, which gets the same context and maps a subject in the payload with
+`context.toReceiver(...)`, so that it comes out as the identifier the receiver finds in `sub_id`:
+
+```java
+SsfEventMapper actor = (context, payload) -> {
+    if (!(payload.get("actor") instanceof Map<?, ?> named)) {
+        return payload;
+    }
+    Map<String, Object> mapped = new LinkedHashMap<>(payload);
+    mapped.put("actor", context.toReceiver(SsfSubject.from(named)));
+    return mapped;
+};
+SsfTransmitter.builder(settings, signer).subjectMapper(pairwise).eventMapper(actor).build();
+```
+
+Which members of which event name a subject only the application knows: the SCIM events carry
+attributes of a resource in `data` (RFC 9967), and events of the application may carry anything.
+So nothing in a payload is mapped unless an event mapper does it. A mapper returns another map
+and leaves the one it was given alone, as every stream gets the same; `null` means no SET for
+that receiver. The events about a stream itself, verification and stream updated, are not mapped.
+
+## Publishing an event more than once
+
+`publish(event, subject)` makes a new SET every time. What publishes may run twice: a handler
+that is called again, a job that is repeated, an application that passes on the events it
+receives. `publish(event, subject, idempotencyKey)` takes a key that names what happened:
+
+```java
+transmitter.publish(event, subject, eventContext.idempotencyKey());   // passing on a SET that was received
+transmitter.publish(event, subject, "logout-" + sessionId);
+```
+
+The SET of a stream gets a `jti` made of the key, the event type and the stream, so the same event
+is the same SET every time. The outbox takes it once for as long as it keeps the entry, an hour
+after delivery by default (`deliveredRetention`). A receiver that is handed it again after that
+is handed a SET it had before, which a transmitter may do (RFC 8935, section 2) and a receiver
+tells by the `jti`. The same holds for an `SsfSetDelivery` that is no outbox. A stream that is created between the two calls gets the SET with the second.
+The `jti` is a hash and tells nothing of the key.
 
 ## Administering streams
 
@@ -280,11 +409,15 @@ in which several instances get the same keys, and change them together.
 
 ## Limits
 
-- **One stream per receiver.** A second `POST` is answered with 409.
+- **One stream per receiver**, a second `POST` is answered with 409; or, with
+  `SsfTransmitterSettings.streamPerDeliveryMethod`, one stream that is pushed to and one that is
+  polled, see [Streams of a receiver](#streams-of-a-receiver). Not more than that.
+- **Poll requests are answered at once.** `returnImmediately: false` does not make the
+  transmitter hold a request until there is something to fetch, which RFC 8936, section 2.2
+  allows.
 - **Everything is in memory** unless the builder is given other stores: streams and undelivered
   SETs are gone with the process, and an event is not tied to the transaction that caused it.
-  [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) has the stores for a database, but for
-  the receiver registrations.
+  [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) has the stores for a database.
 - **A failed push is tried again by the clock, not by the order.** A SET that failed waits for
   its backoff while later SETs of the same stream are pushed, so SETs may arrive out of order
   after a failure. SSF gives no order to rely on; receivers go by `toe` and `iat`.
@@ -313,7 +446,6 @@ in which several instances get the same keys, and change them together.
   fits the event type and, for CAEP, one in `email` or `iss_sub` format if its receivers follow
   the interoperability profile.
 - The `verified` member of an add-subject request is ignored.
-- No `stream-updated` event: the transmitter never changes the status of a stream by itself.
 
 ## Tests
 
@@ -326,6 +458,8 @@ in which several instances get the same keys, and change them together.
   `NimbusSsfSetVerifier` of the receiver.
 - `SsfTransmitterEndpointsTests`, `SsfPushDeliveryTests`: the protocol without HTTP.
 - `SsfTransmitterMetricsTests`: what is counted and timed.
+- `SsfStreamRulesTests`: how often a receiver may ask for a verification, and the streams a
+  receiver may have.
 - `SsfStreamAdministrationTests`: what the application does with streams, and the stream updated
   event. `SsfSetSignerRotationTests`: a SET is verified with the key it names after the key
   changed. `SsfPackageDependencyTests`: the packages depend on each other one way.

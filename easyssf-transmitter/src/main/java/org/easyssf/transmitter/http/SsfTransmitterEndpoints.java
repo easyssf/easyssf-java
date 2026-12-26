@@ -229,7 +229,15 @@ public class SsfTransmitterEndpoints {
             return error(400, "invalid_request", ex.getMessage());
         }
         catch (SsfTransmitterException ex) {
-            return error(ex.getReason().status(), ex.getReason().name().toLowerCase(Locale.ROOT), ex.getMessage());
+            SsfEndpointResponse response = error(ex.getReason().status(),
+                    ex.getReason().name().toLowerCase(Locale.ROOT), ex.getMessage());
+            if (ex.getRetryAfter() == null) {
+                return response;
+            }
+            // RFC 9110, section 10.2.3: whole seconds, and not sooner than it is true
+            Map<String, String> headers = new LinkedHashMap<>(response.headers());
+            headers.put("Retry-After", String.valueOf(Math.max(1, ex.getRetryAfter().plusMillis(999).toSeconds())));
+            return new SsfEndpointResponse(response.status(), headers, response.body());
         }
     }
 

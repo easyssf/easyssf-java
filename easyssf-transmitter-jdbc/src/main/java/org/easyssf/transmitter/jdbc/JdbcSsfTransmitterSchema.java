@@ -55,8 +55,8 @@ public final class JdbcSsfTransmitterSchema {
         return validPrefix(tablePrefix) + "OUTBOX";
     }
 
-    public static String outboxLockTable(String tablePrefix) {
-        return validPrefix(tablePrefix) + "OUTBOX_LOCK";
+    public static String lockTable(String tablePrefix) {
+        return validPrefix(tablePrefix) + "LOCK";
     }
 
     public static String streamTable(String tablePrefix) {

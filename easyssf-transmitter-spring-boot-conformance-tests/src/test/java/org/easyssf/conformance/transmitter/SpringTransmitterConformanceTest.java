@@ -117,8 +117,8 @@ abstract class SpringTransmitterConformanceTest extends AbstractTransmitterConfo
         // a transmitter without streams for every module: the tables are created anew
         try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
                 postgres.getPassword()); Statement statement = connection.createStatement()) {
-            for (String table : List.of("EASYSSF_OUTBOX", "EASYSSF_OUTBOX_LOCK", "EASYSSF_STREAM",
-                    "EASYSSF_STREAM_SUBJECT", "EASYSSF_RECEIVER")) {
+            for (String table : List.of("EASYSSF_OUTBOX", "EASYSSF_LOCK", "EASYSSF_STREAM", "EASYSSF_STREAM_SUBJECT",
+                    "EASYSSF_RECEIVER")) {
                 statement.execute("DROP TABLE IF EXISTS " + table);
             }
         }

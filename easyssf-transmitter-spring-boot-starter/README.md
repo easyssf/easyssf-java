@@ -91,6 +91,11 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.receivers.<name>.audience` | the name | The `aud` of the SETs for the receiver. |
 | `easyssf.transmitter.receivers.<name>.access` | `manage` | The most the receiver may do: `manage` everything, or `read`, see [What a receiver may do](#what-a-receiver-may-do). |
 | `easyssf.transmitter.receivers.<name>.profile` | `ssf-1-0` | The version of the protocol the receiver speaks. |
+| `easyssf.transmitter.receivers.<name>.min-verification-interval` | the one of the transmitter | How long this receiver has to wait between two verification requests. `0` for no limit. |
+| `easyssf.transmitter.min-verification-interval` | `60s` | How long a receiver has to wait between two verification requests for a stream; a request that comes sooner is answered with 429. `0` for no limit. |
+| `easyssf.transmitter.stream-per-delivery-method` | `false` | Whether a receiver may have a stream that is pushed to and a stream it polls, with different event types, rather than one stream. |
+| `easyssf.transmitter.inactivity-timeout` | | How long a receiver may stay away from its stream: no poll and no call to the stream management API. Published as `inactivity_timeout` (SSF 1.0, section 8.1.1). Without it streams do not expire. |
+| `easyssf.transmitter.inactivity-action` | `pause` | What becomes of a stream whose receiver stayed away for that long: `pause`, `disable` or `delete`. See [Receivers that went quiet](../easyssf-transmitter/README.md#receivers-that-went-quiet). |
 | `easyssf.transmitter.signing.jwk-location` | a key generated at startup | The private signing key as a JWK in a JSON file, RSA or EC. |
 | `easyssf.transmitter.signing.jwk-set-location` | | Several keys as a JWK Set in a JSON file, in place of `jwk-location`: the first private key signs, all keys are published. See [Changing the signing key](#changing-the-signing-key). |
 | `easyssf.transmitter.endpoints.enabled` | `true` | Whether the application serves the endpoints with Spring MVC. |
@@ -176,7 +181,7 @@ deleted there; it cannot authenticate any more, as its token was in the configur
 | `easyssf.transmitter.push` (timer) | push requests and how long receivers took | `receiver`, `outcome`: `delivered`, `refused`, `deferred`, `retry`, `orphaned` |
 | `easyssf.transmitter.dead.letters` | SETs that were given up | `receiver`, `delivery`, `cause`: `attempts_exhausted`, `handler`, `orphaned`, `pending_max_age` |
 | `easyssf.transmitter.poll.requests`, `.poll.served`, `.poll.acknowledged`, `.poll.rejected` | poll requests and the SETs they fetched, acknowledged and reported an error for | `receiver` |
-| `easyssf.transmitter.verifications` | verification events | `receiver` |
+| `easyssf.transmitter.verifications` | verification events, and verification requests that came too soon | `receiver`, `outcome`: `sent`, `rate_limited` |
 | `easyssf.transmitter.outbox.entries` (gauge) | entries of the outbox right now | `delivery`, `status`: `pending`, `held`, `delivered`, `dead_letter` |
 
 `transmitter` is the issuer and `receiver` the name of the receiver, so the number of series grows
@@ -384,8 +389,10 @@ Every part is a bean, and a bean of the same type in the application replaces it
 | `SsfSetSigner` | the key of `signing.jwk-location`, or the one of the authorization server | sign in a KMS or HSM |
 | `SsfReceiverAuthenticator` | the tokens of `receivers.*`, the clients of the authorization server the application is, the clients of other authorization servers, and every `SsfReceiverAuthenticatorContribution` | authenticate receivers in a way of its own |
 | `SsfStreamStore`, `SsfStreamSubjectStore`, `SsfOutboxStore` | in the database if the application has a `JdbcTemplate`, else in memory | keep them elsewhere |
-| `SsfOutboxLock` | a row in the database, with the JDBC stores | another lock the instances share |
-| `SsfJdbcDialect` | chosen by the name of the database | other SQL for the insert that ignores a duplicate |
+| `SsfTransmitterLock` | a row in the database, with the JDBC stores | another lock the instances share, for delivering in turns and for changing streams |
+| `SsfJdbcDialect` | chosen by the name of the database | other SQL for the insert that ignores a duplicate and for the claim that passes over locked rows; it also hands out the statements below |
+| `SsfTransmitterJdbcStatements` | what the dialect hands out | change single statements of the stores, see [The statements by name](../easyssf-transmitter-jdbc/README.md#the-statements-by-name) |
+| `SsfTransmitterThreads` | virtual threads | say where the threads of the transmitter come from: its outbox timers, ticks and deliveries, and the check for streams that went quiet |
 | `SsfTransmitterMetrics` | Micrometer, if there is a `MeterRegistry` | record in another way |
 | `SsfSetPusher` | the HTTP client of the JDK | trust other certificates, use another client |
 | `SsfSetDelivery` | the outbox, pushed from with retries and a backoff | deliver through a message broker |
@@ -394,6 +401,8 @@ Every part is a bean, and a bean of the same type in the application replaces it
 | `SsfPollService` | answers at once from the outbox | hold poll requests, count what is fetched |
 | `SseTransmitterMetadataProvider` | derived from the metadata of SSF 1.0 | publish other legacy metadata |
 | `SsfTransmitterMetadataProvider`, `SsfSetFactory`, `SsfStreamEventFilter` | the ones of the library | publish other endpoints, change the claims of a SET, say which receiver may learn of which subject |
+| `SsfSubjectMapper` | hands every subject on as it is | give every receiver identifiers of its own (pairwise subject identifiers), see [Subjects as a receiver knows them](../easyssf-transmitter/README.md#subjects-as-a-receiver-knows-them) |
+| `SsfEventMapper` | hands every payload on as it is | map subjects inside the payload of an event with the same mapper, leave members out for a receiver |
 | `SsfTransmitterCustomizer` | none | set what has no bean: a listener for verification requests, the executor of the pushes |
 | `SsfTransmitters` | every `SsfTransmitter` bean | |
 | `SsfTransmitterEndpoints`, `SsfTransmitterMvcEndpoints` | | |
@@ -436,6 +445,14 @@ No path and no security rule is added per tenant: a request is one for a transmi
 is below the issuer of one that is known at that moment.
 [`example-multi-tenant-transmitter`](../easyssf-transmitter-spring-boot-examples#several-tenants)
 shows tenants that are added and removed while the application runs.
+
+## In an application that is a receiver as well
+
+The starter stands next to [`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter):
+an application that hears from its identity provider under `easyssf.receiver` and tells the
+services behind it under `easyssf.transmitter`. The two share no property, bean or path; an
+`SsfEventHandler` of the application publishes what it wants to pass on. See
+[`example-relay`](../easyssf-transmitter-spring-boot-examples/README.md#receiver-and-transmitter-in-one).
 
 ## What is not there yet
 

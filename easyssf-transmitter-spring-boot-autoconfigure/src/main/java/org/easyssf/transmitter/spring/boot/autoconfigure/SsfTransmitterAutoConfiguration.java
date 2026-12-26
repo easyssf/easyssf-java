@@ -20,12 +20,12 @@ import org.easyssf.transmitter.delivery.poll.SsfPollService;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
-import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
@@ -42,9 +42,12 @@ import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.transaction.SsfAfterCommitExecutor;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
+import org.easyssf.transmitter.stream.SsfEventMapper;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
+import org.easyssf.transmitter.stream.SsfSubjectMapper;
+import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -184,6 +187,7 @@ public final class SsfTransmitterAutoConfiguration {
         if (receiver.getProfile() != null) {
             registration.profile(receiver.getProfile());
         }
+        registration.minVerificationInterval(receiver.getMinVerificationInterval());
         try {
             registration.pushEndpointPatterns(receiver.getPushEndpointUrls());
         }
@@ -326,6 +330,10 @@ public final class SsfTransmitterAutoConfiguration {
             .defaultSubjects(properties.getDefaultSubjects().value())
             .authorizationSchemes(properties.getAuthorizationSchemes())
             .maxPollEvents(properties.getMaxPollEvents())
+            .minVerificationInterval(properties.getMinVerificationInterval())
+            .streamPerDeliveryMethod(properties.isStreamPerDeliveryMethod())
+            .inactivityTimeout(properties.getInactivityTimeout())
+            .inactivityAction(properties.getInactivityAction())
             .build();
     }
 
@@ -398,9 +406,10 @@ public final class SsfTransmitterAutoConfiguration {
             ObjectProvider<SseTransmitterMetadataProvider> sseMetadataProvider,
             ObjectProvider<SsfPollService> pollService, ObjectProvider<SsfSetFactory> setFactory,
             ObjectProvider<SsfStreamEventFilter> eventFilter, ObjectProvider<SsfSetDelivery> delivery,
-            ObjectProvider<SsfOutboxListener> outboxListeners, ObjectProvider<SsfOutboxLock> outboxLock,
-            ObjectProvider<SsfTransmitterMetrics> metrics, SsfTransmitterProperties properties,
-            ObjectProvider<SsfTransmitterCustomizer> customizers) {
+            ObjectProvider<SsfOutboxListener> outboxListeners, ObjectProvider<SsfTransmitterLock> lock,
+            ObjectProvider<SsfTransmitterMetrics> metrics, ObjectProvider<SsfSubjectMapper> subjectMapper,
+            ObjectProvider<SsfEventMapper> eventMapper, ObjectProvider<SsfTransmitterThreads> threads,
+            SsfTransmitterProperties properties, ObjectProvider<SsfTransmitterCustomizer> customizers) {
         SsfTransmitter.Builder builder = SsfTransmitter.builder(settings, signer)
             .streamStore(streamStore)
             .subjectStore(subjectStore)
@@ -413,8 +422,11 @@ public final class SsfTransmitterAutoConfiguration {
         setFactory.ifAvailable(builder::setFactory);
         eventFilter.ifAvailable(builder::eventFilter);
         delivery.ifAvailable(builder::delivery);
-        outboxLock.ifAvailable(builder::outboxLock);
+        lock.ifAvailable(builder::lock);
         metrics.ifAvailable(builder::metrics);
+        subjectMapper.ifAvailable(builder::subjectMapper);
+        eventMapper.ifAvailable(builder::eventMapper);
+        threads.ifAvailable(builder::threads);
         if (ClassUtils.isPresent("org.springframework.transaction.support.TransactionSynchronizationManager",
                 SsfTransmitterAutoConfiguration.class.getClassLoader())) {
             // a SET published in a transaction is pushed when the transaction committed
@@ -439,7 +451,7 @@ public final class SsfTransmitterAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(SsfTransmitterResolver.class)
-    SsfTransmitters ssfTransmitters(ObjectProvider<SsfTransmitter> transmitters) {
+    SsfTransmitters ssfTransmitterRegistry(ObjectProvider<SsfTransmitter> transmitters) {
         SsfTransmitters registry = new SsfTransmitters();
         transmitters.orderedStream().forEach(registry::register);
         return registry;

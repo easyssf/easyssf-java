@@ -3,7 +3,10 @@ package org.easyssf.transmitter.spring.boot.transaction;
 import java.util.concurrent.Executor;
 
 import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import static org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive;
+import static org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive;
+import static org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization;
 
 /**
  * Runs a task when the transaction of the calling thread has committed, and at once if
@@ -18,17 +21,24 @@ public class SsfAfterCommitExecutor implements Executor {
 
     @Override
     public void execute(Runnable task) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()
-                && TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    task.run();
-                }
-            });
+        if (isSynchronizationActive() && isActualTransactionActive()) {
+            registerSynchronization(new SsfTransactionSynchronization(task));
             return;
         }
         task.run();
     }
 
+    private static class SsfTransactionSynchronization implements TransactionSynchronization {
+
+        private final Runnable task;
+
+        public SsfTransactionSynchronization(Runnable task) {
+            this.task = task;
+        }
+
+        @Override
+        public void afterCommit() {
+            task.run();
+        }
+    }
 }

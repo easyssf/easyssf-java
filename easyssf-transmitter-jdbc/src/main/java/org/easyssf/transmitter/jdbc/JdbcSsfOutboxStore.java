@@ -44,28 +44,17 @@ import org.slf4j.LoggerFactory;
  * <p>
  * Claiming reads the due entries and takes them one by one. What keeps two drainers from
  * reading at the same instant, and with that an owner with one of them, is the
- * {@link JdbcSsfOutboxLock lock} they share.
+ * {@link JdbcSsfTransmitterLock lock} they share.
  */
 public class JdbcSsfOutboxStore implements SsfOutboxStore {
 
     /** how many characters of an error are kept; the column has room for 2048 bytes */
     private static final int MAX_ERROR_LENGTH = 500;
 
-    private static final List<String> COLUMNS = List.of("ID", "KIND", "ISSUER_KEY", "ISSUER", "OWNER_KEY", "OWNER_NAME",
-            "CONTAINER", "DEDUP_KEY", "CORRELATION_ID", "ENTRY_TYPE", "STATUS", "PAYLOAD", "METADATA", "ATTEMPTS",
-            "NEXT_ATTEMPT_AT", "LAST_ERROR", "CREATED_AT", "DELIVERED_AT", "CLAIM_TOKEN", "CLAIMED_UNTIL");
-
-    private static final String SELECT = "SELECT ID, KIND, ISSUER, OWNER_NAME, CONTAINER, CORRELATION_ID, ENTRY_TYPE,"
-            + " STATUS, PAYLOAD, METADATA, ATTEMPTS, NEXT_ATTEMPT_AT, LAST_ERROR, CREATED_AT, DELIVERED_AT,"
-            + " CLAIM_TOKEN, CLAIMED_UNTIL FROM ";
-
-    private static final String QUEUED = "('PENDING', 'HELD')";
-
-    private static final String TERMINAL = "('DELIVERED', 'DEAD_LETTER')";
-
-    private static final String UNCLAIMED = "CLAIM_TOKEN = NULL, CLAIMED_UNTIL = NULL";
-
     private static final Logger logger = LoggerFactory.getLogger(JdbcSsfOutboxStore.class);
+
+    /** how often a statement is run that the database ended to break a deadlock */
+    private static final int DEADLOCK_ATTEMPTS = 5;
 
     private static final SecureRandom random = new SecureRandom();
 
@@ -74,9 +63,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
 
     private final SsfJdbcOperations jdbc;
 
-    private final SsfJdbcDialect dialect;
-
-    private final String table;
+    private final SsfTransmitterJdbcStatements sql;
 
     private final InstantSource clock;
 
@@ -84,8 +71,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
      * On the table with the default name, with the dialect of the database.
      */
     public JdbcSsfOutboxStore(SsfJdbcOperations jdbc) {
-        this(jdbc, SsfJdbcDialect.of(jdbc.databaseProductName()), JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX,
-                InstantSource.system());
+        this(jdbc, SsfTransmitterJdbcStatements.of(jdbc), InstantSource.system());
     }
 
     /**
@@ -95,12 +81,20 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
      * @param clock tells the time, for a test that lets it pass
      */
     public JdbcSsfOutboxStore(SsfJdbcOperations jdbc, SsfJdbcDialect dialect, String tablePrefix, InstantSource clock) {
+        this(jdbc, statements(dialect, tablePrefix), clock);
+    }
+
+    /**
+     * @param jdbc runs the SQL
+     * @param statements the SQL, for an installation with statements of its own
+     * @param clock tells the time, for a test that lets it pass
+     */
+    public JdbcSsfOutboxStore(SsfJdbcOperations jdbc, SsfTransmitterJdbcStatements statements, InstantSource clock) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
-        SsfAssert.notNull(dialect, "dialect must not be null");
+        SsfAssert.notNull(statements, "statements must not be null");
         SsfAssert.notNull(clock, "clock must not be null");
         this.jdbc = jdbc;
-        this.dialect = dialect;
-        this.table = JdbcSsfTransmitterSchema.outboxTable(tablePrefix);
+        this.sql = statements;
         this.clock = clock;
     }
 
@@ -123,11 +117,11 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
                 : now;
         int inserted;
         try {
-            inserted = this.jdbc.update(
-                    this.dialect.insertIgnoringDuplicates(this.table, COLUMNS, List.of("DEDUP_KEY")), id, entry.kind(),
-                    SsfJdbcKeys.of(entry.issuer()), entry.issuer(), ownerKey(entry.ownedBy()), entry.owner(),
-                    entry.container(), dedupKey, entry.correlationId(), entry.type(), entry.status().name(),
-                    entry.payload(), entry.metadata(), 0, nextAttemptAt, null, now, null, null, null);
+            // not retried: in a transaction of the caller a deadlock ends the transaction
+            inserted = this.jdbc.update(this.sql.outboxInsert(), id, entry.kind(), SsfJdbcKeys.of(entry.issuer()),
+                    entry.issuer(), ownerKey(entry.ownedBy()), entry.owner(), entry.container(), dedupKey,
+                    entry.correlationId(), entry.type(), entry.status().name(), entry.payload(), entry.metadata(), 0,
+                    nextAttemptAt, null, now, null, null, null);
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             inserted = 0;
@@ -139,12 +133,11 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
 
     @Override
     public Optional<SsfOutboxEntry> find(String id) {
-        return first(this.jdbc.query(SELECT + this.table + " WHERE ID = ?", JdbcSsfOutboxStore::entry, id));
+        return first(this.jdbc.query(this.sql.outboxSelectById(), JdbcSsfOutboxStore::entry, id));
     }
 
     private Optional<SsfOutboxEntry> findByDedupKey(String dedupKey) {
-        return first(
-                this.jdbc.query(SELECT + this.table + " WHERE DEDUP_KEY = ?", JdbcSsfOutboxStore::entry, dedupKey));
+        return first(this.jdbc.query(this.sql.outboxSelectByDedupKey(), JdbcSsfOutboxStore::entry, dedupKey));
     }
 
     @Override
@@ -155,22 +148,17 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         }
         long now = now();
         // the owners another tick delivers to right now
-        Set<String> busy = new HashSet<>(this.jdbc.query(
-                "SELECT DISTINCT OWNER_KEY FROM " + this.table
-                        + " WHERE KIND = ? AND CLAIM_TOKEN IS NOT NULL AND CLAIM_TOKEN <> ? AND CLAIMED_UNTIL > ?",
-                (row) -> row.getString(1), claim.kind(), claim.token(), now));
+        Set<String> busy = new HashSet<>(this.jdbc.query(this.sql.outboxSelectBusyOwners(), (row) -> row.getString(1),
+                claim.kind(), claim.token(), now));
         List<Object> args = new ArrayList<>(List.of(claim.kind(), now, now));
-        String due = " WHERE KIND = ? AND STATUS = 'PENDING' AND NEXT_ATTEMPT_AT <= ?"
-                + " AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)";
         if (claim.issuer() != null) {
-            due += " AND ISSUER_KEY = ?";
             args.add(SsfJdbcKeys.of(claim.issuer()));
         }
         // more than the batch only where rows are passed over: for owners that are
         // busy, and to give every owner its share
         int rows = (busy.isEmpty() && claim.perOwnerLimit() == 0) ? claim.limit() : Math.max(claim.limit() * 20, 1000);
         Map<String, List<SsfOutboxEntry>> owners = new LinkedHashMap<>();
-        for (SsfOutboxEntry entry : this.jdbc.query(SELECT + this.table + due + " ORDER BY CREATED_AT, ID", rows,
+        for (SsfOutboxEntry entry : this.jdbc.query(this.sql.outboxSelectDue(claim.issuer() != null), rows,
                 JdbcSsfOutboxStore::entry, args.toArray())) {
             String owner = ownerKey(entry.ownedBy());
             if (!busy.contains(owner)) {
@@ -181,10 +169,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         List<SsfOutboxEntry> claimed = new ArrayList<>();
         for (SsfOutboxEntry entry : choose(owners, claim.limit(), claim.perOwnerLimit())) {
             // taken only if it still is as it was read: another node may have been faster
-            if (this.jdbc.update(
-                    "UPDATE " + this.table + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID = ?"
-                            + " AND STATUS = 'PENDING' AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)",
-                    claim.token(), until, entry.id(), now) == 1) {
+            if (update(this.sql.outboxClaim(), claim.token(), until, entry.id(), now) == 1) {
                 claimed.add(entry.toBuilder().claim(claim.token(), Instant.ofEpochMilli(until)).build());
             }
         }
@@ -201,29 +186,15 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         long now = now();
         long until = now + claim.lease().toMillis();
         List<Object> args = new ArrayList<>(List.of(claim.kind(), now, now));
-        StringBuilder candidates = new StringBuilder("SELECT o.ID FROM " + this.table + " o WHERE o.KIND = ?"
-                + " AND o.STATUS = 'PENDING' AND o.NEXT_ATTEMPT_AT <= ?"
-                + " AND (o.CLAIM_TOKEN IS NULL OR o.CLAIMED_UNTIL <= ?)");
-        if (claim.issuer() != null) {
-            candidates.append(" AND o.ISSUER_KEY = ?");
+        boolean forIssuer = claim.issuer() != null;
+        if (forIssuer) {
             args.add(SsfJdbcKeys.of(claim.issuer()));
         }
-        if (!claim.excludedOwners().isEmpty()) {
-            candidates.append(" AND o.OWNER_KEY NOT IN (")
-                .append(String.join(", ", claim.excludedOwners().stream().map((owner) -> "?").toList()))
-                .append(")");
-            claim.excludedOwners().forEach((owner) -> args.add(ownerKey(owner)));
-        }
-        // nothing of an owner that has an entry under way, and of the others the oldest
-        // due entry only: no older one that is due as well
-        candidates.append(" AND NOT EXISTS (SELECT 1 FROM " + this.table + " b WHERE b.KIND = o.KIND"
-                + " AND b.OWNER_KEY = o.OWNER_KEY AND b.STATUS = 'PENDING' AND ((b.CLAIM_TOKEN IS NOT NULL"
-                + " AND b.CLAIMED_UNTIL > ?) OR (b.NEXT_ATTEMPT_AT <= ? AND (b.CREATED_AT < o.CREATED_AT"
-                + " OR (b.CREATED_AT = o.CREATED_AT AND b.ID < o.ID))))) ORDER BY o.CREATED_AT, o.ID");
+        claim.excludedOwners().forEach((owner) -> args.add(ownerKey(owner)));
         args.add(now);
         args.add(now);
 
-        String statement = this.dialect.claimSkippingLocked(this.table, candidates.toString(), claim.limit());
+        String statement = this.sql.outboxClaimHeads(forIssuer, claim.excludedOwners().size(), claim.limit());
         if (statement != null) {
             List<Object> all = new ArrayList<>(List.of(claim.token(), until));
             all.addAll(args);
@@ -244,18 +215,13 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             }
             // the entries of this claim, not what the tick may still hold of an earlier
             // one: those have another end of their lease, or are settled by now
-            return this.jdbc.query(
-                    SELECT + this.table + " WHERE KIND = ? AND CLAIM_TOKEN = ? AND CLAIMED_UNTIL = ?"
-                            + " AND STATUS = 'PENDING' ORDER BY CREATED_AT, ID",
-                    JdbcSsfOutboxStore::entry, claim.kind(), claim.token(), until);
+            return this.jdbc.query(this.sql.outboxSelectClaimedBy(), JdbcSsfOutboxStore::entry, claim.kind(),
+                    claim.token(), until);
         }
         List<SsfOutboxEntry> claimed = new ArrayList<>();
-        for (String id : this.jdbc.query(candidates.toString(), claim.limit(), (row) -> row.getString(1),
-                args.toArray())) {
-            if (this.jdbc.update(
-                    "UPDATE " + this.table + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID = ?"
-                            + " AND STATUS = 'PENDING' AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)",
-                    claim.token(), until, id, now) == 1) {
+        for (String id : this.jdbc.query(this.sql.outboxSelectHeads(forIssuer, claim.excludedOwners().size()),
+                claim.limit(), (row) -> row.getString(1), args.toArray())) {
+            if (update(this.sql.outboxClaim(), claim.token(), until, id, now) == 1) {
                 find(id).ifPresent(claimed::add);
             }
         }
@@ -290,45 +256,40 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
 
     @Override
     public Optional<SsfOutboxEntry> findClaimed(String id, String token) {
-        return first(this.jdbc.query(SELECT + this.table + " WHERE ID = ? AND CLAIM_TOKEN = ? AND STATUS = 'PENDING'",
-                JdbcSsfOutboxStore::entry, id, token));
+        return first(this.jdbc.query(this.sql.outboxSelectClaimed(), JdbcSsfOutboxStore::entry, id, token));
     }
 
     @Override
     public Optional<SsfOutboxEntry> markDelivered(String id, String token) {
-        return settle(id, token, "STATUS = 'DELIVERED', ATTEMPTS = ATTEMPTS + 1, DELIVERED_AT = ?, LAST_ERROR = NULL",
-                now());
+        return settle(id, token, this.sql.outboxMarkDelivered(), now());
     }
 
     @Override
     public Optional<SsfOutboxEntry> recordFailure(String id, String token, Instant nextAttemptAt, String error) {
         SsfAssert.notNull(nextAttemptAt, "nextAttemptAt must not be null");
-        return settle(id, token, "ATTEMPTS = ATTEMPTS + 1, NEXT_ATTEMPT_AT = ?, LAST_ERROR = ?",
-                nextAttemptAt.toEpochMilli(), truncate(error));
+        return settle(id, token, this.sql.outboxRecordFailure(), nextAttemptAt.toEpochMilli(), truncate(error));
     }
 
     @Override
     public Optional<SsfOutboxEntry> defer(String id, String token, Instant notBefore, String reason) {
         SsfAssert.notNull(notBefore, "notBefore must not be null");
-        return settle(id, token, "NEXT_ATTEMPT_AT = ?, LAST_ERROR = ?", notBefore.toEpochMilli(), truncate(reason));
+        return settle(id, token, this.sql.outboxDefer(), notBefore.toEpochMilli(), truncate(reason));
     }
 
     @Override
     public Optional<SsfOutboxEntry> markDeadLetter(String id, String token, String error, boolean attempted) {
-        return settle(id, token, "STATUS = 'DEAD_LETTER', ATTEMPTS = ATTEMPTS + ?, LAST_ERROR = ?", attempted ? 1 : 0,
-                truncate(error));
+        return settle(id, token, this.sql.outboxMarkDeadLetter(), attempted ? 1 : 0, truncate(error));
     }
 
     /**
      * Settles an entry if it is still pending and held by the tick: a lease that ran out
      * does not matter as long as nobody else took the entry.
      */
-    private Optional<SsfOutboxEntry> settle(String id, String token, String changes, Object... values) {
+    private Optional<SsfOutboxEntry> settle(String id, String token, String statement, Object... values) {
         List<Object> args = new ArrayList<>(List.of(values));
         args.add(id);
         args.add(token);
-        int settled = this.jdbc.update("UPDATE " + this.table + " SET " + changes + ", " + UNCLAIMED
-                + " WHERE ID = ? AND CLAIM_TOKEN = ? AND STATUS = 'PENDING'", args.toArray());
+        int settled = update(statement, args.toArray());
         return (settled == 1) ? find(id) : Optional.empty();
     }
 
@@ -337,31 +298,24 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         SsfAssert.notNull(ids, "ids must not be null");
         int released = 0;
         for (String id : ids) {
-            released += this.jdbc
-                .update("UPDATE " + this.table + " SET " + UNCLAIMED + " WHERE ID = ? AND CLAIM_TOKEN = ?", id, token);
+            released += this.jdbc.update(this.sql.outboxReleaseClaim(), id, token);
         }
         return released;
     }
 
     @Override
     public int hold(SsfOutboxOwner owner) {
-        return this.jdbc.update("UPDATE " + this.table + " SET STATUS = 'HELD', " + UNCLAIMED
-                + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'PENDING'", owner.kind(), ownerKey(owner));
+        return update(this.sql.outboxHold(), owner.kind(), ownerKey(owner));
     }
 
     @Override
     public int release(SsfOutboxOwner owner) {
-        return this.jdbc.update(
-                "UPDATE " + this.table + " SET STATUS = 'PENDING', NEXT_ATTEMPT_AT = ?"
-                        + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'HELD'",
-                now(), owner.kind(), ownerKey(owner));
+        return update(this.sql.outboxRelease(), now(), owner.kind(), ownerKey(owner));
     }
 
     @Override
     public int discardQueued(SsfOutboxOwner owner) {
-        return this.jdbc.update(
-                "DELETE FROM " + this.table + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS IN " + QUEUED, owner.kind(),
-                ownerKey(owner));
+        return update(this.sql.outboxDiscardQueued(), owner.kind(), ownerKey(owner));
     }
 
     @Override
@@ -371,10 +325,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         if (owner.kind().equals(kind)) {
             return 0;
         }
-        return this.jdbc.update(
-                "UPDATE " + this.table + " SET KIND = ?, " + UNCLAIMED
-                        + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS IN " + QUEUED,
-                kind, owner.kind(), ownerKey(owner));
+        return update(this.sql.outboxChangeKind(), kind, owner.kind(), ownerKey(owner));
     }
 
     @Override
@@ -383,10 +334,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         if (limit <= 0) {
             return List.of();
         }
-        return this.jdbc.query(
-                SELECT + this.table
-                        + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'PENDING' ORDER BY CREATED_AT, ID",
-                limit, JdbcSsfOutboxStore::entry, owner.kind(), ownerKey(owner));
+        return this.jdbc.query(this.sql.outboxSelectPending(), limit, JdbcSsfOutboxStore::entry, owner.kind(),
+                ownerKey(owner));
     }
 
     @Override
@@ -394,8 +343,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         SsfAssert.notNull(owner, "owner must not be null");
         SsfAssert.notNull(status, "status must not be null");
         return this.jdbc
-            .query("SELECT COUNT(*) FROM " + this.table + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = ?",
-                    (row) -> row.getLong(1), owner.kind(), ownerKey(owner), status.name())
+            .query(this.sql.outboxCount(), (row) -> row.getLong(1), owner.kind(), ownerKey(owner), status.name())
             .get(0);
     }
 
@@ -410,10 +358,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         for (String correlationId : correlationIds) {
             // by the key of this owner: an identifier of another owner's entry finds
             // nothing
-            if (this.jdbc.update(
-                    "UPDATE " + this.table + " SET STATUS = 'DELIVERED', DELIVERED_AT = ?, LAST_ERROR = NULL, "
-                            + UNCLAIMED + " WHERE DEDUP_KEY = ? AND KIND = ? AND STATUS = 'PENDING'",
-                    now, dedupKey(owner, correlationId), owner.kind()) == 1) {
+            if (update(this.sql.outboxAcknowledge(), now, dedupKey(owner, correlationId), owner.kind()) == 1) {
                 acknowledged.add(correlationId);
             }
         }
@@ -428,10 +373,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             return rejected;
         }
         reasons.forEach((correlationId, reason) -> {
-            if (this.jdbc.update(
-                    "UPDATE " + this.table + " SET STATUS = 'DEAD_LETTER', LAST_ERROR = ?, " + UNCLAIMED
-                            + " WHERE DEDUP_KEY = ? AND KIND = ? AND STATUS = 'PENDING'",
-                    truncate(reason), dedupKey(owner, correlationId), owner.kind()) == 1) {
+            if (update(this.sql.outboxReject(), truncate(reason), dedupKey(owner, correlationId), owner.kind()) == 1) {
                 rejected.add(correlationId);
             }
         });
@@ -447,19 +389,14 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             return List.of();
         }
         long now = now();
-        String old = " AND STATUS IN " + QUEUED + " AND CREATED_AT < ? AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)";
         List<Object> args = new ArrayList<>(List.of(kind, createdBefore.toEpochMilli(), now));
-        String issuerIs = "";
         if (issuer != null) {
-            issuerIs = " AND ISSUER_KEY = ?";
             args.add(SsfJdbcKeys.of(issuer));
         }
         List<SsfOutboxEntry> expired = new ArrayList<>();
-        for (String id : this.jdbc.query(
-                "SELECT ID FROM " + this.table + " WHERE KIND = ?" + old + issuerIs + " ORDER BY CREATED_AT, ID", limit,
-                (row) -> row.getString(1), args.toArray())) {
-            if (this.jdbc.update("UPDATE " + this.table + " SET STATUS = 'DEAD_LETTER', LAST_ERROR = ?, " + UNCLAIMED
-                    + " WHERE ID = ?" + old, truncate(reason), id, createdBefore.toEpochMilli(), now) == 1) {
+        for (String id : this.jdbc.query(this.sql.outboxSelectExpired(issuer != null), limit, (row) -> row.getString(1),
+                args.toArray())) {
+            if (update(this.sql.outboxExpire(), truncate(reason), id, createdBefore.toEpochMilli(), now) == 1) {
                 find(id).ifPresent(expired::add);
             }
         }
@@ -472,16 +409,11 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         SsfAssert.isTrue(status != null && SsfOutboxStatus.TERMINAL.contains(status),
                 "only DELIVERED and DEAD_LETTER entries are purged");
         SsfAssert.notNull(before, "before must not be null");
-        String since = (status == SsfOutboxStatus.DELIVERED) ? "DELIVERED_AT" : "CREATED_AT";
         List<Object> args = new ArrayList<>(List.of(kind, status.name(), before.toEpochMilli()));
-        String issuerIs = "";
         if (issuer != null) {
-            issuerIs = " AND ISSUER_KEY = ?";
             args.add(SsfJdbcKeys.of(issuer));
         }
-        return this.jdbc.update(
-                "DELETE FROM " + this.table + " WHERE KIND = ? AND STATUS = ? AND " + since + " < ?" + issuerIs,
-                args.toArray());
+        return update(this.sql.outboxPurge(status == SsfOutboxStatus.DELIVERED, issuer != null), args.toArray());
     }
 
     @Override
@@ -491,10 +423,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         long now = now();
         int requeued = 0;
         for (String id : ids) {
-            requeued += this.jdbc.update("UPDATE " + this.table
-                    + " SET STATUS = 'PENDING', ATTEMPTS = 0, CREATED_AT = ?, NEXT_ATTEMPT_AT = ?,"
-                    + " DELIVERED_AT = NULL, LAST_ERROR = NULL, " + UNCLAIMED + " WHERE ID = ? AND KIND = ?"
-                    + " AND STATUS IN " + TERMINAL, now, now, id, kind);
+            requeued += update(this.sql.outboxRequeue(), now, now, id, kind);
         }
         return requeued;
     }
@@ -507,14 +436,11 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
             return List.of();
         }
         List<Object> args = new ArrayList<>(List.of(kind, status.name()));
-        String issuerIs = "";
         if (issuer != null) {
-            issuerIs = " AND ISSUER_KEY = ?";
             args.add(SsfJdbcKeys.of(issuer));
         }
-        return this.jdbc.query(
-                SELECT + this.table + " WHERE KIND = ? AND STATUS = ?" + issuerIs + " ORDER BY CREATED_AT, ID", limit,
-                JdbcSsfOutboxStore::entry, args.toArray());
+        return this.jdbc.query(this.sql.outboxSelectByStatus(issuer != null), limit, JdbcSsfOutboxStore::entry,
+                args.toArray());
     }
 
     @Override
@@ -523,7 +449,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         SsfAssert.notNull(ids, "ids must not be null");
         int deleted = 0;
         for (String id : ids) {
-            deleted += this.jdbc.update("DELETE FROM " + this.table + " WHERE ID = ? AND KIND = ?", id, kind);
+            deleted += update(this.sql.outboxDelete(), id, kind);
         }
         return deleted;
     }
@@ -532,17 +458,60 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     public Map<SsfOutboxStatus, Long> countByStatus(String kind, String issuer) {
         SsfAssert.hasText(kind, "kind must not be empty");
         List<Object> args = new ArrayList<>(List.of(kind));
-        String issuerIs = "";
         if (issuer != null) {
-            issuerIs = " AND ISSUER_KEY = ?";
             args.add(SsfJdbcKeys.of(issuer));
         }
         Map<SsfOutboxStatus, Long> counts = new EnumMap<>(SsfOutboxStatus.class);
         this.jdbc
-            .query("SELECT STATUS, COUNT(*) FROM " + this.table + " WHERE KIND = ?" + issuerIs + " GROUP BY STATUS",
+            .query(this.sql.outboxCountByStatus(issuer != null),
                     (row) -> Map.entry(SsfOutboxStatus.valueOf(row.getString(1)), row.getLong(2)), args.toArray())
             .forEach((count) -> counts.put(count.getKey(), count.getValue()));
         return counts;
+    }
+
+    /**
+     * Runs a statement of the store, again if the database ended it to break a deadlock:
+     * it undid that one statement, and running it again is what it asks for. Statements
+     * of several drainers can wait for each other where a database locks the rows a
+     * statement reads.
+     */
+    private int update(String sql, Object... args) {
+        for (int attempt = 1;; attempt++) {
+            try {
+                return this.jdbc.update(sql, args);
+            }
+            catch (SsfJdbcDuplicateKeyException ex) {
+                throw ex;
+            }
+            catch (SsfJdbcException ex) {
+                if (attempt >= DEADLOCK_ATTEMPTS || !isDeadlock(ex)) {
+                    throw ex;
+                }
+                logger.debug("A statement of the outbox was ended to break a deadlock, running it again");
+                try {
+                    Thread.sleep(10L * attempt + random.nextInt(20));
+                }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                }
+            }
+        }
+    }
+
+    /**
+     * SQLSTATE class 40 is a transaction that was rolled back, 40001 because of a
+     * deadlock or a serialization failure (ISO/IEC 9075, MySQL, MariaDB, PostgreSQL, SQL
+     * Server); Oracle reports ORA-00060 under 61000.
+     */
+    static boolean isDeadlock(SsfJdbcException ex) {
+        String state = ex.getSqlState();
+        if (state != null) {
+            return state.startsWith("40") || state.equals("61000");
+        }
+        // an implementation of the operations that does not pass the state on
+        String message = String.valueOf(ex.getMessage()).toLowerCase(java.util.Locale.ROOT);
+        return message.contains("deadlock");
     }
 
     private static String ownerKey(SsfOutboxOwner owner) {
@@ -603,6 +572,11 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     private static Instant instant(ResultSet row, String column) throws SQLException {
         long millis = row.getLong(column);
         return row.wasNull() ? null : Instant.ofEpochMilli(millis);
+    }
+
+    private static SsfTransmitterJdbcStatements statements(SsfJdbcDialect dialect, String tablePrefix) {
+        SsfAssert.notNull(dialect, "dialect must not be null");
+        return dialect.statements(tablePrefix);
     }
 
 }

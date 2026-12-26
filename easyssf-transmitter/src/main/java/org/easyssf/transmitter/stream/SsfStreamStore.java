@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.stream;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -53,5 +54,20 @@ public interface SsfStreamStore {
      * @return whether that transmitter had such a stream
      */
     boolean delete(String issuer, String streamId);
+
+    /**
+     * Notes that the receiver of a stream was seen, and nothing else about the stream: a
+     * receiver that polls is seen often, and noting it must not undo a change that is
+     * made at the same moment. This default reads the stream and saves it; a store on a
+     * database writes the one value.
+     * @param issuer the issuer of the transmitter the stream belongs to
+     * @param streamId the identifier of the stream
+     * @param at when the receiver was seen
+     * @see SsfStreamMetadata#lastActivityAt()
+     */
+    default void touch(String issuer, String streamId, Instant at) {
+        find(issuer, streamId)
+            .ifPresent((stream) -> save(stream.toBuilder().metadata(stream.metadata().withLastActivityAt(at)).build()));
+    }
 
 }

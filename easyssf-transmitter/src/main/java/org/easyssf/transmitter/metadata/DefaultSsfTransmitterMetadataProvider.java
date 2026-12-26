@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfVersion;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
@@ -25,7 +26,7 @@ public class DefaultSsfTransmitterMetadataProvider implements SsfTransmitterMeta
     public SsfTransmitterMetadata getMetadata(SsfTransmitterSettings settings) {
         String issuer = settings.issuer();
         Map<String, Object> claims = new LinkedHashMap<>();
-        claims.put("spec_version", SsfTransmitterMetadata.SPEC_VERSION_1_0);
+        claims.put("spec_version", SsfVersion.SSF_1_0.value());
         claims.put("issuer", issuer);
         claims.put("jwks_uri", issuer + SsfTransmitterEndpointPaths.JWKS_PATH);
         claims.put("delivery_methods_supported",

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.SsfVersion;
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfGenericEvent;
@@ -254,7 +255,7 @@ class SsfTransmitterEndpointsTests {
         Map<String, Object> claims = json(response);
         SsfTransmitterMetadata metadata = new SsfTransmitterMetadata((String) claims.get("issuer"), null, claims);
         assertThat(metadata.issuer()).isEqualTo(ISSUER);
-        assertThat(metadata.specVersion()).isEqualTo(SsfTransmitterMetadata.SPEC_VERSION_1_0);
+        assertThat(metadata.version()).isEqualTo(SsfVersion.SSF_1_0);
         assertThat(metadata.deliveryMethodsSupported()).containsExactly(SsfDeliveryMethod.PUSH.uri(),
                 SsfDeliveryMethod.POLL.uri());
         assertThat(metadata.configurationEndpoint()).hasToString(ISSUER + "/streams");

@@ -6,14 +6,15 @@ import javax.sql.DataSource;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
-import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfReceiverRegistrationStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamSubjectStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfTransmitterLock;
 import org.easyssf.transmitter.jdbc.JdbcSsfTransmitterSchema;
 import org.easyssf.transmitter.jdbc.SsfJdbcDialect;
-import org.easyssf.transmitter.outbox.SsfOutboxLock;
+import org.easyssf.transmitter.jdbc.SsfTransmitterJdbcStatements;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
@@ -64,7 +65,8 @@ public final class SsfTransmitterJdbcAutoConfiguration {
      */
     @Bean
     SsfTransmitterDatabase ssfTransmitterDatabase(JdbcOperations jdbc, ObjectProvider<DataSource> dataSource,
-            ObjectProvider<SsfJdbcDialect> dialect, SsfTransmitterProperties properties) {
+            ObjectProvider<SsfJdbcDialect> dialect, ObjectProvider<SsfTransmitterJdbcStatements> statements,
+            SsfTransmitterProperties properties) {
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         String tablePrefix = properties.getJdbc().getTablePrefix();
         if (createTables(properties, dataSource)) {
@@ -75,8 +77,7 @@ public final class SsfTransmitterJdbcAutoConfiguration {
         }
         else {
             for (String table : List.of(JdbcSsfTransmitterSchema.outboxTable(tablePrefix),
-                    JdbcSsfTransmitterSchema.outboxLockTable(tablePrefix),
-                    JdbcSsfTransmitterSchema.streamTable(tablePrefix),
+                    JdbcSsfTransmitterSchema.lockTable(tablePrefix), JdbcSsfTransmitterSchema.streamTable(tablePrefix),
                     JdbcSsfTransmitterSchema.streamSubjectTable(tablePrefix),
                     JdbcSsfTransmitterSchema.receiverTable(tablePrefix))) {
                 if (!operations.tableExists(table)) {
@@ -90,27 +91,28 @@ public final class SsfTransmitterJdbcAutoConfiguration {
             }
         }
         logger.info("Streams and undelivered SETs of the SSF transmitter are kept in the tables " + tablePrefix + "*");
-        return new SsfTransmitterDatabase(operations,
-                dialect.getIfAvailable(() -> SsfJdbcDialect.of(operations.databaseProductName())), tablePrefix);
+        SsfJdbcDialect sql = dialect.getIfAvailable(() -> SsfJdbcDialect.of(operations.databaseProductName()));
+        // the statements of the application, or the ones its dialect hands out
+        return new SsfTransmitterDatabase(operations, sql, tablePrefix,
+                statements.getIfAvailable(() -> sql.statements(tablePrefix)));
     }
 
     @Bean
     @ConditionalOnMissingBean(SsfStreamStore.class)
     JdbcSsfStreamStore jdbcSsfStreamStore(SsfTransmitterDatabase database) {
-        return new JdbcSsfStreamStore(database.operations(), database.dialect(), database.tablePrefix());
+        return new JdbcSsfStreamStore(database.operations(), database.statements());
     }
 
     @Bean
     @ConditionalOnMissingBean(SsfStreamSubjectStore.class)
     JdbcSsfStreamSubjectStore jdbcSsfStreamSubjectStore(SsfTransmitterDatabase database) {
-        return new JdbcSsfStreamSubjectStore(database.operations(), database.dialect(), database.tablePrefix());
+        return new JdbcSsfStreamSubjectStore(database.operations(), database.statements());
     }
 
     @Bean
     @ConditionalOnMissingBean(SsfOutboxStore.class)
     JdbcSsfOutboxStore jdbcSsfOutboxStore(SsfTransmitterDatabase database) {
-        return new JdbcSsfOutboxStore(database.operations(), database.dialect(), database.tablePrefix(),
-                java.time.InstantSource.system());
+        return new JdbcSsfOutboxStore(database.operations(), database.statements(), java.time.InstantSource.system());
     }
 
     /**
@@ -122,7 +124,7 @@ public final class SsfTransmitterJdbcAutoConfiguration {
     JdbcSsfReceiverRegistrationStore jdbcSsfReceiverRegistrationStore(SsfTransmitterDatabase database,
             SsfTransmitterProperties properties, ObjectProvider<SsfTransmitterSettings> settings) {
         JdbcSsfReceiverRegistrationStore store = new JdbcSsfReceiverRegistrationStore(database.operations(),
-                database.dialect(), database.tablePrefix());
+                database.statements());
         SsfTransmitterAutoConfiguration.registerConfigured(store, properties, settings);
         return store;
     }
@@ -132,9 +134,9 @@ public final class SsfTransmitterJdbcAutoConfiguration {
      * claims what is due.
      */
     @Bean
-    @ConditionalOnMissingBean(SsfOutboxLock.class)
-    JdbcSsfOutboxLock jdbcSsfOutboxLock(SsfTransmitterDatabase database) {
-        return new JdbcSsfOutboxLock(database.operations(), database.dialect(), database.tablePrefix(),
+    @ConditionalOnMissingBean(SsfTransmitterLock.class)
+    JdbcSsfTransmitterLock jdbcSsfTransmitterLock(SsfTransmitterDatabase database) {
+        return new JdbcSsfTransmitterLock(database.operations(), database.statements(),
                 java.time.InstantSource.system());
     }
 
@@ -156,11 +158,14 @@ public final class SsfTransmitterJdbcAutoConfiguration {
      * @param dialect the SQL of the database: the {@link SsfJdbcDialect} bean of the
      * application, or the one for the database
      * @param tablePrefix the prefix of the table names
+     * @param statements the SQL of the stores: a bean of the application, or what the
+     * dialect hands out
      */
     record SsfTransmitterDatabase(
             SsfJdbcOperations operations,
             SsfJdbcDialect dialect,
-            String tablePrefix
+            String tablePrefix,
+            SsfTransmitterJdbcStatements statements
     ) {
     }
 

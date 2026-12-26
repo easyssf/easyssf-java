@@ -61,8 +61,8 @@ import io.micrometer.core.instrument.Timer;
  * </tr>
  * <tr>
  * <td>{@code easyssf.transmitter.verifications}</td>
- * <td>verification events</td>
- * <td>{@code receiver}</td>
+ * <td>verification events, and requests for one that were refused</td>
+ * <td>{@code receiver}, {@code outcome}</td>
  * </tr>
  * <tr>
  * <td>{@code easyssf.transmitter.outbox.entries} (gauge)</td>
@@ -208,10 +208,20 @@ public class MicrometerSsfTransmitterMetrics implements SsfTransmitterMetrics {
 
     @Override
     public void verificationRequested(String issuer, String receiver) {
+        verification(issuer, receiver, "sent");
+    }
+
+    @Override
+    public void verificationRefused(String issuer, String receiver) {
+        verification(issuer, receiver, "rate_limited");
+    }
+
+    private void verification(String issuer, String receiver, String outcome) {
         Counter.builder(PREFIX + "verifications")
-            .description("Verification events of the SSF transmitter")
+            .description("Verification events of the SSF transmitter, and requests for one that it refused")
             .tag("transmitter", transmitter(issuer))
             .tag("receiver", tag(receiver))
+            .tag("outcome", outcome)
             .register(this.registry)
             .increment();
     }

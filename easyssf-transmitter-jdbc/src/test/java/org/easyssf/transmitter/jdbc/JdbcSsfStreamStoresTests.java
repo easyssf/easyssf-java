@@ -118,6 +118,27 @@ class JdbcSsfStreamStoresTests {
     }
 
     @Test
+    void receiverBeingSeenIsNotedApartFromWhatElseChangesAStream() {
+        SsfEventStream stream = stream(ISSUER, "s1", "alice");
+        this.streams.save(stream);
+        // not seen yet: counted from when the stream was created
+        assertThat(this.streams.find(ISSUER, "s1").orElseThrow().metadata().lastActivityAt())
+            .isEqualTo(Instant.parse("2026-01-01T12:00:00Z"));
+
+        Instant seen = Instant.parse("2026-03-01T08:30:00Z");
+        this.streams.touch(ISSUER, "s1", seen);
+        this.streams.touch(OTHER_ISSUER, "s1", seen.plusSeconds(60));
+        this.streams.touch(ISSUER, "unknown", seen);
+        assertThat(this.streams.find(ISSUER, "s1").orElseThrow().metadata().lastActivityAt()).isEqualTo(seen);
+
+        // a change of the stream by somebody who read it before does not take that back
+        this.streams.save(stream.toBuilder().status(SsfStreamStatus.PAUSED, "maintenance").build());
+        SsfEventStream read = this.streams.find(ISSUER, "s1").orElseThrow();
+        assertThat(read.isEnabled()).isFalse();
+        assertThat(read.metadata().lastActivityAt()).isEqualTo(seen);
+    }
+
+    @Test
     void streamWithoutAStatusIsEnabled() {
         this.streams.save(stream(ISSUER, "s1", "alice"));
         SsfEventStream read = this.streams.find(ISSUER, "s1").orElseThrow();
@@ -227,6 +248,7 @@ class JdbcSsfStreamStoresTests {
                     .access(SsfReceiverAccess.READ)
                     .pushEndpointPatterns("https://acme.example/ssf/*")
                     .profile(SsfProfile.SSE_CAEP)
+                    .minVerificationInterval(java.time.Duration.ofMinutes(5))
                     .attributes(Map.of("tenant", "acme", "limits", Map.of("streams", 1)))
                     .build());
         receivers.save(ISSUER, SsfReceiverRegistration.builder("plain").build());
@@ -242,6 +264,7 @@ class JdbcSsfStreamStoresTests {
         assertThat(read.access()).isEqualTo(SsfReceiverAccess.READ);
         assertThat(read.pushEndpointPatterns()).containsExactly("https://acme.example/ssf/*");
         assertThat(read.profile()).isEqualTo(SsfProfile.SSE_CAEP);
+        assertThat(read.minVerificationInterval()).contains(java.time.Duration.ofMinutes(5));
         assertThat(read.attributes().get("tenant")).isEqualTo("acme");
         assertThat(receivers.findByClientId(ISSUER, "acme-client").orElseThrow().name()).isEqualTo("acme");
         assertThat(receivers.findByClientId(ISSUER, "ACME-CLIENT")).isEmpty();
@@ -251,6 +274,7 @@ class JdbcSsfStreamStoresTests {
         assertThat(plain.clientId()).isEmpty();
         assertThat(plain.events()).isEmpty();
         assertThat(plain.deliveryMethods()).isEmpty();
+        assertThat(plain.minVerificationInterval()).isEmpty();
         assertThat(plain.access()).isEqualTo(SsfReceiverRegistration.builder("x").build().access());
         assertThat(receivers.findAll(ISSUER)).extracting(SsfReceiverRegistration::name)
             .containsExactly("acme", "plain");
@@ -294,8 +318,8 @@ class JdbcSsfStreamStoresTests {
     void tablesAreCreatedOnceAndUnderThePrefixOfTheApplication() {
         // the default ones are there already
         assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "EASYSSF_")).isEmpty();
-        assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "APP_")).containsExactly("APP_OUTBOX",
-                "APP_OUTBOX_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER");
+        assertThat(JdbcSsfTransmitterSchema.createTables(this.jdbc, "APP_")).containsExactly("APP_OUTBOX", "APP_LOCK",
+                "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER");
         JdbcSsfStreamStore own = new JdbcSsfStreamStore(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
                 "APP_");
         own.save(stream(ISSUER, "s1", "alice"));
@@ -306,11 +330,10 @@ class JdbcSsfStreamStoresTests {
     @Test
     void dialectIsChosenByTheNameOfTheDatabase() {
         assertThat(SsfJdbcDialect.of("PostgreSQL")).isSameAs(SsfJdbcDialect.POSTGRESQL);
-        assertThat(SsfJdbcDialect.of("MySQL")).isSameAs(SsfJdbcDialect.MYSQL);
-        assertThat(SsfJdbcDialect.of("MariaDB")).isSameAs(SsfJdbcDialect.MYSQL);
-        // not INSERT IGNORE, which stores a value that does not fit cut off
-        assertThat(SsfJdbcDialect.MYSQL.insertIgnoringDuplicates("T", List.of("A", "B"), List.of("A")))
-            .isEqualTo("INSERT INTO T (A, B) VALUES (?, ?)");
+        // neither INSERT IGNORE, which stores a value that does not fit cut off, nor the
+        // claim in one statement, which deadlocks on InnoDB
+        assertThat(SsfJdbcDialect.of("MySQL")).isSameAs(SsfJdbcDialect.STANDARD);
+        assertThat(SsfJdbcDialect.of("MariaDB")).isSameAs(SsfJdbcDialect.STANDARD);
         assertThat(SsfJdbcDialect.STANDARD.claimSkippingLocked("T", "SELECT o.ID FROM T o", 5)).isNull();
         assertThat(SsfJdbcDialect.POSTGRESQL.claimSkippingLocked("T", "SELECT o.ID FROM T o", 5)).isEqualTo(
                 "UPDATE T SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN (SELECT o.ID FROM T o LIMIT 5 FOR UPDATE OF o SKIP LOCKED)");

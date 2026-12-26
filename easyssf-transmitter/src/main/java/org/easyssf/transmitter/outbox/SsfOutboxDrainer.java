@@ -21,7 +21,9 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
+import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,8 +37,8 @@ import org.slf4j.LoggerFactory;
  * <ol>
  * <li><b>Claim.</b> Up to {@link SsfOutboxSettings#batchSize()} due entries get the token
  * of the tick and are its for {@link SsfOutboxSettings#claimLease()}. Nothing stays
- * locked after that. The {@link SsfOutboxLock lock} is held around the tick so that two
- * drainers do not claim at the same instant.</li>
+ * locked after that. The {@link SsfTransmitterLock lock} is held around the tick so that
+ * two drainers do not claim at the same instant.</li>
  * <li><b>Deliver.</b> For every entry the handler prepares the delivery and the delivery
  * runs. The entries of one owner are delivered one after another, in the order they were
  * queued; with {@link SsfOutboxSettings#deliveryConcurrency()} above one, different
@@ -92,11 +94,13 @@ public class SsfOutboxDrainer implements AutoCloseable {
 
     private final SsfOutboxDeliveryHandler handler;
 
-    private final SsfOutboxLock lock;
+    private final SsfTransmitterLock lock;
 
     private final SsfOutboxListener listener;
 
     private final InstantSource clock;
+
+    private final SsfTransmitterThreads threads;
 
     private final Executor executor;
 
@@ -127,7 +131,9 @@ public class SsfOutboxDrainer implements AutoCloseable {
         this.listener = builder.listener;
         this.clock = builder.clock;
         this.ownsExecutor = builder.executor == null;
-        this.executor = (builder.executor != null) ? builder.executor : Executors.newVirtualThreadPerTaskExecutor();
+        this.threads = builder.threads;
+        this.executor = (builder.executor != null) ? builder.executor
+                : Executors.newThreadPerTaskExecutor(this.threads.outboxTick(this.settings.kind()));
         this.lockName = "easyssf-outbox:" + this.settings.kind()
                 + ((this.settings.issuer() != null) ? ":" + this.settings.issuer() : "");
         SsfAssert.isTrue(this.handler == null || this.settings.kind().equals(this.handler.kind()),
@@ -157,7 +163,7 @@ public class SsfOutboxDrainer implements AutoCloseable {
         if (interval == null || this.closed || this.timer != null) {
             return;
         }
-        this.timer = Thread.ofVirtual().name("easyssf-outbox-" + this.settings.kind()).start(() -> {
+        Thread timer = this.threads.outboxTimer(this.settings.kind()).newThread(() -> {
             while (!this.closed) {
                 try {
                     Thread.sleep(interval);
@@ -168,6 +174,8 @@ public class SsfOutboxDrainer implements AutoCloseable {
                 wake();
             }
         });
+        this.timer = timer;
+        timer.start();
     }
 
     /**
@@ -332,7 +340,8 @@ public class SsfOutboxDrainer implements AutoCloseable {
             return;
         }
         Semaphore permits = new Semaphore(workers);
-        try (ExecutorService delivering = Executors.newVirtualThreadPerTaskExecutor()) {
+        try (ExecutorService delivering = Executors
+            .newThreadPerTaskExecutor(this.threads.outboxDelivery(this.settings.kind()))) {
             for (List<SsfOutboxEntry> entries : owners) {
                 delivering.execute(() -> {
                     permits.acquireUninterruptibly();
@@ -530,13 +539,15 @@ public class SsfOutboxDrainer implements AutoCloseable {
 
         private SsfOutboxDeliveryHandler handler;
 
-        private SsfOutboxLock lock = SsfOutboxLock.local();
+        private SsfTransmitterLock lock = SsfTransmitterLock.local();
 
         private SsfOutboxListener listener = SsfOutboxListener.NOOP;
 
         private InstantSource clock = InstantSource.system();
 
         private Executor executor;
+
+        private SsfTransmitterThreads threads = SsfTransmitterThreads.DEFAULTS;
 
         private Builder(SsfOutboxSettings settings, SsfOutboxStore store) {
             this.settings = settings;
@@ -556,7 +567,7 @@ public class SsfOutboxDrainer implements AutoCloseable {
          * @param lock keeps other drainers of the same entries from claiming at the same
          * instant. The default knows the drainers of this process only
          */
-        public Builder lock(SsfOutboxLock lock) {
+        public Builder lock(SsfTransmitterLock lock) {
             SsfAssert.notNull(lock, "lock must not be null");
             this.lock = lock;
             return this;
@@ -585,6 +596,17 @@ public class SsfOutboxDrainer implements AutoCloseable {
         public Builder executor(Executor executor) {
             SsfAssert.notNull(executor, "executor must not be null");
             this.executor = executor;
+            return this;
+        }
+
+        /**
+         * @param threads where the threads of the drainer come from: its timer, its ticks
+         * unless an executor is given, and its deliveries to several owners at the same
+         * time. Virtual threads by default
+         */
+        public Builder threads(SsfTransmitterThreads threads) {
+            SsfAssert.notNull(threads, "threads must not be null");
+            this.threads = threads;
             return this;
         }
 

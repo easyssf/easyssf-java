@@ -10,19 +10,20 @@ import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxDrainer;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
-import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamStore;
+import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 
 /**
  * Delivers SETs through an {@link SsfOutboxStore outbox}. A SET becomes an entry owned by
@@ -70,7 +71,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
             .handler(handler)
             .lock(builder.lock)
             .listener(SsfOutboxListener.composite(builder.listener, deadLetters(builder.metrics)))
-            .clock(builder.clock);
+            .clock(builder.clock)
+            .threads(builder.threads);
         if (builder.executor != null) {
             drainer.executor(builder.executor);
         }
@@ -218,9 +220,11 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
         private Executor executor;
 
+        private SsfTransmitterThreads threads = SsfTransmitterThreads.DEFAULTS;
+
         private InstantSource clock = InstantSource.system();
 
-        private SsfOutboxLock lock = SsfOutboxLock.local();
+        private SsfTransmitterLock lock = SsfTransmitterLock.local();
 
         private SsfOutboxListener listener = SsfOutboxListener.NOOP;
 
@@ -276,6 +280,16 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         }
 
         /**
+         * @param threads where the threads of the drainers come from, virtual threads by
+         * default
+         */
+        public Builder threads(SsfTransmitterThreads threads) {
+            SsfAssert.notNull(threads, "threads must not be null");
+            this.threads = threads;
+            return this;
+        }
+
+        /**
          * @param clock tells the time, for a test that lets it pass. An outbox that is
          * given has a clock of its own
          */
@@ -289,7 +303,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
          * @param lock keeps the drainers of several nodes apart; needed as soon as the
          * outbox is one they share
          */
-        public Builder lock(SsfOutboxLock lock) {
+        public Builder lock(SsfTransmitterLock lock) {
             SsfAssert.notNull(lock, "lock must not be null");
             this.lock = lock;
             return this;

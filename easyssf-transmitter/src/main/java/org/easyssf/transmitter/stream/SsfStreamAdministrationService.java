@@ -53,6 +53,17 @@ public interface SsfStreamAdministrationService {
     void deleteStream(String streamId);
 
     /**
+     * Pauses, disables or deletes the streams whose receiver was not seen for the
+     * inactivity timeout of the transmitter (SSF 1.0, section 8.1.1,
+     * {@code inactivity_timeout}), as its settings say. A stream that is paused or
+     * disabled for it is told so with a stream updated event, as the specification asks.
+     * A transmitter runs this by itself, every so often; it does nothing without a
+     * timeout.
+     * @return the streams it acted on, as they were
+     */
+    List<SsfEventStream> expireInactiveStreams();
+
+    /**
      * Sends a verification event to a stream that its receiver did not ask for, to see
      * that the stream delivers (SSF 1.0, section 8.1.4.1: a transmitter may send one at
      * any time). It has no {@code state}.

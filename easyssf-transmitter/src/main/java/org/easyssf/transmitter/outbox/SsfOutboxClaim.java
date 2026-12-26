@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Set;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 
 /**
  * What a tick of a {@link SsfOutboxDrainer drainer} asks the store for: the entries of a
@@ -11,11 +12,11 @@ import org.easyssf.core.support.SsfAssert;
  *
  * <p>
  * There are two ways to claim. A <b>batch</b> takes the oldest due entries, several of
- * one owner if there are; it relies on a {@link SsfOutboxLock lock} to keep two ticks
- * from claiming at the same instant. <b>Heads only</b> takes of every owner its oldest
- * due entry and nothing of an owner that has an entry under way. Such claims may be made
- * by many drainers at the same time, without a lock, and a store on a database lets each
- * of them pass over the rows another one is taking ({@code SKIP LOCKED}).
+ * one owner if there are; it relies on a {@link SsfTransmitterLock lock} to keep two
+ * ticks from claiming at the same instant. <b>Heads only</b> takes of every owner its
+ * oldest due entry and nothing of an owner that has an entry under way. Such claims may
+ * be made by many drainers at the same time, without a lock, and a store on a database
+ * lets each of them pass over the rows another one is taking ({@code SKIP LOCKED}).
  *
  * @param kind the kind of the entries
  * @param issuer the issuer whose entries are meant, {@code null} for those of every

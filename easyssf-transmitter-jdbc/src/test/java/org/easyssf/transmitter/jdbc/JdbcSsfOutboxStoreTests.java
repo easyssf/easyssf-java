@@ -7,9 +7,9 @@ import org.easyssf.core.jdbc.SsfJdbcException;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.transmitter.contract.SsfOutboxStoreContract;
 import org.easyssf.transmitter.contract.TestClock;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
-import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -93,9 +93,55 @@ class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
     }
 
     @Test
-    void lockIsOneNodesUntilItIsGivenBackOrRunsOut() {
-        SsfOutboxLock lock = new JdbcSsfOutboxLock(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+    void statementThatTheDatabaseEndedToBreakADeadlockIsRunAgain() {
+        java.util.concurrent.atomic.AtomicInteger deadlocks = new java.util.concurrent.atomic.AtomicInteger(2);
+        SsfJdbcOperations real = this.jdbc;
+        SsfJdbcOperations flaky = new SsfJdbcOperations() {
+            @Override
+            public int update(String sql, Object... args) {
+                if (sql.contains("STATUS = 'DELIVERED'") && deadlocks.getAndDecrement() > 0) {
+                    throw new SsfJdbcException("Deadlock found when trying to get lock", "40001", null);
+                }
+                return real.update(sql, args);
+            }
+
+            @Override
+            public <T> List<T> query(String sql, org.easyssf.core.jdbc.SsfJdbcRowMapper<T> mapper, Object... args) {
+                return real.query(sql, mapper, args);
+            }
+
+            @Override
+            public <T> List<T> query(String sql, int maxRows, org.easyssf.core.jdbc.SsfJdbcRowMapper<T> mapper,
+                    Object... args) {
+                return real.query(sql, maxRows, mapper, args);
+            }
+
+            @Override
+            public void execute(String sql) {
+                real.execute(sql);
+            }
+
+            @Override
+            public boolean tableExists(String table) {
+                return real.tableExists(table);
+            }
+        };
+        SsfOutboxStore store = new JdbcSsfOutboxStore(flaky, SsfJdbcDialect.STANDARD,
                 JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock);
+        SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        claim("t1", 10);
+        // the delivery is recorded all the same, and not left to be pushed again
+        assertThat(store.markDelivered(entry.id(), "t1")).isPresent();
+        assertThat(deadlocks.get()).isLessThanOrEqualTo(0);
+        assertThat(JdbcSsfOutboxStore.isDeadlock(new SsfJdbcException("ORA-00060", "61000", null))).isTrue();
+        assertThat(JdbcSsfOutboxStore.isDeadlock(new SsfJdbcException("syntax error", "42000", null))).isFalse();
+    }
+
+    @Test
+    void lockIsOneNodesUntilItIsGivenBackOrRunsOut() {
+        SsfTransmitterLock lock = new JdbcSsfTransmitterLock(this.jdbc,
+                SsfJdbcDialect.of(this.jdbc.databaseProductName()), JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX,
+                this.clock);
         Duration lease = Duration.ofMinutes(5);
         assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-1", lease)).isTrue();
         assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-2", lease)).isFalse();

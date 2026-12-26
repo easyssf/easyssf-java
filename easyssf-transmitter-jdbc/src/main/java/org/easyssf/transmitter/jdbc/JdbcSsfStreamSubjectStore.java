@@ -22,19 +22,15 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  */
 public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
 
-    private static final List<String> COLUMNS = List.of("ISSUER_KEY", "SUBJECT_KEY", "STREAM_ID", "KIND", "SUBJECT");
-
     /** how many subjects one query asks for; an event asks with 128 at most */
     private static final int CHUNK = 100;
 
     private final SsfJdbcOperations jdbc;
 
-    private final SsfJdbcDialect dialect;
-
-    private final String table;
+    private final SsfTransmitterJdbcStatements sql;
 
     public JdbcSsfStreamSubjectStore(SsfJdbcOperations jdbc) {
-        this(jdbc, SsfJdbcDialect.of(jdbc.databaseProductName()), JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
+        this(jdbc, SsfTransmitterJdbcStatements.of(jdbc));
     }
 
     /**
@@ -43,11 +39,18 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
      * @param tablePrefix the prefix of the table names
      */
     public JdbcSsfStreamSubjectStore(SsfJdbcOperations jdbc, SsfJdbcDialect dialect, String tablePrefix) {
+        this(jdbc, statements(dialect, tablePrefix));
+    }
+
+    /**
+     * @param jdbc runs the SQL
+     * @param statements the SQL, for an installation with statements of its own
+     */
+    public JdbcSsfStreamSubjectStore(SsfJdbcOperations jdbc, SsfTransmitterJdbcStatements statements) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
-        SsfAssert.notNull(dialect, "dialect must not be null");
+        SsfAssert.notNull(statements, "statements must not be null");
         this.jdbc = jdbc;
-        this.dialect = dialect;
-        this.table = JdbcSsfTransmitterSchema.streamSubjectTable(tablePrefix);
+        this.sql = statements;
     }
 
     @Override
@@ -63,10 +66,8 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
         }
         int inserted;
         try {
-            inserted = this.jdbc.update(
-                    this.dialect.insertIgnoringDuplicates(this.table, COLUMNS,
-                            List.of("ISSUER_KEY", "SUBJECT_KEY", "STREAM_ID")),
-                    issuerKey, subjectKey, streamId, kind.name(), JSONObjectUtils.toJSONString(subject));
+            inserted = this.jdbc.update(this.sql.subjectInsert(), issuerKey, subjectKey, streamId, kind.name(),
+                    JSONObjectUtils.toJSONString(subject));
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             inserted = 0;
@@ -77,9 +78,7 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
     }
 
     private int setKind(String issuerKey, String subjectKey, String streamId, Kind kind) {
-        return this.jdbc.update(
-                "UPDATE " + this.table + " SET KIND = ? WHERE ISSUER_KEY = ? AND SUBJECT_KEY = ? AND STREAM_ID = ?",
-                kind.name(), issuerKey, subjectKey, streamId);
+        return this.jdbc.update(this.sql.subjectUpdateKind(), kind.name(), issuerKey, subjectKey, streamId);
     }
 
     @Override
@@ -87,9 +86,8 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
         if (issuer == null || streamId == null || subject == null) {
             return false;
         }
-        return this.jdbc.update(
-                "DELETE FROM " + this.table + " WHERE ISSUER_KEY = ? AND SUBJECT_KEY = ? AND STREAM_ID = ?",
-                SsfJdbcKeys.of(issuer), SsfJdbcKeys.ofSubject(subject), streamId) > 0;
+        return this.jdbc.update(this.sql.subjectDelete(), SsfJdbcKeys.of(issuer), SsfJdbcKeys.ofSubject(subject),
+                streamId) > 0;
     }
 
     @Override
@@ -103,10 +101,8 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
             List<String> chunk = keys.subList(from, Math.min(from + CHUNK, keys.size()));
             List<Object> args = new ArrayList<>(List.of(SsfJdbcKeys.of(issuer), kind.name()));
             args.addAll(chunk);
-            streams.addAll(this.jdbc
-                .query("SELECT DISTINCT STREAM_ID FROM " + this.table + " WHERE ISSUER_KEY = ? AND KIND = ?"
-                        + " AND SUBJECT_KEY IN (" + String.join(", ", chunk.stream().map((key) -> "?").toList()) + ")",
-                        (row) -> row.getString(1), args.toArray()));
+            streams.addAll(this.jdbc.query(this.sql.subjectSelectStreams(chunk.size()), (row) -> row.getString(1),
+                    args.toArray()));
         }
         return streams;
     }
@@ -116,8 +112,12 @@ public class JdbcSsfStreamSubjectStore implements SsfStreamSubjectStore {
         if (issuer == null || streamId == null) {
             return;
         }
-        this.jdbc.update("DELETE FROM " + this.table + " WHERE ISSUER_KEY = ? AND STREAM_ID = ?",
-                SsfJdbcKeys.of(issuer), streamId);
+        this.jdbc.update(this.sql.subjectDeleteOfStream(), SsfJdbcKeys.of(issuer), streamId);
+    }
+
+    private static SsfTransmitterJdbcStatements statements(SsfJdbcDialect dialect, String tablePrefix) {
+        SsfAssert.notNull(dialect, "dialect must not be null");
+        return dialect.statements(tablePrefix);
     }
 
 }

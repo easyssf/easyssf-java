@@ -1,25 +1,32 @@
-package org.easyssf.transmitter.outbox;
+package org.easyssf.transmitter.lock;
 
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Keeps two {@link SsfOutboxDrainer drainers} of the same entries from claiming at the
- * same instant. The claim of a store keeps an owner with one tick by what earlier ticks
- * left behind, which says nothing about a tick that claims right now; this lock does.
+ * A lock that the instances of an application share, for what only one of them may do at
+ * a time:
+ * <ul>
+ * <li>claiming entries of the outbox, so that two
+ * {@link org.easyssf.transmitter.outbox.SsfOutboxDrainer drainers} of the same entries do
+ * not claim at the same instant;</li>
+ * <li>changing the streams of a transmitter, so that the rules that hold across the
+ * streams of a receiver, how many it has and which event types each delivers, are checked
+ * against streams nobody else is changing.</li>
+ * </ul>
  *
  * <p>
- * Where several nodes drain one database the lock has to be the database's or the
+ * Where several nodes work on one database the lock has to be the database's or the
  * cluster's: a row with a lease, an advisory lock, or the scheduler lock an application
- * has already.
+ * has already. {@link #local()} is for one process.
  */
-public interface SsfOutboxLock {
+public interface SsfTransmitterLock {
 
     /**
      * Takes the lock if nobody has it.
-     * @param name what is locked: the drainer of a kind
-     * @param holder who asks, the same for every call of one drainer
+     * @param name what is locked
+     * @param holder who asks; the same holder may take a lock again that it has
      * @param lease after how long the lock is free again whatever became of its holder
      * @return whether the caller has the lock now
      */
@@ -31,17 +38,17 @@ public interface SsfOutboxLock {
     void release(String name, String holder);
 
     /**
-     * @return a lock for the drainers of one process, which is all an outbox in memory
-     * needs
+     * @return a lock within one process, which is all a transmitter that keeps its state
+     * in memory needs
      */
-    static SsfOutboxLock local() {
+    static SsfTransmitterLock local() {
         return Local.INSTANCE;
     }
 
     /**
-     * The lock of this process: one for all drainers, as they may share a store.
+     * The lock of this process: one for all that ask, as they may share a store.
      */
-    final class Local implements SsfOutboxLock {
+    final class Local implements SsfTransmitterLock {
 
         private static final Local INSTANCE = new Local();
 

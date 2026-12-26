@@ -1,5 +1,7 @@
 package org.easyssf.transmitter.stream;
 
+import java.time.Duration;
+
 /**
  * A request of a receiver the transmitter refuses.
  */
@@ -26,7 +28,13 @@ public class SsfTransmitterException extends RuntimeException {
         /**
          * The receiver has a stream already (SSF 1.0, section 8.1.1.1).
          */
-        CONFLICT(409);
+        CONFLICT(409),
+
+        /**
+         * The receiver asks more often than the transmitter answers (SSF 1.0, section
+         * 8.1.4.2: verification requests, see {@code min_verification_interval}).
+         */
+        TOO_MANY_REQUESTS(429);
 
         private final int status;
 
@@ -42,9 +50,28 @@ public class SsfTransmitterException extends RuntimeException {
 
     private final Reason reason;
 
+    private final Duration retryAfter;
+
     public SsfTransmitterException(Reason reason, String message) {
+        this(reason, message, null);
+    }
+
+    /**
+     * @param retryAfter for {@link Reason#TOO_MANY_REQUESTS}: after how long the request
+     * is answered again, which the receiver is told ({@code Retry-After})
+     */
+    public SsfTransmitterException(Reason reason, String message, Duration retryAfter) {
         super(message);
         this.reason = reason;
+        this.retryAfter = retryAfter;
+    }
+
+    /**
+     * @return after how long the request is answered again, {@code null} if that is not
+     * what was wrong with it
+     */
+    public Duration getRetryAfter() {
+        return this.retryAfter;
     }
 
     public Reason getReason() {

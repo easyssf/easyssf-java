@@ -1,5 +1,6 @@
 package org.easyssf.transmitter;
 
+import java.time.Duration;
 import java.time.InstantSource;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import org.easyssf.transmitter.delivery.SsfSetDelivery;
 import org.easyssf.transmitter.delivery.poll.DefaultSsfPollService;
 import org.easyssf.transmitter.delivery.poll.SsfPollService;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metadata.DefaultSseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
@@ -26,7 +28,6 @@ import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxAdministration;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
-import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
@@ -38,6 +39,7 @@ import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.DefaultSsfStreamService;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
+import org.easyssf.transmitter.stream.SsfEventMapper;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamAdministrationService;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
@@ -45,6 +47,8 @@ import org.easyssf.transmitter.stream.SsfStreamManagementService;
 import org.easyssf.transmitter.stream.SsfStreamReaderService;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
+import org.easyssf.transmitter.stream.SsfSubjectMapper;
+import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,6 +97,9 @@ public class SsfTransmitter implements AutoCloseable {
 
     private final SsfOutboxAdministration outboxAdministration;
 
+    /** looks for inactive streams, {@code null} without an inactivity timeout */
+    private final Thread inactivityCheck;
+
     private SsfTransmitter(Builder builder, SsfEventDispatcher dispatcher, boolean ownsDispatcher) {
         this.settings = builder.settings;
         this.signer = builder.signer;
@@ -102,13 +109,21 @@ public class SsfTransmitter implements AutoCloseable {
         this.receiverRegistrations = builder.receiverRegistrationStore;
         this.sseMetadataProvider = (builder.sseMetadataProvider != null) ? builder.sseMetadataProvider
                 : new DefaultSseTransmitterMetadataProvider(this.metadataProvider);
-        this.streamService = new DefaultSsfStreamService(this.settings, builder.streamStore, builder.subjectStore,
-                this.receiverRegistrations, this.dispatcher,
-                (streamId) -> this.metadataProvider.getPollEndpoint(this.settings, streamId), builder.clock,
-                builder.verificationListener);
+        this.streamService = DefaultSsfStreamService.builder(this.settings, this.dispatcher)
+            .streamStore(builder.streamStore)
+            .subjectStore(builder.subjectStore)
+            .receiverRegistrationStore(this.receiverRegistrations)
+            .pollEndpoint((streamId) -> this.metadataProvider.getPollEndpoint(this.settings, streamId))
+            .clock(builder.clock)
+            .verificationListener(builder.verificationListener)
+            .lock((builder.lock != null) ? builder.lock : SsfTransmitterLock.local())
+            .metrics(builder.metrics)
+            .subjectMapper(builder.subjectMapper)
+            .build();
         this.pollService = (builder.pollService != null) ? builder.pollService
                 : new DefaultSsfPollService(this.settings, this.streamService, builder.outboxStore, builder.metrics);
         this.metrics = builder.metrics;
+        this.inactivityCheck = startInactivityCheck(builder.threads);
         this.outboxAdministration = new SsfOutboxAdministration(builder.outboxStore, this.settings.issuer());
         this.metrics.transmitterStarted(this.settings.issuer(), builder.outboxStore);
     }
@@ -255,6 +270,56 @@ public class SsfTransmitter implements AutoCloseable {
     }
 
     /**
+     * Publishes an event that may be published more than once: by a handler that is
+     * called again for what it handled, a job that is run again, an application that
+     * passes on the events it receives. The key names what happened, and an event that is
+     * published again under its key is the same SET for every stream, with the same
+     * {@code jti}: the outbox takes it once for as long as it keeps the entry (an hour
+     * after delivery by default), and after that the receiver knows the {@code jti}.
+     *
+     * <p>
+     * The key is the application's: an identifier of what happened that is the same every
+     * time. A handler of a receiver that passes on what it received takes
+     * {@code SsfEventContext.idempotencyKey()}, the issuer and {@code jti} of the SET it
+     * handles. The same key with another event type is another event; two events of one
+     * type under one key are one, so what publishes several of them for one cause adds to
+     * the key what tells them apart.
+     * @param event the event
+     * @param subject whom or what the event is about
+     * @param idempotencyKey names the event for this transmitter
+     * @return the {@code jti}s of the SETs of the event, the same as the first time
+     */
+    public List<String> publish(SsfEvent event, SsfSubject subject, String idempotencyKey) {
+        SsfAssert.notNull(event, "event must not be null");
+        return publish(event.eventType(), subject, event.payload(), idempotencyKey);
+    }
+
+    /**
+     * Publishes a SCIM event (RFC 9967) that may be published more than once.
+     * @see #publish(SsfEvent, SsfSubject, String)
+     */
+    public List<String> publish(SsfScimEvent event, String idempotencyKey) {
+        SsfAssert.notNull(event, "event must not be null");
+        SsfAssert.notNull(event.subject(), "the event must have a subject");
+        return publish(event.eventType(), SsfSubject.from(event.subject().claims()), event.payload(), idempotencyKey);
+    }
+
+    /**
+     * Publishes an event that may be published more than once.
+     * @param eventType the event type (alias or URI)
+     * @param subject the subject of the event
+     * @param payload the event payload, may be {@code null}
+     * @param idempotencyKey names the event for this transmitter
+     * @return the {@code jti}s of the SETs of the event, the same as the first time
+     * @see #publish(SsfEvent, SsfSubject, String)
+     */
+    public List<String> publish(String eventType, SsfSubject subject, Map<String, Object> payload,
+            String idempotencyKey) {
+        SsfAssert.hasText(idempotencyKey, "idempotencyKey must not be empty");
+        return this.dispatcher.dispatch(eventType, subject, payload, idempotencyKey);
+    }
+
+    /**
      * Stops pushing. What waits for delivery stays in the outbox.
      */
     @Override
@@ -263,6 +328,41 @@ public class SsfTransmitter implements AutoCloseable {
             this.dispatcher.close();
         }
         this.metrics.transmitterStopped(this.settings.issuer());
+        if (this.inactivityCheck != null) {
+            this.inactivityCheck.interrupt();
+        }
+    }
+
+    /**
+     * Looks for streams whose receiver went quiet, every tenth of the inactivity timeout
+     * and once a minute at least; nothing for a transmitter without a timeout. On a
+     * thread of its own, a virtual one by default, which ends when the transmitter is
+     * closed.
+     */
+    private Thread startInactivityCheck(SsfTransmitterThreads threads) {
+        Duration timeout = this.settings.inactivityTimeout();
+        if (timeout == null) {
+            return null;
+        }
+        Duration tenth = timeout.dividedBy(10);
+        Duration interval = (tenth.compareTo(Duration.ofMinutes(1)) > 0) ? Duration.ofMinutes(1)
+                : (tenth.compareTo(Duration.ofSeconds(1)) < 0) ? Duration.ofSeconds(1) : tenth;
+        Thread check = threads.inactivityCheck(this.settings.issuer()).newThread(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(interval);
+                    this.streamService.expireInactiveStreams();
+                }
+                catch (InterruptedException ex) {
+                    return;
+                }
+                catch (RuntimeException ex) {
+                    logger.warn("Could not look for inactive streams of " + this.settings.issuer(), ex);
+                }
+            }
+        });
+        check.start();
+        return check;
     }
 
     /**
@@ -298,17 +398,23 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfOutboxListener outboxListener;
 
-        private SsfOutboxLock outboxLock;
+        private SsfTransmitterLock lock;
 
         private Executor afterCommit;
 
         private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
+
+        private SsfSubjectMapper subjectMapper = SsfSubjectMapper.IDENTITY;
+
+        private SsfEventMapper eventMapper = SsfEventMapper.IDENTITY;
 
         private SsfSetPusher pusher;
 
         private SsfSetFactory setFactory = new SsfSetFactory();
 
         private Executor pushExecutor;
+
+        private SsfTransmitterThreads threads = SsfTransmitterThreads.DEFAULTS;
 
         private InstantSource clock = InstantSource.system();
 
@@ -432,6 +538,33 @@ public class SsfTransmitter implements AutoCloseable {
         }
 
         /**
+         * @param subjectMapper says how each receiver knows a subject: the subject
+         * identifier of the SET it gets for an event, and which subject of the
+         * application a receiver means when it adds one to its stream. For pairwise
+         * identifiers and the like; by default every receiver gets the subject as it was
+         * published. A dispatcher that is given has a mapper of its own
+         */
+        public Builder subjectMapper(SsfSubjectMapper subjectMapper) {
+            SsfAssert.notNull(subjectMapper, "subjectMapper must not be null");
+            this.subjectMapper = subjectMapper;
+            return this;
+        }
+
+        /**
+         * @param eventMapper says what the payload of an event is for each receiver: a
+         * member that names a subject as that receiver knows it, with
+         * {@link org.easyssf.transmitter.stream.SsfEventMappingContext#toReceiver}, or a
+         * member one receiver gets and another does not. By default every receiver gets
+         * the payload as it was published. A dispatcher that is given has a mapper of its
+         * own
+         */
+        public Builder eventMapper(SsfEventMapper eventMapper) {
+            SsfAssert.notNull(eventMapper, "eventMapper must not be null");
+            this.eventMapper = eventMapper;
+            return this;
+        }
+
+        /**
          * @param metrics is told what the transmitter does, to count and time it; see
          * {@link org.easyssf.transmitter.metrics.MicrometerSsfTransmitterMetrics}. A
          * dispatcher that is given has metrics of its own
@@ -456,13 +589,15 @@ public class SsfTransmitter implements AutoCloseable {
         }
 
         /**
-         * @param outboxLock keeps the nodes that drain one outbox from claiming at the
-         * same instant. The default knows this process only; an outbox on a database that
-         * several nodes share needs a lock they share
+         * @param lock what only one instance of the application may do at a time is done
+         * under it: claiming entries of the outbox, and changing streams, so that the
+         * rules across the streams of a receiver hold. The default knows this process
+         * only; streams and an outbox in a database that several instances share need a
+         * lock they share
          */
-        public Builder outboxLock(SsfOutboxLock outboxLock) {
-            SsfAssert.notNull(outboxLock, "outboxLock must not be null");
-            this.outboxLock = outboxLock;
+        public Builder lock(SsfTransmitterLock lock) {
+            SsfAssert.notNull(lock, "lock must not be null");
+            this.lock = lock;
             return this;
         }
 
@@ -508,6 +643,18 @@ public class SsfTransmitter implements AutoCloseable {
         public Builder pushExecutor(Executor pushExecutor) {
             SsfAssert.notNull(pushExecutor, "pushExecutor must not be null");
             this.pushExecutor = pushExecutor;
+            return this;
+        }
+
+        /**
+         * @param threads where the threads the transmitter starts come from: the timers
+         * and the ticks of its outbox, its deliveries, and the check for streams that
+         * went quiet. Virtual threads by default; for an application that names or
+         * manages its threads. A dispatcher that is given has threads of its own
+         */
+        public Builder threads(SsfTransmitterThreads threads) {
+            SsfAssert.notNull(threads, "threads must not be null");
+            this.threads = threads;
             return this;
         }
 
@@ -570,6 +717,8 @@ public class SsfTransmitter implements AutoCloseable {
                 .subjectStore(this.subjectStore)
                 .outboxStore(this.outboxStore)
                 .metrics(this.metrics)
+                .subjectMapper(this.subjectMapper)
+                .eventMapper(this.eventMapper)
                 .clock(this.clock)
                 .eventFilter(this.eventFilter)
                 .receiverRegistrationStore(this.receiverRegistrationStore);
@@ -585,8 +734,8 @@ public class SsfTransmitter implements AutoCloseable {
             if (this.outboxListener != null) {
                 dispatcher.outboxListener(this.outboxListener);
             }
-            if (this.outboxLock != null) {
-                dispatcher.outboxLock(this.outboxLock);
+            if (this.lock != null) {
+                dispatcher.lock(this.lock);
             }
             if (this.afterCommit != null) {
                 dispatcher.afterCommit(this.afterCommit);
@@ -594,6 +743,7 @@ public class SsfTransmitter implements AutoCloseable {
             if (this.pusher != null) {
                 dispatcher.pusher(this.pusher);
             }
+            dispatcher.threads(this.threads);
             if (this.pushExecutor != null) {
                 dispatcher.pushExecutor(this.pushExecutor);
             }

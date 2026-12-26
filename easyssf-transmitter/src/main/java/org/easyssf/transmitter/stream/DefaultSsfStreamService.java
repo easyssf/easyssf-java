@@ -1,7 +1,11 @@
 package org.easyssf.transmitter.stream;
 
 import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.InstantSource;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -23,6 +27,9 @@ import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUris;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
+import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
@@ -40,6 +47,12 @@ import org.slf4j.LoggerFactory;
 public class DefaultSsfStreamService
         implements SsfStreamManagementService, SsfStreamReaderService, SsfStreamAdministrationService {
 
+    /**
+     * The attribute of a stream that notes when its receiver asked for a verification
+     * last, in seconds since the epoch.
+     */
+    public static final String VERIFICATION_REQUESTED_AT = "easyssf.verification-requested-at";
+
     private static final Logger logger = LoggerFactory.getLogger(DefaultSsfStreamService.class);
 
     private static final Set<String> STATUSES = Set.of(SsfStreamStatus.ENABLED, SsfStreamStatus.PAUSED,
@@ -53,6 +66,20 @@ public class DefaultSsfStreamService
      * lock rather than synchronized, which pins virtual threads before JDK 24.
      */
     private final ReentrantLock streamChangeLock = new ReentrantLock();
+
+    /**
+     * how long a change waits for another one that is under way, here or on another node
+     */
+    private static final Duration LOCK_WAIT = Duration.ofSeconds(10);
+
+    /** after how long a node that died while it changed streams lets the others go on */
+    private static final Duration LOCK_LEASE = Duration.ofSeconds(30);
+
+    private final SsfTransmitterLock lock;
+
+    private final SsfTransmitterMetrics metrics;
+
+    private final SsfSubjectMapper subjectMapper;
 
     private final SsfStreamStore streamStore;
 
@@ -69,29 +96,31 @@ public class DefaultSsfStreamService
     private final SsfReceiverRegistrationStore receiverRegistrations;
 
     /**
-     * The stream service of a transmitter, which builds it: an application gets it from
-     * {@code SsfTransmitter.streamManagementService()} and {@code streamReaderService()}.
-     * @param settings the settings of the transmitter
-     * @param streamStore where its streams are kept
-     * @param subjectStore where the subject registrations of its streams are kept
-     * @param receiverRegistrations what the transmitter knows of its receivers
-     * @param dispatcher gets events to the streams, and is told when one changes
-     * @param pollEndpoint gives the poll endpoint of a stream, by its identifier
-     * @param clock the time
-     * @param verificationListener is told when a receiver asked for verification
+     * For a subclass:
+     * {@code new MyStreamService(DefaultSsfStreamService.builder(settings, dispatcher)...)}.
      */
-    public DefaultSsfStreamService(SsfTransmitterSettings settings, SsfStreamStore streamStore,
-            SsfStreamSubjectStore subjectStore, SsfReceiverRegistrationStore receiverRegistrations,
-            SsfStreamDispatch dispatcher, Function<String, URI> pollEndpoint, InstantSource clock,
-            Consumer<SsfEventStream> verificationListener) {
-        this.settings = settings;
-        this.receiverRegistrations = receiverRegistrations;
-        this.streamStore = streamStore;
-        this.subjectStore = subjectStore;
-        this.dispatcher = dispatcher;
-        this.pollEndpoint = pollEndpoint;
-        this.clock = clock;
-        this.verificationListener = verificationListener;
+    protected DefaultSsfStreamService(Builder builder) {
+        this.settings = builder.settings;
+        this.dispatcher = builder.dispatcher;
+        this.streamStore = builder.streamStore;
+        this.subjectStore = builder.subjectStore;
+        this.receiverRegistrations = builder.receiverRegistrationStore;
+        this.pollEndpoint = builder.pollEndpoint;
+        this.clock = builder.clock;
+        this.verificationListener = builder.verificationListener;
+        this.lock = builder.lock;
+        this.metrics = builder.metrics;
+        this.subjectMapper = builder.subjectMapper;
+    }
+
+    /**
+     * @param settings the settings of the transmitter
+     * @param dispatcher gets events to the streams, and is told when one changes
+     */
+    public static Builder builder(SsfTransmitterSettings settings, SsfStreamDispatch dispatcher) {
+        SsfAssert.notNull(settings, "settings must not be null");
+        SsfAssert.notNull(dispatcher, "dispatcher must not be null");
+        return new Builder(settings, dispatcher);
     }
 
     @Override
@@ -99,14 +128,13 @@ public class DefaultSsfStreamService
         SsfAssert.hasText(receiver, "receiver must not be empty");
         SsfAssert.notNull(request, "request must not be null");
         checkDelivery(receiver, request);
-        this.streamChangeLock.lock();
+        String changing = lockStreams();
         try {
-            if (!this.streamStore.findByReceiver(this.settings.issuer(), receiver).isEmpty()) {
-                throw new SsfTransmitterException(Reason.CONFLICT, "The receiver has a stream already");
-            }
             String streamId = UUID.randomUUID().toString();
+            SsfStreamConfiguration configuration = configuration(streamId, receiver, request);
+            checkOtherStreams(receiver, configuration, true);
             SsfEventStream stream = SsfEventStream.builder(receiver)
-                .configuration(configuration(streamId, receiver, request))
+                .configuration(configuration)
                 .request(request)
                 .metadata(SsfStreamMetadata.createdAt(this.clock.instant()))
                 .build();
@@ -116,14 +144,16 @@ public class DefaultSsfStreamService
             return stream.configuration();
         }
         finally {
-            this.streamChangeLock.unlock();
+            unlockStreams(changing);
         }
     }
 
     @Override
     public List<SsfStreamConfiguration> getStreams(String receiver) {
+        // reading all streams of a receiver names each of them
         return this.streamStore.findByReceiver(this.settings.issuer(), receiver)
             .stream()
+            .map(this::seen)
             .map(SsfEventStream::configuration)
             .toList();
     }
@@ -145,21 +175,28 @@ public class DefaultSsfStreamService
 
     private SsfStreamConfiguration change(String receiver, String streamId, SsfStreamRequest request, boolean merge) {
         SsfAssert.notNull(request, "request must not be null");
-        this.streamChangeLock.lock();
+        String changing = lockStreams();
         SsfEventStream changed;
         try {
             SsfEventStream stream = getEventStream(receiver, streamId);
             SsfStreamRequest supplied = merge ? stream.request().merge(request) : request;
             checkDelivery(receiver, supplied);
+            SsfStreamConfiguration configuration = configuration(stream.streamId(), receiver, supplied);
+            checkOtherStreams(receiver, configuration, false);
+            // the event types it asks for now and did not ask for before are the ones it
+            // may take from the other stream of its receiver
+            Set<String> asked = new HashSet<>(supplied.eventsRequested().orElse(List.of()));
+            asked.removeAll(stream.request().eventsRequested().orElse(List.of()));
+            configuration = shareEventTypes(receiver, configuration, supplied, asked);
             changed = stream.toBuilder()
-                .configuration(configuration(stream.streamId(), receiver, supplied))
+                .configuration(configuration)
                 .request(supplied)
                 .metadata(stream.metadata().withUpdatedAt(this.clock.instant()))
                 .build();
             this.streamStore.save(changed);
         }
         finally {
-            this.streamChangeLock.unlock();
+            unlockStreams(changing);
         }
         logger.info((merge ? "Updated" : "Replaced") + " stream " + changed.streamId());
         this.dispatcher.streamChanged(changed);
@@ -168,9 +205,63 @@ public class DefaultSsfStreamService
 
     @Override
     public void deleteStream(String receiver, String streamId) {
+        String changing = lockStreams();
+        try {
+            deleteLocked(receiver, streamId);
+        }
+        finally {
+            unlockStreams(changing);
+        }
+    }
+
+    /**
+     * Takes the lock under which the streams of this transmitter are changed: the one the
+     * instances of the application share, then the one of this process. A change that
+     * waits too long for another is refused, to be tried again.
+     * @return who holds the shared lock, to give it back with
+     */
+    private String lockStreams() {
+        String name = "easyssf-streams:" + this.settings.issuer();
+        String holder = UUID.randomUUID().toString();
+        long deadline = System.nanoTime() + LOCK_WAIT.toNanos();
+        while (!this.lock.tryAcquire(name, holder, LOCK_LEASE)) {
+            if (System.nanoTime() >= deadline) {
+                throw new SsfTransmitterException(Reason.CONFLICT,
+                        "The streams of the transmitter are being changed, try again");
+            }
+            try {
+                Thread.sleep(20);
+            }
+            catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new SsfTransmitterException(Reason.CONFLICT,
+                        "The streams of the transmitter are being changed, try again");
+            }
+        }
+        this.streamChangeLock.lock();
+        return holder;
+    }
+
+    private void unlockStreams(String holder) {
+        this.streamChangeLock.unlock();
+        this.lock.release("easyssf-streams:" + this.settings.issuer(), holder);
+    }
+
+    private void deleteLocked(String receiver, String streamId) {
         SsfEventStream stream = getEventStream(receiver, streamId);
         this.streamStore.delete(this.settings.issuer(), stream.streamId());
         this.dispatcher.streamDeleted(stream);
+        // the other stream of the receiver gets the event types it asked for and left
+        // to this one
+        for (SsfEventStream other : this.streamStore.findByReceiver(this.settings.issuer(), receiver)) {
+            SsfStreamConfiguration alone = configuration(other.streamId(), receiver, other.request(), null);
+            if (!alone.eventsDelivered().equals(other.configuration().eventsDelivered())) {
+                this.streamStore.save(other.toBuilder()
+                    .configuration(alone)
+                    .metadata(other.metadata().withUpdatedAt(this.clock.instant()))
+                    .build());
+            }
+        }
         this.subjectStore.clear(this.settings.issuer(), stream.streamId());
         logger.info("Deleted stream " + stream.streamId() + " of receiver " + receiver);
     }
@@ -202,7 +293,7 @@ public class DefaultSsfStreamService
         if (status == null || !STATUSES.contains(status)) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "status must be one of " + STATUSES);
         }
-        this.streamChangeLock.lock();
+        String changing = lockStreams();
         SsfEventStream changed;
         try {
             SsfEventStream stream = find.get();
@@ -216,7 +307,7 @@ public class DefaultSsfStreamService
             this.streamStore.save(changed);
         }
         finally {
-            this.streamChangeLock.unlock();
+            unlockStreams(changing);
         }
         logger.info("Stream " + changed.streamId() + " is " + status);
         // first what waits is held or dropped, then the event about it is sent: it is
@@ -229,6 +320,69 @@ public class DefaultSsfStreamService
             logger.debug("SsfStreamUpdated: sent to stream " + changed.streamId());
         }
         return changed;
+    }
+
+    /**
+     * A receiver may ask for a verification once in
+     * {@link SsfTransmitterSettings#minVerificationInterval()}; a request that comes
+     * sooner is refused with 429 (SSF 1.0, sections 8.1.1 and 8.1.4.2). When it asked
+     * last is noted at the stream, where every instance of the application finds it. What
+     * the transmitter sends by itself does not count.
+     */
+    private SsfEventStream allowVerification(String receiver, String streamId) {
+        Duration interval = minVerificationInterval(receiver);
+        if (interval.isZero()) {
+            return getEventStream(receiver, streamId);
+        }
+        String changing = lockStreams();
+        try {
+            SsfEventStream stream = getEventStream(receiver, streamId);
+            Instant now = this.clock.instant();
+            String requestedAt = stream.metadata().attribute(VERIFICATION_REQUESTED_AT);
+            if (requestedAt != null) {
+                Instant next = Instant.ofEpochSecond(Long.parseLong(requestedAt)).plus(interval);
+                if (now.isBefore(next)) {
+                    this.metrics.verificationRefused(this.settings.issuer(), receiver);
+                    throw new SsfTransmitterException(Reason.TOO_MANY_REQUESTS,
+                            "A verification can be requested once in " + interval.toSeconds() + " seconds",
+                            Duration.between(now, next));
+                }
+            }
+            // not a change of the stream: the time it was updated stays
+            SsfEventStream noted = stream.toBuilder()
+                .metadata(stream.metadata()
+                    .withAttribute(VERIFICATION_REQUESTED_AT, String.valueOf(now.getEpochSecond())))
+                .build();
+            this.streamStore.save(noted);
+            return noted;
+        }
+        finally {
+            unlockStreams(changing);
+        }
+    }
+
+    /**
+     * The subject the application publishes events about, for one a receiver names: the
+     * streams are asked with that one when an event comes. A subject the receiver has no
+     * business with is not found (SSF 1.0, section 8.1.3.2).
+     */
+    private Map<String, Object> own(SsfEventStream stream, Map<String, Object> named) {
+        SsfEventMappingContext context = SsfEventMappingContext.of(stream, null, null,
+                () -> registration(stream.receiver()), this.subjectMapper);
+        Map<String, Object> subject = this.subjectMapper.fromReceiver(context, named);
+        if (subject == null || subject.isEmpty()) {
+            throw new SsfTransmitterException(Reason.NOT_FOUND, "There is no such subject");
+        }
+        return subject;
+    }
+
+    /**
+     * The interval of the receiver if its registration has one, else the one of the
+     * transmitter.
+     */
+    private Duration minVerificationInterval(String receiver) {
+        return registration(receiver).flatMap(SsfReceiverRegistration::minVerificationInterval)
+            .orElseGet(this.settings::minVerificationInterval);
     }
 
     // ---- what the application does with the streams
@@ -260,6 +414,48 @@ public class DefaultSsfStreamService
     }
 
     @Override
+    public List<SsfEventStream> expireInactiveStreams() {
+        Duration timeout = this.settings.inactivityTimeout();
+        if (timeout == null) {
+            return List.of();
+        }
+        Instant now = this.clock.instant();
+        String reason = "No activity of the receiver for " + timeout.toSeconds() + " seconds";
+        List<SsfEventStream> expired = new ArrayList<>();
+        for (SsfEventStream stream : this.streamStore.findAll(this.settings.issuer())) {
+            if (Duration.between(stream.metadata().lastActivityAt(), now).compareTo(timeout) < 0) {
+                continue;
+            }
+            try {
+                switch (this.settings.inactivityAction()) {
+                    case PAUSE -> {
+                        // a stream its receiver paused or that is disabled stays as it is
+                        if (!stream.isEnabled()) {
+                            continue;
+                        }
+                        updateStatus(stream.streamId(), SsfStreamStatus.PAUSED, reason);
+                    }
+                    case DISABLE -> {
+                        if (stream.isDisabled()) {
+                            continue;
+                        }
+                        updateStatus(stream.streamId(), SsfStreamStatus.DISABLED, reason);
+                    }
+                    default -> deleteStream(stream.streamId());
+                }
+                logger.info("Stream " + stream.streamId() + " of receiver " + stream.receiver() + ": "
+                        + this.settings.inactivityAction() + " after " + timeout + " without activity");
+                expired.add(stream);
+            }
+            catch (SsfTransmitterException ex) {
+                // another instance was faster: the stream is gone or has the status
+                logger.debug("Stream " + stream.streamId() + " was not expired: " + ex.getMessage());
+            }
+        }
+        return expired;
+    }
+
+    @Override
     public void sendVerification(String streamId) {
         SsfEventStream stream = existing(streamId);
         SsfStreamEvent verification = SsfStreamEvent.verification(null);
@@ -269,9 +465,11 @@ public class DefaultSsfStreamService
     }
 
     @Override
-    public void addSubject(String receiver, String streamId, Map<String, Object> subject) {
-        checkSubject(subject);
-        String stream = getEventStream(receiver, streamId).streamId();
+    public void addSubject(String receiver, String streamId, Map<String, Object> named) {
+        checkSubject(named);
+        SsfEventStream of = getEventStream(receiver, streamId);
+        Map<String, Object> subject = own(of, named);
+        String stream = of.streamId();
         if (this.settings.deliversRegisteredSubjectsOnly()) {
             this.subjectStore.register(this.settings.issuer(), stream, subject, SsfStreamSubjectStore.Kind.FOLLOWED);
         }
@@ -281,9 +479,11 @@ public class DefaultSsfStreamService
     }
 
     @Override
-    public void removeSubject(String receiver, String streamId, Map<String, Object> subject) {
-        checkSubject(subject);
-        String stream = getEventStream(receiver, streamId).streamId();
+    public void removeSubject(String receiver, String streamId, Map<String, Object> named) {
+        checkSubject(named);
+        SsfEventStream of = getEventStream(receiver, streamId);
+        Map<String, Object> subject = own(of, named);
+        String stream = of.streamId();
         if (this.settings.deliversRegisteredSubjectsOnly()) {
             this.subjectStore.unregister(this.settings.issuer(), stream, subject);
         }
@@ -301,7 +501,7 @@ public class DefaultSsfStreamService
 
     @Override
     public void requestVerification(String receiver, String streamId, String state) {
-        SsfEventStream stream = getEventStream(receiver, streamId);
+        SsfEventStream stream = allowVerification(receiver, streamId);
         // SSF 1.0, section 4.1.9 asks for a txn; a verification is a transaction of its
         // own
         SsfStreamEvent verification = SsfStreamEvent.verification(state);
@@ -316,9 +516,30 @@ public class DefaultSsfStreamService
         if (streamId == null || streamId.isBlank()) {
             throw new SsfTransmitterException(Reason.INVALID_REQUEST, "stream_id is required");
         }
-        return this.streamStore.find(this.settings.issuer(), streamId)
+        return seen(this.streamStore.find(this.settings.issuer(), streamId)
             .filter((stream) -> stream.receiver().equals(receiver))
-            .orElseThrow(() -> new SsfTransmitterException(Reason.NOT_FOUND, "There is no such stream"));
+            .orElseThrow(() -> new SsfTransmitterException(Reason.NOT_FOUND, "There is no such stream")));
+    }
+
+    /**
+     * Notes that the receiver of a stream was seen: it polled, or it called the stream
+     * management API for the stream, both of which come by here. That is what an
+     * inactivity timeout counts from (SSF 1.0, section 8.1.1). It is written a tenth of
+     * the timeout after it was written last at the earliest, so that a receiver that
+     * polls every second does not make the store write every second; and not at all by a
+     * transmitter without a timeout.
+     */
+    private SsfEventStream seen(SsfEventStream stream) {
+        Duration timeout = this.settings.inactivityTimeout();
+        if (timeout == null) {
+            return stream;
+        }
+        Instant now = this.clock.instant();
+        Duration step = timeout.dividedBy(10);
+        if (Duration.between(stream.metadata().lastActivityAt(), now).compareTo(step) >= 0) {
+            this.streamStore.touch(this.settings.issuer(), stream.streamId(), now);
+        }
+        return stream;
     }
 
     /**
@@ -332,6 +553,101 @@ public class DefaultSsfStreamService
         }
         return this.settings.isLocal() && "http".equalsIgnoreCase(endpointUrl.getScheme())
                 && SsfUris.isLoopback(endpointUrl);
+    }
+
+    /**
+     * A receiver has one stream, a second one is refused (SSF 1.0, section 8.1.1.1). With
+     * {@link SsfTransmitterSettings#streamPerDeliveryMethod()} it may have one that is
+     * pushed to and one it polls, which deliver different event types: each stream gets a
+     * SET of its own for an event, so an event type that two streams deliver would reach
+     * the receiver twice, under two {@code jti}s.
+     *
+     * <p>
+     * A stream that is created must not ask for an event type the other stream delivers:
+     * a new stream does not take anything from one that exists. A stream that is changed
+     * may, see {@link #shareEventTypes}.
+     * @param configuration the stream as it is going to be
+     * @param created whether the stream is new
+     */
+    private void checkOtherStreams(String receiver, SsfStreamConfiguration configuration, boolean created) {
+        for (SsfEventStream other : this.streamStore.findByReceiver(this.settings.issuer(), receiver)) {
+            if (other.streamId().equals(configuration.streamId())) {
+                continue;
+            }
+            if (!this.settings.streamPerDeliveryMethod()) {
+                throw new SsfTransmitterException(Reason.CONFLICT, "The receiver has a stream already");
+            }
+            boolean push = SsfDeliveryMethod.fromUri(configuration.deliveryMethod()) == SsfDeliveryMethod.PUSH;
+            if (other.isPush() == push) {
+                throw new SsfTransmitterException(Reason.CONFLICT,
+                        "The receiver has a stream that is " + (push ? "pushed to" : "polled") + " already");
+            }
+            List<String> both = configuration.eventsDelivered()
+                .stream()
+                .filter(other.configuration().eventsDelivered()::contains)
+                .toList();
+            if (created && !both.isEmpty()) {
+                throw new SsfTransmitterException(Reason.CONFLICT,
+                        "The other stream of the receiver delivers these event types already: " + both);
+            }
+        }
+    }
+
+    /**
+     * Sees that the two streams of a receiver deliver different event types after one of
+     * them was changed, without an event type falling between them. What a stream
+     * delivers is for the transmitter to say, as a part of what the receiver asked for
+     * (SSF 1.0, section 8.1.1, {@code events_delivered}); what it asked for stays as it
+     * wrote it.
+     * <ul>
+     * <li>An event type the changed stream asks for <em>now</em> and the other stream
+     * delivers moves to the changed stream: that is how a receiver has an event pushed
+     * that it fetched so far, in one request and without missing an event.</li>
+     * <li>An event type the changed stream asked for all along and the other stream
+     * delivers stays with the other stream, so that changing something else about a
+     * stream does not take events back.</li>
+     * <li>An event type the other stream asks for and nobody delivers any more goes to
+     * the other stream.</li>
+     * </ul>
+     * SETs that wait for a stream are delivered by that stream whatever becomes of the
+     * event type.
+     * @param configuration the changed stream as its request alone would make it
+     * @param asked the event types it asks for now and did not before
+     * @return the changed stream as it is going to be
+     */
+    private SsfStreamConfiguration shareEventTypes(String receiver, SsfStreamConfiguration configuration,
+            SsfStreamRequest request, Set<String> asked) {
+        SsfStreamConfiguration changed = configuration;
+        for (SsfEventStream other : this.streamStore.findByReceiver(this.settings.issuer(), receiver)) {
+            if (other.streamId().equals(configuration.streamId())) {
+                continue;
+            }
+            // what the other stream keeps: all it delivers but what was just asked for
+            List<String> kept = other.configuration()
+                .eventsDelivered()
+                .stream()
+                .filter((eventType) -> !asked.contains(eventType))
+                .toList();
+            List<String> delivered = configuration.eventsDelivered()
+                .stream()
+                .filter((eventType) -> !kept.contains(eventType))
+                .toList();
+            changed = configuration(configuration.streamId(), receiver, request, delivered);
+            // and what it gets: what it asks for and the changed stream does not deliver
+            List<String> othersNow = configuration(other.streamId(), receiver, other.request(), null).eventsDelivered()
+                .stream()
+                .filter((eventType) -> !delivered.contains(eventType))
+                .toList();
+            if (!othersNow.equals(other.configuration().eventsDelivered())) {
+                this.streamStore.save(other.toBuilder()
+                    .configuration(configuration(other.streamId(), receiver, other.request(), othersNow))
+                    .metadata(other.metadata().withUpdatedAt(this.clock.instant()))
+                    .build());
+                logger.info("Stream " + other.streamId() + " of receiver " + receiver + " delivers " + othersNow.size()
+                        + " event type(s) now, after its other stream was changed");
+            }
+        }
+        return changed;
     }
 
     /**
@@ -368,10 +684,22 @@ public class DefaultSsfStreamService
     }
 
     private SsfStreamConfiguration configuration(String streamId, String receiver, SsfStreamRequest request) {
+        return configuration(streamId, receiver, request, null);
+    }
+
+    /**
+     * @param delivered the event types the stream delivers, {@code null} for all it asks
+     * for that the transmitter supports and the receiver may get
+     */
+    private SsfStreamConfiguration configuration(String streamId, String receiver, SsfStreamRequest request,
+            List<String> delivered) {
         SsfStreamDelivery delivery = request.delivery().orElseGet(SsfStreamDelivery::poll);
         Optional<SsfReceiverRegistration> registration = registration(receiver);
-        return SsfStreamConfiguration.builder(request)
-            .streamId(streamId)
+        SsfStreamConfiguration.Builder configuration = SsfStreamConfiguration.builder(request);
+        if (delivered != null) {
+            configuration.eventsDelivered(delivered);
+        }
+        return configuration.streamId(streamId)
             .issuer(this.settings.issuer())
             .audience(registration.map(SsfReceiverRegistration::audience)
                 .filter((audience) -> !audience.isEmpty())
@@ -379,6 +707,9 @@ public class DefaultSsfStreamService
             // of what the transmitter supports, what this receiver may get
             .eventsSupported(registration.map((known) -> known.eventsOutOf(this.settings.eventsSupported()))
                 .orElseGet(this.settings::eventsSupported))
+            .inactivityTimeout(this.settings.inactivityTimeout())
+            .minVerificationInterval(
+                    minVerificationInterval(receiver).isZero() ? null : minVerificationInterval(receiver))
             // the poll endpoint is this transmitter's, one per stream
             .delivery(delivery.isPush() ? delivery : delivery.withEndpointUrl(this.pollEndpoint.apply(streamId)))
             .build();
@@ -395,6 +726,134 @@ public class DefaultSsfStreamService
     private boolean speaksLegacyProfile(String receiver) {
         return this.settings.profiles().contains(SsfProfile.SSE_CAEP)
                 && registration(receiver).map((known) -> known.profile() == SsfProfile.SSE_CAEP).orElse(false);
+    }
+
+    /**
+     * Builds a {@link DefaultSsfStreamService}. What it is not given keeps streams,
+     * subjects and receivers in memory.
+     */
+    public static final class Builder {
+
+        private final SsfTransmitterSettings settings;
+
+        private final SsfStreamDispatch dispatcher;
+
+        private SsfStreamStore streamStore = new InMemorySsfStreamStore();
+
+        private SsfStreamSubjectStore subjectStore = new InMemorySsfStreamSubjectStore();
+
+        private SsfReceiverRegistrationStore receiverRegistrationStore = new InMemorySsfReceiverRegistrationStore();
+
+        private Function<String, URI> pollEndpoint;
+
+        private InstantSource clock = InstantSource.system();
+
+        private Consumer<SsfEventStream> verificationListener = (stream) -> {
+        };
+
+        private SsfTransmitterLock lock = SsfTransmitterLock.local();
+
+        private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
+
+        private SsfSubjectMapper subjectMapper = SsfSubjectMapper.IDENTITY;
+
+        private Builder(SsfTransmitterSettings settings, SsfStreamDispatch dispatcher) {
+            this.settings = settings;
+            this.dispatcher = dispatcher;
+            // where a transmitter has it unless its metadata says otherwise
+            this.pollEndpoint = (streamId) -> URI.create(settings.issuer() + "/poll/" + streamId);
+        }
+
+        /**
+         * @param streamStore where the streams are kept
+         */
+        public Builder streamStore(SsfStreamStore streamStore) {
+            SsfAssert.notNull(streamStore, "streamStore must not be null");
+            this.streamStore = streamStore;
+            return this;
+        }
+
+        /**
+         * @param subjectStore where the subject registrations of the streams are kept
+         */
+        public Builder subjectStore(SsfStreamSubjectStore subjectStore) {
+            SsfAssert.notNull(subjectStore, "subjectStore must not be null");
+            this.subjectStore = subjectStore;
+            return this;
+        }
+
+        /**
+         * @param receiverRegistrationStore what the transmitter knows of its receivers
+         */
+        public Builder receiverRegistrationStore(SsfReceiverRegistrationStore receiverRegistrationStore) {
+            SsfAssert.notNull(receiverRegistrationStore, "receiverRegistrationStore must not be null");
+            this.receiverRegistrationStore = receiverRegistrationStore;
+            return this;
+        }
+
+        /**
+         * @param pollEndpoint gives the poll endpoint of a stream, by its identifier
+         */
+        public Builder pollEndpoint(Function<String, URI> pollEndpoint) {
+            SsfAssert.notNull(pollEndpoint, "pollEndpoint must not be null");
+            this.pollEndpoint = pollEndpoint;
+            return this;
+        }
+
+        /**
+         * @param clock the time
+         */
+        public Builder clock(InstantSource clock) {
+            SsfAssert.notNull(clock, "clock must not be null");
+            this.clock = clock;
+            return this;
+        }
+
+        /**
+         * @param verificationListener is told when a receiver asked for verification
+         */
+        public Builder verificationListener(Consumer<SsfEventStream> verificationListener) {
+            SsfAssert.notNull(verificationListener, "verificationListener must not be null");
+            this.verificationListener = verificationListener;
+            return this;
+        }
+
+        /**
+         * @param lock the lock under which streams are changed. The rules that hold
+         * across the streams of a receiver, how many it has and which event types each
+         * delivers, are checked and applied under it: with the streams in a database that
+         * several instances share, it has to be a lock they share
+         */
+        public Builder lock(SsfTransmitterLock lock) {
+            SsfAssert.notNull(lock, "lock must not be null");
+            this.lock = lock;
+            return this;
+        }
+
+        /**
+         * @param metrics is told of verification requests that were refused for coming
+         * too soon
+         */
+        public Builder metrics(SsfTransmitterMetrics metrics) {
+            SsfAssert.notNull(metrics, "metrics must not be null");
+            this.metrics = metrics;
+            return this;
+        }
+
+        /**
+         * @param subjectMapper takes a subject a receiver names to the one the
+         * application publishes events about
+         */
+        public Builder subjectMapper(SsfSubjectMapper subjectMapper) {
+            SsfAssert.notNull(subjectMapper, "subjectMapper must not be null");
+            this.subjectMapper = subjectMapper;
+            return this;
+        }
+
+        public DefaultSsfStreamService build() {
+            return new DefaultSsfStreamService(this);
+        }
+
     }
 
 }

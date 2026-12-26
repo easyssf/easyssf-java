@@ -14,16 +14,16 @@ import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
-import org.easyssf.transmitter.jdbc.JdbcSsfOutboxLock;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfReceiverRegistrationStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamStore;
 import org.easyssf.transmitter.jdbc.JdbcSsfStreamSubjectStore;
+import org.easyssf.transmitter.jdbc.JdbcSsfTransmitterLock;
 import org.easyssf.transmitter.jdbc.SsfJdbcDialect;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.MicrometerSsfTransmitterMetrics;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
-import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -86,7 +86,7 @@ class SsfTransmitterJdbcAutoConfigurationTests {
             assertThat(context.getBean(SsfStreamStore.class)).isInstanceOf(JdbcSsfStreamStore.class);
             assertThat(context.getBean(SsfStreamSubjectStore.class)).isInstanceOf(JdbcSsfStreamSubjectStore.class);
             assertThat(context.getBean(SsfOutboxStore.class)).isInstanceOf(JdbcSsfOutboxStore.class);
-            assertThat(context.getBean(SsfOutboxLock.class)).isInstanceOf(JdbcSsfOutboxLock.class);
+            assertThat(context.getBean(SsfTransmitterLock.class)).isInstanceOf(JdbcSsfTransmitterLock.class);
 
             SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
             polledStream(transmitter);
@@ -104,7 +104,7 @@ class SsfTransmitterJdbcAutoConfigurationTests {
             assertThat(context).hasNotFailed();
             assertThat(context.getBean(SsfStreamStore.class)).isInstanceOf(InMemorySsfStreamStore.class);
             assertThat(context.getBean(SsfOutboxStore.class)).isInstanceOf(InMemorySsfOutboxStore.class);
-            assertThat(context).doesNotHaveBean(SsfOutboxLock.class);
+            assertThat(context).doesNotHaveBean(SsfTransmitterLock.class);
         });
     }
 

@@ -113,13 +113,31 @@ public class SsfSetFactory {
      */
     public SsfEventToken create(SsfProfile profile, String issuer, List<String> audience, String eventType,
             Map<String, Object> subjectId, Map<String, Object> payload, String txn) {
+        return create(profile, issuer, audience, eventType, subjectId, payload, txn, null);
+    }
+
+    /**
+     * A SET with one event in the shape of a profile and with a {@code jti} the caller
+     * chose: the same {@code jti} for the same event, so that an event that is published
+     * twice is one SET to the outbox and to the receiver (RFC 8417, section 2.2).
+     * @param profile the profile of the receiver the SET is for
+     * @param issuer the issuer of the transmitter, the {@code iss}
+     * @param audience the {@code aud}, left out if empty
+     * @param eventType the event type, as URI or alias
+     * @param subjectId the subject identifier (RFC 9493)
+     * @param payload the members of the event, {@code null} for none
+     * @param txn the transaction the SET belongs to, {@code null} for none
+     * @param id the {@code jti}, unique for the issuer; {@code null} for a new one
+     */
+    public SsfEventToken create(SsfProfile profile, String issuer, List<String> audience, String eventType,
+            Map<String, Object> subjectId, Map<String, Object> payload, String txn, String id) {
         SsfAssert.notNull(profile, "profile must not be null");
         SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.hasText(eventType, "eventType must not be empty");
         SsfAssert.notNull(subjectId, "subjectId must not be null");
         boolean sse = profile == SsfProfile.SSE_CAEP;
         boolean legacy = sse || this.subjectCompatibilityMode == SubjectCompatibilityMode.LEGACY;
-        String jti = this.idGenerator.get();
+        String jti = (id != null) ? id : this.idGenerator.get();
         // RFC 7519, section 2: a NumericDate is in seconds
         Instant iat = this.clock.instant().truncatedTo(ChronoUnit.SECONDS);
 

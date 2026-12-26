@@ -76,6 +76,30 @@ public class SsfTransmitterProperties {
     private int maxPollEvents = 100;
 
     /**
+     * How long a receiver has to wait between two verification requests for a stream; a
+     * request that comes sooner is answered with 429. 0 for no limit.
+     */
+    private Duration minVerificationInterval = Duration.ofSeconds(60);
+
+    /**
+     * Whether a receiver may have a stream that is pushed to and a stream it polls, with
+     * different event types, rather than one stream.
+     */
+    private boolean streamPerDeliveryMethod = false;
+
+    /**
+     * After how long without activity of its receiver, a poll or a call of the stream
+     * management API, a stream is paused, disabled or deleted. Not set: never.
+     */
+    private Duration inactivityTimeout;
+
+    /**
+     * What becomes of a stream whose receiver was not seen for the inactivity timeout:
+     * 'pause', 'disable' or 'delete'.
+     */
+    private SsfTransmitterSettings.InactivityAction inactivityAction = SsfTransmitterSettings.InactivityAction.PAUSE;
+
+    /**
      * The receivers that may call the transmitter, by name: with a fixed token each, or
      * as clients of the authorization server the application is. Without any, and without
      * an authorization server or an SsfReceiverAuthenticator bean, every request to the
@@ -159,6 +183,38 @@ public class SsfTransmitterProperties {
 
     public void setAuthorizationSchemes(List<String> authorizationSchemes) {
         this.authorizationSchemes = authorizationSchemes;
+    }
+
+    public Duration getMinVerificationInterval() {
+        return this.minVerificationInterval;
+    }
+
+    public void setMinVerificationInterval(Duration minVerificationInterval) {
+        this.minVerificationInterval = minVerificationInterval;
+    }
+
+    public Duration getInactivityTimeout() {
+        return this.inactivityTimeout;
+    }
+
+    public void setInactivityTimeout(Duration inactivityTimeout) {
+        this.inactivityTimeout = inactivityTimeout;
+    }
+
+    public SsfTransmitterSettings.InactivityAction getInactivityAction() {
+        return this.inactivityAction;
+    }
+
+    public void setInactivityAction(SsfTransmitterSettings.InactivityAction inactivityAction) {
+        this.inactivityAction = inactivityAction;
+    }
+
+    public boolean isStreamPerDeliveryMethod() {
+        return this.streamPerDeliveryMethod;
+    }
+
+    public void setStreamPerDeliveryMethod(boolean streamPerDeliveryMethod) {
+        this.streamPerDeliveryMethod = streamPerDeliveryMethod;
     }
 
     public int getMaxPollEvents() {
@@ -293,6 +349,13 @@ public class SsfTransmitterProperties {
         private List<String> pushEndpointUrls = new ArrayList<>();
 
         /**
+         * How long this receiver has to wait between two verification requests for a
+         * stream, in place of 'min-verification-interval' of the transmitter; 0 for no
+         * limit.
+         */
+        private Duration minVerificationInterval;
+
+        /**
          * The version of the protocol the receiver speaks: 'ssf-1-0', or 'sse-caep' for a
          * receiver of the drafts before it, which the transmitter has to speak as well
          * ('easyssf.transmitter.profiles').
@@ -385,6 +448,14 @@ public class SsfTransmitterProperties {
 
         public void setPushEndpointUrls(List<String> pushEndpointUrls) {
             this.pushEndpointUrls = pushEndpointUrls;
+        }
+
+        public Duration getMinVerificationInterval() {
+            return this.minVerificationInterval;
+        }
+
+        public void setMinVerificationInterval(Duration minVerificationInterval) {
+            this.minVerificationInterval = minVerificationInterval;
         }
 
         public SsfProfile getProfile() {

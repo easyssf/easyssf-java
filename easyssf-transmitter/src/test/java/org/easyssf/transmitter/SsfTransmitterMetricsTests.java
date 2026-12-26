@@ -54,7 +54,9 @@ class SsfTransmitterMetricsTests {
 
     private SsfTransmitter transmitter() {
         this.metrics.setOutboxCountsMaxAge(Duration.ZERO);
-        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+        this.transmitter = SsfTransmitter
+            // the test asks for verifications in quick succession
+            .builder(SsfTransmitterSettings.builder(ISSUER).minVerificationInterval(Duration.ZERO).build(), signer)
             .metrics(this.metrics)
             .pushSettings(SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
                 .backoff(new SsfOutboxBackoff(2, List.of(Duration.ofSeconds(1))))

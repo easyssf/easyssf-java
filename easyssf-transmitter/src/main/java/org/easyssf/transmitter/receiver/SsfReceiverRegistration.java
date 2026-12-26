@@ -1,6 +1,7 @@
 package org.easyssf.transmitter.receiver;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -47,6 +48,8 @@ public final class SsfReceiverRegistration {
 
     private final SsfProfile profile;
 
+    private final Duration minVerificationInterval;
+
     private final Map<String, Object> attributes;
 
     private SsfReceiverRegistration(Builder builder) {
@@ -59,6 +62,7 @@ public final class SsfReceiverRegistration {
         this.access = builder.access;
         this.pushEndpointPatterns = builder.pushEndpointPatterns;
         this.profile = builder.profile;
+        this.minVerificationInterval = builder.minVerificationInterval;
         this.attributes = SsfCollections.copyOf(builder.attributes);
     }
 
@@ -82,6 +86,7 @@ public final class SsfReceiverRegistration {
         builder.access = this.access;
         builder.pushEndpointPatterns = this.pushEndpointPatterns;
         builder.profile = this.profile;
+        builder.minVerificationInterval = this.minVerificationInterval;
         builder.attributes = this.attributes;
         return builder;
     }
@@ -147,6 +152,16 @@ public final class SsfReceiverRegistration {
      */
     public SsfProfile profile() {
         return this.profile;
+    }
+
+    /**
+     * How long this receiver has to wait between two verification requests for a stream
+     * ({@code min_verification_interval}, SSF 1.0, section 8.1.1), in place of what the
+     * transmitter says for all receivers; {@link Duration#ZERO} for no limit.
+     * @return the interval of this receiver, empty if the one of the transmitter holds
+     */
+    public Optional<Duration> minVerificationInterval() {
+        return Optional.ofNullable(this.minVerificationInterval);
     }
 
     /**
@@ -251,6 +266,8 @@ public final class SsfReceiverRegistration {
         private List<String> pushEndpointPatterns = List.of();
 
         private SsfProfile profile = SsfProfile.SSF_1_0;
+
+        private Duration minVerificationInterval;
 
         private Map<String, Object> attributes = Map.of();
 
@@ -373,6 +390,18 @@ public final class SsfReceiverRegistration {
         public Builder profile(SsfProfile profile) {
             SsfAssert.notNull(profile, "profile must not be null");
             this.profile = profile;
+            return this;
+        }
+
+        /**
+         * @param minVerificationInterval how long this receiver has to wait between two
+         * verification requests for a stream, {@link Duration#ZERO} for no limit;
+         * {@code null}, the default, for the interval of the transmitter
+         */
+        public Builder minVerificationInterval(Duration minVerificationInterval) {
+            SsfAssert.isTrue(minVerificationInterval == null || !minVerificationInterval.isNegative(),
+                    "minVerificationInterval must not be negative");
+            this.minVerificationInterval = minVerificationInterval;
             return this;
         }
 

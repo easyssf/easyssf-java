@@ -3,6 +3,7 @@ package org.easyssf.transmitter.jdbc;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.text.ParseException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,17 +33,12 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  */
 public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistrationStore {
 
-    private static final List<String> COLUMNS = List.of("ISSUER_KEY", "NAME_KEY", "ISSUER", "NAME", "CLIENT_KEY",
-            "REGISTRATION");
-
     private final SsfJdbcOperations jdbc;
 
-    private final SsfJdbcDialect dialect;
-
-    private final String table;
+    private final SsfTransmitterJdbcStatements sql;
 
     public JdbcSsfReceiverRegistrationStore(SsfJdbcOperations jdbc) {
-        this(jdbc, SsfJdbcDialect.of(jdbc.databaseProductName()), JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
+        this(jdbc, SsfTransmitterJdbcStatements.of(jdbc));
     }
 
     /**
@@ -51,11 +47,18 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
      * @param tablePrefix the prefix of the table names
      */
     public JdbcSsfReceiverRegistrationStore(SsfJdbcOperations jdbc, SsfJdbcDialect dialect, String tablePrefix) {
+        this(jdbc, statements(dialect, tablePrefix));
+    }
+
+    /**
+     * @param jdbc runs the SQL
+     * @param statements the SQL, for an installation with statements of its own
+     */
+    public JdbcSsfReceiverRegistrationStore(SsfJdbcOperations jdbc, SsfTransmitterJdbcStatements statements) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
-        SsfAssert.notNull(dialect, "dialect must not be null");
+        SsfAssert.notNull(statements, "statements must not be null");
         this.jdbc = jdbc;
-        this.dialect = dialect;
-        this.table = JdbcSsfTransmitterSchema.receiverTable(tablePrefix);
+        this.sql = statements;
     }
 
     @Override
@@ -64,8 +67,8 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
             return Optional.empty();
         }
         return this.jdbc
-            .query("SELECT REGISTRATION FROM " + this.table + " WHERE ISSUER_KEY = ? AND NAME_KEY = ?",
-                    JdbcSsfReceiverRegistrationStore::registration, SsfJdbcKeys.of(issuer), SsfJdbcKeys.of(name))
+            .query(this.sql.receiverSelectByName(), JdbcSsfReceiverRegistrationStore::registration,
+                    SsfJdbcKeys.of(issuer), SsfJdbcKeys.of(name))
             .stream()
             .findFirst();
     }
@@ -76,8 +79,8 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
             return Optional.empty();
         }
         return this.jdbc
-            .query("SELECT REGISTRATION FROM " + this.table + " WHERE ISSUER_KEY = ? AND CLIENT_KEY = ?",
-                    JdbcSsfReceiverRegistrationStore::registration, SsfJdbcKeys.of(issuer), SsfJdbcKeys.of(clientId))
+            .query(this.sql.receiverSelectByClient(), JdbcSsfReceiverRegistrationStore::registration,
+                    SsfJdbcKeys.of(issuer), SsfJdbcKeys.of(clientId))
             .stream()
             .findFirst();
     }
@@ -87,8 +90,8 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
         if (issuer == null) {
             return List.of();
         }
-        return this.jdbc.query("SELECT REGISTRATION FROM " + this.table + " WHERE ISSUER_KEY = ? ORDER BY NAME",
-                JdbcSsfReceiverRegistrationStore::registration, SsfJdbcKeys.of(issuer));
+        return this.jdbc.query(this.sql.receiverSelectAll(), JdbcSsfReceiverRegistrationStore::registration,
+                SsfJdbcKeys.of(issuer));
     }
 
     @Override
@@ -109,20 +112,13 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
         }
         String json = JSONObjectUtils.toJSONString(toJson(registration));
         try {
-            if (this.jdbc.update(
-                    "UPDATE " + this.table
-                            + " SET CLIENT_KEY = ?, REGISTRATION = ? WHERE ISSUER_KEY = ? AND NAME_KEY = ?",
-                    clientKey, json, issuerKey, nameKey) > 0) {
+            if (this.jdbc.update(this.sql.receiverUpdate(), clientKey, json, issuerKey, nameKey) > 0) {
                 return;
             }
-            if (this.jdbc.update(
-                    this.dialect.insertIgnoringDuplicates(this.table, COLUMNS, List.of("ISSUER_KEY", "NAME_KEY")),
-                    issuerKey, nameKey, issuer, registration.name(), clientKey, json) == 0) {
+            if (this.jdbc.update(this.sql.receiverInsert(), issuerKey, nameKey, issuer, registration.name(), clientKey,
+                    json) == 0) {
                 // another node registered the receiver meanwhile: this is the newer state
-                this.jdbc.update(
-                        "UPDATE " + this.table
-                                + " SET CLIENT_KEY = ?, REGISTRATION = ? WHERE ISSUER_KEY = ? AND NAME_KEY = ?",
-                        clientKey, json, issuerKey, nameKey);
+                this.jdbc.update(this.sql.receiverUpdate(), clientKey, json, issuerKey, nameKey);
             }
         }
         catch (SsfJdbcDuplicateKeyException ex) {
@@ -132,10 +128,7 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
                 throw taken(clientId, findByClientId(issuer, clientId).orElseThrow().name());
             }
             // the receiver itself, registered by another node at the same moment
-            this.jdbc.update(
-                    "UPDATE " + this.table
-                            + " SET CLIENT_KEY = ?, REGISTRATION = ? WHERE ISSUER_KEY = ? AND NAME_KEY = ?",
-                    clientKey, json, issuerKey, nameKey);
+            this.jdbc.update(this.sql.receiverUpdate(), clientKey, json, issuerKey, nameKey);
         }
     }
 
@@ -148,8 +141,7 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
         if (issuer == null || name == null) {
             return false;
         }
-        return this.jdbc.update("DELETE FROM " + this.table + " WHERE ISSUER_KEY = ? AND NAME_KEY = ?",
-                SsfJdbcKeys.of(issuer), SsfJdbcKeys.of(name)) > 0;
+        return this.jdbc.update(this.sql.receiverDelete(), SsfJdbcKeys.of(issuer), SsfJdbcKeys.of(name)) > 0;
     }
 
     private static Map<String, Object> toJson(SsfReceiverRegistration registration) {
@@ -166,6 +158,8 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
         json.put("access", registration.access().name());
         json.put("push_endpoint_patterns", registration.pushEndpointPatterns());
         json.put("profile", registration.profile().name());
+        registration.minVerificationInterval()
+            .ifPresent((interval) -> json.put("min_verification_interval", interval.toSeconds()));
         json.put("attributes", registration.attributes());
         return json;
     }
@@ -180,6 +174,9 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
                 .access(SsfReceiverAccess.valueOf((String) json.get("access")))
                 .pushEndpointPatterns(strings(json.get("push_endpoint_patterns")))
                 .profile(SsfProfile.valueOf((String) json.get("profile")));
+            if (json.get("min_verification_interval") instanceof Number seconds) {
+                registration.minVerificationInterval(Duration.ofSeconds(seconds.longValue()));
+            }
             if (json.get("events") != null) {
                 registration.events(strings(json.get("events")));
             }
@@ -205,6 +202,11 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
             values.forEach((element) -> strings.add(String.valueOf(element)));
         }
         return strings;
+    }
+
+    private static SsfTransmitterJdbcStatements statements(SsfJdbcDialect dialect, String tablePrefix) {
+        SsfAssert.notNull(dialect, "dialect must not be null");
+        return dialect.statements(tablePrefix);
     }
 
 }

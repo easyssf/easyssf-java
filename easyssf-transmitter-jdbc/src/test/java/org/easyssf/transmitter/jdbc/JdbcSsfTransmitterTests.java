@@ -77,7 +77,7 @@ class JdbcSsfTransmitterTests {
             .streamStore(new JdbcSsfStreamStore(this.jdbc))
             .subjectStore(new JdbcSsfStreamSubjectStore(this.jdbc))
             .outboxStore(outbox())
-            .outboxLock(new JdbcSsfOutboxLock(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+            .lock(new JdbcSsfTransmitterLock(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
                     JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock))
             .clock(this.clock)
             .pusher((endpoint, authorizationHeader, encodedSet) -> {
@@ -188,6 +188,50 @@ class JdbcSsfTransmitterTests {
                             .build());
             assertThat(this.pushes).containsExactly(ENDPOINT);
             assertThat(pushed()).containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, 1L));
+        }
+    }
+
+    /**
+     * The rule that a receiver has one stream is checked by the node that creates the
+     * stream. Nodes that create one for the same receiver at the same moment are kept
+     * apart by the lock they share, in the database.
+     */
+    @Test
+    void nodesThatCreateAStreamForOneReceiverAtTheSameMomentCreateOne() throws Exception {
+        int nodes = 6;
+        List<SsfTransmitter> transmitters = new java.util.ArrayList<>();
+        for (int node = 0; node < nodes; node++) {
+            transmitters.add(transmitter());
+        }
+        java.util.concurrent.atomic.AtomicInteger created = new java.util.concurrent.atomic.AtomicInteger();
+        List<String> refused = new CopyOnWriteArrayList<>();
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        try (java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(nodes)) {
+            for (SsfTransmitter node : transmitters) {
+                executor.execute(() -> {
+                    try {
+                        start.await();
+                        node.streamManagementService()
+                            .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+                        created.incrementAndGet();
+                    }
+                    catch (org.easyssf.transmitter.stream.SsfTransmitterException ex) {
+                        refused.add(ex.getReason().name());
+                    }
+                    catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            }
+            start.countDown();
+        }
+        try {
+            assertThat(created).hasValue(1);
+            assertThat(refused).hasSize(nodes - 1).containsOnly("CONFLICT");
+            assertThat(transmitters.get(0).streamReaderService().getStreams("receiver")).hasSize(1);
+        }
+        finally {
+            transmitters.forEach(SsfTransmitter::close);
         }
     }
 

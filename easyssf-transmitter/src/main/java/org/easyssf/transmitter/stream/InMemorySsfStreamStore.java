@@ -54,8 +54,17 @@ public class InMemorySsfStreamStore implements SsfStreamStore {
         SsfAssert.hasText(stream.issuer(), "the stream must have an issuer");
         this.lock.lock();
         try {
-            this.streams.computeIfAbsent(stream.issuer(), (issuer) -> new LinkedHashMap<>())
-                .put(stream.streamId(), stream);
+            Map<String, SsfEventStream> ofIssuer = this.streams.computeIfAbsent(stream.issuer(),
+                    (issuer) -> new LinkedHashMap<>());
+            // when the receiver was seen is noted apart from what else changes a stream:
+            // a stream that was read before does not take it back
+            SsfEventStream stored = ofIssuer.get(stream.streamId());
+            boolean seenLater = stored != null
+                    && stored.metadata().lastActivityAt().isAfter(stream.metadata().lastActivityAt());
+            ofIssuer.put(stream.streamId(),
+                    seenLater ? stream.toBuilder()
+                        .metadata(stream.metadata().withLastActivityAt(stored.metadata().lastActivityAt()))
+                        .build() : stream);
         }
         finally {
             this.lock.unlock();

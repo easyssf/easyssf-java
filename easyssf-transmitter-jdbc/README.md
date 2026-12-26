@@ -17,15 +17,15 @@ SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer)
     .streamStore(new JdbcSsfStreamStore(jdbc))
     .subjectStore(new JdbcSsfStreamSubjectStore(jdbc))
     .outboxStore(new JdbcSsfOutboxStore(jdbc))
-    .outboxLock(new JdbcSsfOutboxLock(jdbc))
+    .lock(new JdbcSsfTransmitterLock(jdbc))
     .build();
 ```
 
 | Store | Table | Holds |
 |---|---|---|
 | `JdbcSsfOutboxStore` | `EASYSSF_OUTBOX` | The SETs that wait for delivery and what became of them |
-| `JdbcSsfOutboxLock` | `EASYSSF_OUTBOX_LOCK` | Which node drains the pushed SETs right now |
-| `JdbcSsfStreamStore` | `EASYSSF_STREAM` | The streams: configuration and request as JSON, status, receiver, times, attributes |
+| `JdbcSsfTransmitterLock` | `EASYSSF_LOCK` | Which node drains the pushed SETs right now, and which one changes the streams of a transmitter |
+| `JdbcSsfStreamStore` | `EASYSSF_STREAM` | The streams: configuration and request as JSON, status, receiver, times, when the receiver was last seen, attributes |
 | `JdbcSsfStreamSubjectStore` | `EASYSSF_STREAM_SUBJECT` | A row for every subject a stream follows or leaves out |
 
 | `JdbcSsfReceiverRegistrationStore` | `EASYSSF_RECEIVER` | What the transmitter knows of each receiver, as JSON; no credentials |
@@ -72,7 +72,14 @@ themselves. The store opens no transaction and holds no lock between two stateme
 - **The lock** keeps two nodes from reading the due entries at the same instant, which is what
   keeps the SETs of a stream with one node at a time. It is a row with a holder and a time; a node
   that dies leaves it when the time is over. The nodes compare that time with their own clocks,
-  which have to agree to within a fraction of the lease (five minutes by default).
+  which have to agree to within a fraction of the lease (five minutes by default). The same table
+  holds a second lock per transmitter, under which a stream is created, changed and deleted, so
+  that the rules for the streams of a receiver hold when two nodes are asked at the same instant.
+- **A deadlock** that the database ends by refusing one of the statements (SQLSTATE class `40`,
+  `61000` on Oracle Database) makes the store run that statement again, up to five times. Every
+  statement that records what became of an entry is safe to repeat, as it names the state the row
+  has to be in. Without that a delivery that was made would not be recorded and the SET pushed
+  again.
 
 ### Several nodes that deliver at the same time
 
@@ -88,9 +95,13 @@ UPDATE EASYSSF_OUTBOX SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ?
               LIMIT 100 FOR UPDATE OF o SKIP LOCKED)
 ```
 
-PostgreSQL, MySQL 8 and MariaDB 10.6 or newer do this. On another database the store reads the
-candidates and takes them one by one, which is as safe and wastes work when many nodes go for the
-same SETs.
+PostgreSQL and SQL Server do this. On another database the store reads the candidates and takes
+them one by one, which is as safe and wastes work when many nodes go for the same SETs.
+
+MySQL and MariaDB have `SKIP LOCKED` and claim in two steps all the same. To find the oldest SET
+of each stream the statement reads other rows of that stream, InnoDB locks the rows an update
+reads, and claims that ran at the same time ended in deadlocks with each other and with the
+statements that record a delivery (seen on MariaDB 11.8 with eight nodes).
 
 A stream is with one node at a time, because only its oldest SET can be claimed and nothing of it
 while that is under way. One case escapes: when a SET that was put off becomes due at the moment
@@ -111,7 +122,7 @@ Only queueing is meant to take part in such a transaction. The drainer runs on t
 
 ### Other databases
 
-`SsfJdbcDialect` has two statements. The claim with `SKIP LOCKED` above is optional: a dialect
+`SsfJdbcDialect` has the two statements that differ between databases. The claim with `SKIP LOCKED` above is optional: a dialect
 without it makes the store claim in two steps. The other is the insert that does nothing when the
 row is there already. Most
 databases need nothing special for it: they refuse a duplicate and undo that one statement, which
@@ -128,7 +139,7 @@ is cut off must not be stored.
 | Database | Schema | Insert | Claim for nodes that deliver at the same time | Tested |
 |---|---|---|---|---|
 | PostgreSQL | `schema.sql` | `ON CONFLICT DO NOTHING` | `FOR UPDATE SKIP LOCKED` | with `-Pdatabase-tests`, 18.4 |
-| MySQL, MariaDB | `schema.sql` | plain | `FOR UPDATE SKIP LOCKED` | with `-Pdatabase-tests`, 8.4 and 11.8 |
+| MySQL, MariaDB | `schema.sql` | plain | in two steps | with `-Pdatabase-tests`, 8.4 and 11.8 |
 | H2 | `schema.sql` | plain | in two steps | with every build |
 | Oracle Database | `schema-oracle.sql` | plain | in two steps | by hand, Free 23ai |
 | Microsoft SQL Server | `schema-sqlserver.sql` | plain | `UPDLOCK, READPAST` | by hand, 2022 |
@@ -137,6 +148,35 @@ On Oracle Database there is no update that passes over locked rows in one statem
 deliver at the same time claim in two steps there. On SQL Server the columns are `NVARCHAR` and
 `NCHAR`: `VARCHAR` holds the characters of one code page, and the JDBC driver sends text as
 Unicode, which a `VARCHAR` key would be converted for on every lookup.
+
+### The statements by name
+
+No store has SQL of its own. Every statement is a method of `SsfTransmitterJdbcStatements` with the statement
+of the library as its default: `outboxSelectDue`, `outboxClaim`, `streamUpdate`, `lockAcquire` and
+some fifty more. An installation that needs another statement overrides its method, for a hint to
+the optimizer, another way to lock, or a table that is partitioned:
+
+```java
+SsfTransmitterJdbcStatements statements = new SsfTransmitterJdbcStatements() {
+    @Override
+    public String outboxSelectPending() {
+        return "SELECT /*+ INDEX(o EASYSSF_OUTBOX_PENDING) */ ... ";
+    }
+};
+new JdbcSsfOutboxStore(jdbc, statements, InstantSource.system());
+```
+
+What an own statement has to keep is written at each method: the parameters in their order, as
+the stores bind them by position; the names of the columns a query returns, as the stores read rows
+by them; and the conditions of an update, as the stores tell by the number of changed rows whether
+they won against another node.
+
+The dialect and the statements belong together. The statements ask `dialect()` for the two that
+differ between databases, and a dialect hands out its statements with `statements(tablePrefix)`,
+which is what a store does when it is given a dialect. A dialect of an installation overrides that
+method to bring statements of its own, so that one object decides the SQL. With the Spring Boot
+starter a `SsfTransmitterJdbcStatements` bean is used as it is; without one the stores get what the
+`SsfJdbcDialect` hands out.
 
 ### Without the drainer
 

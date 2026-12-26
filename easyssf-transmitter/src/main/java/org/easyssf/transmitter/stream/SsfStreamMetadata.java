@@ -26,12 +26,17 @@ public final class SsfStreamMetadata {
 
     private final Instant updatedAt;
 
+    private final Instant lastActivityAt;
+
     private final Map<String, String> attributes;
 
-    private SsfStreamMetadata(Instant createdAt, Instant updatedAt, Map<String, String> attributes) {
+    private SsfStreamMetadata(Instant createdAt, Instant updatedAt, Instant lastActivityAt,
+            Map<String, String> attributes) {
         SsfAssert.notNull(createdAt, "createdAt must not be null");
         this.createdAt = createdAt.truncatedTo(ChronoUnit.SECONDS);
         this.updatedAt = (updatedAt != null) ? updatedAt.truncatedTo(ChronoUnit.SECONDS) : this.createdAt;
+        this.lastActivityAt = (lastActivityAt != null) ? lastActivityAt.truncatedTo(ChronoUnit.SECONDS)
+                : this.createdAt;
         this.attributes = SsfCollections.copyOf((attributes != null) ? attributes : Map.of());
     }
 
@@ -40,7 +45,7 @@ public final class SsfStreamMetadata {
      * @param createdAt when the stream was created; kept to the second
      */
     public static SsfStreamMetadata createdAt(Instant createdAt) {
-        return new SsfStreamMetadata(createdAt, null, null);
+        return new SsfStreamMetadata(createdAt, null, null, null);
     }
 
     /**
@@ -50,7 +55,20 @@ public final class SsfStreamMetadata {
      * @param attributes the attributes of the application, may be {@code null}
      */
     public static SsfStreamMetadata of(Instant createdAt, Instant updatedAt, Map<String, String> attributes) {
-        return new SsfStreamMetadata(createdAt, updatedAt, attributes);
+        return new SsfStreamMetadata(createdAt, updatedAt, null, attributes);
+    }
+
+    /**
+     * The metadata of a stream as a store read it.
+     * @param createdAt when the stream was created
+     * @param updatedAt when it was changed last, {@code null} if it never was
+     * @param lastActivityAt when its receiver was seen last, {@code null} if that was
+     * never noted
+     * @param attributes the attributes of the application, may be {@code null}
+     */
+    public static SsfStreamMetadata of(Instant createdAt, Instant updatedAt, Instant lastActivityAt,
+            Map<String, String> attributes) {
+        return new SsfStreamMetadata(createdAt, updatedAt, lastActivityAt, attributes);
     }
 
     /**
@@ -85,12 +103,32 @@ public final class SsfStreamMetadata {
     }
 
     /**
+     * When the receiver of the stream was seen last, to the second: it polled, or it
+     * called the stream management API for the stream. That is the activity an inactivity
+     * timeout counts from (SSF 1.0, section 8.1.1, {@code inactivity_timeout}). A
+     * transmitter without such a timeout does not note it; then, and for a stream whose
+     * receiver was not seen yet, this is when the stream was created.
+     */
+    public Instant lastActivityAt() {
+        return this.lastActivityAt;
+    }
+
+    /**
+     * @param lastActivityAt when the receiver was seen; kept to the second
+     * @return this metadata with that time of the last activity
+     */
+    public SsfStreamMetadata withLastActivityAt(Instant lastActivityAt) {
+        SsfAssert.notNull(lastActivityAt, "lastActivityAt must not be null");
+        return new SsfStreamMetadata(this.createdAt, this.updatedAt, lastActivityAt, this.attributes);
+    }
+
+    /**
      * @param updatedAt when the stream was changed; kept to the second
      * @return this metadata with that time of the last change
      */
     public SsfStreamMetadata withUpdatedAt(Instant updatedAt) {
         SsfAssert.notNull(updatedAt, "updatedAt must not be null");
-        return new SsfStreamMetadata(this.createdAt, updatedAt, this.attributes);
+        return new SsfStreamMetadata(this.createdAt, updatedAt, this.lastActivityAt, this.attributes);
     }
 
     /**
@@ -107,7 +145,7 @@ public final class SsfStreamMetadata {
         else {
             attributes.remove(name);
         }
-        return new SsfStreamMetadata(this.createdAt, this.updatedAt, attributes);
+        return new SsfStreamMetadata(this.createdAt, this.updatedAt, this.lastActivityAt, attributes);
     }
 
     /**
@@ -115,13 +153,14 @@ public final class SsfStreamMetadata {
      * @return this metadata with those attributes
      */
     public SsfStreamMetadata withAttributes(Map<String, String> attributes) {
-        return new SsfStreamMetadata(this.createdAt, this.updatedAt, attributes);
+        return new SsfStreamMetadata(this.createdAt, this.updatedAt, this.lastActivityAt, attributes);
     }
 
     @Override
     public boolean equals(Object other) {
         return other instanceof SsfStreamMetadata metadata && this.createdAt.equals(metadata.createdAt)
-                && this.updatedAt.equals(metadata.updatedAt) && this.attributes.equals(metadata.attributes);
+                && this.updatedAt.equals(metadata.updatedAt) && this.lastActivityAt.equals(metadata.lastActivityAt)
+                && this.attributes.equals(metadata.attributes);
     }
 
     @Override

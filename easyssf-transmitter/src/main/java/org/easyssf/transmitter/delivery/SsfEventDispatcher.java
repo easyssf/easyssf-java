@@ -1,11 +1,17 @@
 package org.easyssf.transmitter.delivery;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 
 import org.easyssf.core.SsfProfile;
@@ -16,9 +22,9 @@ import org.easyssf.core.subject.SsfSubjectIdentifier;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
-import org.easyssf.transmitter.outbox.SsfOutboxLock;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
@@ -28,11 +34,15 @@ import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.InMemorySsfStreamSubjectStore;
+import org.easyssf.transmitter.stream.SsfEventMapper;
+import org.easyssf.transmitter.stream.SsfEventMappingContext;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfStreamDispatch;
 import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
+import org.easyssf.transmitter.stream.SsfSubjectMapper;
+import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -75,6 +85,10 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final SsfTransmitterMetrics metrics;
 
+    private final SsfSubjectMapper subjectMapper;
+
+    private final SsfEventMapper eventMapper;
+
     /**
      * For a subclass:
      * {@code new MyDispatcher(SsfEventDispatcher.builder(issuer, signer)...)}.
@@ -89,6 +103,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         this.eventFilter = builder.eventFilter;
         this.receiverRegistrations = builder.receiverRegistrationStore;
         this.metrics = builder.metrics;
+        this.subjectMapper = builder.subjectMapper;
+        this.eventMapper = builder.eventMapper;
         this.ownsDelivery = builder.delivery == null;
         this.delivery = (builder.delivery != null) ? builder.delivery : builder.outboxDelivery();
     }
@@ -113,13 +129,52 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      * stream
      */
     public List<String> dispatch(String eventType, SsfSubject subject, Map<String, Object> payload) {
+        return dispatch(eventType, subject, payload, null);
+    }
+
+    /**
+     * Dispatches an event that may be dispatched more than once, under a key that names
+     * what happened. The SET of a stream gets a {@code jti} made of that key, the event
+     * type and the stream, so the same event is the same SET every time: the outbox takes
+     * it once, for as long as it keeps the entry. A receiver that is handed it again
+     * later, or by a delivery that is no outbox, is handed a SET it had before, which a
+     * transmitter may do (RFC 8935, section 2; RFC 8936, section 2.4) and a receiver
+     * tells by the {@code jti} (RFC 8417, section 2.2).
+     * @param eventType the event type (alias or URI)
+     * @param subject the subject of the event
+     * @param payload the event payload, may be {@code null}
+     * @param idempotencyKey names the event for this transmitter, the same whenever the
+     * same event is dispatched; {@code null} for an event that is dispatched once
+     * @return the {@code jti}s of the SETs of the event, the same as the first time,
+     * empty if the event is for no stream
+     */
+    public List<String> dispatch(String eventType, SsfSubject subject, Map<String, Object> payload,
+            String idempotencyKey) {
         SsfAssert.hasText(eventType, "eventType must not be empty");
+        SsfAssert.isTrue(idempotencyKey == null || !idempotencyKey.isBlank(), "idempotencyKey must not be empty");
         SsfAssert.isTrue(subject != null && !subject.isEmpty(), "subject must not be empty");
         String resolved = SsfEventTypes.resolve(eventType);
         String txn = this.setFactory.newTransactionId();
         List<String> jtis = new ArrayList<>();
         for (SsfEventStream stream : streamsFor(resolved, subject)) {
-            jtis.add(enqueue(stream, resolved, subject.raw(), payload, txn));
+            SsfEventMappingContext context = SsfEventMappingContext.of(stream, resolved, subject,
+                    () -> this.receiverRegistrations.findByName(this.issuer, stream.receiver()), this.subjectMapper);
+            // the subject as this receiver knows it
+            Map<String, Object> subjectId = this.subjectMapper.toReceiver(context, subject);
+            if (subjectId == null || subjectId.isEmpty()) {
+                this.metrics.eventSuppressed(this.issuer, stream.receiver(),
+                        SsfTransmitterMetrics.SuppressReason.SUBJECT);
+                continue;
+            }
+            // and what the event says besides, as this receiver gets it
+            Map<String, Object> mapped = this.eventMapper.toReceiver(context, (payload != null) ? payload : Map.of());
+            if (mapped == null) {
+                this.metrics.eventSuppressed(this.issuer, stream.receiver(),
+                        SsfTransmitterMetrics.SuppressReason.FILTER);
+                continue;
+            }
+            String jti = (idempotencyKey != null) ? jti(stream, resolved, idempotencyKey) : null;
+            jtis.add(enqueue(stream, resolved, subjectId, mapped, txn, jti, context.receiverRegistration()));
         }
         String alias = SsfEventTypes.aliasOf(resolved);
         logger.debug(((alias != null) ? alias : resolved) + ": queued for " + jtis.size() + " stream(s)");
@@ -149,7 +204,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         if (SsfEventTypes.SSF_STREAM_VERIFICATION.equals(resolved)) {
             this.metrics.verificationRequested(this.issuer, stream.receiver());
         }
-        return enqueue(stream, resolved, subjectId, payload, this.setFactory.newTransactionId());
+        return enqueue(stream, resolved, subjectId, payload, this.setFactory.newTransactionId(), null,
+                this.receiverRegistrations.findByName(this.issuer, stream.receiver()));
     }
 
     /**
@@ -219,16 +275,40 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     }
 
     private String enqueue(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
-            Map<String, Object> payload, String txn) {
+            Map<String, Object> payload, String txn, String jti, Optional<SsfReceiverRegistration> registration) {
         // a receiver of the drafts gets a SET of the shape it knows
-        SsfProfile profile = this.receiverRegistrations.findByName(this.issuer, stream.receiver())
-            .map(SsfReceiverRegistration::profile)
-            .orElse(SsfProfile.SSF_1_0);
+        SsfProfile profile = registration.map(SsfReceiverRegistration::profile).orElse(SsfProfile.SSF_1_0);
         SsfEventToken token = this.setFactory.create(profile, this.issuer, stream.configuration().audience(), eventType,
-                subjectId, payload, txn);
+                subjectId, payload, txn, jti);
         this.delivery.deliver(stream, token.jti(), eventType, this.signer.sign(token.claims()));
         this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
         return token.jti();
+    }
+
+    /**
+     * The {@code jti} of the SET a stream gets for an event with an idempotency key: the
+     * same for the same key, event type and stream, and another for every other stream,
+     * as a {@code jti} is unique for its issuer (RFC 7519, section 4.1.7). A hash, so
+     * that nothing of the key can be read from it, in the layout of a UUID (RFC 9562,
+     * section 5.8) like the identifiers that are not derived.
+     */
+    static String jti(SsfEventStream stream, String eventType, String idempotencyKey) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String part : List.of(stream.streamId(), eventType, idempotencyKey)) {
+                byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
+                // with its length, so that no two lists of parts make the same input
+                digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+                digest.update(bytes);
+            }
+            ByteBuffer hash = ByteBuffer.wrap(digest.digest());
+            long high = (hash.getLong() & ~0xF000L) | 0x8000L;
+            long low = (hash.getLong() & ~(0xC0L << 56)) | (0x80L << 56);
+            return new UUID(high, low).toString();
+        }
+        catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     /**
@@ -284,6 +364,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private Executor pushExecutor;
 
+        private SsfTransmitterThreads threads = SsfTransmitterThreads.DEFAULTS;
+
         private InstantSource clock = InstantSource.system();
 
         private SsfOutboxSettings pushSettings;
@@ -292,11 +374,15 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private SsfOutboxListener outboxListener;
 
-        private SsfOutboxLock outboxLock;
+        private SsfTransmitterLock lock;
 
         private Executor afterCommit;
 
         private SsfTransmitterMetrics metrics = SsfTransmitterMetrics.NOOP;
+
+        private SsfSubjectMapper subjectMapper = SsfSubjectMapper.IDENTITY;
+
+        private SsfEventMapper eventMapper = SsfEventMapper.IDENTITY;
 
         private SsfStreamEventFilter eventFilter = SsfStreamEventFilter.ACCEPT_ALL;
 
@@ -388,6 +474,28 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
 
         /**
+         * @param subjectMapper says how each receiver knows the subject of an event: the
+         * subject identifier of its SET. By default every receiver gets the subject as it
+         * was published
+         */
+        public Builder subjectMapper(SsfSubjectMapper subjectMapper) {
+            SsfAssert.notNull(subjectMapper, "subjectMapper must not be null");
+            this.subjectMapper = subjectMapper;
+            return this;
+        }
+
+        /**
+         * @param eventMapper says what the payload of an event is for each receiver, a
+         * subject inside it for example. By default every receiver gets the payload as it
+         * was published
+         */
+        public Builder eventMapper(SsfEventMapper eventMapper) {
+            SsfAssert.notNull(eventMapper, "eventMapper must not be null");
+            this.eventMapper = eventMapper;
+            return this;
+        }
+
+        /**
          * @param metrics is told which streams got an event and which did not, and what
          * became of the SETs
          */
@@ -409,12 +517,12 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
 
         /**
-         * @param outboxLock keeps the nodes that drain one outbox from claiming at the
-         * same instant; needed as soon as the outbox is a database several nodes share
+         * @param lock keeps the nodes that drain one outbox from claiming at the same
+         * instant; needed as soon as the outbox is a database several nodes share
          */
-        public Builder outboxLock(SsfOutboxLock outboxLock) {
-            SsfAssert.notNull(outboxLock, "outboxLock must not be null");
-            this.outboxLock = outboxLock;
+        public Builder lock(SsfTransmitterLock lock) {
+            SsfAssert.notNull(lock, "lock must not be null");
+            this.lock = lock;
             return this;
         }
 
@@ -444,6 +552,16 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         public Builder pushExecutor(Executor pushExecutor) {
             SsfAssert.notNull(pushExecutor, "pushExecutor must not be null");
             this.pushExecutor = pushExecutor;
+            return this;
+        }
+
+        /**
+         * @param threads where the threads of the outbox the builder makes come from,
+         * virtual threads by default
+         */
+        public Builder threads(SsfTransmitterThreads threads) {
+            SsfAssert.notNull(threads, "threads must not be null");
+            this.threads = threads;
             return this;
         }
 
@@ -479,8 +597,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             if (this.outboxListener != null) {
                 outbox.listener(this.outboxListener);
             }
-            if (this.outboxLock != null) {
-                outbox.lock(this.outboxLock);
+            if (this.lock != null) {
+                outbox.lock(this.lock);
             }
             if (this.afterCommit != null) {
                 outbox.afterCommit(this.afterCommit);
@@ -492,6 +610,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             if (this.pusher != null) {
                 outbox.pusher(this.pusher);
             }
+            outbox.threads(this.threads);
             if (this.pushExecutor != null) {
                 outbox.executor(this.pushExecutor);
             }

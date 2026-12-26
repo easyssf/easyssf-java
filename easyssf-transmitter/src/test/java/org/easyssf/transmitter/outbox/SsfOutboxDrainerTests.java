@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.easyssf.transmitter.contract.TestClock;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.junit.jupiter.api.Test;
 
@@ -265,7 +266,7 @@ class SsfOutboxDrainerTests {
         enqueue(BOB, "b1");
         enqueue(ALICE, "a2");
         enqueue(ALICE, "a3");
-        SsfOutboxLock taken = new SsfOutboxLock() {
+        SsfTransmitterLock taken = new SsfTransmitterLock() {
             @Override
             public boolean tryAcquire(String name, String holder, Duration lease) {
                 return false;
@@ -362,7 +363,7 @@ class SsfOutboxDrainerTests {
     @Test
     void tickDoesNotRunWhileAnotherDrainerOfTheSameEntriesHasTheLock() {
         enqueue(ALICE, "a1");
-        SsfOutboxLock taken = new SsfOutboxLock() {
+        SsfTransmitterLock taken = new SsfTransmitterLock() {
             @Override
             public boolean tryAcquire(String name, String holder, Duration lease) {
                 return false;

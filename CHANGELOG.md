@@ -128,14 +128,21 @@ The notable changes of every release. The section of a version is the text of it
   stream updated event; the outbox is there for operators, in code and as an Actuator endpoint;
   a SET published in a transaction is pushed right after its commit; and the signing key can be
   changed while SETs signed with the key before are still on their way.
-- `SsfTypeUtil` in `org.easyssf.core.support` reads members of parsed JSON leniently: a string, a
-  URI, the strings of an array, an object as a map. The value objects of `easyssf-core` use it in
-  place of private helpers of their own.
-- `SsfVersion` in `easyssf-core` names the versions of the specification, `SSF_1_0` and the
-  implementer's drafts `1_0-ID1` to `1_0-ID3`, and `SsfTransmitterMetadata.version()` reads the
-  `spec_version` of a transmitter as one of them: the first draft if it names none (SSF 1.0,
-  section 7.1), `null` for a version easyssf does not know.
-  `SsfTransmitterMetadata.SPEC_VERSION_1_0` is deprecated in its favour.
+  A receiver may ask for a verification once a minute (`min_verification_interval`, 429 with
+  `Retry-After` otherwise), and a transmitter can give a receiver a stream that is pushed to and
+  one it polls, with different event types (`easyssf.transmitter.stream-per-delivery-method`); an
+  event type moves from one of the two to the other when the receiver asks the other for it. A
+  receiver can have a verification interval of its own, and refused verification requests are
+  counted. A stream whose receiver stays away for `easyssf.transmitter.inactivity-timeout` is
+  paused, disabled or deleted (`inactivity_timeout`, SSF 1.0, section 8.1.1). An `SsfSubjectMapper`
+  says what a subject of the application is for a receiver, which is where pairwise subject
+  identifiers go, and an `SsfEventMapper` does the same for subjects inside the payload of an
+  event; both are told the client the receiver is, so that an identity provider gives it the
+  `sub` of its ID tokens. An event that is published under an idempotency key is the same SET
+  with the same `jti` however often it is published. The threads a transmitter starts come from
+  `SsfTransmitterThreads`, and every SQL statement of the JDBC stores is a method of
+  `SsfTransmitterJdbcStatements` that an installation can override; a `SsfJdbcDialect` hands out its
+  statements.
 - `SsfReceiverThreads` in `easyssf-receiver` (`org.easyssf.receiver.thread`) says where the threads
   come from that a receiver starts, a method for each: the poller, the stream registrar, the
   renewal of claims, the HTTP timeout and the cleanup of the JDBC stores. The parts take the
@@ -151,6 +158,14 @@ The notable changes of every release. The section of a version is the text of it
   it in a constructor next to the ones with a table prefix, and the Spring Boot starter takes a
   bean; an installation overrides the method of the statement it needs changed. The Quarkus
   extension can offer the same through the new constructors.
+- `SsfTypeUtil` in `org.easyssf.core.support` reads members of parsed JSON leniently: a string, a
+  URI, the strings of an array, an object as a map. The value objects of `easyssf-core` use it in
+  place of private helpers of their own.
+- `SsfVersion` in `easyssf-core` names the versions of the specification, `SSF_1_0` and the
+  implementer's drafts `1_0-ID1` to `1_0-ID3`, and `SsfTransmitterMetadata.version()` reads the
+  `spec_version` of a transmitter as one of them: the first draft if it names none (SSF 1.0,
+  section 7.1), `null` for a version easyssf does not know.
+  `SsfTransmitterMetadata.SPEC_VERSION_1_0` is deprecated in its favour.
 - `SsfStreamRequest`, `SsfStreamDelivery` and a builder for `SsfStreamConfiguration` in
   `easyssf-core`, for both sides of the stream management API (SSF 1.0, section 8.1.1): a receiver
   builds a request, a transmitter reads one strictly with `SsfStreamRequest.parse`, which names the

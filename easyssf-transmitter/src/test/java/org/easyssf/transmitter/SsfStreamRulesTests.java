@@ -1,0 +1,510 @@
+package org.easyssf.transmitter;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamDelivery;
+import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.stream.SsfStreamStatus;
+import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
+import org.easyssf.transmitter.contract.TestClock;
+import org.easyssf.transmitter.http.SsfEndpointRequest;
+import org.easyssf.transmitter.http.SsfEndpointResponse;
+import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.registry.SsfTransmitters;
+import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.settings.SsfTransmitterSettings;
+import org.easyssf.transmitter.stream.SsfTransmitterException;
+import org.easyssf.transmitter.stream.SsfTransmitterException.Reason;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import com.nimbusds.jose.util.JSONObjectUtils;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatNoException;
+
+/**
+ * How often a receiver may ask for a verification (SSF 1.0, sections 8.1.1 and 8.1.4.2),
+ * and how many streams it may have (section 8.1.1.1).
+ */
+class SsfStreamRulesTests {
+
+    private static final String ISSUER = "https://transmitter.example";
+
+    private static final URI ENDPOINT = URI.create("https://receiver.example/push");
+
+    private static final NimbusSsfSetSigner signer = NimbusSsfSetSigner.generate();
+
+    private static final SsfSubject USER = SsfSubject.from(SsfSubjectIdentifiers.email("user@example.com"));
+
+    private final TestClock clock = new TestClock();
+
+    private final RecordingSetPusher pusher = new RecordingSetPusher();
+
+    private SsfTransmitter transmitter;
+
+    private SsfTransmitter transmitter(SsfTransmitterSettings.Builder settings) {
+        this.transmitter = SsfTransmitter.builder(settings.build(), signer)
+            .clock(this.clock)
+            .pusher(this.pusher)
+            .pushExecutor(Runnable::run)
+            .build();
+        return this.transmitter;
+    }
+
+    @AfterEach
+    void close() {
+        if (this.transmitter != null) {
+            this.transmitter.close();
+        }
+    }
+
+    private static SsfStreamRequest push(String... events) {
+        return SsfStreamRequest.push(ENDPOINT, null, List.of(events), null);
+    }
+
+    private static SsfStreamRequest poll(String... events) {
+        return SsfStreamRequest.poll(List.of(events), null);
+    }
+
+    private static void assertRefused(Reason reason, Runnable call) {
+        assertThatExceptionOfType(SsfTransmitterException.class).isThrownBy(call::run)
+            .satisfies((ex) -> assertThat(ex.getReason()).isEqualTo(reason));
+    }
+
+    // ---- verification requests
+
+    @Test
+    void verificationRequestedAgainTooSoonIsRefusedUntilTheIntervalHasPassed() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER));
+        SsfStreamConfiguration stream = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        // what the receiver may count on is in the configuration of its stream
+        assertThat(stream.minVerificationInterval()).isEqualTo(Duration.ofSeconds(60));
+
+        transmitter.streamManagementService().requestVerification("acme", stream.streamId(), "one");
+        this.clock.advance(Duration.ofSeconds(59));
+        assertThatExceptionOfType(SsfTransmitterException.class)
+            .isThrownBy(
+                    () -> transmitter.streamManagementService().requestVerification("acme", stream.streamId(), "two"))
+            .satisfies((ex) -> {
+                assertThat(ex.getReason()).isEqualTo(Reason.TOO_MANY_REQUESTS);
+                assertThat(ex.getRetryAfter()).isEqualTo(Duration.ofSeconds(1));
+            });
+        assertThat(this.pusher.pushes).hasSize(1);
+        // a refused request does not start the interval anew
+        this.clock.advance(Duration.ofSeconds(1));
+        assertThatNoException().isThrownBy(
+                () -> transmitter.streamManagementService().requestVerification("acme", stream.streamId(), "three"));
+        assertThat(this.pusher.pushes).hasSize(2);
+    }
+
+    @Test
+    void verificationTheTransmitterSendsByItselfDoesNotCount() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER));
+        SsfStreamConfiguration stream = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        transmitter.streamAdministrationService().sendVerification(stream.streamId());
+        transmitter.streamAdministrationService().sendVerification(stream.streamId());
+        assertThatNoException().isThrownBy(
+                () -> transmitter.streamManagementService().requestVerification("acme", stream.streamId(), "s"));
+        assertThat(this.pusher.pushes).hasSize(3);
+    }
+
+    @Test
+    void verificationIsNotLimitedWhenTheIntervalIsZero() {
+        SsfTransmitter transmitter = transmitter(
+                SsfTransmitterSettings.builder(ISSUER).minVerificationInterval(Duration.ZERO));
+        SsfStreamConfiguration stream = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        assertThat(stream.minVerificationInterval()).isNull();
+        for (int i = 0; i < 3; i++) {
+            transmitter.streamManagementService().requestVerification("acme", stream.streamId(), "s" + i);
+        }
+        assertThat(this.pusher.pushes).hasSize(3);
+    }
+
+    @Test
+    void receiverWithAnIntervalOfItsOwnIsHeldToThatOne() {
+        org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore receivers = new org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore();
+        receivers.save(ISSUER,
+                org.easyssf.transmitter.receiver.SsfReceiverRegistration.builder("patient")
+                    .minVerificationInterval(Duration.ofMinutes(10))
+                    .build());
+        receivers.save(ISSUER,
+                org.easyssf.transmitter.receiver.SsfReceiverRegistration.builder("trusted")
+                    .minVerificationInterval(Duration.ZERO)
+                    .build());
+        io.micrometer.core.instrument.MeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .receiverRegistrationStore(receivers)
+            .metrics(new org.easyssf.transmitter.metrics.MicrometerSsfTransmitterMetrics(registry))
+            .clock(this.clock)
+            .pusher(this.pusher)
+            .pushExecutor(Runnable::run)
+            .build();
+        SsfStreamConfiguration patient = this.transmitter.streamManagementService()
+            .createStream("patient", push("CaepSessionRevoked"));
+        SsfStreamConfiguration trusted = this.transmitter.streamManagementService()
+            .createStream("trusted", push("CaepSessionRevoked"));
+        SsfStreamConfiguration other = this.transmitter.streamManagementService()
+            .createStream("other", push("CaepSessionRevoked"));
+        // each is told its own
+        assertThat(patient.minVerificationInterval()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(trusted.minVerificationInterval()).isNull();
+        assertThat(other.minVerificationInterval()).isEqualTo(Duration.ofSeconds(60));
+
+        for (SsfStreamConfiguration stream : List.of(patient, trusted, other)) {
+            this.transmitter.streamManagementService()
+                .requestVerification(receiverOf(stream), stream.streamId(), "one");
+        }
+        this.clock.advance(Duration.ofMinutes(2));
+        assertRefused(Reason.TOO_MANY_REQUESTS, () -> this.transmitter.streamManagementService()
+            .requestVerification("patient", patient.streamId(), "two"));
+        assertThatNoException().isThrownBy(() -> this.transmitter.streamManagementService()
+            .requestVerification("trusted", trusted.streamId(), "two"));
+        assertThatNoException().isThrownBy(
+                () -> this.transmitter.streamManagementService().requestVerification("other", other.streamId(), "two"));
+
+        // what was refused is counted apart from what was sent
+        assertThat(registry.get("easyssf.transmitter.verifications")
+            .tags("receiver", "patient", "outcome", "rate_limited")
+            .counter()
+            .count()).isEqualTo(1);
+        assertThat(registry.get("easyssf.transmitter.verifications")
+            .tags("receiver", "patient", "outcome", "sent")
+            .counter()
+            .count()).isEqualTo(1);
+        assertThat(registry.find("easyssf.transmitter.verifications")
+            .tags("receiver", "trusted", "outcome", "rate_limited")
+            .counter()).isNull();
+    }
+
+    private String receiverOf(SsfStreamConfiguration stream) {
+        return this.transmitter.streamAdministrationService()
+            .findEventStream(stream.streamId())
+            .orElseThrow()
+            .receiver();
+    }
+
+    @Test
+    void verificationRequestedTooSoonIsAnsweredWith429AndWhenToComeBack() throws Exception {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER));
+        SsfStreamConfiguration stream = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(SsfTransmitters.of(transmitter),
+                new FixedTokenSsfReceiverAuthenticator("acme", "token"));
+        String body = JSONObjectUtils.toJSONString(Map.of("stream_id", stream.streamId(), "state", "abc"));
+        SsfEndpointRequest request = new SsfEndpointRequest("POST", URI.create(ISSUER + "/verify"), "Bearer token",
+                body);
+
+        assertThat(endpoints.handle(request).status()).isEqualTo(204);
+        this.clock.advance(Duration.ofSeconds(15));
+        SsfEndpointResponse refused = endpoints.handle(request);
+        assertThat(refused.status()).isEqualTo(429);
+        assertThat(refused.headers()).containsEntry("Retry-After", "45");
+        assertThat(JSONObjectUtils.parse(refused.body())).containsEntry("err", "too_many_requests");
+    }
+
+    // ---- streams whose receiver went quiet
+
+    private SsfTransmitterSettings.Builder quietAfterAnHour() {
+        // the transmitter looks by itself once a minute, which no test waits for
+        return SsfTransmitterSettings.builder(ISSUER).inactivityTimeout(Duration.ofHours(1));
+    }
+
+    @Test
+    void streamOfAReceiverThatIsSeenInTimeStaysAsItIs() {
+        SsfTransmitter transmitter = transmitter(quietAfterAnHour());
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepSessionRevoked"));
+        SsfStreamConfiguration pushed = transmitter.streamManagementService()
+            .createStream("globex", push("CaepSessionRevoked"));
+        // what the receiver may count on is in the configuration of its stream
+        assertThat(polled.inactivityTimeout()).isEqualTo(Duration.ofHours(1));
+
+        for (int i = 0; i < 4; i++) {
+            this.clock.advance(Duration.ofMinutes(50));
+            // a poll is activity of a polled stream, a call that names it of any
+            sets(transmitter, polled);
+            transmitter.streamReaderService().getStatus("globex", pushed.streamId());
+            assertThat(transmitter.streamAdministrationService().expireInactiveStreams()).isEmpty();
+        }
+        assertThat(transmitter.streamReaderService().getStatus("acme", polled.streamId()).status())
+            .isEqualTo(SsfStreamStatus.ENABLED);
+        assertThat(this.pusher.pushes).isEmpty();
+    }
+
+    @Test
+    void streamIsNeverExpiredWithoutATimeout() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER));
+        SsfStreamConfiguration stream = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepSessionRevoked"));
+        assertThat(stream.inactivityTimeout()).isNull();
+        this.clock.advance(Duration.ofDays(365));
+        assertThat(transmitter.streamAdministrationService().expireInactiveStreams()).isEmpty();
+        assertThat(transmitter.streamReaderService().getStreams("acme")).hasSize(1);
+    }
+
+    @Test
+    void streamOfAReceiverThatWentQuietIsPausedAndToldSo() throws Exception {
+        SsfTransmitter transmitter = transmitter(quietAfterAnHour());
+        SsfStreamConfiguration quiet = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration lively = transmitter.streamManagementService()
+            .createStream("globex", poll("CaepSessionRevoked"));
+        this.clock.advance(Duration.ofMinutes(59));
+        sets(transmitter, "globex", lively);
+        assertThat(transmitter.streamAdministrationService().expireInactiveStreams()).isEmpty();
+
+        this.clock.advance(Duration.ofMinutes(1));
+        assertThat(transmitter.streamAdministrationService().expireInactiveStreams())
+            .extracting((stream) -> stream.receiver())
+            .containsExactly("acme");
+        SsfStreamStatus status = transmitter.streamAdministrationService()
+            .findEventStream(quiet.streamId())
+            .orElseThrow()
+            .status();
+        assertThat(status.status()).isEqualTo(SsfStreamStatus.PAUSED);
+        assertThat(status.reason()).contains("3600 seconds");
+        // SSF 1.0, section 8.1.1: a stream that is paused for it gets a stream updated
+        // event
+        assertThat(this.pusher.pushes).hasSize(1);
+        assertThat(com.nimbusds.jwt.SignedJWT.parse(this.pusher.pushes.get(0).encodedSet())
+            .getJWTClaimsSet()
+            .getJSONObjectClaim("events")).containsKey(org.easyssf.core.event.SsfEventTypes.SSF_STREAM_UPDATED);
+
+        // once: a stream that is paused already is left alone
+        this.clock.advance(Duration.ofHours(5));
+        sets(transmitter, "globex", lively);
+        assertThat(transmitter.streamAdministrationService().expireInactiveStreams()).isEmpty();
+        assertThat(this.pusher.pushes).hasSize(1);
+
+        // the receiver comes back and enables its stream, which counts as being seen
+        transmitter.streamManagementService().updateStatus("acme", quiet.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(transmitter.streamAdministrationService().expireInactiveStreams()).isEmpty();
+        assertThat(transmitter.streamReaderService().getStatus("acme", quiet.streamId()).status())
+            .isEqualTo(SsfStreamStatus.ENABLED);
+    }
+
+    @Test
+    void quietStreamIsDisabledOrDeletedWhenTheSettingsSaySo() {
+        SsfTransmitter disabling = transmitter(
+                quietAfterAnHour().inactivityAction(SsfTransmitterSettings.InactivityAction.DISABLE));
+        SsfStreamConfiguration stream = disabling.streamManagementService()
+            .createStream("acme", poll("CaepSessionRevoked"));
+        this.clock.advance(Duration.ofHours(2));
+        assertThat(disabling.streamAdministrationService().expireInactiveStreams()).hasSize(1);
+        assertThat(
+                disabling.streamAdministrationService().findEventStream(stream.streamId()).orElseThrow().isDisabled())
+            .isTrue();
+        disabling.close();
+
+        SsfTransmitter deleting = transmitter(
+                quietAfterAnHour().inactivityAction(SsfTransmitterSettings.InactivityAction.DELETE));
+        deleting.streamManagementService().createStream("acme", poll("CaepSessionRevoked"));
+        this.clock.advance(Duration.ofHours(2));
+        assertThat(deleting.streamAdministrationService().expireInactiveStreams()).hasSize(1);
+        assertThat(deleting.streamAdministrationService().getEventStreams()).isEmpty();
+    }
+
+    @Test
+    void receiverThatPollsOftenIsNotedNowAndThen() {
+        java.util.concurrent.atomic.AtomicInteger noted = new java.util.concurrent.atomic.AtomicInteger();
+        org.easyssf.transmitter.stream.InMemorySsfStreamStore streams = new org.easyssf.transmitter.stream.InMemorySsfStreamStore() {
+            @Override
+            public void touch(String issuer, String streamId, java.time.Instant at) {
+                noted.incrementAndGet();
+                super.touch(issuer, streamId, at);
+            }
+        };
+        this.transmitter = SsfTransmitter.builder(quietAfterAnHour().build(), signer)
+            .streamStore(streams)
+            .clock(this.clock)
+            .build();
+        SsfStreamConfiguration stream = this.transmitter.streamManagementService()
+            .createStream("acme", poll("CaepSessionRevoked"));
+        // a poll a second for half an hour: written every tenth of the timeout
+        for (int second = 0; second < 1800; second++) {
+            this.clock.advance(Duration.ofSeconds(1));
+            sets(this.transmitter, stream);
+        }
+        assertThat(noted.get()).isEqualTo(5);
+    }
+
+    // ---- how many streams a receiver may have
+
+    @Test
+    void receiverHasOneStreamUnlessTheTransmitterAllowsOnePerDeliveryMethod() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER));
+        transmitter.streamManagementService().createStream("acme", push("CaepSessionRevoked"));
+        assertRefused(Reason.CONFLICT,
+                () -> transmitter.streamManagementService().createStream("acme", poll("CaepCredentialChange")));
+    }
+
+    @Test
+    void secondStreamOfTheSameDeliveryMethodIsRefused() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        transmitter.streamManagementService().createStream("acme", poll("CaepSessionRevoked"));
+        assertRefused(Reason.CONFLICT,
+                () -> transmitter.streamManagementService().createStream("acme", poll("CaepCredentialChange")));
+        // and of another receiver it is its first
+        assertThatNoException()
+            .isThrownBy(() -> transmitter.streamManagementService().createStream("globex", poll("CaepSessionRevoked")));
+    }
+
+    @Test
+    void secondStreamThatDeliversAnEventTypeOfTheFirstIsRefused() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        transmitter.streamManagementService().createStream("acme", push("CaepSessionRevoked", "CaepCredentialChange"));
+        assertThatExceptionOfType(SsfTransmitterException.class)
+            .isThrownBy(() -> transmitter.streamManagementService()
+                .createStream("acme", poll("CaepCredentialChange", "CaepDeviceComplianceChange")))
+            .satisfies((ex) -> {
+                assertThat(ex.getReason()).isEqualTo(Reason.CONFLICT);
+                assertThat(ex.getMessage()).contains("credential-change").doesNotContain("device-compliance-change");
+            });
+        assertThat(transmitter.streamReaderService().getStreams("acme")).hasSize(1);
+    }
+
+    @Test
+    void pushedAndPolledStreamEachGetTheirEventTypes() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        // what has to arrive at once is pushed, the rest is fetched
+        SsfStreamConfiguration pushed = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepDeviceComplianceChange"));
+        assertThat(transmitter.streamReaderService().getStreams("acme")).hasSize(2);
+
+        // one SET for the event, to the stream that delivers its type
+        assertThat(transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        assertThat(this.pusher.pushes).hasSize(1);
+        assertThat(sets(transmitter, polled)).isEmpty();
+
+        assertThat(transmitter.publish(SsfCaepEvent.of("CaepDeviceComplianceChange", null), USER)).hasSize(1);
+        assertThat(this.pusher.pushes).hasSize(1);
+        assertThat(sets(transmitter, polled)).hasSize(1);
+
+        // each is verified and deleted by itself
+        transmitter.streamManagementService().requestVerification("acme", pushed.streamId(), "p");
+        transmitter.streamManagementService().requestVerification("acme", polled.streamId(), "q");
+        assertThat(this.pusher.pushes).hasSize(2);
+        assertThat(sets(transmitter, polled)).hasSize(2);
+        transmitter.streamManagementService().deleteStream("acme", pushed.streamId());
+        assertThat(transmitter.streamReaderService().getStreams("acme")).extracting(SsfStreamConfiguration::streamId)
+            .containsExactly(polled.streamId());
+    }
+
+    @Test
+    void streamIsNotChangedIntoTheDeliveryMethodOfTheOther() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        transmitter.streamManagementService().createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepDeviceComplianceChange"));
+        assertRefused(Reason.CONFLICT,
+                () -> transmitter.streamManagementService()
+                    .updateStream("acme", polled.streamId(),
+                            SsfStreamRequest.builder().delivery(SsfStreamDelivery.push(ENDPOINT)).build()));
+    }
+
+    @Test
+    void eventTypeMovesToTheStreamThatAsksForItWithoutAnEventBeingMissedOrDoubled() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        SsfStreamConfiguration pushed = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepDeviceComplianceChange", "CaepCredentialChange"));
+        transmitter.publish(SsfCaepEvent.of("CaepCredentialChange", null), USER);
+        assertThat(sets(transmitter, polled)).hasSize(1);
+
+        // the receiver wants credential changes at once from now on: one request
+        SsfStreamConfiguration changed = transmitter.streamManagementService()
+            .updateStream("acme", pushed.streamId(),
+                    SsfStreamRequest.builder().eventsRequested("CaepSessionRevoked", "CaepCredentialChange").build());
+        assertThat(changed.eventsDelivered()).containsExactlyInAnyOrder(
+                org.easyssf.core.event.SsfEventTypes.CAEP_SESSION_REVOKED,
+                org.easyssf.core.event.SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+        SsfStreamConfiguration other = transmitter.streamReaderService().getStream("acme", polled.streamId());
+        assertThat(other.eventsDelivered())
+            .containsExactly(org.easyssf.core.event.SsfEventTypes.CAEP_DEVICE_COMPLIANCE_CHANGE);
+        // what it asked for is as it wrote it
+        assertThat(other.eventsRequested()).hasSize(2);
+
+        // the next one is pushed, once; the one that waited is still fetched
+        assertThat(transmitter.publish(SsfCaepEvent.of("CaepCredentialChange", null), USER)).hasSize(1);
+        assertThat(this.pusher.pushes).hasSize(1);
+        assertThat(sets(transmitter, polled)).hasSize(1);
+    }
+
+    @Test
+    void changingSomethingElseAboutAStreamTakesNoEventTypeBack() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        SsfStreamConfiguration pushed = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepCredentialChange"));
+        transmitter.streamManagementService()
+            .updateStream("acme", pushed.streamId(),
+                    SsfStreamRequest.builder().eventsRequested("CaepSessionRevoked", "CaepCredentialChange").build());
+
+        // the polled stream still asks for credential changes; a new description is no
+        // request for them
+        SsfStreamConfiguration described = transmitter.streamManagementService()
+            .updateStream("acme", polled.streamId(), SsfStreamRequest.builder().description("nightly").build());
+        assertThat(described.eventsDelivered()).isEmpty();
+        assertThat(transmitter.streamReaderService().getStream("acme", pushed.streamId()).eventsDelivered()).hasSize(2);
+    }
+
+    @Test
+    void eventTypeAStreamGivesUpOrLeavesBehindGoesToTheOtherThatAsksForIt() {
+        SsfTransmitter transmitter = transmitter(SsfTransmitterSettings.builder(ISSUER).streamPerDeliveryMethod(true));
+        SsfStreamConfiguration pushed = transmitter.streamManagementService()
+            .createStream("acme", push("CaepSessionRevoked"));
+        SsfStreamConfiguration polled = transmitter.streamManagementService()
+            .createStream("acme", poll("CaepCredentialChange"));
+        transmitter.streamManagementService()
+            .updateStream("acme", pushed.streamId(),
+                    SsfStreamRequest.builder().eventsRequested("CaepSessionRevoked", "CaepCredentialChange").build());
+
+        // the pushed stream gives credential changes up: the polled one, which asks for
+        // them, has them again, and no event falls between the two
+        transmitter.streamManagementService()
+            .updateStream("acme", pushed.streamId(),
+                    SsfStreamRequest.builder().eventsRequested("CaepSessionRevoked").build());
+        assertThat(transmitter.streamReaderService().getStream("acme", polled.streamId()).eventsDelivered())
+            .containsExactly(org.easyssf.core.event.SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+        transmitter.publish(SsfCaepEvent.of("CaepCredentialChange", null), USER);
+        assertThat(this.pusher.pushes).isEmpty();
+        assertThat(sets(transmitter, polled)).hasSize(1);
+
+        // and when the pushed stream is deleted while it has them
+        transmitter.streamManagementService()
+            .updateStream("acme", pushed.streamId(),
+                    SsfStreamRequest.builder().eventsRequested("CaepSessionRevoked", "CaepCredentialChange").build());
+        assertThat(transmitter.streamReaderService().getStream("acme", polled.streamId()).eventsDelivered()).isEmpty();
+        transmitter.streamManagementService().deleteStream("acme", pushed.streamId());
+        assertThat(transmitter.streamReaderService().getStream("acme", polled.streamId()).eventsDelivered())
+            .containsExactly(org.easyssf.core.event.SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> sets(SsfTransmitter transmitter, SsfStreamConfiguration stream) {
+        return sets(transmitter, "acme", stream);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> sets(SsfTransmitter transmitter, String receiver,
+            SsfStreamConfiguration stream) {
+        return (Map<String, String>) transmitter.pollService().poll(receiver, stream.streamId(), Map.of()).get("sets");
+    }
+
+}

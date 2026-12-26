@@ -3,8 +3,6 @@ package org.easyssf.transmitter.jdbc;
 import java.util.List;
 import java.util.Locale;
 
-import org.easyssf.core.jdbc.SsfJdbcOperations;
-
 /**
  * What differs between databases in the SQL of the stores: two statements, of which only
  * one is needed.
@@ -19,7 +17,11 @@ import org.easyssf.core.jdbc.SsfJdbcOperations;
  * <p>
  * <b>The claim that passes over locked rows</b> ({@code SKIP LOCKED}), for drainers that
  * work at the same time. A dialect without it makes the outbox claim in two steps, which
- * is as safe and slower when many drainers go for the same entries.
+ * is as safe and slower when many drainers go for the same entries. PostgreSQL and SQL
+ * Server have it. MySQL and MariaDB do not, on purpose: to find the oldest entry of each
+ * owner the statement reads other entries of that owner, and InnoDB locks the rows an
+ * update reads, so that such claims ran into deadlocks with each other and with the
+ * statements that record a delivery.
  *
  * <p>
  * An application with another database, or other wishes, implements this and gives it to
@@ -32,6 +34,11 @@ public interface SsfJdbcDialect {
      * the stores take for "there already". Not for a database that gives up the
      * transaction of the caller on a refused statement, as PostgreSQL does. No claim that
      * passes over locked rows.
+     *
+     * <p>
+     * Also the dialect for MySQL and MariaDB. Their {@code INSERT IGNORE} ignores more
+     * than duplicates: it turns a value that does not fit its column into a warning and
+     * stores it cut off, and a SET that is cut off must not be stored.
      */
     SsfJdbcDialect STANDARD = (table, columns, keyColumns) -> insert(table, columns, "");
 
@@ -51,28 +58,6 @@ public interface SsfJdbcDialect {
         public String claimSkippingLocked(String table, String candidates, int limit) {
             return "UPDATE " + table + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN (" + candidates + " LIMIT "
                     + limit + " FOR UPDATE OF o SKIP LOCKED)";
-        }
-
-    };
-
-    /**
-     * MySQL 8 and MariaDB 10.6 or newer. A plain {@code INSERT}, on purpose: their
-     * {@code INSERT IGNORE} ignores more than duplicates. It turns a value that does not
-     * fit its column into a warning and stores it cut off, and a SET that is cut off must
-     * not be stored. Claims as PostgreSQL does, with the rows to take in a derived table,
-     * as these databases do not let an update read its own table otherwise.
-     */
-    SsfJdbcDialect MYSQL = new SsfJdbcDialect() {
-
-        @Override
-        public String insertIgnoringDuplicates(String table, List<String> columns, List<String> keyColumns) {
-            return insert(table, columns, "");
-        }
-
-        @Override
-        public String claimSkippingLocked(String table, String candidates, int limit) {
-            return "UPDATE " + table + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN (SELECT ID FROM ("
-                    + candidates + " LIMIT " + limit + " FOR UPDATE SKIP LOCKED) c)";
         }
 
     };
@@ -130,6 +115,28 @@ public interface SsfJdbcDialect {
     }
 
     /**
+     * The statements of the stores for this dialect: every statement the stores run, by
+     * name. By default the statements of the library, which ask this dialect for the two
+     * that differ between databases. A dialect of an installation overrides this to hand
+     * out statements of its own, and so is the one place where its SQL is decided:
+     *
+     * <pre>{@code
+     * public SsfTransmitterJdbcStatements statements(String tablePrefix) {
+     *     SsfJdbcDialect dialect = this;
+     *     return new SsfTransmitterJdbcStatements() {
+     *         public SsfJdbcDialect dialect() { return dialect; }
+     *         public String tablePrefix() { return tablePrefix; }
+     *         public String outboxSelectPending() { return ...; }
+     *     };
+     * }
+     * }</pre>
+     * @param tablePrefix the prefix of the table names
+     */
+    default SsfTransmitterJdbcStatements statements(String tablePrefix) {
+        return SsfTransmitterJdbcStatements.of(this, tablePrefix);
+    }
+
+    /**
      * @param databaseProductName the name of the database as its JDBC driver reports it,
      * see {@link SsfJdbcOperations#databaseProductName()}; may be {@code null}
      * @return the dialect for it, {@link #STANDARD} for a database without one
@@ -138,9 +145,6 @@ public interface SsfJdbcDialect {
         String name = (databaseProductName != null) ? databaseProductName.toLowerCase(Locale.ROOT) : "";
         if (name.contains("postgres")) {
             return POSTGRESQL;
-        }
-        if (name.contains("mysql") || name.contains("mariadb")) {
-            return MYSQL;
         }
         if (name.contains("sql server")) {
             return SQLSERVER;

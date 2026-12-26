@@ -34,20 +34,12 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  */
 public class JdbcSsfStreamStore implements SsfStreamStore {
 
-    private static final List<String> COLUMNS = List.of("ISSUER_KEY", "STREAM_ID", "ISSUER", "RECEIVER_KEY", "RECEIVER",
-            "STATUS", "STATUS_REASON", "CONFIGURATION", "REQUEST", "ATTRIBUTES", "CREATED_AT", "UPDATED_AT");
-
-    private static final String SELECT = "SELECT STREAM_ID, RECEIVER, STATUS, STATUS_REASON, CONFIGURATION, REQUEST,"
-            + " ATTRIBUTES, CREATED_AT, UPDATED_AT FROM ";
-
     private final SsfJdbcOperations jdbc;
 
-    private final SsfJdbcDialect dialect;
-
-    private final String table;
+    private final SsfTransmitterJdbcStatements sql;
 
     public JdbcSsfStreamStore(SsfJdbcOperations jdbc) {
-        this(jdbc, SsfJdbcDialect.of(jdbc.databaseProductName()), JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
+        this(jdbc, SsfTransmitterJdbcStatements.of(jdbc));
     }
 
     /**
@@ -56,11 +48,18 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
      * @param tablePrefix the prefix of the table names
      */
     public JdbcSsfStreamStore(SsfJdbcOperations jdbc, SsfJdbcDialect dialect, String tablePrefix) {
+        this(jdbc, statements(dialect, tablePrefix));
+    }
+
+    /**
+     * @param jdbc runs the SQL
+     * @param statements the SQL, for an installation with statements of its own
+     */
+    public JdbcSsfStreamStore(SsfJdbcOperations jdbc, SsfTransmitterJdbcStatements statements) {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
-        SsfAssert.notNull(dialect, "dialect must not be null");
+        SsfAssert.notNull(statements, "statements must not be null");
         this.jdbc = jdbc;
-        this.dialect = dialect;
-        this.table = JdbcSsfTransmitterSchema.streamTable(tablePrefix);
+        this.sql = statements;
     }
 
     @Override
@@ -68,8 +67,8 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
         if (issuer == null || streamId == null) {
             return Optional.empty();
         }
-        List<SsfEventStream> streams = this.jdbc.query(SELECT + this.table + " WHERE ISSUER_KEY = ? AND STREAM_ID = ?",
-                JdbcSsfStreamStore::stream, SsfJdbcKeys.of(issuer), streamId);
+        List<SsfEventStream> streams = this.jdbc.query(this.sql.streamSelect(), JdbcSsfStreamStore::stream,
+                SsfJdbcKeys.of(issuer), streamId);
         // the collation of the column may take another spelling for the same identifier
         return streams.stream().filter((stream) -> stream.streamId().equals(streamId)).findFirst();
     }
@@ -79,9 +78,8 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
         if (issuer == null || receiver == null) {
             return List.of();
         }
-        return this.jdbc.query(
-                SELECT + this.table + " WHERE ISSUER_KEY = ? AND RECEIVER_KEY = ? ORDER BY CREATED_AT, STREAM_ID",
-                JdbcSsfStreamStore::stream, SsfJdbcKeys.of(issuer), SsfJdbcKeys.of(receiver));
+        return this.jdbc.query(this.sql.streamSelectByReceiver(), JdbcSsfStreamStore::stream, SsfJdbcKeys.of(issuer),
+                SsfJdbcKeys.of(receiver));
     }
 
     @Override
@@ -89,8 +87,7 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
         if (issuer == null) {
             return List.of();
         }
-        return this.jdbc.query(SELECT + this.table + " WHERE ISSUER_KEY = ? ORDER BY CREATED_AT, STREAM_ID",
-                JdbcSsfStreamStore::stream, SsfJdbcKeys.of(issuer));
+        return this.jdbc.query(this.sql.streamSelectAll(), JdbcSsfStreamStore::stream, SsfJdbcKeys.of(issuer));
     }
 
     @Override
@@ -102,13 +99,12 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
         }
         int inserted;
         try {
-            inserted = this.jdbc.update(
-                    this.dialect.insertIgnoringDuplicates(this.table, COLUMNS, List.of("ISSUER_KEY", "STREAM_ID")),
-                    SsfJdbcKeys.of(stream.issuer()), stream.streamId(), stream.issuer(),
-                    SsfJdbcKeys.of(stream.receiver()), stream.receiver(), status(stream), reason(stream),
-                    JSONObjectUtils.toJSONString(stream.configuration().claims()),
+            inserted = this.jdbc.update(this.sql.streamInsert(), SsfJdbcKeys.of(stream.issuer()), stream.streamId(),
+                    stream.issuer(), SsfJdbcKeys.of(stream.receiver()), stream.receiver(), status(stream),
+                    reason(stream), JSONObjectUtils.toJSONString(stream.configuration().claims()),
                     JSONObjectUtils.toJSONString(stream.request().claims()), attributes(stream),
-                    seconds(stream.metadata().createdAt()), seconds(stream.metadata().updatedAt()));
+                    seconds(stream.metadata().createdAt()), seconds(stream.metadata().updatedAt()),
+                    seconds(stream.metadata().lastActivityAt()));
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             inserted = 0;
@@ -120,15 +116,24 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
     }
 
     private int update(SsfEventStream stream) {
-        return this.jdbc.update(
-                "UPDATE " + this.table + " SET RECEIVER_KEY = ?, RECEIVER = ?, STATUS = ?, STATUS_REASON = ?,"
-                        + " CONFIGURATION = ?, REQUEST = ?, ATTRIBUTES = ?, CREATED_AT = ?, UPDATED_AT = ?"
-                        + " WHERE ISSUER_KEY = ? AND STREAM_ID = ?",
-                SsfJdbcKeys.of(stream.receiver()), stream.receiver(), status(stream), reason(stream),
-                JSONObjectUtils.toJSONString(stream.configuration().claims()),
+        return this.jdbc.update(this.sql.streamUpdate(), SsfJdbcKeys.of(stream.receiver()), stream.receiver(),
+                status(stream), reason(stream), JSONObjectUtils.toJSONString(stream.configuration().claims()),
                 JSONObjectUtils.toJSONString(stream.request().claims()), attributes(stream),
                 seconds(stream.metadata().createdAt()), seconds(stream.metadata().updatedAt()),
                 SsfJdbcKeys.of(stream.issuer()), stream.streamId());
+    }
+
+    /**
+     * One value of the row and nothing else: {@link #save(SsfEventStream)} of a stream
+     * that exists leaves it alone, so that a change of a stream and its receiver being
+     * seen at the same moment do not undo each other.
+     */
+    @Override
+    public void touch(String issuer, String streamId, Instant at) {
+        if (issuer == null || streamId == null || at == null) {
+            return;
+        }
+        this.jdbc.update(this.sql.streamTouch(), seconds(at), SsfJdbcKeys.of(issuer), streamId);
     }
 
     @Override
@@ -136,8 +141,7 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
         if (issuer == null || streamId == null) {
             return false;
         }
-        return this.jdbc.update("DELETE FROM " + this.table + " WHERE ISSUER_KEY = ? AND STREAM_ID = ?",
-                SsfJdbcKeys.of(issuer), streamId) > 0;
+        return this.jdbc.update(this.sql.streamDelete(), SsfJdbcKeys.of(issuer), streamId) > 0;
     }
 
     private static String status(SsfEventStream stream) {
@@ -178,7 +182,8 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
             SsfEventStream.Builder stream = SsfEventStream.builder(row.getString("RECEIVER"))
                 .configuration(SsfStreamConfiguration.from(JSONObjectUtils.parse(row.getString("CONFIGURATION"))))
                 .request(SsfStreamRequest.from(JSONObjectUtils.parse(row.getString("REQUEST"))))
-                .metadata(SsfStreamMetadata.of(instant(row, "CREATED_AT"), instant(row, "UPDATED_AT"), attributes));
+                .metadata(SsfStreamMetadata.of(instant(row, "CREATED_AT"), instant(row, "UPDATED_AT"),
+                        instant(row, "LAST_ACTIVITY_AT"), attributes));
             String status = row.getString("STATUS");
             if (status != null) {
                 stream.status(new SsfStreamStatus(streamId, status, row.getString("STATUS_REASON")));
@@ -188,6 +193,11 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
         catch (ParseException ex) {
             throw new SQLException("Stream " + streamId + " is not stored as JSON", ex);
         }
+    }
+
+    private static SsfTransmitterJdbcStatements statements(SsfJdbcDialect dialect, String tablePrefix) {
+        SsfAssert.notNull(dialect, "dialect must not be null");
+        return dialect.statements(tablePrefix);
     }
 
 }

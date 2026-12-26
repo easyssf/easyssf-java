@@ -1,6 +1,7 @@
 package org.easyssf.transmitter.settings;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -54,6 +55,14 @@ public final class SsfTransmitterSettings {
 
     private final int maxPollEvents;
 
+    private final Duration minVerificationInterval;
+
+    private final boolean streamPerDeliveryMethod;
+
+    private final Duration inactivityTimeout;
+
+    private final InactivityAction inactivityAction;
+
     private SsfTransmitterSettings(Builder builder) {
         this.issuer = builder.issuer;
         this.eventsSupported = builder.eventsSupported;
@@ -63,6 +72,10 @@ public final class SsfTransmitterSettings {
         this.authorizationSchemes = builder.authorizationSchemes;
         this.audience = builder.audience;
         this.maxPollEvents = builder.maxPollEvents;
+        this.minVerificationInterval = builder.minVerificationInterval;
+        this.streamPerDeliveryMethod = builder.streamPerDeliveryMethod;
+        this.inactivityTimeout = builder.inactivityTimeout;
+        this.inactivityAction = builder.inactivityAction;
     }
 
     /**
@@ -93,6 +106,10 @@ public final class SsfTransmitterSettings {
         builder.authorizationSchemes = this.authorizationSchemes;
         builder.audience = this.audience;
         builder.maxPollEvents = this.maxPollEvents;
+        builder.minVerificationInterval = this.minVerificationInterval;
+        builder.streamPerDeliveryMethod = this.streamPerDeliveryMethod;
+        builder.inactivityTimeout = this.inactivityTimeout;
+        builder.inactivityAction = this.inactivityAction;
         return builder;
     }
 
@@ -174,6 +191,68 @@ public final class SsfTransmitterSettings {
         return this.maxPollEvents;
     }
 
+    /**
+     * How long a receiver has to wait between two verification requests for a stream
+     * ({@code min_verification_interval}, SSF 1.0, section 8.1.1). A request that comes
+     * sooner is answered with 429. {@link Duration#ZERO} for no limit.
+     */
+    public Duration minVerificationInterval() {
+        return this.minVerificationInterval;
+    }
+
+    /**
+     * Whether a receiver may have a stream for each delivery method, one that is pushed
+     * to and one it polls, rather than one stream. The two deliver different event types:
+     * what has to arrive at once is pushed, the rest is fetched at the pace of the
+     * receiver.
+     */
+    public boolean streamPerDeliveryMethod() {
+        return this.streamPerDeliveryMethod;
+    }
+
+    /**
+     * After how long without activity of its receiver a stream is paused, disabled or
+     * deleted ({@code inactivity_timeout}, SSF 1.0, section 8.1.1), {@code null} for
+     * never. Activity is a poll of the stream and any call of the stream management API
+     * that names it.
+     */
+    public Duration inactivityTimeout() {
+        return this.inactivityTimeout;
+    }
+
+    /**
+     * What becomes of a stream whose receiver was not seen for the
+     * {@link #inactivityTimeout()}.
+     */
+    public InactivityAction inactivityAction() {
+        return this.inactivityAction;
+    }
+
+    /**
+     * What a transmitter does with a stream whose receiver went quiet. The specification
+     * leaves the choice to the transmitter (SSF 1.0, section 8.1.1).
+     */
+    public enum InactivityAction {
+
+        /**
+         * The stream is paused: its events are kept, and delivered when the receiver
+         * enables it again. The receiver is told with a stream updated event.
+         */
+        PAUSE,
+
+        /**
+         * The stream is disabled: what waits is dropped and nothing is kept for it. The
+         * receiver is told with a stream updated event.
+         */
+        DISABLE,
+
+        /**
+         * The stream is deleted. The receiver is not told; there is no event for it.
+         */
+        DELETE
+
+    }
+
     @Override
     public String toString() {
         return "SsfTransmitterSettings[issuer=" + this.issuer + ", eventsSupported=" + this.eventsSupported.size()
@@ -206,6 +285,14 @@ public final class SsfTransmitterSettings {
         private Function<String, List<String>> audience = List::of;
 
         private int maxPollEvents = 100;
+
+        private Duration minVerificationInterval = Duration.ofSeconds(60);
+
+        private boolean streamPerDeliveryMethod;
+
+        private Duration inactivityTimeout;
+
+        private InactivityAction inactivityAction = InactivityAction.PAUSE;
 
         private Builder(String issuer) {
             this.issuer = issuer;
@@ -313,6 +400,50 @@ public final class SsfTransmitterSettings {
         public Builder maxPollEvents(int maxPollEvents) {
             SsfAssert.isTrue(maxPollEvents > 0, "maxPollEvents must be positive");
             this.maxPollEvents = maxPollEvents;
+            return this;
+        }
+
+        /**
+         * @param minVerificationInterval how long a receiver has to wait between two
+         * verification requests for a stream, a minute by default; {@link Duration#ZERO}
+         * for no limit
+         */
+        public Builder minVerificationInterval(Duration minVerificationInterval) {
+            SsfAssert.isTrue(minVerificationInterval != null && !minVerificationInterval.isNegative(),
+                    "minVerificationInterval must not be negative");
+            this.minVerificationInterval = minVerificationInterval;
+            return this;
+        }
+
+        /**
+         * @param streamPerDeliveryMethod {@code true} to let a receiver have a stream
+         * that is pushed to and a stream it polls, with different event types; by default
+         * a receiver has one stream (SSF 1.0, section 8.1.1.1: a transmitter may support
+         * several)
+         */
+        public Builder streamPerDeliveryMethod(boolean streamPerDeliveryMethod) {
+            this.streamPerDeliveryMethod = streamPerDeliveryMethod;
+            return this;
+        }
+
+        /**
+         * @param inactivityTimeout after how long without activity of its receiver a
+         * stream is paused, disabled or deleted; {@code null}, the default, for never
+         */
+        public Builder inactivityTimeout(Duration inactivityTimeout) {
+            SsfAssert.isTrue(inactivityTimeout == null || inactivityTimeout.toSeconds() > 0,
+                    "inactivityTimeout must be a second at least");
+            this.inactivityTimeout = inactivityTimeout;
+            return this;
+        }
+
+        /**
+         * @param inactivityAction what becomes of a stream whose receiver went quiet; it
+         * is paused by default
+         */
+        public Builder inactivityAction(InactivityAction inactivityAction) {
+            SsfAssert.notNull(inactivityAction, "inactivityAction must not be null");
+            this.inactivityAction = inactivityAction;
             return this;
         }
 

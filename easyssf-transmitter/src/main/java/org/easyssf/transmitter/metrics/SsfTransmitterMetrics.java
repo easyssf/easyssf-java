@@ -139,4 +139,12 @@ public interface SsfTransmitterMetrics {
     default void verificationRequested(String issuer, String receiver) {
     }
 
+    /**
+     * A verification request of a receiver was refused with 429: it came sooner after the
+     * one before than {@code min_verification_interval} allows (SSF 1.0, section
+     * 8.1.4.2). Many of them tell of a receiver that asks in a loop.
+     */
+    default void verificationRefused(String issuer, String receiver) {
+    }
+
 }

@@ -38,7 +38,7 @@ public class JdbcTemplateSsfJdbcOperations implements SsfJdbcOperations {
             throw new SsfJdbcDuplicateKeyException("Duplicate key: " + sql, null, ex);
         }
         catch (DataAccessException ex) {
-            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), null, ex);
+            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), sqlState(ex), ex);
         }
     }
 
@@ -48,7 +48,7 @@ public class JdbcTemplateSsfJdbcOperations implements SsfJdbcOperations {
             return this.jdbc.query(sql, (row, index) -> mapper.map(row), args);
         }
         catch (DataAccessException ex) {
-            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), null, ex);
+            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), sqlState(ex), ex);
         }
     }
 
@@ -63,7 +63,7 @@ public class JdbcTemplateSsfJdbcOperations implements SsfJdbcOperations {
             }, (row, index) -> mapper.map(row));
         }
         catch (DataAccessException ex) {
-            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), null, ex);
+            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), sqlState(ex), ex);
         }
     }
 
@@ -73,7 +73,7 @@ public class JdbcTemplateSsfJdbcOperations implements SsfJdbcOperations {
             this.jdbc.execute(sql);
         }
         catch (DataAccessException ex) {
-            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), null, ex);
+            throw new SsfJdbcException("Could not run " + sql + ": " + ex.getMessage(), sqlState(ex), ex);
         }
     }
 
@@ -95,8 +95,16 @@ public class JdbcTemplateSsfJdbcOperations implements SsfJdbcOperations {
                     (ConnectionCallback<String>) (connection) -> connection.getMetaData().getDatabaseProductName());
         }
         catch (DataAccessException ex) {
-            throw new SsfJdbcException("Could not read the name of the database: " + ex.getMessage(), null, ex);
+            throw new SsfJdbcException("Could not read the name of the database: " + ex.getMessage(), sqlState(ex), ex);
         }
+    }
+
+    /**
+     * The SQLSTATE of the database, which Spring's exceptions carry in their cause: the
+     * stores tell a deadlock by it, to run the statement again.
+     */
+    private static String sqlState(DataAccessException ex) {
+        return (ex.getRootCause() instanceof java.sql.SQLException sql) ? sql.getSQLState() : null;
     }
 
 }
