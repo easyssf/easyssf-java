@@ -34,8 +34,11 @@ import io.micrometer.observation.transport.SenderContext;
  * makes one for each of the three names.
  *
  * <p>
- * Nothing is sent to the receiver: the request of a push carries no trace context, which
- * would tell a third party of the traces of the transmitter.
+ * A receiver whose registration says so
+ * ({@code SsfReceiverRegistration#tracePropagation()}) gets the trace context with its
+ * pushes: a fourth span, {@value #SEND} of kind client, is around the request, and its
+ * context is in the headers of the request. Nothing of a trace is sent to any other
+ * receiver, which would tell a third party of the traces of the transmitter.
  */
 public class MicrometerSsfTransmitterObservations implements SsfTransmitterObservations {
 
@@ -53,6 +56,12 @@ public class MicrometerSsfTransmitterObservations implements SsfTransmitterObser
      * The name of the observation of a push.
      */
     public static final String DELIVER = "easyssf.transmitter.deliver";
+
+    /**
+     * The name of the observation of the request of a push that carries the trace context
+     * to its receiver.
+     */
+    public static final String SEND = "easyssf.transmitter.send";
 
     private final ObservationRegistry registry;
 
@@ -98,6 +107,17 @@ public class MicrometerSsfTransmitterObservations implements SsfTransmitterObser
             observation.lowCardinalityKeyValue("outcome", (named != null) ? named : "none");
             return result;
         });
+    }
+
+    @Override
+    public <T> T send(QueuedSet set, Function<Map<String, String>, T> exchange) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        SenderContext<Map<String, String>> context = new SenderContext<>(Map::put, Kind.CLIENT);
+        context.setCarrier(headers);
+        context.setRemoteServiceName(set.receiver());
+        // the propagation writes the headers when the observation starts
+        return of(Observation.createNotStarted(SEND, () -> context, this.registry), "ssf send", set)
+            .observe(() -> exchange.apply(headers));
     }
 
     private static Observation of(Observation observation, String name, QueuedSet set) {

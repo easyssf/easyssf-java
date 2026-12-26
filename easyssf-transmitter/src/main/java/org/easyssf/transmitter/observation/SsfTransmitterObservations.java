@@ -23,6 +23,11 @@ import org.easyssf.core.support.SsfAssert;
  * queued ({@link #queued}) and reads when it is pushed ({@link #push}): the headers of
  * W3C Trace Context, {@code traceparent} and {@code tracestate}, for most tracers. The
  * transmitter keeps the map with the SET in its outbox and does not look into it.
+ *
+ * <p>
+ * A receiver is told nothing of a trace, unless its registration says that its pushes
+ * carry the trace context: then the request of a push gets the headers {@link #send}
+ * hands out.
  */
 public interface SsfTransmitterObservations {
 
@@ -111,6 +116,22 @@ public interface SsfTransmitterObservations {
     default <T> T push(QueuedSet set, Map<String, String> carried, Supplier<T> action,
             Function<? super T, String> outcome) {
         return action.get();
+    }
+
+    /**
+     * Observes the request of a push to a receiver that continues the trace of the
+     * transmitter: called inside {@link #push}, and only where the registration of the
+     * receiver says that its pushes carry the trace context
+     * ({@code SsfReceiverRegistration#tracePropagation()}).
+     * @param set the SET
+     * @param exchange sends the request with the headers it is handed, and is run exactly
+     * once on the calling thread: the trace context as the receiver reads it,
+     * {@code traceparent} and {@code tracestate} for most tracers; empty, which is what
+     * it is handed by default, if nothing is traced
+     * @return what the exchange returned; what it throws is thrown on
+     */
+    default <T> T send(QueuedSet set, Function<Map<String, String>, T> exchange) {
+        return exchange.apply(Map.of());
     }
 
 }

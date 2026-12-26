@@ -253,6 +253,7 @@ class JdbcSsfStreamStoresTests {
                     .inactivityTimeout(java.time.Duration.ofHours(2))
                     .defaultStreamStatus(org.easyssf.core.stream.SsfStreamState.PAUSED)
                     .verificationRegardlessOfStatus(true)
+                    .tracePropagation(true)
                     .attributes(Map.of("tenant", "acme", "limits", Map.of("streams", 1)))
                     .build());
         receivers.save(ISSUER, SsfReceiverRegistration.builder("plain").build());
@@ -273,6 +274,7 @@ class JdbcSsfStreamStoresTests {
         assertThat(read.inactivityTimeout()).contains(java.time.Duration.ofHours(2));
         assertThat(read.defaultStreamStatus()).contains(org.easyssf.core.stream.SsfStreamState.PAUSED);
         assertThat(read.verificationRegardlessOfStatus()).contains(true);
+        assertThat(read.tracePropagation()).contains(true);
         assertThat(read.attributes().get("tenant")).isEqualTo("acme");
         assertThat(receivers.findByClientId(ISSUER, "acme-client").orElseThrow().name()).isEqualTo("acme");
         assertThat(receivers.findByClientId(ISSUER, "ACME-CLIENT")).isEmpty();
@@ -287,6 +289,7 @@ class JdbcSsfStreamStoresTests {
         assertThat(plain.inactivityTimeout()).isEmpty();
         assertThat(plain.defaultStreamStatus()).isEmpty();
         assertThat(plain.verificationRegardlessOfStatus()).isEmpty();
+        assertThat(plain.tracePropagation()).isEmpty();
         assertThat(plain.access()).isEqualTo(SsfReceiverRegistration.builder("x").build().access());
         assertThat(receivers.findAll(ISSUER)).extracting(SsfReceiverRegistration::name)
             .containsExactly("acme", "plain");

@@ -91,8 +91,11 @@ public class SsfHttpSetPusher implements SsfSetPusher {
     @Override
     public Result push(URI endpoint, String encodedSet, SsfPushAuthorizer.Context context) {
         SsfAssert.notNull(context, "context must not be null");
-        return push(request(endpoint, encodedSet),
-                (request) -> this.authorizer.push(request, context, this.httpClient));
+        SsfHttpRequest traced = request(endpoint, encodedSet);
+        for (Map.Entry<String, String> header : context.traceHeaders().entrySet()) {
+            traced = traced.withHeader(header.getKey(), header.getValue());
+        }
+        return push(traced, (request) -> this.authorizer.push(request, context, this.httpClient));
     }
 
     private SsfHttpRequest request(URI endpoint, String encodedSet) {

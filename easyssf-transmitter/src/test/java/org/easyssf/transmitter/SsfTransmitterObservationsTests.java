@@ -10,11 +10,13 @@ import java.util.function.Supplier;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.contract.TestClock;
+import org.easyssf.transmitter.delivery.push.SsfHttpSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Result;
 import org.easyssf.transmitter.observation.MicrometerSsfTransmitterObservations;
@@ -24,6 +26,9 @@ import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
@@ -146,6 +151,78 @@ class SsfTransmitterObservationsTests {
                 new MicrometerSsfTransmitterObservations(ObservationRegistry.NOOP))) {
             transmitter.publish(REVOKED, USER);
             assertThat(entries(transmitter, SsfOutboxStatus.DELIVERED)).allMatch((entry) -> entry.metadata() == null);
+        }
+    }
+
+    /**
+     * A transmitter that pushes over HTTP to a receiver that notes the headers it gets.
+     */
+    private SsfTransmitter pushingTo(List<Map<String, String>> received, SsfTransmitterObservations observations,
+            SsfReceiverRegistration... registrations) {
+        SsfReceiverRegistrationStore known = new InMemorySsfReceiverRegistrationStore();
+        for (SsfReceiverRegistration registration : registrations) {
+            known.save(ISSUER, registration);
+        }
+        return SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), NimbusSsfSetSigner.generate())
+            .receiverRegistrationStore(known)
+            .observations(observations)
+            .pusher(new SsfHttpSetPusher((request) -> {
+                received.add(request.headers());
+                return new SsfHttpResponse(202, Map.of(), "");
+            }))
+            .pushExecutor(Runnable::run)
+            .build();
+    }
+
+    @Test
+    void receiverThatDidNotAgreeIsToldNothingOfATrace() {
+        List<Map<String, String>> received = new CopyOnWriteArrayList<>();
+        // not registered, registered without a word on it, and registered with a no
+        try (SsfTransmitter transmitter = pushingTo(received, micrometer(),
+                SsfReceiverRegistration.builder("globex").build(),
+                SsfReceiverRegistration.builder("initech").tracePropagation(false).build())) {
+            for (String receiver : List.of("acme", "globex", "initech")) {
+                transmitter.streamManagementService()
+                    .createStream(receiver, SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
+            }
+            transmitter.publish(REVOKED, USER);
+            assertThat(received).hasSize(3)
+                .allSatisfy((headers) -> assertThat(headers).doesNotContainKey("traceparent"));
+            assertThat(this.tracer.spans)
+                .noneMatch((span) -> span.startsWith(MicrometerSsfTransmitterObservations.SEND));
+        }
+    }
+
+    @Test
+    void pushCarriesTheTraceContextWhereTheRegistrationOfTheReceiverSaysSo() {
+        List<Map<String, String>> received = new CopyOnWriteArrayList<>();
+        try (SsfTransmitter transmitter = pushingTo(received, micrometer(),
+                SsfReceiverRegistration.builder("acme").tracePropagation(true).build())) {
+            transmitter.streamManagementService()
+                .createStream("acme",
+                        SsfStreamRequest.push(ENDPOINT, "Bearer s3cret", List.of("CaepSessionRevoked"), null));
+            this.tracer.spans.clear();
+            transmitter.publish(REVOKED, USER);
+            // the context of the span around the request, not of the one that queued
+            assertThat(received).hasSize(1);
+            assertThat(received.get(0)).containsEntry("traceparent", "span-2")
+                .containsEntry("Authorization", "Bearer s3cret");
+            assertThat(this.tracer.spans).containsExactly(
+                    "easyssf.transmitter.enqueue [event=CaepSessionRevoked, receiver=acme]",
+                    "easyssf.transmitter.send [event=CaepSessionRevoked, receiver=acme]",
+                    "easyssf.transmitter.deliver [event=CaepSessionRevoked, outcome=delivered, receiver=acme]"
+                            + " parent=span-1",
+                    "easyssf.transmitter.publish [event=CaepSessionRevoked]");
+        }
+        // and nothing where nothing is traced
+        received.clear();
+        try (SsfTransmitter transmitter = pushingTo(received, SsfTransmitterObservations.NOOP,
+                SsfReceiverRegistration.builder("acme").tracePropagation(true).build())) {
+            transmitter.streamManagementService()
+                .createStream("acme", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
+            transmitter.publish(REVOKED, USER);
+            assertThat(received).hasSize(1);
+            assertThat(received.get(0)).doesNotContainKey("traceparent");
         }
     }
 

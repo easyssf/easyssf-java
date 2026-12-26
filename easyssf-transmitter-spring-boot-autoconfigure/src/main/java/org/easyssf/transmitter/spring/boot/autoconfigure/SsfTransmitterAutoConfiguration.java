@@ -198,6 +198,7 @@ public final class SsfTransmitterAutoConfiguration {
         registration.defaultStreamStatus(receiver.getDefaultStreamStatus());
         registration.verifyStreamAfterCreation(receiver.getVerifyStreamAfterCreation());
         registration.verificationRegardlessOfStatus(receiver.getVerificationRegardlessOfStatus());
+        registration.tracePropagation(receiver.getTracePropagation());
         try {
             registration.pushEndpointPatterns(receiver.getPushEndpointUrls());
         }

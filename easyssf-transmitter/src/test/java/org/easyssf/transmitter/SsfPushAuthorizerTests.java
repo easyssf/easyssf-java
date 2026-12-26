@@ -65,7 +65,9 @@ class SsfPushAuthorizerTests {
     private final SsfHttpSetPusher pusher = new SsfHttpSetPusher(this.receiver);
 
     private static SsfPushAuthorizer.Context stream(String authorizationHeader) {
-        return new SsfPushAuthorizer.Context(ISSUER, "acme", "stream-1", null, authorizationHeader);
+        return SsfPushAuthorizer.Context.builder(ISSUER, "acme", "stream-1")
+            .authorizationHeader(authorizationHeader)
+            .build();
     }
 
     @Test

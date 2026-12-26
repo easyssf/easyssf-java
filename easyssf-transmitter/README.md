@@ -150,6 +150,7 @@ An `SsfReceiverRegistration` limits and describes one receiver of one transmitte
 | `events` | The event types it may get, out of the ones the transmitter supports: the `events_supported` of its streams. |
 | `deliveryMethods` | The delivery methods it may ask for. |
 | `pushEndpointPatterns` | Where the transmitter may push its SETs: exact URLs, or URLs with `*` at the end. Without them the transmitter pushes wherever the receiver says, to any https URL. |
+| `tracePropagation` | Whether the pushes to this receiver carry the trace context of the transmitter (`traceparent`), so that the receiver continues the trace of the event. Not by default: it tells the receiver the trace identifiers of the transmitter. See [Tracing](#tracing). |
 | `audience` | The `aud` of its SETs. |
 | `access` | The most it may do, whatever its credentials allow. |
 | `profile` | The version of the protocol it speaks, see below. |
@@ -584,8 +585,16 @@ observations `easyssf.transmitter.publish`, `easyssf.transmitter.enqueue` and
 low cardinality, and the issuer, the stream and the `jti` as ones of high cardinality. An
 integration that traces with OpenTelemetry directly implements the three methods itself.
 
+A receiver is told nothing of a trace unless its registration says `tracePropagation(true)`. Then
+`send(set, exchange)` is called around the request of each push, which a tracer makes a span of
+kind client of (`easyssf.transmitter.send`), and the headers it hands out are on the request:
+`traceparent` and `tracestate`, so that what the receiver does with the SET shows in the trace of
+its publication. It is for receivers of the same organisation; anyone else learns the trace
+identifiers of the transmitter by it. A pusher of the application finds the headers in
+`SsfPushAuthorizer.Context.traceHeaders()`.
+
 Not traced: a poll request, the requests of stream management, and a SET that is fetched by poll
-after it was queued. Nothing of a trace is sent to a receiver; a push carries no `traceparent`.
+after it was queued.
 
 ## Changing the signing key
 

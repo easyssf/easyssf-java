@@ -369,6 +369,7 @@ class SsfTransmitterAutoConfigurationTests {
                     "easyssf.transmitter.receivers.other.default-stream-status=paused",
                     "easyssf.transmitter.receivers.other.inactivity-timeout=30m",
                     "easyssf.transmitter.receivers.other.verification-regardless-of-status=false",
+                    "easyssf.transmitter.receivers.other.trace-propagation=true",
                     "easyssf.transmitter.receivers.acme.access-token=secret",
                     "easyssf.transmitter.receivers.acme.audience=https://acme.example",
                     "easyssf.transmitter.receivers.other.access-token=other-secret")
@@ -402,6 +403,8 @@ class SsfTransmitterAutoConfigurationTests {
                     .contains(false);
                 assertThat(transmitter.receiverRegistration("acme").orElseThrow().verificationRegardlessOfStatus())
                     .isEmpty();
+                assertThat(transmitter.receiverRegistration("other").orElseThrow().tracePropagation()).contains(true);
+                assertThat(transmitter.receiverRegistration("acme").orElseThrow().tracePropagation()).isEmpty();
                 assertThat(settings.audience("other")).containsExactly("other");
 
                 SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);

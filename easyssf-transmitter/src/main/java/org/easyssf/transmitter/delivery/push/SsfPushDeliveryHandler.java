@@ -20,6 +20,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxResult;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
@@ -337,9 +338,23 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
             }
         }
         long started = System.nanoTime();
-        SsfSetPusher.Result push = this.pusher.push(endpoint, encodedSet,
-                new SsfPushAuthorizer.Context(entry.issuer(), receiver, stream.streamId(),
-                        this.receiverRegistrations.findByName(entry.issuer(), receiver), authorizationHeader));
+        Optional<SsfReceiverRegistration> registration = this.receiverRegistrations.findByName(entry.issuer(),
+                receiver);
+        SsfPushAuthorizer.Context.Builder context = SsfPushAuthorizer.Context
+            .builder(entry.issuer(), receiver, stream.streamId())
+            .registration(registration)
+            .authorizationHeader(authorizationHeader);
+        SsfSetPusher.Result push;
+        if (registration.flatMap(SsfReceiverRegistration::tracePropagation).orElse(false)) {
+            // agreed with this receiver: its pushes carry the trace of the transmitter
+            push = this.observations.send(
+                    new SsfTransmitterObservations.QueuedSet(entry.issuer(), receiver, stream.streamId(),
+                            entry.correlationId(), entry.type()),
+                    (headers) -> this.pusher.push(endpoint, encodedSet, context.traceHeaders(headers).build()));
+        }
+        else {
+            push = this.pusher.push(endpoint, encodedSet, context.build());
+        }
         this.metrics.pushed(entry.issuer(), receiver, outcomeOf(push), Duration.ofNanos(System.nanoTime() - started));
         return resultOf(push);
     }

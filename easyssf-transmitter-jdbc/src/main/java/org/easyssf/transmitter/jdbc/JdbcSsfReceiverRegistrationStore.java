@@ -167,6 +167,7 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
         registration.defaultStreamStatus().ifPresent((status) -> json.put("default_stream_status", status.value()));
         registration.verificationRegardlessOfStatus()
             .ifPresent((regardless) -> json.put("verification_regardless_of_status", regardless));
+        registration.tracePropagation().ifPresent((propagated) -> json.put("trace_propagation", propagated));
         json.put("attributes", registration.attributes());
         return json;
     }
@@ -195,6 +196,9 @@ public class JdbcSsfReceiverRegistrationStore implements SsfReceiverRegistration
             }
             if (json.get("verification_regardless_of_status") instanceof Boolean regardless) {
                 registration.verificationRegardlessOfStatus(regardless);
+            }
+            if (json.get("trace_propagation") instanceof Boolean propagated) {
+                registration.tracePropagation(propagated);
             }
             if (json.get("events") != null) {
                 registration.events(strings(json.get("events")));

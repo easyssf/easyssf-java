@@ -59,6 +59,8 @@ public final class SsfReceiverRegistration {
 
     private final Boolean verificationRegardlessOfStatus;
 
+    private final Boolean tracePropagation;
+
     private final Map<String, Object> attributes;
 
     private SsfReceiverRegistration(Builder builder) {
@@ -76,6 +78,7 @@ public final class SsfReceiverRegistration {
         this.defaultStreamStatus = builder.defaultStreamStatus;
         this.verifyStreamAfterCreation = builder.verifyStreamAfterCreation;
         this.verificationRegardlessOfStatus = builder.verificationRegardlessOfStatus;
+        this.tracePropagation = builder.tracePropagation;
         this.attributes = SsfCollections.copyOf(builder.attributes);
     }
 
@@ -104,6 +107,7 @@ public final class SsfReceiverRegistration {
         builder.defaultStreamStatus = this.defaultStreamStatus;
         builder.verifyStreamAfterCreation = this.verifyStreamAfterCreation;
         builder.verificationRegardlessOfStatus = this.verificationRegardlessOfStatus;
+        builder.tracePropagation = this.tracePropagation;
         builder.attributes = this.attributes;
         return builder;
     }
@@ -235,6 +239,19 @@ public final class SsfReceiverRegistration {
     }
 
     /**
+     * Whether the pushes to this receiver carry the trace context of the transmitter (W3C
+     * Trace Context, {@code traceparent} and {@code tracestate}), so that what the
+     * receiver does with a SET shows in the same trace as its publication. It tells the
+     * receiver the identifiers of the traces of the transmitter, which is why it is said
+     * for each receiver and nothing is sent unless it is: for a receiver of the same
+     * organisation, usually.
+     * @return what was agreed with this receiver, empty for a push without trace context
+     */
+    public Optional<Boolean> tracePropagation() {
+        return Optional.ofNullable(this.tracePropagation);
+    }
+
+    /**
      * Whether the transmitter may push the SETs of this receiver to the URL: the
      * {@code endpoint_url} of a stream is chosen by the receiver (RFC 8935, section 2),
      * and a receiver whose credentials are in the wrong hands would have the events of
@@ -317,6 +334,8 @@ public final class SsfReceiverRegistration {
         private Boolean verifyStreamAfterCreation;
 
         private Boolean verificationRegardlessOfStatus;
+
+        private Boolean tracePropagation;
 
         private Map<String, Object> attributes = Map.of();
 
@@ -436,6 +455,16 @@ public final class SsfReceiverRegistration {
          */
         public Builder verificationRegardlessOfStatus(Boolean verificationRegardlessOfStatus) {
             this.verificationRegardlessOfStatus = verificationRegardlessOfStatus;
+            return this;
+        }
+
+        /**
+         * @param tracePropagation whether the pushes to this receiver carry the trace
+         * context of the transmitter; {@code null}, the default, and {@code false} for
+         * not
+         */
+        public Builder tracePropagation(Boolean tracePropagation) {
+            this.tracePropagation = tracePropagation;
             return this;
         }
 

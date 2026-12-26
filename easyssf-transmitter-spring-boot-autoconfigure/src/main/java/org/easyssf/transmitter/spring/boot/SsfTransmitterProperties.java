@@ -448,6 +448,13 @@ public class SsfTransmitterProperties {
         private Boolean verificationRegardlessOfStatus;
 
         /**
+         * Whether the pushes to this receiver carry the trace context of the transmitter
+         * ('traceparent'), so that the receiver continues the trace of the event. It
+         * tells the receiver the trace identifiers of the transmitter. Not by default.
+         */
+        private Boolean tracePropagation;
+
+        /**
          * The version of the protocol the receiver speaks: 'ssf-1-0', or 'sse-caep' for a
          * receiver of the drafts before it, which the transmitter has to speak as well
          * ('easyssf.transmitter.profiles').
@@ -572,6 +579,14 @@ public class SsfTransmitterProperties {
 
         public void setVerifyStreamAfterCreation(Boolean verifyStreamAfterCreation) {
             this.verifyStreamAfterCreation = verifyStreamAfterCreation;
+        }
+
+        public Boolean getTracePropagation() {
+            return this.tracePropagation;
+        }
+
+        public void setTracePropagation(Boolean tracePropagation) {
+            this.tracePropagation = tracePropagation;
         }
 
         public Boolean getVerificationRegardlessOfStatus() {
