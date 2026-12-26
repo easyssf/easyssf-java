@@ -20,8 +20,8 @@ import org.easyssf.transmitter.delivery.poll.DefaultSsfPollService;
 import org.easyssf.transmitter.delivery.poll.SsfPollService;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
-import org.easyssf.transmitter.metadata.DefaultSseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.DefaultSsfTransmitterMetadataProvider;
+import org.easyssf.transmitter.metadata.SseDefaultTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SseTransmitterMetadataProvider;
 import org.easyssf.transmitter.metadata.SsfTransmitterMetadataProvider;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
@@ -108,7 +108,7 @@ public class SsfTransmitter implements AutoCloseable {
         this.ownsDispatcher = ownsDispatcher;
         this.receiverRegistrations = builder.receiverRegistrationStore;
         this.sseMetadataProvider = (builder.sseMetadataProvider != null) ? builder.sseMetadataProvider
-                : new DefaultSseTransmitterMetadataProvider(this.metadataProvider);
+                : new SseDefaultTransmitterMetadataProvider(this.metadataProvider);
         this.streamService = DefaultSsfStreamService.builder(this.settings, this.dispatcher)
             .streamStore(builder.streamStore)
             .subjectStore(builder.subjectStore)
