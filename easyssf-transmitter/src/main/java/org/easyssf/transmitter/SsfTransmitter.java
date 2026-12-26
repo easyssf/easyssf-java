@@ -150,7 +150,8 @@ public class SsfTransmitter implements AutoCloseable {
                         .filter((timeout) -> !timeout.isZero()))
             .min(Duration::compareTo)
             .ifPresent(this::startInactivityCheck);
-        this.outboxAdministration = new SsfOutboxAdministration(builder.outboxStore, this.settings.issuer());
+        this.outboxAdministration = new SsfOutboxAdministration(builder.outboxStore, this.settings.issuer(),
+                this.dispatcher::wake);
         this.metrics.transmitterStarted(this.settings.issuer(), builder.outboxStore);
     }
 

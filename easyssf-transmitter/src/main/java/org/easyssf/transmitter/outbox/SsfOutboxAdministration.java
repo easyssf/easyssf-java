@@ -23,15 +23,30 @@ public final class SsfOutboxAdministration {
 
     private final String issuer;
 
+    private final Runnable requeued;
+
     /**
      * @param store the outbox
      * @param issuer the issuer of the transmitter whose entries are looked at
      */
     public SsfOutboxAdministration(SsfOutboxStore store, String issuer) {
+        this(store, issuer, () -> {
+        });
+    }
+
+    /**
+     * @param store the outbox
+     * @param issuer the issuer of the transmitter whose entries are looked at
+     * @param requeued is run when entries were queued anew, to have them delivered at
+     * once and not when the outbox is next looked through
+     */
+    public SsfOutboxAdministration(SsfOutboxStore store, String issuer, Runnable requeued) {
         SsfAssert.notNull(store, "store must not be null");
         SsfAssert.hasText(issuer, "issuer must not be empty");
+        SsfAssert.notNull(requeued, "requeued must not be null");
         this.store = store;
         this.issuer = issuer;
+        this.requeued = requeued;
     }
 
     /**
@@ -73,14 +88,19 @@ public final class SsfOutboxAdministration {
 
     /**
      * Queues entries anew that were given up or delivered: they are tried as if they had
-     * just been queued, with all their attempts, when the outbox is next looked through.
-     * Entries of other transmitters are left alone.
+     * just been queued, with all their attempts. What is pushed is pushed at once; what
+     * is polled is there for the next poll request. Entries of other transmitters are
+     * left alone.
      * @param kind {@link SsfOutboxKinds#PUSH} or {@link SsfOutboxKinds#POLL}
      * @param ids the identifiers of the entries
      * @return how many were queued anew
      */
     public int retry(String kind, Collection<String> ids) {
-        return this.store.requeue(kind, own(ids));
+        int queued = this.store.requeue(kind, own(ids));
+        if (queued > 0) {
+            this.requeued.run();
+        }
+        return queued;
     }
 
     /**

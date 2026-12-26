@@ -247,6 +247,14 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     }
 
     /**
+     * Tells the delivery that something is due before its time, see
+     * {@link SsfSetDelivery#wake()}.
+     */
+    public void wake() {
+        this.delivery.wake();
+    }
+
+    /**
      * Tells the delivery that a stream was deleted: what waits for it is dropped.
      */
     @Override

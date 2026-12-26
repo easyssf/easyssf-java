@@ -69,6 +69,14 @@ public interface SsfSetDelivery extends AutoCloseable {
     }
 
     /**
+     * Something that waited is due before its time: entries that whoever operates the
+     * transmitter queued anew. A delivery that looks for what is due by itself needs not
+     * do anything, which is what this does by default.
+     */
+    default void wake() {
+    }
+
+    /**
      * The status or the delivery of a stream changed: it was paused, enabled, disabled,
      * or is pushed to where it was polled.
      * @param stream the stream as it is now
@@ -113,6 +121,12 @@ public interface SsfSetDelivery extends AutoCloseable {
             @Override
             public boolean hasTaken(SsfEventStream stream, String jti) {
                 return (stream.isPush() ? push : poll).hasTaken(stream, jti);
+            }
+
+            @Override
+            public void wake() {
+                push.wake();
+                poll.wake();
             }
 
             @Override

@@ -461,7 +461,7 @@ receiver out takes its access away or deletes its registration.
 
 `outboxAdministration()` shows the outbox of the transmitter: `counts(kind)`, `deadLetters(kind,
 limit)` with the error of the last attempt of each, `retry(kind, ids)` to queue entries anew with
-all their attempts, and `delete(kind, ids)`. An entry is a signed SET and may hold personal data;
+all their attempts (what is pushed goes out at once), and `delete(kind, ids)`. An entry is a signed SET and may hold personal data;
 `toString()` of an entry leaves the SET out.
 
 ## Changing the signing key

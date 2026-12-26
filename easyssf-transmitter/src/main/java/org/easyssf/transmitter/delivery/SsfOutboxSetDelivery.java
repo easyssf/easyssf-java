@@ -190,6 +190,14 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         return this.store.find(ownerOf(stream), jti).isPresent();
     }
 
+    /**
+     * Has the outbox looked through for what is pushed, now and not with the next tick.
+     */
+    @Override
+    public void wake() {
+        wake(Duration.ZERO);
+    }
+
     @Override
     public void streamChanged(SsfEventStream stream) {
         SsfAssert.notNull(stream, "stream must not be null");

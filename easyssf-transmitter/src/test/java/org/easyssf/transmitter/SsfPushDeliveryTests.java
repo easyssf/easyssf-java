@@ -179,6 +179,26 @@ class SsfPushDeliveryTests {
     }
 
     @Test
+    void setThatIsQueuedAnewByItsOperatorIsPushedAtOnce() throws Exception {
+        createPushStream(null);
+        this.pusher.result = new Result(Outcome.REFUSED, 400, "invalid_request", null);
+        String refused = publish();
+        assertThat(outboxCounts()).containsOnly(Map.entry(SsfOutboxStatus.DEAD_LETTER, 1L));
+        String id = this.transmitter.outboxAdministration().deadLetters(SsfOutboxKinds.PUSH, 10).get(0).id();
+
+        // nothing is queued anew: nothing is pushed
+        this.pusher.result = Result.accepted(202);
+        assertThat(this.transmitter.outboxAdministration().retry(SsfOutboxKinds.PUSH, List.of("unknown"))).isZero();
+        assertThat(this.pusher.pushes).hasSize(1);
+
+        // no SET, no change of a stream and no tick in between
+        assertThat(this.transmitter.outboxAdministration().retry(SsfOutboxKinds.PUSH, List.of(id))).isEqualTo(1);
+        assertThat(this.pusher.pushes).hasSize(2);
+        assertThat(jti(this.pusher.pushes.get(1))).isEqualTo(refused);
+        assertThat(outboxCounts()).containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, 1L));
+    }
+
+    @Test
     void setIsGivenUpWhenEveryAttemptFailed() {
         createPushStream(null);
         this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
