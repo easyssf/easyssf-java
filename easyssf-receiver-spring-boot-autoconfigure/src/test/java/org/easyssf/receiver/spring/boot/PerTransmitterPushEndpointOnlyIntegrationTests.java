@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -37,7 +38,9 @@ class PerTransmitterPushEndpointOnlyIntegrationTests {
 
     private static final TestTransmitter transmitter = new TestTransmitter();
 
-    private final HttpClient http = HttpClient.newHttpClient();
+    // with timeouts: a request that gets no answer fails the test, it does not hold the
+    // build for ever
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     @Value("${local.server.port}")
     private int port;
@@ -79,6 +82,7 @@ class PerTransmitterPushEndpointOnlyIntegrationTests {
             .audience(TestTransmitter.AUDIENCE)
             .build());
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + this.port + path))
+            .timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/secevent+jwt")
             .POST(HttpRequest.BodyPublishers.ofString(set))
             .build();

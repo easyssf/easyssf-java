@@ -1,6 +1,7 @@
 package org.easyssf.examples.multitenant;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -136,7 +137,9 @@ class ExampleMultiTenantTransmitterApplicationTests {
     }
 
     private static int freePort() {
-        try (ServerSocket socket = new ServerSocket(0)) {
+        // on the loopback address, where the test connects: a wildcard probe is handed a
+        // port something else listens on there, and the test then talks to that
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             return socket.getLocalPort();
         }
         catch (IOException ex) {
