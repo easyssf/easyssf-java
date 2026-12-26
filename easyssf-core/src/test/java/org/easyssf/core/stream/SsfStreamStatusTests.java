@@ -1,5 +1,8 @@
 package org.easyssf.core.stream;
 
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,6 +36,23 @@ class SsfStreamStatusTests {
         }
         assertThat(SsfStreamState.names()).containsExactly(SsfStreamStatus.ENABLED, SsfStreamStatus.PAUSED,
                 SsfStreamStatus.DISABLED);
+    }
+
+    @Test
+    void statusIsReadFromTheMembersOfAResponseAndWrittenBack() {
+        // SSF 1.0, section 8.1.2.1
+        Map<String, Object> claims = Map.of("stream_id", "stream-1", "status", "paused", "reason", "maintenance");
+        SsfStreamStatus status = SsfStreamStatus.from(claims);
+        assertThat(status).isEqualTo(new SsfStreamStatus("stream-1", "paused", "maintenance"));
+        assertThat(status.claims()).isEqualTo(claims);
+        assertThat(new SsfStreamStatus("stream-1", "enabled", null).claims()).containsOnlyKeys("stream_id", "status");
+
+        // lenient: what is no string is not there, and nothing is checked
+        SsfStreamStatus odd = SsfStreamStatus.from(Map.of("stream_id", 7, "status", "sleeping", "reason", List.of()));
+        assertThat(odd.streamId()).isNull();
+        assertThat(odd.status()).isEqualTo("sleeping");
+        assertThat(odd.reason()).isNull();
+        assertThat(SsfStreamStatus.from(null)).isNull();
     }
 
 }

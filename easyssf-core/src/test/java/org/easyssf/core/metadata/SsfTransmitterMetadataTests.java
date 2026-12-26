@@ -10,6 +10,7 @@ import org.easyssf.core.SsfVersion;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SsfTransmitterMetadataTests {
@@ -83,6 +84,34 @@ class SsfTransmitterMetadataTests {
         claims.put("spec_version", "1_0");
         assertThat(metadata.specVersion()).isNull();
         assertThatThrownBy(() -> metadata.claims().put("x", "y")).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void documentThatIsNoMetadataIsRefusedOrNoMetadata() {
+        // SSF 1.0, section 7.1: the issuer is required
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfTransmitterMetadata.parse(Map.of()))
+            .withMessageContaining("issuer");
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfTransmitterMetadata.parse(Map.of("issuer", 7)));
+        assertThatIllegalArgumentException().isThrownBy(
+                () -> SsfTransmitterMetadata.parse(Map.of("issuer", "https://tr.example", "jwks_uri", "not a uri")));
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfTransmitterMetadata.parse(null));
+        assertThat(SsfTransmitterMetadata.from(null)).isNull();
+        assertThat(SsfTransmitterMetadata.from(Map.of())).isNull();
+        assertThat(SsfTransmitterMetadata.from(Map.of("issuer", "https://tr.example", "jwks_uri", "not a uri")))
+            .isNull();
+    }
+
+    @Test
+    void metadataIsReadBackFromItsMembers() {
+        Map<String, Object> claims = Map.of("issuer", "https://tr.example", "jwks_uri", "https://tr.example/jwks",
+                "spec_version", "1_0");
+        SsfTransmitterMetadata metadata = SsfTransmitterMetadata.parse(claims);
+        assertThat(metadata.issuer()).isEqualTo("https://tr.example");
+        assertThat(metadata.jwksUri()).isEqualTo(java.net.URI.create("https://tr.example/jwks"));
+        assertThat(metadata.claims()).isEqualTo(claims);
+        // what was written is what is read
+        assertThat(SsfTransmitterMetadata.from(metadata.claims())).isEqualTo(metadata);
+        assertThat(SsfTransmitterMetadata.parse(Map.of("issuer", "https://tr.example")).jwksUri()).isNull();
     }
 
 }

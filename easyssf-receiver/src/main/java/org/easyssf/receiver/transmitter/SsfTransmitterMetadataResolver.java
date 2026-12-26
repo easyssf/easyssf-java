@@ -153,8 +153,7 @@ public class SsfTransmitterMetadataResolver {
             throw new IllegalStateException("SSF transmitter metadata issuer '" + metadataIssuer
                     + "' does not match the configured transmitter issuer '" + this.issuer + "'");
         }
-        URI jwksUri = (claims.get("jwks_uri") instanceof String value) ? URI.create(value) : null;
-        SsfTransmitterMetadata metadata = new SsfTransmitterMetadata(this.issuer, jwksUri, claims);
+        SsfTransmitterMetadata metadata = SsfTransmitterMetadata.parse(claims);
         checkEndpoints(metadata);
         return metadata;
     }

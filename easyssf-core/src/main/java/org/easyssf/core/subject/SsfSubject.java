@@ -75,6 +75,100 @@ public record SsfSubject(
         return EMPTY;
     }
 
+    // ---- for whoever names a subject rather than reads one: the subject of each
+    // identifier of SsfSubjectIdentifiers
+
+    /**
+     * A subject identified by its issuer and its identifier at that issuer.
+     * @see SsfSubjectIdentifiers#issSub(String, String)
+     */
+    public static SsfSubject issSub(String issuer, String subject) {
+        return from(SsfSubjectIdentifiers.issSub(issuer, subject));
+    }
+
+    /**
+     * @see SsfSubjectIdentifiers#email(String)
+     */
+    public static SsfSubject email(String email) {
+        return from(SsfSubjectIdentifiers.email(email));
+    }
+
+    /**
+     * @see SsfSubjectIdentifiers#opaque(String)
+     */
+    public static SsfSubject opaque(String id) {
+        return from(SsfSubjectIdentifiers.opaque(id));
+    }
+
+    /**
+     * A subject identified by an {@code acct:} URI (RFC 7565).
+     * @see SsfSubjectIdentifiers#account(String)
+     */
+    public static SsfSubject account(String uri) {
+        return from(SsfSubjectIdentifiers.account(uri));
+    }
+
+    /**
+     * @see SsfSubjectIdentifiers#phoneNumber(String)
+     */
+    public static SsfSubject phoneNumber(String phoneNumber) {
+        return from(SsfSubjectIdentifiers.phoneNumber(phoneNumber));
+    }
+
+    /**
+     * @see SsfSubjectIdentifiers#did(String)
+     */
+    public static SsfSubject did(String url) {
+        return from(SsfSubjectIdentifiers.did(url));
+    }
+
+    /**
+     * @see SsfSubjectIdentifiers#uri(String)
+     */
+    public static SsfSubject uri(String uri) {
+        return from(SsfSubjectIdentifiers.uri(uri));
+    }
+
+    /**
+     * A SCIM resource (RFC 9967, section 2.1).
+     * @see SsfSubjectIdentifiers#scim(String)
+     */
+    public static SsfSubject scim(String uri) {
+        return from(SsfSubjectIdentifiers.scim(uri));
+    }
+
+    /**
+     * @see SsfSubjectIdentifiers#scim(String, String)
+     */
+    public static SsfSubject scim(String uri, String externalId) {
+        return from(SsfSubjectIdentifiers.scim(uri, externalId));
+    }
+
+    /**
+     * A subject known by several identifiers.
+     * @see SsfSubjectIdentifiers#aliases(List)
+     */
+    public static SsfSubject aliases(List<Map<String, Object>> identifiers) {
+        return from(SsfSubjectIdentifiers.aliases(identifiers));
+    }
+
+    /**
+     * A complex subject (SSF 1.0, section 3.2) of the members given by name, see
+     * {@link #MEMBERS}.
+     * @see SsfSubjectIdentifiers#complex(Map)
+     */
+    public static SsfSubject complex(Map<String, Map<String, Object>> members) {
+        return from(SsfSubjectIdentifiers.complex(members));
+    }
+
+    /**
+     * A complex subject of a user and a session of that user.
+     * @see SsfSubjectIdentifiers#complex(Map, Map)
+     */
+    public static SsfSubject complex(Map<String, Object> user, Map<String, Object> session) {
+        return from(SsfSubjectIdentifiers.complex(user, session));
+    }
+
     /**
      * Resolves the given subject identifier.
      * @param subjectId the {@code sub_id} claim, may be {@code null}

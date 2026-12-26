@@ -6,6 +6,7 @@ import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfVersion;
+import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfCollections;
 import org.easyssf.core.support.SsfTypeUtil;
 
@@ -32,6 +33,37 @@ public record SsfTransmitterMetadata(
 
     public SsfTransmitterMetadata {
         claims = SsfCollections.copyOf((claims != null) ? claims : Map.of());
+    }
+
+    /**
+     * The metadata a document says, for whoever reads what a transmitter published: the
+     * issuer and the location of the keys are taken from its members.
+     * @param claims the members of the metadata document
+     * @return the metadata
+     * @throws IllegalArgumentException if the document names no {@code issuer}, which it
+     * has to (SSF 1.0, section 7.1), or a {@code jwks_uri} that is no URI
+     * @see #from(Map)
+     */
+    public static SsfTransmitterMetadata parse(Map<String, Object> claims) {
+        SsfAssert.notNull(claims, "claims must not be null");
+        String issuer = SsfTypeUtil.string(claims, "issuer");
+        SsfAssert.isTrue(issuer != null, "issuer must be a string");
+        return new SsfTransmitterMetadata(issuer, SsfTypeUtil.uri(claims, "jwks_uri"), claims);
+    }
+
+    /**
+     * The lenient counterpart of {@link #parse(Map)}.
+     * @param claims the members of a metadata document, may be {@code null}
+     * @return the metadata, {@code null} for a document that is none: without an
+     * {@code issuer}, or with a {@code jwks_uri} that is no URI
+     */
+    public static SsfTransmitterMetadata from(Map<String, Object> claims) {
+        try {
+            return (claims != null) ? parse(claims) : null;
+        }
+        catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     /**

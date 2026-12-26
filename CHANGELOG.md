@@ -95,6 +95,11 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- **Naming a subject and reading back what was written**, in `easyssf-core`, for code that
+  produces what a receiver reads: `SsfSubject.issSub(...)`, `email(...)`, `opaque(...)` and the
+  others, each the subject of the identifier `SsfSubjectIdentifiers` makes;
+  `SsfTransmitterMetadata.parse(Map)` and the lenient `from(Map)`; `SsfStreamStatus.from(Map)` and
+  `claims()`. The receiver reads the metadata and the status of a stream with them.
 - `SsfEventToken.parse(Map)` reads a SET from its claims: `iat` from the NumericDate, `aud` from a
   string or an array. It refuses claims without `iss`, `jti`, `iat` or an event and verifies
   nothing. `NimbusSsfSetVerifier` and the transmitter build their tokens with it, so the components

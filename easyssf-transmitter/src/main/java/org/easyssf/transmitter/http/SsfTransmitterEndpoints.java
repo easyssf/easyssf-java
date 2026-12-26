@@ -12,7 +12,6 @@ import java.util.function.Supplier;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamRequestException;
-import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.SsfTransmitter;
@@ -309,15 +308,18 @@ public class SsfTransmitterEndpoints {
     private static SsfEndpointResponse status(SsfTransmitter transmitter, String receiver, SsfEndpointRequest request) {
         switch (request.method()) {
             case "GET" -> {
-                return json(200, claims(
-                        transmitter.streamReaderService().getStatus(receiver, request.query().get("stream_id"))));
+                return json(200,
+                        transmitter.streamReaderService()
+                            .getStatus(receiver, request.query().get("stream_id"))
+                            .claims());
             }
             case "POST" -> {
                 Map<String, Object> body = parse(request);
                 return json(200,
-                        claims(transmitter.streamManagementService()
+                        transmitter.streamManagementService()
                             .updateStatus(receiver, string(body, "stream_id"), string(body, "status"),
-                                    string(body, "reason"))));
+                                    string(body, "reason"))
+                            .claims());
             }
             default -> {
                 return methodNotAllowed("GET, POST");
@@ -366,16 +368,6 @@ public class SsfTransmitterEndpoints {
 
     private static SsfEndpointResponse get(SsfEndpointRequest request, Supplier<SsfEndpointResponse> response) {
         return "GET".equals(request.method()) ? response.get() : methodNotAllowed("GET");
-    }
-
-    private static Map<String, Object> claims(SsfStreamStatus status) {
-        Map<String, Object> claims = new LinkedHashMap<>();
-        claims.put("stream_id", status.streamId());
-        claims.put("status", status.status());
-        if (status.reason() != null) {
-            claims.put("reason", status.reason());
-        }
-        return claims;
     }
 
     private static Map<String, Object> parse(SsfEndpointRequest request) {

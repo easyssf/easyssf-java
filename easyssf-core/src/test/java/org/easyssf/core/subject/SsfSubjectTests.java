@@ -170,4 +170,32 @@ class SsfSubjectTests {
         assertThat(subject.subject()).isEqualTo("alice");
     }
 
+    @Test
+    void subjectIsNamedByTheFactoryOfItsIdentifier() {
+        assertThat(SsfSubject.issSub("https://idp.example", "alice"))
+            .isEqualTo(SsfSubject.from(SsfSubjectIdentifiers.issSub("https://idp.example", "alice")));
+        assertThat(SsfSubject.email("alice@example.com").raw()).containsEntry("format", "email")
+            .containsEntry("email", "alice@example.com");
+        assertThat(SsfSubject.opaque("id-1").raw()).isEqualTo(SsfSubjectIdentifiers.opaque("id-1"));
+        assertThat(SsfSubject.account("acct:alice@example.com").raw())
+            .isEqualTo(SsfSubjectIdentifiers.account("acct:alice@example.com"));
+        assertThat(SsfSubject.phoneNumber("+12065550100").raw())
+            .isEqualTo(SsfSubjectIdentifiers.phoneNumber("+12065550100"));
+        assertThat(SsfSubject.did("did:example:123").raw()).isEqualTo(SsfSubjectIdentifiers.did("did:example:123"));
+        assertThat(SsfSubject.uri("https://example.com/users/1").raw())
+            .isEqualTo(SsfSubjectIdentifiers.uri("https://example.com/users/1"));
+        assertThat(SsfSubject.scim("/Users/1").raw()).isEqualTo(SsfSubjectIdentifiers.scim("/Users/1"));
+        assertThat(SsfSubject.scim("/Users/1", "alice").raw())
+            .isEqualTo(SsfSubjectIdentifiers.scim("/Users/1", "alice"));
+        assertThat(SsfSubject.aliases(java.util.List.of(SsfSubjectIdentifiers.email("alice@example.com"))).raw())
+            .containsEntry("format", "aliases");
+
+        SsfSubject userAndSession = SsfSubject.complex(SsfSubjectIdentifiers.issSub("https://idp.example", "alice"),
+                SsfSubjectIdentifiers.opaque("sid-1"));
+        assertThat(userAndSession.members()).containsOnlyKeys(SsfSubject.USER, SsfSubject.SESSION);
+        assertThat(SsfSubject.complex(java.util.Map.of(SsfSubject.TENANT, SsfSubjectIdentifiers.opaque("tenant-1")))
+            .members()).containsOnlyKeys(SsfSubject.TENANT);
+        assertThat(SsfSubject.email("alice@example.com").isEmpty()).isFalse();
+    }
+
 }

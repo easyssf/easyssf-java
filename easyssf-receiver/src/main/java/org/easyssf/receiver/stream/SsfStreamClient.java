@@ -313,8 +313,7 @@ public class SsfStreamClient {
     }
 
     private static SsfStreamStatus toStatus(Map<String, Object> claims) {
-        return new SsfStreamStatus((String) claims.get("stream_id"), (String) claims.get("status"),
-                (claims.get("reason") instanceof String reason) ? reason : null);
+        return SsfStreamStatus.from(claims);
     }
 
     private static URI withStreamId(URI endpoint, String streamId) {
