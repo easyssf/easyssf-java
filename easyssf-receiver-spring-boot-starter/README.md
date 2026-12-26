@@ -563,6 +563,486 @@ the state is kept in its database instead, without further configuration:
 | `EASYSSF_REVOCATION` | `JdbcSsfTokenRevocationStore` | revoked sessions and subjects, per issuer, removed after `easyssf.receiver.resource-server.revocation-ttl` |
 | `EASYSSF_POLL_ACK` | `JdbcSsfPollAckStore` | acknowledgements and error reports a polling receiver owes its transmitter until a poll request carried them, forgotten after `easyssf.receiver.jdbc.ack-retention` (7 days) |
 
+- **Tables**: the schema of the stores has versions. In an embedded database (H2, HSQLDB, Derby)
+  the tables are created on startup and brought to the schema of the release, and with
+  `easyssf.receiver.jdbc.initialize-schema=always` in any other database as well: the receiver applies
+  the numbered migrations a database has not seen, each once, and notes them in the table
+  `EASYSSF_SCHEMA_VERSION` as the component `receiver`. Of several instances that start together one
+  does the work and the others wait. All tables of the stores are created, also the one of a store
+  the application does not use.
+- **With a migration tool** of your own leave `initialize-schema` at `never` for such a database and
+  run the scripts under
+  [`migration/`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/migration)
+  (`classpath:org/easyssf/receiver/jdbc/migration/`, named for Flyway, plain SQL for Liquibase and
+  others): `V1__baseline.sql` is the schema of release 0.9.0, each later number is one change, with
+  a script for a database where its SQL differs (`V2__exact_identifiers.mysql.sql`).
+  [`schema.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema.sql)
+  is the current schema for a database that is new. If a table or a column is missing, or the
+  version table says the tables are behind, the application fails on startup with what to run,
+  rather than on the first event. The stores use plain SQL (`VARCHAR`, `BIGINT`, no vendor syntax;
+  a result limit is applied by the JDBC driver) and are tested on H2, PostgreSQL, MySQL and MariaDB.
+- **A migration that fails** stays noted as started, as most databases do not undo a schema change,
+  and every later start refuses and names it. Look at the tables, finish or undo the change, and
+  remove its row from `EASYSSF_SCHEMA_VERSION` (`COMPONENT = 'receiver'`), or set its `FINISHED_AT`.
+- **MySQL and MariaDB** need exact identifier comparisons. For example, `order-A` and `order-a`
+  are distinct event IDs (RFC 7519, section 4.1.7). That is migration 2: it gives the identifier
+  columns `utf8mb4_0900_bin` on MySQL and `utf8mb4_nopad_bin` on MariaDB, to preserve case, accents,
+  trailing spaces and distinct Unicode sequences, and **rebuilds the tables**. With
+  `initialize-schema=always` it runs on startup, which takes as long as the tables are large; the
+  other instances wait up to 30 minutes for it. It fails on a table with rows that are the same
+  once they are compared exactly, or with a character set that does not keep the identifiers. To
+  choose the moment yourself, or after running `schema.sql` by hand, run
+  [`schema-mysql.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)
+  or
+  [`schema-mariadb.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql)
+  once with your table prefix. Use the MariaDB driver for MariaDB. The stores check Unicode storage
+  and exact comparisons at startup and fail if a table is incompatible.
+- **Several instances**: the default only sees the container sessions of the instance that received
+  the SET. If the application keeps its sessions with Spring Session, the starter terminates them in
+  the store instead, for all instances, see [Sessions in Spring
+  Session](#sessions-in-spring-session). For any other session store provide your own
+  `SsfSessionTerminator` bean.
+- **Many sessions**: an event that names a session, or a user by `iss_sub` or an opaque identifier,
+  only looks at the sessions with that `sid` or `sub`, so it takes the same time however many
+  sessions there are. An event that names the user by `email`, `phone_number`, a `scim` resource or
+  `aliases` is compared with every session, and so is every event if you provide a
+  `SsfSessionMatcher` bean. That takes about 30 ms per event with 100,000 sessions.
+- **Issuers**: only sessions of users of the issuers the transmitter is responsible for are terminated,
+  by the `iss` claim of the ID token: by default the issuer of the transmitter, plus those of
+  `easyssf.receiver.subject-issuers` if the identity provider the users log in at is not the
+  transmitter. An event that names another issuer is ignored with a warning, and an identifier that
+  names no issuer (an email address, a session identifier) does not reach the users of another identity
+  provider that log in to the same application.
+- **Matching**: a session by its `sid`, and by the issuer of its user if the event names one; a user by
+  `iss` and `sub` of an `iss_sub` identifier (both have to match), by `email` (case-insensitive) or by
+  `phone_number`; `aliases` match if any of their identifiers does; a `scim` resource by the attributes
+  and claims of `easyssf.receiver.oidc-client.scim-attribute-claims`, by default `externalId` and `id`
+  against `sub` and `userName` against `preferred_username`. Matching can be customized with a
+  `SsfSessionMatcher` bean; its `matches(subject, authentication, issuers)` decides which issuer a
+  session belongs to, for logins without an `iss` claim for instance.
+- **What an event does** is a mapping of event types to actions, with the table above as its default:
+
+  ```yaml
+  easyssf:
+    receiver:
+      oidc-client:
+        event-actions:
+          CaepSessionRevoked: terminate-session   # the session the event names, or all of the user if it names none
+          CaepCredentialChange: logout-user       # all sessions of the user
+          CaepTokenClaimsChange: log              # logged with its subject, nothing ended
+          CaepAssuranceLevelChange: require-authentication   # the login is taken out of the session, the session stays
+  ```
+
+  `require-authentication` takes the login out of the session and keeps what else it holds; the
+  next request is sent to the identity provider. The session goes on for the same user only, which
+  is the same name from the same issuer through the same client registration: if
+  another user logs in to it, everything it held for the first is removed before the second gets
+  to see it. Whether the user has to prove who they are is the identity provider's decision: one
+  that still has its own session for the user logs them in again without asking. The starter does
+  not yet ask it to (`prompt=login`, `max_age`, `acr_values`) and does not check what came back.
+
+  `ignore` does nothing and takes a default away. An event type is named by its alias, or by its URI
+  in brackets (`"[https://events.example/account-locked]": logout-user`). Entries add to the
+  defaults.
+- **Actions of your own** have a name of their own. Declare a `SsfEventAction` bean and map events
+  to its name; a bean with the name of an action of the starter replaces that one. A name nobody has
+  fails the start and lists the names there are.
+
+  ```java
+  @Bean
+  SsfEventAction requireAuthentication(MyReauthentication reauthentication) {
+      return new SsfEventAction() {
+          public String name() {
+              return "require-authentication";
+          }
+
+          public void apply(SsfEvent event, SsfEventContext eventContext) {
+              reauthentication.require(eventContext.subjectFor(event.eventType()));
+          }
+      };
+  }
+  ```
+
+  ```yaml
+  easyssf.receiver.oidc-client.event-actions.CaepAssuranceLevelChange: require-authentication
+  ```
+
+  An action is called once for each event of its types, is idempotent, and has the SET delivered
+  again when it throws. An application that would rather not map at all declares a
+  `SsfEventHandler` bean, which is called for every verified SET next to the handlers of the starter
+  (see [Handling events yourself](../README.md#handling-events-yourself)), and sets the events it
+  takes over to `ignore`.
+- `credential-change` terminates sessions for every kind of change (including a newly added
+  credential). To be more selective, set `event-actions.CaepCredentialChange: ignore` and call
+  `SsfSessionTerminator` from your own handler.
+
+### Sessions in Spring Session
+
+An application on several instances usually keeps its sessions in a store they share, with Spring
+Session. The starter notices: when the application has a session repository that finds sessions by
+principal name (`FindByIndexNameSessionRepository`), a `SpringSessionSsfSessionTerminator` deletes the
+sessions of an event there, whichever instance they were created on. Nothing is to configure, apart
+from Spring Session itself:
+
+| Store | Finds sessions by principal name |
+|---|---|
+| JDBC (`spring-boot-starter-session-jdbc`) | yes |
+| Redis or Valkey (`spring-boot-starter-session-data-redis`) | with `spring.session.data.redis.repository-type=indexed`; the default repository does not, and the starter logs a warning on startup. Tested with Redis 8.4 |
+| another store | if its repository implements `FindByIndexNameSessionRepository` |
+
+The stores of Spring Session index their sessions by principal name and by nothing else. The
+terminator therefore looks the sessions up by the user of an event and lets the `SsfSessionMatcher`
+decide about each, with the same rules as for the sessions of the servlet container. What that means
+for the subject of an event:
+
+| Subject of the event | Effect |
+|---|---|
+| a user by `iss_sub`, alone or with a session (`complex`, as Keycloak sends it) | the session named, or all sessions of the user |
+| an `opaque` identifier that is the `sub` of a user | all sessions of the user |
+| a `scim` resource | the sessions of the user whose `sub` is its `externalId` or `id` (the attributes compared with `sub` in `oidc-client.scim-attribute-claims`) |
+| `aliases` | by the identifiers among them that name a `sub` |
+| an email address, a phone number, a session without its user | none, with a warning in the log: the store cannot be asked for them |
+
+The principal name of an OpenID Connect login is the claim named by `user-name-attribute` of the
+client registration, the `sub` by default. If yours is another claim, or to find the sessions for an
+email address, provide a `SsfPrincipalNameResolver` bean that returns the principal names for the
+subject of an event:
+
+```java
+@Bean
+SsfPrincipalNameResolver principalNames(UserDirectory users) {
+    // the principal name is the email address; iss_sub subjects are looked up in the user directory
+    return (subject) -> (subject.email() != null) ? List.of(subject.email())
+            : users.emailsOf(subject.issuer(), subject.subject());
+}
+```
+
+The sessions found under these names are still compared with the subject, so a name too many does no
+harm. Sessions of users of another issuer than the ones the transmitter is responsible for are left
+alone, as in the servlet container.
+
+**SCIM Events** (RFC 9967, see the [root README](../README.md#scim-events)): the deactivation and
+the deletion of a SCIM user usually mean the user may no longer be logged in. To end their local
+sessions, add the events to the user events. Which SCIM resource is which logged-in user is not
+something SCIM or OpenID Connect define: it is a decision of your deployment, about identifiers the
+SCIM service provider and the OpenID Provider happen to share, and the mapping below is where you
+state it. A `scim` subject is matched with the logged-in user by comparing attributes of the resource
+with claims: by default `externalId` and `id` (the `id`
+attribute, or the last segment of the `uri`) with `sub`, and `userName` with `preferred_username`. If
+your SCIM service provider and your OpenID Provider share other identifiers, configure the pairs; a
+multi-valued attribute such as `emails` matches if any of its values does, and values compared with
+the `email` claim match ignoring case:
+
+```yaml
+easyssf:
+  receiver:
+    oidc-client:
+      event-actions:
+        ScimProvDeactivate: logout-user
+        ScimProvDelete: logout-user
+      scim-attribute-claims:
+        externalId: sub
+        emails: email
+```
+
+## Push endpoint
+
+```yaml
+easyssf.receiver.push.endpoint-path: /ssf/push   # relative to the DispatcherServlet
+```
+
+A SET is verified and handled *before* it is acknowledged:
+
+| Condition | Response |
+|---|---|
+| SET verified and handled, or a duplicate | `202 Accepted` |
+| `expected-auth-header` configured and `Authorization` header does not match | `401` with `{"err":"authentication_failed"}` |
+| SET malformed, badly signed, not typed `secevent+jwt`, missing claims | `400` with `{"err":"invalid_request"}` |
+| wrong `iss` / `aud` | `400` with `{"err":"invalid_issuer"}` / `{"err":"invalid_audience"}` |
+| transmitter metadata or keys cannot be retrieved | `503`, the transmitter should retry |
+| an `SsfEventHandler` failed | `500`, the transmitter should retry |
+| not a `POST` | `405` |
+
+### An endpoint per transmitter
+
+By default all transmitters push to the one endpoint, and the `iss` claim of a SET tells which of them
+sent it. With `easyssf.receiver.push.endpoints=per-transmitter` every transmitter that delivers by push
+gets an endpoint of its own instead, at the endpoint path followed by its name, the way Spring
+Security's OAuth 2.0 client has a callback per registration. `both` keeps the shared endpoint next to
+them.
+
+```yaml
+easyssf:
+  receiver:
+    transmitter-issuer: https://idp.example/realms/employees     # pushes to /ssf/push/default
+    push:
+      endpoints: per-transmitter
+      expected-auth-header: Bearer ${EMPLOYEES_PUSH_SECRET}
+    transmitters:
+      customers:                                                 # pushes to /ssf/push/customers
+        transmitter-issuer: https://idp.example/realms/customers
+        push:
+          expected-auth-header: Bearer ${CUSTOMERS_PUSH_SECRET}
+```
+
+The endpoint of a transmitter differs from the shared one in three ways:
+
+- It checks the `expected-auth-header` of its transmitter before it reads the body. The shared
+  endpoint of a receiver with several transmitters has to read the SET first to know whose header to
+  expect.
+- It only accepts the SETs of its transmitter. A valid SET of another transmitter of the receiver is
+  rejected with `400` and `{"err":"invalid_issuer"}`.
+- Its path names the transmitter, so a reverse proxy or your own `SecurityFilterChain` can treat the
+  transmitters differently: rate limits, IP ranges, access logs.
+
+A name that is not the one of a transmitter that delivers by push is answered with `404`. If the
+receiver manages the stream, point `push.delivery-endpoint-url` of each transmitter at its endpoint;
+with `per-transmitter` the starter logs a warning on startup for a URL that does not end with that
+path. The unnamed transmitter configured at `easyssf.receiver.*` is called `default`.
+
+### Spring Security
+
+The transmitter has no session, CSRF token or access token for your application. The starter
+therefore registers a dedicated `SecurityFilterChain` for the paths of the push endpoints only (stateless, no
+CSRF, `permitAll`); it takes precedence over your own filter chains and does not replace Spring Boot's
+default security. The SET itself is authenticated by its signature and, if configured, the
+`Authorization` header.
+
+Set `easyssf.receiver.push.security.enabled=false` to secure the endpoint in your own filter chain
+instead.
+
+## POLL delivery
+
+With `easyssf.receiver.delivery-method=poll` the application has no push endpoint. Instead the `SsfPoller`
+fetches SETs from the poll endpoint of the stream (RFC 8936):
+
+```yaml
+easyssf:
+  receiver:
+    delivery-method: poll
+    stream:
+      id: 7d9a4e13-…            # a stream created at the transmitter, or management: receiver
+    poll:
+      interval: 30s
+    oauth2: …                    # see "Calling the transmitter"
+```
+
+- The poll endpoint is taken from the stream (`stream.id` or a stream managed by the receiver), or set
+  it with `easyssf.receiver.poll.endpoint-url`. Either way it must use `https` (`http` on loopback
+  addresses only, or with `allow-insecure-http`), as the access token is sent to it.
+- A SET is acknowledged after it was handled. An invalid SET is reported to the transmitter (`setErrs`).
+  A SET that could not be handled is neither acknowledged nor reported and is delivered again.
+- If more SETs are available than `poll.max-events`, they are fetched right away.
+- `429` / `503` responses with a `Retry-After` header (in seconds) pause the polling, for at most
+  `easyssf.receiver.poll.rate-limit.max-backoff` (5 minutes). A `429` without the header pauses for
+  `easyssf.receiver.poll.rate-limit.fallback-backoff`, if set.
+- With `easyssf.receiver.poll.auto-startup=false` nothing is polled until you call `SsfPoller.pollNow()`.
+- **Acknowledgements** ride on the next poll request (RFC 8936, section 2.4) and wait in an
+  `SsfPollAckStore` until a request has carried them. In memory by default; with a `JdbcTemplate` they
+  are kept in the table `EASYSSF_POLL_ACK` (see [Keeping state in the database](#keeping-state-in-the-database)),
+  so that a SET handled right before a restart is acknowledged afterwards instead of being delivered
+  again and skipped as a duplicate. `stop()` sends the pending acknowledgements with a last request.
+  The health details show them as `pendingAcks`, the gauge `easyssf.receiver.poll.pending-acks` too.
+- **Long polling**: by default every request asks the transmitter to answer at once
+  (`returnImmediately: true`) and the transmitter is polled every `poll.interval`. With
+  `easyssf.receiver.poll.long-polling=true` the poller keeps one request outstanding instead: the
+  transmitter holds it until SETs are available or its hold time elapses (section 2.5), and the next
+  request goes out as soon as the response was handled. Set `poll.long-polling-hold` to the hold time
+  agreed with the transmitter (30 seconds by default); the request waits that long plus a margin. A
+  transmitter that answers an empty long poll at once is polled every `poll.interval` nevertheless.
+  Whether Keycloak holds poll requests has not been verified; its default remains short polling.
+  The first poll follows the registration of the stream at once: the registrar wakes the poller up,
+  and until the endpoint is known the poller looks again every second rather than waiting
+  `poll.interval`.
+  With long polling on, the poller calls the transmitter with the JDK HTTP client even if the
+  application has a `RestClient`, because the `RestClient` has no timeout per request
+  (`SsfRemoteTransmitterFactory.pollHttpClient`); a poller bean of your own, built with
+  `SsfRemoteTransmitterFactory.poller(...)`, uses whatever client you pass.
+
+## Stream management
+
+By default the stream is created at the transmitter (`easyssf.receiver.stream.management=transmitter`).
+If you configure its identifier with `easyssf.receiver.stream.id`, the application looks the stream up on
+startup to learn its audience and poll endpoint.
+
+With `easyssf.receiver.stream.management=receiver` the application manages the stream itself:
+
+```yaml
+easyssf:
+  receiver:
+    stream:
+      management: receiver
+      events-requested: CaepSessionRevoked, CaepCredentialChange
+    push:
+      # how the transmitter reaches the push endpoint (not needed for delivery-method: poll)
+      delivery-endpoint-url: https://my-app.example/ssf/push
+      expected-auth-header: Bearer ${SSF_PUSH_SECRET}   # the transmitter is told to send it
+    oauth2: …                                           # see "Calling the transmitter"
+```
+
+On startup the `SsfStreamRegistrar`
+
+1. reuses the stream of the receiver that has the desired delivery (same method, for PUSH the same
+   endpoint), and updates its requested events if they differ. With an `expected-auth-header` the
+   delivery is sent again on every start, as transmitters do not return the header and a changed one
+   has to reach them,
+2. otherwise creates the stream,
+3. and if the transmitter refuses a second stream (`409`, Keycloak allows one per receiver), changes
+   the existing one to the desired delivery.
+
+This happens in the background and is retried with a growing delay (up to 30s), a transmitter that
+is down does not keep the application from starting. As long as `easyssf.receiver.expected-audience` is
+not set, the audience of the stream is used to validate SETs once the stream is known; until then a
+pushed SET is answered with `503` and a polled one left unacknowledged, so the transmitter delivers
+it again.
+`easyssf.receiver.stream.delete-on-shutdown=true` deletes the stream when the application stops.
+
+Things to know:
+
+- **Several instances** register under the same credentials and reuse the one stream, as the
+  registrar finds it on startup. Several instances that start at the same time against a transmitter
+  with no stream yet may each create one, unless the transmitter allows a single stream per receiver
+  (Keycloak does); every event is then delivered once per stream, with a `jti` of its own, which the
+  dedup store cannot tell apart. Start one instance first, or let the transmitter manage the stream.
+- **`delete-on-shutdown` is for a single instance**: the stream is shared, so the first instance to
+  stop deletes it for the others, and the next one to start creates a new stream with a new audience.
+
+The `SsfStreamClient` bean gives access to the whole stream management API (SSF 1.0, section 8.1):
+
+```java
+streamClient.getStreams();
+streamClient.updateStatus(streamId, SsfStreamStatus.PAUSED, "maintenance");
+streamClient.addSubject(streamId, Map.of("format", "email", "email", "user@example.com"), true);
+streamClient.requestVerification(streamId, "my-state");
+```
+
+The identifier of the current stream is available from the `SsfReceiverStream` bean. To verify the
+stream, request the verification through the `SsfStreamVerification` bean: it generates the `state`
+and rejects a verification event that echoes another state, or names another stream, with
+`invalid_state` / `invalid_request`:
+
+```java
+streamVerification.requestVerification(streamClient, receiverStream.getStreamId());
+```
+
+The answer is waited for 5 minutes (`SsfStreamVerification.setPendingStateLifetime`). The states are
+kept in memory: with several instances the verification event may be pushed to another instance than
+the one that asked, which accepts it unless it waits for an answer of its own.
+
+## Several transmitters
+
+The settings at `easyssf.receiver.*` implicitly configure one transmitter, named `default`. An application that
+receives events from several transmitters, several identity providers, or OAuth authorizationsServers for instance, 
+configures the others under `easyssf.receiver.transmitters.<name>.*`, each with the same settings a transmitter has
+(issuer, metadata and JWK Set URLs, audience, delivery method, push header, poll, stream, token
+credentials, SET validation) and each complete on its own, nothing is inherited from the default one:
+
+```yaml
+easyssf:
+  receiver:
+    transmitter-issuer: https://idp.example/realms/employees       # the default transmitter, push
+    push:
+      expected-auth-header: Bearer ${EMPLOYEES_PUSH_SECRET}
+    transmitters:
+      customers:                                                   # a second one, polled
+        transmitter-issuer: https://idp.example/realms/customers
+        delivery-method: poll
+        stream:
+          management: receiver
+        oauth2:
+          token-uri: https://idp.example/realms/customers/protocol/openid-connect/token
+          client-id: my-receiver
+          client-secret: ${CUSTOMERS_RECEIVER_CLIENT_SECRET}
+```
+
+- The `iss` claim of a SET selects the transmitter that verifies it, so one push endpoint serves all
+  of them; each transmitter authenticates with its own `expected-auth-header`. Polled transmitters
+  are polled independently. To give every transmitter a push endpoint of its own, see
+  [An endpoint per transmitter](#an-endpoint-per-transmitter).
+- The beans (`SsfStreamClient`, `SsfReceiverStream`, `SsfPoller`, ...) belong to the default
+  transmitter, so replacing them works as before. The `SsfRemoteTransmitters` bean holds every transmitter
+  by name and by issuer, with its stream client, stream, registrar and poller; `SsfRemoteTransmitterCustomizer`
+  beans customize transmitters before they are built. Only named transmitters, without a default one,
+  are fine as well.
+- Each transmitter is responsible for its own issuer only, see [Tenants](#tenants). Handlers see the
+  issuer in `eventContext.eventToken().iss()` and the issuers the transmitter is responsible for in
+  `eventContext.subjectIssuers()`. The metrics carry a `transmitter` tag with the name of the
+  transmitter, and the health indicator lists every transmitter under its name.
+- Dedup, the database, metrics, HTTP timeouts, the push endpoint path and the resource server and
+  OIDC client integrations are shared by all transmitters.
+
+### Tenants
+
+An application whose tenants log in with an identity provider each configures one transmitter per
+tenant. A SET is verified with the keys, the audience and the push header of the transmitter its
+`iss` names, and it only takes effect on the sessions and access tokens of that issuer: the
+identity provider of a tenant cannot end the sessions or revoke the tokens of the users of
+another, whatever subject its event names. That holds for the identifiers that name an issuer
+(`iss_sub`), where an event that names another one is ignored with a warning, and for those that
+name none (`email`, `phone_number`, `opaque`, `scim`, a session identifier), which are only
+compared with the sessions whose ID token has the `iss` of the transmitter.
+
+If the transmitter of a tenant is not the issuer of its tokens, name the issuers it is responsible for
+besides its own:
+
+```yaml
+easyssf:
+  receiver:
+    transmitters:
+      acme:
+        transmitter-issuer: https://ssf.acme.example
+        subject-issuers: https://login.acme.example
+```
+
+The same property serves tenants that have an identity provider each but share one transmitter:
+configure that transmitter once and list the issuers of the tenants.
+
+```yaml
+easyssf:
+  receiver:
+    transmitter-issuer: https://ssf.example
+    subject-issuers:
+      - https://login.acme.example
+      - https://login.globex.example
+```
+
+Such a transmitter has to say which tenant it means, by naming the issuer in the subject: an
+`iss_sub` identifier, or a session together with its user.
+
+- An identifier that names no issuer (an email address, a session identifier alone) is compared
+  with the sessions of all the listed issuers, so the same email address in two tenants ends the
+  sessions of both users.
+- Access tokens are not revoked by such an identifier at all: the revocation is recorded at the
+  issuer of the transmitter, which none of the tokens carries.
+- The `tenant` member of a complex subject is not interpreted.
+
+Not covered are tenants that share an identity provider and have a transmitter or a stream each.
+Two transmitters cannot have the same issuer, and where they have issuers of their own and list the
+shared one in `subject-issuers`, each of them reaches the users of every tenant: the `iss` of a
+session or token does not tell the tenant.
+
+With `easyssf.receiver.push.endpoints=per-transmitter` every tenant also pushes to an endpoint of its
+own, which takes the header and the SETs of that tenant only, see
+[An endpoint per transmitter](#an-endpoint-per-transmitter).
+
+Your own handlers get no such protection for free: compare what the subject names with
+`eventContext.subjectIssuers()` before acting on it. The transmitters are those of the
+configuration; adding one for a new tenant needs a restart.
+
+## Keeping state in the database
+
+By default the receiver remembers in memory which SETs it processed and which sessions and subjects
+were revoked. That state is lost on restart and not shared between instances.
+
+If the application has a `JdbcTemplate` (with `spring-boot-starter-jdbc`, Spring Data JDBC or JPA),
+the state is kept in its database instead, without further configuration:
+
+| Table | Store | Content |
+|---|---|---|
+| `EASYSSF_PROCESSED_SET` | `JdbcSsfJtiDedupStore` | the SETs that were processed or are being processed (`STATE`), forgotten after `easyssf.receiver.dedup.retention` (7 days) |
+| `EASYSSF_REVOCATION` | `JdbcSsfTokenRevocationStore` | revoked sessions and subjects, per issuer, removed after `easyssf.receiver.resource-server.revocation-ttl` |
+| `EASYSSF_POLL_ACK` | `JdbcSsfPollAckStore` | acknowledgements and error reports a polling receiver owes its transmitter until a poll request carried them, forgotten after `easyssf.receiver.jdbc.ack-retention` (7 days) |
+
 - **Tables**: in an embedded database (H2, HSQLDB, Derby) the tables are created on startup, and
   columns a newer release added to an existing table as well. For any other database create them with
   your migration tool: the
@@ -598,10 +1078,13 @@ the state is kept in its database instead, without further configuration:
   and the `jti` joined with `::`. With several transmitters whose issuers you do not choose, key by
   the two apart: the joined text is the same for the issuer `https://a` with the `jti` `b::c` and
   the issuer `https://a::b` with the `jti` `c`.
-- **Upgrading**: from 0.1.0 or 0.2.0 run `migration/V0_3_0__dedup_state_and_poll_acks.sql`, which adds
-  the column `STATE` to `EASYSSF_PROCESSED_SET` and creates `EASYSSF_POLL_ACK`; from 0.3.0 or earlier run
-  `migration/V0_4_0__state_changed_at.sql`, which renames `PROCESSED_AT` to `STATE_CHANGED_AT`. With
-  `initialize-schema` `embedded` or `always` the receiver does both on startup.
+- **Upgrading from a release before 0.10.0**: the tables have no versions yet. With
+  `initialize-schema` `embedded` or `always` the receiver brings them to where 0.9.0 left them (a
+  missing table, the column `STATE`, `PROCESSED_AT` renamed to `STATE_CHANGED_AT`), notes that as
+  version 1 and applies what came after. By hand: from 0.1.0 or 0.2.0 run
+  `migration/V0_3_0__dedup_state_and_poll_acks.sql`, from 0.3.0 or earlier
+  `migration/V0_4_0__state_changed_at.sql`, then the numbered scripts from `V2` on; `V1` creates what
+  such a database has and is skipped.
 - **Opting out**: `easyssf.receiver.jdbc.enabled=false` keeps the state in memory although the
   application has a database. Your own `SsfJtiDedupStore`, `SsfTokenRevocationStore` or
   `SsfPollAckStore` bean takes precedence in any case.
@@ -953,7 +1436,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.dedup.retention` | `7d` | How long the JDBC store remembers a processed SET. |
 | `easyssf.receiver.dedup.lease` | `60s` | How long a SET counts as being handled by the instance that claimed it without renewing the claim, which it does every third of this time while its handlers run. |
 | `easyssf.receiver.jdbc.enabled` | `true` | Keep state in the database if the application has a `JdbcTemplate`. |
-| `easyssf.receiver.jdbc.initialize-schema` | `embedded` | When to create missing tables: `embedded`, `always` or `never`. |
+| `easyssf.receiver.jdbc.initialize-schema` | `embedded` | When the tables are created and brought to the schema of the release by its numbered migrations: `embedded` for embedded databases only, `always` or `never`. With `never` the application stops if a table is missing or the version table says the tables are behind. |
 | `easyssf.receiver.jdbc.table-prefix` | `EASYSSF_` | Prefix of the table names. |
 | `easyssf.receiver.jdbc.cleanup-interval` | `15m` | How often expired rows are purged; `0` turns it off. |
 | `easyssf.receiver.jdbc.ack-retention` | `7d` | How long the JDBC store keeps a poll acknowledgement no request managed to deliver. |

@@ -1,5 +1,6 @@
 package org.easyssf.receiver.jdbc;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import org.easyssf.core.jdbc.SsfJdbcException;
+import org.easyssf.core.jdbc.SsfJdbcMigrator;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 
@@ -38,8 +40,13 @@ public final class JdbcSsfSchema {
     public static final String SCHEMA_LOCATION = "classpath:org/easyssf/receiver/jdbc/schema.sql";
 
     /**
-     * Where the versioned migration scripts are, one per release that changed the schema,
-     * named for Flyway ({@code V0_1_0__...sql}) and plain SQL for any other tool.
+     * Where the migration scripts are, named for Flyway and plain SQL for any other tool.
+     * {@code V1__baseline.sql} is the schema of release 0.9.0, where the schema got its
+     * versions, and every change since is a numbered script, with a variant for a
+     * database where its SQL differs ({@code V2__exact_identifiers.mysql.sql});
+     * {@link #migrate} applies them. The scripts named by a release
+     * ({@code V0_1_0__...sql} to {@code V0_4_0__...sql}) are the way from the first
+     * release to that baseline.
      */
     public static final String MIGRATION_LOCATION = "classpath:org/easyssf/receiver/jdbc/migration/";
 
@@ -60,6 +67,13 @@ public final class JdbcSsfSchema {
     private static final String REVOCATION = "REVOCATION";
 
     private static final String POLL_ACK = "POLL_ACK";
+
+    /**
+     * What the rows of the receiver are marked with in the version table.
+     */
+    public static final String COMPONENT = SsfJdbcMigrator.RECEIVER;
+
+    private static final String SCHEMA_VERSION = "SCHEMA_VERSION";
 
     private static final String MYSQL = "MySQL";
 
@@ -101,6 +115,98 @@ public final class JdbcSsfSchema {
      */
     public static String pollAckTable(String tablePrefix) {
         return validPrefix(tablePrefix) + POLL_ACK;
+    }
+
+    /**
+     * The name of the table that says which migrations a database has seen. The rows of
+     * the receiver in it are the ones of the component {@value #COMPONENT}: a transmitter
+     * in the same database, under the same prefix, has its own rows there, and neither
+     * applies a migration of the other.
+     */
+    public static String schemaVersionTable(String tablePrefix) {
+        return validPrefix(tablePrefix) + SCHEMA_VERSION;
+    }
+
+    /**
+     * The migrations of this release in their order, as the scripts under
+     * {@link #MIGRATION_LOCATION} have them for the default prefix.
+     * <ol>
+     * <li>The tables as release 0.9.0 has them.</li>
+     * <li>The identifiers are compared exactly: the statements of
+     * {@link #exactIdentifierStatements} for MySQL and MariaDB, which rebuild the tables;
+     * nothing for a database that compares exactly by default.</li>
+     * </ol>
+     * A migration is never changed once it is released: what changes later is one more.
+     * @param tablePrefix the prefix of the table names
+     * @param databaseProductName the name of the database as its JDBC driver reports it,
+     * which chooses the statements where they differ; may be {@code null}
+     */
+    public static List<SsfJdbcMigrator.Migration> migrations(String tablePrefix, String databaseProductName) {
+        List<String> baseline = new ArrayList<>(createProcessedSetTable(tablePrefix));
+        baseline.addAll(createRevocationTable(tablePrefix));
+        baseline.addAll(createPollAckTable(tablePrefix));
+        List<String> exact = new ArrayList<>();
+        for (String table : tables(tablePrefix)) {
+            exact.addAll(exactIdentifierStatements(table, databaseProductName));
+        }
+        return List.of(new SsfJdbcMigrator.Migration(1, "baseline", baseline),
+                // it rebuilds the tables: the nodes that wait for it wait longer
+                new SsfJdbcMigrator.Migration(2, "exact identifiers", exact, Duration.ofMinutes(30)));
+    }
+
+    private static List<String> tables(String tablePrefix) {
+        return List.of(processedSetTable(tablePrefix), revocationTable(tablePrefix), pollAckTable(tablePrefix));
+    }
+
+    /**
+     * Brings the tables of the stores to the schema of this release: creates them in a
+     * database that is new, and applies the migrations a database has not seen. Safe to
+     * call from every node on every start; of several that call it at once, one does the
+     * work, see {@link SsfJdbcMigrator}.
+     *
+     * <p>
+     * Tables that are there without rows of the receiver in the version table are from a
+     * release before the schema had versions. They are brought to where release 0.9.0
+     * left them, which is version 1: a table that is missing is created and a column an
+     * older release lacks is added, as {@link #prepareTable} does. What came after that
+     * is applied as for any other database. On MySQL and MariaDB that is the migration
+     * that makes the tables compare identifiers exactly: it rebuilds them, which takes as
+     * long as they are large, and fails on a table whose rows are the same once they are
+     * compared exactly.
+     * @param jdbc runs the statements
+     * @param tablePrefix the prefix of the table names
+     * @return the migrations that were applied by this call
+     * @throws SsfJdbcException if a migration fails or one that was started has not
+     * finished
+     */
+    public static List<SsfJdbcMigrator.Migration> migrate(SsfJdbcOperations jdbc, String tablePrefix) {
+        SsfAssert.notNull(jdbc, "jdbc must not be null");
+        List<SsfJdbcMigrator.Migration> migrations = migrations(tablePrefix, jdbc.databaseProductName());
+        SsfJdbcMigrator migrator = new SsfJdbcMigrator(jdbc, schemaVersionTable(tablePrefix), COMPONENT);
+        if (!migrator.started() && tables(tablePrefix).stream().anyMatch(jdbc::tableExists)) {
+            prepareTable(jdbc, processedSetTable(tablePrefix), createProcessedSetTable(tablePrefix),
+                    processedSetUpgrades(tablePrefix), true, null);
+            prepareTable(jdbc, revocationTable(tablePrefix), createRevocationTable(tablePrefix), true, null);
+            prepareTable(jdbc, pollAckTable(tablePrefix), createPollAckTable(tablePrefix), true, null);
+            migrator.baseline(migrations.subList(0, 1));
+        }
+        return migrator.migrate(migrations);
+    }
+
+    /**
+     * Says whether the tables are at the schema of this release, without changing
+     * anything: for an installation that applies the scripts by other means.
+     * @return what is wrong, in a sentence; {@code null} if nothing is, and also if the
+     * version table has no row of the receiver, as a migration tool keeps the versions in
+     * a table of its own
+     */
+    public static String mismatch(SsfJdbcOperations jdbc, String tablePrefix) {
+        SsfAssert.notNull(jdbc, "jdbc must not be null");
+        SsfJdbcMigrator migrator = new SsfJdbcMigrator(jdbc, schemaVersionTable(tablePrefix), COMPONENT);
+        if (!migrator.started()) {
+            return null;
+        }
+        return migrator.mismatch(migrations(tablePrefix, jdbc.databaseProductName()));
     }
 
     private static String validPrefix(String tablePrefix) {

@@ -633,6 +633,22 @@ class SsfReceiverAutoConfigurationTests {
     }
 
     @Test
+    void jdbcTablesAreBroughtToTheSchemaOfTheReleaseAndSayWhichVersionTheyAreAt() {
+        this.webContextRunner.withConfiguration(JDBC).run((context) -> {
+            assertThat(context).hasNotFailed();
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
+            // the migrations of the receiver, noted as its own
+            assertThat(jdbc.queryForList(
+                    "SELECT VERSION FROM EASYSSF_SCHEMA_VERSION WHERE COMPONENT = 'receiver' ORDER BY VERSION",
+                    Integer.class))
+                .containsExactly(1, 2);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM EASYSSF_SCHEMA_VERSION", Integer.class)).isEqualTo(2);
+            // all tables of the stores
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM EASYSSF_POLL_ACK", Integer.class)).isZero();
+        });
+    }
+
+    @Test
     void jdbcStoresCanBeSwitchedOff() {
         this.webContextRunner.withConfiguration(JDBC)
             .withPropertyValues("easyssf.receiver.jdbc.enabled=false")

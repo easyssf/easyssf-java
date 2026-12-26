@@ -29,14 +29,24 @@ The notable changes of every release. The section of a version is the text of it
   tells a SET that was processed from one that is being handled: `!store.claim(eventToken).isNew()`
   is what it returned. The library never called it; a store of your own that overrode it drops
   the method.
-- **Existing MySQL and MariaDB installations** need a one-time migration before startup, even
-  with `easyssf.receiver.jdbc.initialize-schema=always`. Run
+- **Existing MySQL and MariaDB installations** need a migration that rebuilds the tables of the
+  receiver, so that identifiers are compared exactly. With
+  `easyssf.receiver.jdbc.initialize-schema=always` the receiver applies it on startup, as migration 2
+  of its schema, which takes as long as the tables are large and fails on rows that are the same
+  once compared exactly. Otherwise, and to choose the moment, run
   [`schema-mysql.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mysql.sql)
   or
   [`schema-mariadb.sql`](easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-mariadb.sql)
-  with your table prefix; the store that refuses a table names the statements for it. These scripts rebuild the tables. New tables created by the receiver
-  get the correct settings automatically. For a manual installation run the same script after
-  `schema.sql`.
+  with your table prefix before startup; the store that refuses a table names the statements for
+  it. For a manual installation run the same script after `schema.sql`.
+- **The schema of the receiver's JDBC stores has versions.** Where the receiver may change the
+  tables (`initialize-schema` `embedded` or `always`) it creates a table `EASYSSF_SCHEMA_VERSION`
+  (with your table prefix), creates all three tables of the stores, also the one of a store the
+  application does not use, and applies numbered migrations: `V1__baseline.sql` is the schema of
+  0.9.0 and `V2__exact_identifiers` the change above. Tables of an earlier release are brought to
+  the baseline first. With `initialize-schema=never` nothing changes, unless the version table says
+  the tables are behind: then the application stops. An installation with its own migration tool
+  runs the numbered scripts from `V2` on; `V1` creates what it has.
 - **Revocations from 0.9.0 and earlier** may no longer match if the issuer or ID was stored
   literally and contains U+0000 or exceeds 255 Java UTF-16 code units. Reapply affected
   revocations before accepting traffic. A disposable test installation can start with empty
@@ -95,6 +105,12 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
+  through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
+  `transmitter`, `common`): each once, in order, with one of several nodes that start together
+  doing the work. `JdbcSsfSchema.migrate(jdbc, tablePrefix)` applies the ones of the receiver,
+  `JdbcSsfSchema.mismatch` says whether the tables are behind, and `JdbcSsfSchema.migrations` lists
+  them; the Quarkus extension calls `migrate` where it creates the tables today.
 - `SsfDeliveryProtocol` in `easyssf-core` holds the names of the delivery methods as constants: the
   media type and the `typ` of a SET, the members of a poll request and response (RFC 8936), the
   members of an error and the error codes (RFC 8935). The receiver, the transmitter and

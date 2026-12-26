@@ -21,7 +21,7 @@ class PostgresJdbcSharedReceiversTests extends AbstractJdbcSharedReceiversTests 
     private static final String IMAGE = "postgres:18.4";
 
     private static final List<String> TABLES = List.of("EASYSSF_PROCESSED_SET", "EASYSSF_REVOCATION",
-            "APP_SSF_PROCESSED_SET", "OTHER_REVOCATION", "EASYSSF_POLL_ACK");
+            "APP_SSF_PROCESSED_SET", "OTHER_REVOCATION", "EASYSSF_POLL_ACK", "EASYSSF_SCHEMA_VERSION");
 
     private static PostgreSQLContainer postgres;
 

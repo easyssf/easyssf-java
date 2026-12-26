@@ -1,9 +1,11 @@
 package org.easyssf.receiver.spring.boot.autoconfigure;
 
+import java.util.List;
 import javax.sql.DataSource;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.jdbc.SsfJdbcMigrator;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.receiver.jdbc.JdbcSsfExpiringStore;
 import org.easyssf.receiver.jdbc.JdbcSsfJtiDedupStore;
@@ -66,7 +68,8 @@ public final class SsfReceiverJdbcAutoConfiguration {
         String table = JdbcSsfSchema.processedSetTable(tablePrefix);
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createProcessedSetTable(tablePrefix),
-                JdbcSsfSchema.processedSetUpgrades(tablePrefix), createTables(properties, dataSource), SCHEMA_HINT);
+                JdbcSsfSchema.processedSetUpgrades(tablePrefix), prepareSchema(operations, properties, dataSource),
+                SCHEMA_HINT);
         JdbcSsfJtiDedupStore store = new JdbcSsfJtiDedupStore(operations, statements(statements, tablePrefix));
         store.setRetention(properties.getDedup().getRetention());
         store.setLease(properties.getDedup().getLease());
@@ -86,7 +89,7 @@ public final class SsfReceiverJdbcAutoConfiguration {
         String table = JdbcSsfSchema.revocationTable(tablePrefix);
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createRevocationTable(tablePrefix),
-                createTables(properties, dataSource), SCHEMA_HINT);
+                prepareSchema(operations, properties, dataSource), SCHEMA_HINT);
         logger.info("Revoked sessions and subjects are kept in the table " + table);
         return new JdbcSsfTokenRevocationStore(operations, statements(statements, tablePrefix),
                 properties.getResourceServer().getRevocationTtl());
@@ -105,7 +108,7 @@ public final class SsfReceiverJdbcAutoConfiguration {
         String table = JdbcSsfSchema.pollAckTable(tablePrefix);
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createPollAckTable(tablePrefix),
-                createTables(properties, dataSource), SCHEMA_HINT);
+                prepareSchema(operations, properties, dataSource), SCHEMA_HINT);
         JdbcSsfPollAckStore store = new JdbcSsfPollAckStore(operations, statements(statements, tablePrefix));
         store.setRetention(properties.getJdbc().getAckRetention());
         store.setDeleteBatchSize(properties.getJdbc().getAckDeleteBatchSize());
@@ -138,6 +141,37 @@ public final class SsfReceiverJdbcAutoConfiguration {
     private static SsfReceiverJdbcStatements statements(ObjectProvider<SsfReceiverJdbcStatements> statements,
             String tablePrefix) {
         return statements.getIfAvailable(() -> SsfReceiverJdbcStatements.of(tablePrefix));
+    }
+
+    /**
+     * Brings the tables to the schema of the release where the application lets the
+     * receiver change them: all tables of the stores, by the numbered migrations, each
+     * applied once. Where it does not, tables the library versioned have to be at the
+     * version of the release; an installation with a migration tool has no rows of the
+     * receiver in the version table and is taken at its word.
+     * @return whether the tables may be created and changed
+     */
+    private static boolean prepareSchema(SsfJdbcOperations operations, SsfReceiverProperties properties,
+            ObjectProvider<DataSource> dataSource) {
+        String tablePrefix = properties.getJdbc().getTablePrefix();
+        if (createTables(properties, dataSource)) {
+            List<SsfJdbcMigrator.Migration> applied = JdbcSsfSchema.migrate(operations, tablePrefix);
+            if (!applied.isEmpty()) {
+                logger.info("Brought the tables of the easyssf receiver to schema version "
+                        + applied.getLast().version() + ": "
+                        + applied.stream()
+                            .map((migration) -> migration.version() + " " + migration.description())
+                            .toList());
+            }
+            return true;
+        }
+        String mismatch = JdbcSsfSchema.mismatch(operations, tablePrefix);
+        if (mismatch != null) {
+            throw new IllegalStateException("The tables of the easyssf receiver are not at the schema of this release: "
+                    + mismatch + ". Apply the scripts in " + JdbcSsfSchema.MIGRATION_LOCATION
+                    + ", or set easyssf.receiver.jdbc.initialize-schema=always to have them applied on startup");
+        }
+        return false;
     }
 
     private static boolean createTables(SsfReceiverProperties properties, ObjectProvider<DataSource> dataSource) {

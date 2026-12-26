@@ -9,10 +9,12 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.jdbc.SsfJdbcException;
+import org.easyssf.core.jdbc.SsfJdbcMigrator;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.jdbc.SsfJdbcRowMapper;
 import org.easyssf.receiver.poll.SsfPendingAck;
@@ -196,6 +198,117 @@ abstract class AbstractJdbcSsfStoresTests {
         expected.addAll(JdbcSsfSchema.createRevocationTable(PREFIX));
         expected.addAll(JdbcSsfSchema.createPollAckTable(PREFIX));
         assertThat(statements).isEqualTo(expected.stream().map(AbstractJdbcSsfStoresTests::normalize).toList());
+    }
+
+    @Test
+    void numberedScriptsHoldTheStatementsOfTheMigrations() throws Exception {
+        List<SsfJdbcMigrator.Migration> onAny = JdbcSsfSchema.migrations(PREFIX, "PostgreSQL");
+        assertThat(onAny).extracting(SsfJdbcMigrator.Migration::version).containsExactly(1, 2);
+        assertThat(statements("migration/V1__baseline.sql").stream().map(AbstractJdbcSsfStoresTests::normalize))
+            .containsExactlyElementsOf(
+                    onAny.get(0).statements().stream().map(AbstractJdbcSsfStoresTests::normalize).toList());
+        // nothing to run where identifiers are compared exactly by default
+        assertThat(statements("migration/V2__exact_identifiers.sql")).isEmpty();
+        assertThat(onAny.get(1).statements()).isEmpty();
+        for (String database : List.of("MySQL", "MariaDB")) {
+            String script = "migration/V2__exact_identifiers." + database.toLowerCase(Locale.ROOT) + ".sql";
+            assertThat(statements(script).stream().map(AbstractJdbcSsfStoresTests::normalize)).as(database)
+                .containsExactlyElementsOf(JdbcSsfSchema.migrations(PREFIX, database)
+                    .get(1)
+                    .statements()
+                    .stream()
+                    .map(AbstractJdbcSsfStoresTests::normalize)
+                    .toList());
+        }
+    }
+
+    /**
+     * The stores work on the tables, which on MySQL and MariaDB says that identifiers are
+     * compared exactly: a store refuses a table that does not.
+     */
+    private void assertStoresWork(SsfJdbcOperations database) {
+        assertThat(new JdbcSsfJtiDedupStore(database, PREFIX).claim(set("jti-1")).isNew()).isTrue();
+        JdbcSsfPollAckStore acks = new JdbcSsfPollAckStore(database, PREFIX);
+        acks.record(ISSUER, SsfPendingAck.ack("jti-1"));
+        assertThat(acks.size(ISSUER)).isEqualTo(1);
+        new JdbcSsfTokenRevocationStore(database, PREFIX, Duration.ofMinutes(1)).revokeSession(ISSUER, "s");
+    }
+
+    private static SsfJdbcMigrator versions(SsfJdbcOperations database) {
+        return new SsfJdbcMigrator(database, JdbcSsfSchema.schemaVersionTable(PREFIX), JdbcSsfSchema.COMPONENT);
+    }
+
+    @Test
+    void newDatabaseIsBroughtToTheSchemaOfTheReleaseByItsMigrations() {
+        SsfJdbcOperations fresh = emptyDatabase();
+        assertThat(JdbcSsfSchema.mismatch(fresh, PREFIX)).isNull();
+        assertThat(JdbcSsfSchema.migrate(fresh, PREFIX)).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(1, 2);
+        assertThat(versions(fresh).version()).hasValue(2);
+        assertThat(JdbcSsfSchema.mismatch(fresh, PREFIX)).isNull();
+        assertStoresWork(fresh);
+        // and every later start finds nothing to do
+        assertThat(JdbcSsfSchema.migrate(fresh, PREFIX)).isEmpty();
+    }
+
+    @Test
+    void tablesOfRelease0dot9dot0AreTakenForTheBaselineAndMigratedFromThere() {
+        SsfJdbcOperations old = emptyDatabase();
+        // as 0.9.0 created them: nothing said about how identifiers are compared
+        JdbcSsfSchema.createProcessedSetTable(PREFIX).forEach(old::execute);
+        JdbcSsfSchema.createRevocationTable(PREFIX).forEach(old::execute);
+        JdbcSsfSchema.createPollAckTable(PREFIX).forEach(old::execute);
+        old.update(
+                "INSERT INTO " + JdbcSsfSchema.processedSetTable(PREFIX)
+                        + " (ISSUER, JTI, STATE, STATE_CHANGED_AT) VALUES (?, ?, ?, ?)",
+                ISSUER, "kept", "PROCESSED", System.currentTimeMillis());
+
+        // the baseline is noted, not run: creating the tables again would fail
+        assertThat(JdbcSsfSchema.migrate(old, PREFIX)).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(2);
+        assertThat(versions(old).version()).hasValue(2);
+        assertStoresWork(old);
+        // with the rows it had
+        assertThat(old.query("SELECT COUNT(*) FROM " + JdbcSsfSchema.processedSetTable(PREFIX), (row) -> row.getInt(1)))
+            .containsExactly(2);
+    }
+
+    @Test
+    void tablesOfTheFirstReleaseAreBroughtToTheBaselineFirst() throws Exception {
+        SsfJdbcOperations first = emptyDatabase();
+        // 0.1.0: no state of a SET, and no table of acknowledgements
+        statements("migration/V0_1_0__processed_sets_and_revocations.sql").forEach(first::execute);
+        assertThat(first.tableExists(JdbcSsfSchema.pollAckTable(PREFIX))).isFalse();
+
+        assertThat(JdbcSsfSchema.migrate(first, PREFIX)).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(2);
+        assertThat(JdbcSsfSchema.missingUpgrades(first, JdbcSsfSchema.processedSetTable(PREFIX),
+                JdbcSsfSchema.processedSetUpgrades(PREFIX)))
+            .isEmpty();
+        assertStoresWork(first);
+    }
+
+    @Test
+    void receiverAppliesItsOwnMigrationsAndLeavesTheOnesOfATransmitterAlone() {
+        SsfJdbcOperations shared = emptyDatabase();
+        // a transmitter in the same database, under the same prefix, with a migration of
+        // its own that is at version 3 and one that failed
+        SsfJdbcMigrator transmitter = new SsfJdbcMigrator(shared, JdbcSsfSchema.schemaVersionTable(PREFIX),
+                SsfJdbcMigrator.TRANSMITTER);
+        assertThatThrownBy(() -> transmitter.migrate(List.of(new SsfJdbcMigrator.Migration(1, "one", List.of()),
+                new SsfJdbcMigrator.Migration(2, "two", List.of()),
+                new SsfJdbcMigrator.Migration(3, "three", List.of()),
+                new SsfJdbcMigrator.Migration(4, "broken",
+                        List.of("ALTER TABLE NO_SUCH_TABLE_OF_OURS ADD X INTEGER")))))
+            .isInstanceOf(SsfJdbcException.class);
+
+        // the receiver starts at its own version 1, and is not held up
+        assertThat(JdbcSsfSchema.migrate(shared, PREFIX)).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(1, 2);
+        assertThat(versions(shared).version()).hasValue(2);
+        assertThat(transmitter.version()).hasValue(3);
+        assertThat(JdbcSsfSchema.mismatch(shared, PREFIX)).isNull();
+        assertStoresWork(shared);
     }
 
     @Test
