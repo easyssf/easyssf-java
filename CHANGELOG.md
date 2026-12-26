@@ -95,6 +95,8 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfTransmitterMetadata.builder(issuer)` writes the metadata of a transmitter: a method for each
+  member of SSF 1.0, section 7.1, and `claim(name, value)` for any other.
 - **Naming a subject and reading back what was written**, in `easyssf-core`, for code that
   produces what a receiver reads: `SsfSubject.issSub(...)`, `email(...)`, `opaque(...)` and the
   others, each the subject of the identifier `SsfSubjectIdentifiers` makes;

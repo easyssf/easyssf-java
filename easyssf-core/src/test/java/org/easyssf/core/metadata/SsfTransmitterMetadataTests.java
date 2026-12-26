@@ -114,4 +114,41 @@ class SsfTransmitterMetadataTests {
         assertThat(SsfTransmitterMetadata.parse(Map.of("issuer", "https://tr.example")).jwksUri()).isNull();
     }
 
+    @Test
+    void builderWritesEveryMemberOnceAndReadsBackAsItWasBuilt() {
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfTransmitterMetadata.builder(" "));
+        SsfTransmitterMetadata metadata = SsfTransmitterMetadata.builder("https://tr.example")
+            .specVersion(org.easyssf.core.SsfVersion.SSF_1_0)
+            .jwksUri(java.net.URI.create("https://tr.example/jwks"))
+            .deliveryMethodsSupported(
+                    java.util.List.of(org.easyssf.core.SsfDeliveryMethod.PUSH, org.easyssf.core.SsfDeliveryMethod.POLL))
+            .configurationEndpoint(java.net.URI.create("https://tr.example/streams"))
+            .statusEndpoint(java.net.URI.create("https://tr.example/status"))
+            .addSubjectEndpoint(java.net.URI.create("https://tr.example/subjects:add"))
+            .removeSubjectEndpoint(java.net.URI.create("https://tr.example/subjects:remove"))
+            .verificationEndpoint(java.net.URI.create("https://tr.example/verify"))
+            .criticalSubjectMembers(java.util.List.of("tenant"))
+            .authorizationSchemes(java.util.List.of("urn:ietf:rfc:6749"))
+            .defaultSubjects("NONE")
+            .claim("x_vendor", "easyssf")
+            .build();
+        // SSF 1.0, section 7.1, in its order, and what was added after it
+        assertThat(metadata.claims().keySet()).containsExactly("spec_version", "issuer", "jwks_uri",
+                "delivery_methods_supported", "configuration_endpoint", "status_endpoint", "add_subject_endpoint",
+                "remove_subject_endpoint", "verification_endpoint", "critical_subject_members", "authorization_schemes",
+                "default_subjects", "x_vendor");
+        assertThat(metadata.issuer()).isEqualTo("https://tr.example");
+        assertThat(metadata.jwksUri()).isEqualTo(java.net.URI.create("https://tr.example/jwks"));
+        assertThat(metadata.claims()).containsEntry("jwks_uri", "https://tr.example/jwks")
+            .containsEntry("delivery_methods_supported", java.util.List.of("urn:ietf:rfc:8935", "urn:ietf:rfc:8936"))
+            .containsEntry("authorization_schemes", java.util.List.of(Map.of("spec_urn", "urn:ietf:rfc:6749")));
+        assertThat(metadata.version()).isEqualTo(org.easyssf.core.SsfVersion.SSF_1_0);
+        assertThat(metadata.statusEndpoint()).isEqualTo(java.net.URI.create("https://tr.example/status"));
+        assertThat(metadata.criticalSubjectMembers()).containsExactly("tenant");
+        assertThat(SsfTransmitterMetadata.parse(metadata.claims())).isEqualTo(metadata);
+
+        // what is not set is not written
+        assertThat(SsfTransmitterMetadata.builder("https://tr.example").build().claims()).containsOnlyKeys("issuer");
+    }
+
 }

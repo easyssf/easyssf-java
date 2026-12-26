@@ -1,10 +1,7 @@
 package org.easyssf.transmitter.metadata;
 
 import java.net.URI;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
-import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfVersion;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.support.SsfAssert;
@@ -25,21 +22,18 @@ public class DefaultSsfTransmitterMetadataProvider implements SsfTransmitterMeta
     @Override
     public SsfTransmitterMetadata getMetadata(SsfTransmitterSettings settings) {
         String issuer = settings.issuer();
-        Map<String, Object> claims = new LinkedHashMap<>();
-        claims.put("spec_version", SsfVersion.SSF_1_0.value());
-        claims.put("issuer", issuer);
-        claims.put("jwks_uri", issuer + SsfTransmitterEndpointPaths.JWKS_PATH);
-        claims.put("delivery_methods_supported",
-                settings.deliveryMethods().stream().map(SsfDeliveryMethod::uri).toList());
-        claims.put("configuration_endpoint", issuer + SsfTransmitterEndpointPaths.CONFIGURATION_PATH);
-        claims.put("status_endpoint", issuer + SsfTransmitterEndpointPaths.STATUS_PATH);
-        claims.put("add_subject_endpoint", issuer + SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH);
-        claims.put("remove_subject_endpoint", issuer + SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH);
-        claims.put("verification_endpoint", issuer + SsfTransmitterEndpointPaths.VERIFICATION_PATH);
-        claims.put("authorization_schemes",
-                settings.authorizationSchemes().stream().map((scheme) -> Map.of("spec_urn", scheme)).toList());
-        claims.put("default_subjects", settings.defaultSubjects());
-        return new SsfTransmitterMetadata(issuer, URI.create(issuer + SsfTransmitterEndpointPaths.JWKS_PATH), claims);
+        return SsfTransmitterMetadata.builder(issuer)
+            .specVersion(SsfVersion.SSF_1_0)
+            .jwksUri(URI.create(issuer + SsfTransmitterEndpointPaths.JWKS_PATH))
+            .deliveryMethodsSupported(settings.deliveryMethods())
+            .configurationEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.CONFIGURATION_PATH))
+            .statusEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.STATUS_PATH))
+            .addSubjectEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH))
+            .removeSubjectEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH))
+            .verificationEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.VERIFICATION_PATH))
+            .authorizationSchemes(settings.authorizationSchemes())
+            .defaultSubjects(settings.defaultSubjects())
+            .build();
     }
 
 }
