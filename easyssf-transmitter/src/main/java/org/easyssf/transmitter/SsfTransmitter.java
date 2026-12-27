@@ -19,6 +19,7 @@ import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.scim.SsfScimEvent;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
 import org.easyssf.transmitter.delivery.SsfEventDispatcher;
 import org.easyssf.transmitter.delivery.SsfSetDelivery;
 import org.easyssf.transmitter.delivery.poll.DefaultSsfPollService;
@@ -105,6 +106,8 @@ public class SsfTransmitter implements AutoCloseable {
 
     private final SsfOutboxAdministration outboxAdministration;
 
+    private final SsfStreamAdministrationService streamAdministration;
+
     /**
      * Looks for streams whose receiver went quiet, {@code null} as long as no receiver
      * has an inactivity timeout; started when one has, under {@link #inactivityCheckLock}
@@ -157,7 +160,9 @@ public class SsfTransmitter implements AutoCloseable {
             .min(Duration::compareTo)
             .ifPresent(this::startInactivityCheck);
         this.outboxAdministration = new SsfOutboxAdministration(builder.outboxStore, this.settings.issuer(),
-                this.dispatcher::wake);
+                this.dispatcher::wake, builder.authorizer);
+        this.streamAdministration = SsfStreamAdministrationService.authorized(this.streamService,
+                this.settings.issuer(), builder.authorizer);
         this.metrics.transmitterStarted(this.settings.issuer(), builder.outboxStore);
     }
 
@@ -215,15 +220,18 @@ public class SsfTransmitter implements AutoCloseable {
     /**
      * @return what the application itself does with the streams of this transmitter: look
      * at all of them, pause, disable, enable and delete one, which the receiver is told
-     * with a stream updated event
+     * with a stream updated event. Whether the caller may is asked of the
+     * {@link SsfTransmitterAuthorizer} of this transmitter
      */
     public SsfStreamAdministrationService streamAdministrationService() {
-        return this.streamService;
+        return this.streamAdministration;
     }
 
     /**
      * @return what waits in the outbox of this transmitter and what became of it, for
-     * whoever operates it: counts, the SETs that were given up, and trying them again
+     * whoever operates it: counts, the SETs that were given up, and trying them again.
+     * Whether the caller may is asked of the {@link SsfTransmitterAuthorizer} of this
+     * transmitter
      */
     public SsfOutboxAdministration outboxAdministration() {
         return this.outboxAdministration;
@@ -511,6 +519,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfSecretStore secretStore = SsfSecretStore.plain();
 
+        private SsfTransmitterAuthorizer authorizer = SsfTransmitterAuthorizer.ALLOW_ALL;
+
         private SsfTransmitterObservations observations = SsfTransmitterObservations.NOOP;
 
         private Consumer<SsfEventStream> verificationListener = (stream) -> {
@@ -773,6 +783,18 @@ public class SsfTransmitter implements AutoCloseable {
         public Builder observations(SsfTransmitterObservations observations) {
             SsfAssert.notNull(observations, "observations must not be null");
             this.observations = observations;
+            return this;
+        }
+
+        /**
+         * @param authorizer says whether whoever calls may do what the application
+         * operates the transmitter with, see
+         * {@link SsfTransmitter#streamAdministrationService()} and
+         * {@link SsfTransmitter#outboxAdministration()}; everything is allowed by default
+         */
+        public Builder authorizer(SsfTransmitterAuthorizer authorizer) {
+            SsfAssert.notNull(authorizer, "authorizer must not be null");
+            this.authorizer = authorizer;
             return this;
         }
 

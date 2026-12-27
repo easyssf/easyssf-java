@@ -560,6 +560,50 @@ limit)` with the error of the last attempt of each, `retry(kind, ids)` to queue 
 all their attempts (what is pushed goes out at once), and `delete(kind, ids)`. An entry is a signed SET and may hold personal data;
 `toString()` of an entry leaves the SET out.
 
+## Who may operate the transmitter
+
+What a receiver may do with its stream is decided by its `SsfReceiverAuthenticator`. What the
+application operates the transmitter with, `streamAdministrationService()` and
+`outboxAdministration()`, asks an `SsfTransmitterAuthorizer` before anything is done or returned:
+
+```java
+SsfTransmitter.builder(settings, signer)
+    .authorizer((operation, context) -> {
+        // context: the issuer, and the receiver and the stream where the operation is about one
+        if (!currentUser().may(operation.value(), context.issuer())) {
+            throw new SsfAccessDeniedException(operation, "not for you: " + operation.value());
+        }
+    })
+    .build();
+```
+
+| Operation | `value()` | Asked for |
+|---|---|---|
+| `STREAM_READ` | `stream:read` | `getEventStreams`, `findEventStream` |
+| `STREAM_STATUS` | `stream:status` | `updateStatus` |
+| `STREAM_DELETE` | `stream:delete` | `deleteStream` |
+| `STREAM_VERIFY` | `stream:verify` | `sendVerification` |
+| `STREAM_EXPIRE` | `stream:expire` | `expireInactiveStreams`, when the application calls it |
+| `OUTBOX_READ` | `outbox:read` | `counts`, `entries`, `deadLetters`, `entry` |
+| `OUTBOX_RETRY` | `outbox:retry` | `retry` |
+| `OUTBOX_DELETE` | `outbox:delete` | `delete` |
+
+The caller is not handed over: a security framework knows who calls, and an authorizer for it
+reads the caller from where the framework keeps it and maps the operation to what the framework
+checks, an authority or a permission. It may throw what its framework throws, so that a request
+is answered as for every other check of the application. By default everything is allowed.
+
+Not asked: what a receiver does through the endpoints, publishing an event, and what the
+transmitter does by itself, such as the check for receivers that went quiet. Code of the
+application that runs without a user, a scheduled job, says so:
+
+```java
+SsfTransmitterAuthorizer.asSystem(() -> transmitter.streamAdministrationService().deleteStream(streamId));
+```
+
+That holds for the thread it runs on. The stores are not behind the authorizer: whoever has the
+`SsfStreamStore` or the `SsfOutboxStore` reaches everything.
+
 ## Tracing
 
 An event leaves the thread that publishes it: its SETs wait in the outbox and are pushed later,

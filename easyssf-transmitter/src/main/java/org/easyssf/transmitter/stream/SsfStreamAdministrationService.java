@@ -4,13 +4,16 @@ import java.util.List;
 import java.util.Optional;
 
 import org.easyssf.core.stream.SsfStreamStatus;
+import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
 
 /**
  * What the application itself does with the streams of a transmitter, as opposed to what
  * a receiver does with its own through the stream management API: look at all of them,
  * pause, disable and enable one, delete one, have one verified. This is for whoever
  * operates the transmitter, an administration console or a job; it is not behind the
- * endpoints and asks for no receiver.
+ * endpoints and asks for no receiver. Who may call it is asked of the
+ * {@link SsfTransmitterAuthorizer} of the transmitter.
  *
  * <p>
  * A status the transmitter changes by itself is told to the receiver with a stream
@@ -19,6 +22,21 @@ import org.easyssf.core.stream.SsfStreamStatus;
  * stream still gets.
  */
 public interface SsfStreamAdministrationService {
+
+    /**
+     * @param service what does the work
+     * @param issuer the issuer of the transmitter
+     * @param authorizer says whether the caller may do an operation
+     * @return a service that asks the authorizer before each operation, with the receiver
+     * of the stream where the operation is about one stream
+     */
+    static SsfStreamAdministrationService authorized(SsfStreamAdministrationService service, String issuer,
+            SsfTransmitterAuthorizer authorizer) {
+        SsfAssert.notNull(service, "service must not be null");
+        SsfAssert.hasText(issuer, "issuer must not be empty");
+        SsfAssert.notNull(authorizer, "authorizer must not be null");
+        return new AuthorizedSsfStreamAdministrationService(service, issuer, authorizer);
+    }
 
     /**
      * @return all streams of the transmitter, of every receiver
