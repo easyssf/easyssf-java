@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
+import org.easyssf.transmitter.auth.SsfTransmitterOperation;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
@@ -36,9 +38,23 @@ public class SsfTransmitterOutboxEndpoint {
 
     private final SsfOutboxStore outbox;
 
+    private final SsfTransmitterAuthorizer authorizer;
+
     public SsfTransmitterOutboxEndpoint(SsfOutboxStore outbox) {
+        this(outbox, SsfTransmitterAuthorizer.ALLOW_ALL);
+    }
+
+    /**
+     * @param outbox the outbox of the transmitters of the application
+     * @param authorizer says whether the caller may do an operation, on top of what the
+     * application lets reach the Actuator: asked with no issuer for the outbox as a
+     * whole, and with the issuer, the receiver and the stream of an entry for one entry
+     */
+    public SsfTransmitterOutboxEndpoint(SsfOutboxStore outbox, SsfTransmitterAuthorizer authorizer) {
         Assert.notNull(outbox, "outbox must not be null");
+        Assert.notNull(authorizer, "authorizer must not be null");
         this.outbox = outbox;
+        this.authorizer = authorizer;
     }
 
     /**
@@ -47,6 +63,7 @@ public class SsfTransmitterOutboxEndpoint {
      */
     @ReadOperation
     public Map<String, Object> outbox() {
+        this.authorizer.check(SsfTransmitterOperation.OUTBOX_READ, SsfTransmitterAuthorizer.Context.of(null));
         Map<String, Object> outbox = new LinkedHashMap<>();
         outbox.put("push", describe(SsfOutboxKinds.PUSH));
         outbox.put("poll", describe(SsfOutboxKinds.POLL));
@@ -59,7 +76,18 @@ public class SsfTransmitterOutboxEndpoint {
      */
     @ReadOperation
     public Map<String, Object> entry(@Selector String id) {
-        return this.outbox.find(id).map(SsfTransmitterOutboxEndpoint::describe).orElse(null);
+        SsfOutboxEntry entry = this.outbox.find(id).orElse(null);
+        check(SsfTransmitterOperation.OUTBOX_READ, entry);
+        return (entry != null) ? describe(entry) : null;
+    }
+
+    /**
+     * Before the answer: whoever may not does not learn whether the entry is there.
+     */
+    private void check(SsfTransmitterOperation operation, SsfOutboxEntry entry) {
+        this.authorizer.check(operation,
+                (entry != null) ? new SsfTransmitterAuthorizer.Context(entry.issuer(), entry.container(), entry.owner())
+                        : SsfTransmitterAuthorizer.Context.of(null));
     }
 
     /**
@@ -71,11 +99,12 @@ public class SsfTransmitterOutboxEndpoint {
     @WriteOperation
     public Map<String, Object> retry(@Selector String id) {
         SsfOutboxEntry entry = this.outbox.find(id).orElse(null);
+        check(SsfTransmitterOperation.OUTBOX_RETRY, entry);
         if (entry == null) {
             return null;
         }
         this.outbox.requeue(entry.kind(), List.of(id));
-        return entry(id);
+        return this.outbox.find(id).map(SsfTransmitterOutboxEndpoint::describe).orElse(null);
     }
 
     /**
@@ -86,6 +115,7 @@ public class SsfTransmitterOutboxEndpoint {
     @DeleteOperation
     public Map<String, Object> delete(@Selector String id) {
         SsfOutboxEntry entry = this.outbox.find(id).orElse(null);
+        check(SsfTransmitterOperation.OUTBOX_DELETE, entry);
         if (entry == null) {
             return null;
         }

@@ -111,6 +111,8 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.endpoints.enabled` | `true` | Whether the application serves the endpoints with Spring MVC. |
 | `easyssf.transmitter.endpoints.max-request-size` | `256KB` | The largest request body the endpoints read; a larger one is answered with 413. |
 | `easyssf.transmitter.endpoints.security.enabled` | `true` | Whether a security filter chain lets receivers through to the endpoints. |
+| `easyssf.transmitter.administration.manage-authority` | | The authority of Spring Security that allows operating the transmitter: changing streams and the outbox, and looking at them (`ROLE_SSF_ADMIN`, `SCOPE_ssf.admin`). Without it nothing is checked, see [Who may operate the transmitter](#who-may-operate-the-transmitter). |
+| `easyssf.transmitter.administration.read-authority` | | The authority that allows looking only. Needs `manage-authority`. |
 | `easyssf.transmitter.jdbc.enabled` | `true` | Whether streams, their subjects and undelivered SETs are kept in the database if the application has a `JdbcTemplate`. Otherwise in memory. |
 | `easyssf.transmitter.jdbc.initialize-schema` | `embedded` | When the tables are created and brought to the schema of the release, by the numbered migration scripts of `easyssf-transmitter-jdbc`: `embedded` for embedded databases only, `always` or `never`. With `never` the application stops if a table is missing, or if the version table of the library says the tables are behind; an installation that applies the scripts with a migration tool has no such table. See [Versions of the schema](../easyssf-transmitter-jdbc/README.md#versions-of-the-schema). |
 | `easyssf.transmitter.jdbc.table-prefix` | `EASYSSF_` | The prefix of the table names. |
@@ -236,6 +238,35 @@ Pausing a stream:
 transmitter.streamAdministrationService()
     .updateStatus(streamId, SsfStreamStatus.PAUSED, "maintenance until 14:00 UTC");
 ```
+
+## Who may operate the transmitter
+
+`streamAdministrationService()`, `outboxAdministration()` and the Actuator endpoint `easyssfoutbox`
+ask an `SsfTransmitterAuthorizer` before they do or return anything. Without one everything is
+allowed to whoever reaches the beans, which is the default. With Spring Security two properties
+name who may:
+
+```yaml
+easyssf:
+  transmitter:
+    administration:
+      manage-authority: ROLE_SSF_ADMIN     # change streams and the outbox, and look
+      read-authority: ROLE_SSF_VIEWER      # look only; optional
+```
+
+The caller is the one of the security context. One that is not authenticated gets an
+`AuthenticationCredentialsNotFoundException` and one without the authority an
+`AccessDeniedException`, so a request is answered with 401 or 403 as for every other check of the
+application. Code that runs without a user, a `@Scheduled` job, wraps what it calls:
+
+```java
+SsfTransmitterAuthorizer.asSystem(() -> transmitter.streamAdministrationService().expireInactiveStreams());
+```
+
+To decide by more than two authorities, by the tenant or the receiver for instance, declare an
+`SsfTransmitterAuthorizer` bean; it takes the place of the properties and is asked with the
+operation (`stream:delete`) and the issuer, receiver and stream it is about. The endpoints of the
+receivers and `publish` are not asked, nor are the health indicator and the metrics.
 
 ## Changing the signing key
 
@@ -414,6 +445,7 @@ Every part is a bean, and a bean of the same type in the application replaces it
 |---|---|---|
 | `SsfTransmitter` | built from the parts below | |
 | `SsfTransmitterSettings` | the properties | compute the settings, the audience of a receiver for example |
+| `SsfTransmitterAuthorizer` | none: everything is allowed; `AuthoritySsfTransmitterAuthorizer` with `administration.manage-authority` | decide who may operate the transmitter by your own rules |
 | `SsfSetSigner` | the key of `signing.jwk-location`, or the one of the authorization server | sign in a KMS or HSM |
 | `SsfReceiverAuthenticator` | the tokens of `receivers.*`, the clients of the authorization server the application is, the clients of other authorization servers, and every `SsfReceiverAuthenticatorContribution` | authenticate receivers in a way of its own |
 | `SsfStreamStore`, `SsfStreamSubjectStore`, `SsfOutboxStore` | in the database if the application has a `JdbcTemplate`, else in memory | keep them elsewhere |

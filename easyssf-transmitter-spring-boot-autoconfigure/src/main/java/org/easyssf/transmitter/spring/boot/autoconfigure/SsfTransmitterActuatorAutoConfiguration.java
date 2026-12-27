@@ -1,7 +1,9 @@
 package org.easyssf.transmitter.spring.boot.autoconfigure;
 
+import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.spring.boot.actuate.SsfTransmitterOutboxEndpoint;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -28,8 +30,10 @@ public final class SsfTransmitterActuatorAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnBooleanProperty(name = "management.endpoint.easyssfoutbox.enabled", matchIfMissing = true)
-    SsfTransmitterOutboxEndpoint ssfTransmitterOutboxEndpoint(SsfOutboxStore outbox) {
-        return new SsfTransmitterOutboxEndpoint(outbox);
+    SsfTransmitterOutboxEndpoint ssfTransmitterOutboxEndpoint(SsfOutboxStore outbox,
+            ObjectProvider<SsfTransmitterAuthorizer> authorizer) {
+        return new SsfTransmitterOutboxEndpoint(outbox,
+                authorizer.getIfAvailable(() -> SsfTransmitterAuthorizer.ALLOW_ALL));
     }
 
 }

@@ -147,6 +147,8 @@ public class SsfTransmitterProperties {
 
     private final Endpoints endpoints = new Endpoints();
 
+    private final Administration administration = new Administration();
+
     private final Jdbc jdbc = new Jdbc();
 
     private final Outbox outbox = new Outbox();
@@ -313,6 +315,10 @@ public class SsfTransmitterProperties {
 
     public Endpoints getEndpoints() {
         return this.endpoints;
+    }
+
+    public Administration getAdministration() {
+        return this.administration;
     }
 
     public Jdbc getJdbc() {
@@ -1198,6 +1204,43 @@ public class SsfTransmitterProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+    }
+
+    /**
+     * Who may operate the transmitter: look at its streams and its outbox, and change
+     * them.
+     */
+    public static class Administration {
+
+        /**
+         * The authority of Spring Security that allows changing the streams and the
+         * outbox of the transmitter, and looking at them: ROLE_SSF_ADMIN or
+         * SCOPE_ssf.admin. Without it, and without an SsfTransmitterAuthorizer bean,
+         * nothing is checked.
+         */
+        private String manageAuthority;
+
+        /**
+         * The authority that allows looking only. Needs manage-authority.
+         */
+        private String readAuthority;
+
+        public String getManageAuthority() {
+            return this.manageAuthority;
+        }
+
+        public void setManageAuthority(String manageAuthority) {
+            this.manageAuthority = manageAuthority;
+        }
+
+        public String getReadAuthority() {
+            return this.readAuthority;
+        }
+
+        public void setReadAuthority(String readAuthority) {
+            this.readAuthority = readAuthority;
         }
 
     }
