@@ -117,6 +117,15 @@ Things to know:
         client-registration: keycloak   # spring.security.oauth2.client.registration.keycloak
         scopes: ssf.read, ssf.manage    # its own: the scopes of the registration are for the login
   ```
+
+  How the client authenticates at the token endpoint follows the registration as well, as far as
+  it is `client_secret_basic` or `client_secret_post`. A registration with `client_secret_post`
+  makes the receiver send the secret in the request body **also if
+  `oauth2.client-authentication-method` is set to `basic`**: `basic` is the default, and the
+  receiver cannot tell that it was set from that it was left out. To authenticate with Basic
+  while the registration says `client_secret_post`, do not name the registration and set
+  `token-uri`, `client-id` and `client-secret` instead. Every other method that is set
+  (`private-key-jwt`, `tls-client-auth`, `client-assertion`) wins over the registration.
 - **Several instances**: the default only sees the container sessions of the instance that received
   the SET. If the application keeps its sessions with Spring Session, the starter terminates them in
   the store instead, for all instances, see [Sessions in Spring
@@ -922,7 +931,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.http.max-response-size` | `4MB` | Largest response body accepted from the transmitter (metadata, JWK Set, stream configuration, poll response); a larger one fails the call. |
 | `easyssf.receiver.http.ssl.bundle` | | Name of the SSL bundle (`spring.ssl.bundle.*`) for calls to the transmitter and the token endpoint: trust material and, for mutual TLS, the client certificate. Unset, `spring.http.clients.ssl.bundle` applies to the `RestClient` and the default of the JDK otherwise. |
 | `easyssf.receiver.transmitter-access-token` | | Static access token for stream management and polling. |
-| `easyssf.receiver.oauth2.client-registration` | | Name of a client registration under `spring.security.oauth2.client.registration` whose token endpoint, client id and client secret the receiver uses, in place of the three properties below; what is set there besides wins. The scopes are not taken over. Needs `spring-security-oauth2-client`. |
+| `easyssf.receiver.oauth2.client-registration` | | Name of a client registration under `spring.security.oauth2.client.registration` whose token endpoint, client id and client secret the receiver uses, in place of the three properties below; what is set there besides wins. A registration with `client_secret_post` also makes the receiver authenticate that way, even where `client-authentication-method` is set to `basic`, which is its default. The scopes are not taken over. Needs `spring-security-oauth2-client`. |
 | `easyssf.receiver.oauth2.token-uri` | | Token endpoint for the client credentials grant. `https`, or `http` on the loopback interface, unless `allow-insecure-http` is set: the client secret or assertion is sent there. |
 | `easyssf.receiver.oauth2.client-id` / `client-secret` | | No secret with `private-key-jwt`, `client-assertion` and `tls-client-auth`; the client id is optional with `client-assertion`. |
 | `easyssf.receiver.oauth2.scopes` | | |
