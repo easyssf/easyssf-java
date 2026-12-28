@@ -25,10 +25,9 @@ The notable changes of every release. The section of a version is the text of it
   (`easyssf.receiver.http.*` stays). The thread that ends requests of `JdkSsfHttpClient` is named
   `easyssf-http-timeout` unless `JdkSsfHttpClient.setTimeoutThreadFactory` says otherwise, which
   the Spring Boot starter does with `SsfReceiverThreads.httpTimeout()`.
-- `SsfJtiDedupStore.seenBefore` is removed. It was deprecated in 0.3.0 in favour of `claim`, which
-  tells a SET that was processed from one that is being handled: `!store.claim(eventToken).isNew()`
-  is what it returned. The library never called it; a store of your own that overrode it drops
-  the method.
+- `SsfJtiDedupStore.seenBefore`, deprecated since 0.3.0, is marked for removal and goes in a
+  release after this one. `claim` tells a SET that was processed from one that is being handled:
+  `!store.claim(eventToken).isNew()` is what `seenBefore` returns. The library never calls it.
 - **Existing MySQL and MariaDB installations** need a migration that rebuilds the tables of the
   receiver, so that identifiers are compared exactly. With
   `easyssf.receiver.jdbc.initialize-schema=always` the receiver applies it on startup, as migration 2
@@ -70,6 +69,12 @@ The notable changes of every release. The section of a version is the text of it
     is `SsfStreamConfiguration.from(claims)`. Its accessors and `claims()` are unchanged.
   - `SsfStreamConfiguration.deliveryEndpointUrl()` returns `null` for an `endpoint_url` that is not
     a URI, where it threw before.
+
+  Code written for 0.9.0 keeps compiling for one release: `SsfStreamConfiguration.push(...)` and
+  `poll(...)`, `new SsfStreamConfiguration(claims)`, `SsfStreamClient.createStream(SsfStreamConfiguration)`,
+  `replaceStream(String, SsfStreamConfiguration)`, `updateStream(String, Map)` and
+  `SsfStreamRegistrar.forManagedStream(..., SsfStreamConfiguration)` are there as deprecated
+  methods that are marked for removal.
 
   The Quarkus extension is affected in its `SsfTransmitterFactory` and `SsfReceiverStreamClient`.
 - **The receiver plans of the conformance harness are in `easyssf-test-conformance-receiver`.**

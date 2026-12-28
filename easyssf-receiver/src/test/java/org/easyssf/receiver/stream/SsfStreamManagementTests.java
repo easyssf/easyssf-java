@@ -135,6 +135,43 @@ class SsfStreamManagementTests {
         assertThat(this.streamClient.getStreams()).isEmpty();
     }
 
+    /**
+     * What code written for 0.9.0 calls, where a receiver asked for a stream with a
+     * {@code SsfStreamConfiguration} and changed it with a map.
+     */
+    @Test
+    @SuppressWarnings("removal")
+    void managesStreamWithTheMethodsOfEarlierReleases() {
+        SsfStreamConfiguration desired = SsfStreamConfiguration.push(PUSH_ENDPOINT, "Bearer secret",
+                List.of("CaepSessionRevoked"), "test");
+        assertThat(desired.request())
+            .isEqualTo(SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"), "test"));
+        assertThat(SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null).deliveryMethod())
+            .isEqualTo(SsfDeliveryMethod.POLL.uri());
+        assertThat(new SsfStreamConfiguration(desired.claims())).isEqualTo(desired);
+
+        SsfStreamConfiguration created = this.streamClient.createStream(desired);
+        assertThat(created.deliveryEndpointUrl()).isEqualTo(PUSH_ENDPOINT);
+        assertThat(created.description()).isEqualTo("test");
+
+        SsfStreamConfiguration updated = this.streamClient.updateStream(created.streamId(),
+                Map.of("description", "changed"));
+        assertThat(updated.description()).isEqualTo("changed");
+        assertThat(updated.deliveryEndpointUrl()).isEqualTo(PUSH_ENDPOINT);
+
+        SsfStreamConfiguration replaced = this.streamClient.replaceStream(created.streamId(),
+                SsfStreamConfiguration.poll(List.of("CaepCredentialChange"), null));
+        assertThat(replaced.deliveryMethod()).isEqualTo(SsfDeliveryMethod.POLL.uri());
+        assertThat(replaced.eventsRequested()).containsExactly(SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+        this.streamClient.deleteStream(created.streamId());
+
+        SsfStreamConfiguration registered = SsfStreamRegistrar
+            .forManagedStream(this.streamClient, this.receiverStream,
+                    SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null))
+            .register();
+        assertThat(this.receiverStream.getStreamId()).isEqualTo(registered.streamId());
+    }
+
     @Test
     void reportsStatusOfFailedCalls() {
         assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> streamClient("wrong-token").getStreams())

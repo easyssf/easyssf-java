@@ -115,6 +115,39 @@ public class SsfStreamClient {
     }
 
     /**
+     * Creates a stream.
+     * @param stream what the receiver supplies for the stream
+     * @deprecated use {@link #createStream(SsfStreamRequest)}; kept for code written for
+     * 0.9.0 and removed in a release after 0.10.0
+     */
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    public SsfStreamConfiguration createStream(SsfStreamConfiguration stream) {
+        return createStream(stream.request());
+    }
+
+    /**
+     * Updates the given members of a stream, the others are left as they are.
+     * @param changes the members to change, sent as they are
+     * @deprecated use {@link #updateStream(String, SsfStreamRequest)}; kept for code
+     * written for 0.9.0 and removed in a release after 0.10.0
+     */
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    public SsfStreamConfiguration updateStream(String streamId, Map<String, Object> changes) {
+        return checkIssuer(SsfStreamConfiguration
+            .from(parse(exchange("PATCH", configurationEndpoint(), withStreamId(changes, streamId)))));
+    }
+
+    /**
+     * Replaces what the receiver supplied for a stream: what is not named is removed.
+     * @deprecated use {@link #replaceStream(String, SsfStreamRequest)}; kept for code
+     * written for 0.9.0 and removed in a release after 0.10.0
+     */
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    public SsfStreamConfiguration replaceStream(String streamId, SsfStreamConfiguration stream) {
+        return replaceStream(streamId, stream.request());
+    }
+
+    /**
      * Updates the given members of a stream, the others are left as they are.
      * @param changes the members to change: what the request does not name stays
      * @throws SsfStreamIssuerMismatchException if the stream has another issuer than the

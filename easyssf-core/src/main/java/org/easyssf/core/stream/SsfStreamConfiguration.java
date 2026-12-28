@@ -31,8 +31,38 @@ public final class SsfStreamConfiguration {
 
     private final Map<String, Object> claims;
 
-    private SsfStreamConfiguration(Map<String, Object> claims) {
+    /**
+     * @param claims the members of the stream configuration, may be {@code null}
+     * @deprecated use {@link #from(Map)}; kept for code written for 0.9.0, where this
+     * type was a record, and removed in a release after 0.10.0
+     */
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    public SsfStreamConfiguration(Map<String, Object> claims) {
         this.claims = SsfCollections.copyOf((claims != null) ? claims : Map.of());
+    }
+
+    /**
+     * What a receiver asks of a stream the transmitter pushes events to.
+     * @deprecated use {@link SsfStreamRequest#push}: what a receiver asks for is a
+     * {@link SsfStreamRequest}. Kept for code written for 0.9.0 and removed in a release
+     * after 0.10.0.
+     */
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    public static SsfStreamConfiguration push(URI endpointUrl, String authorizationHeader,
+            Collection<String> eventsRequested, String description) {
+        return new SsfStreamConfiguration(
+                SsfStreamRequest.push(endpointUrl, authorizationHeader, eventsRequested, description).claims());
+    }
+
+    /**
+     * What a receiver asks of a stream it polls events from.
+     * @deprecated use {@link SsfStreamRequest#poll}: what a receiver asks for is a
+     * {@link SsfStreamRequest}. Kept for code written for 0.9.0 and removed in a release
+     * after 0.10.0.
+     */
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    public static SsfStreamConfiguration poll(Collection<String> eventsRequested, String description) {
+        return new SsfStreamConfiguration(SsfStreamRequest.poll(eventsRequested, description).claims());
     }
 
     /**

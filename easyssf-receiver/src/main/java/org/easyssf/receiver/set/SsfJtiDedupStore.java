@@ -143,6 +143,16 @@ public interface SsfJtiDedupStore {
     }
 
     /**
+     * Claims the SET and tells whether it was known before, as processed or in progress.
+     * @deprecated use {@link #claim(SsfEventToken)}, which distinguishes the two; this
+     * method will be removed in a release after 0.10.0
+     */
+    @Deprecated(since = "0.3.0", forRemoval = true)
+    default boolean seenBefore(SsfEventToken eventToken) {
+        return !claim(eventToken).isNew();
+    }
+
+    /**
      * The key identifying a SET, the same one handlers use for their side effects. A
      * store for several transmitters keeps the issuer and the {@code jti} apart instead,
      * as the stores of the library do: the key joins them and is not unique for every

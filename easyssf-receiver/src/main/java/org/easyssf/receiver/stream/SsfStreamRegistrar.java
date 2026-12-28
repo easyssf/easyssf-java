@@ -179,6 +179,20 @@ public class SsfStreamRegistrar {
     /**
      * Discovers, updates or creates the stream of the receiver.
      * @param desiredStream the stream the receiver wants to have, with its delivery
+     * @deprecated use
+     * {@link #forManagedStream(SsfStreamClient, SsfReceiverStream, SsfStreamRequest)};
+     * kept for code written for 0.9.0 and removed in a release after 0.10.0
+     */
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    public static SsfStreamRegistrar forManagedStream(SsfStreamClient streamClient, SsfReceiverStream receiverStream,
+            SsfStreamConfiguration desiredStream) {
+        SsfAssert.notNull(desiredStream, "desiredStream must not be null");
+        return forManagedStream(streamClient, receiverStream, desiredStream.request());
+    }
+
+    /**
+     * Discovers, updates or creates the stream of the receiver.
+     * @param desiredStream the stream the receiver wants to have, with its delivery
      * @see SsfStreamRequest#push
      * @see SsfStreamRequest#poll
      */
