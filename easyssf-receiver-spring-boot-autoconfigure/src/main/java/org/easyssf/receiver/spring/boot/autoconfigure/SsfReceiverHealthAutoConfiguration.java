@@ -1,7 +1,7 @@
 package org.easyssf.receiver.spring.boot.autoconfigure;
 
 import org.easyssf.receiver.spring.boot.health.SsfReceiverHealthIndicator;
-import org.easyssf.receiver.transmitter.SsfRemoteTransmitters;
+import org.easyssf.receiver.transmitter.SsfTransmitters;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -19,13 +19,13 @@ import org.springframework.core.Ordered;
 @AutoConfiguration(after = SsfReceiverAutoConfiguration.class)
 @AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
 @ConditionalOnClass(HealthIndicator.class)
-@ConditionalOnBean(SsfRemoteTransmitters.class)
+@ConditionalOnBean(SsfTransmitters.class)
 @ConditionalOnEnabledHealthIndicator("easyssf")
 public final class SsfReceiverHealthAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(name = "easyssfHealthIndicator")
-    SsfReceiverHealthIndicator easyssfHealthIndicator(SsfRemoteTransmitters transmitters) {
+    SsfReceiverHealthIndicator easyssfHealthIndicator(SsfTransmitters transmitters) {
         return new SsfReceiverHealthIndicator(transmitters);
     }
 

@@ -8,8 +8,8 @@ import java.util.Map;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
-import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
-import org.easyssf.receiver.transmitter.SsfRemoteTransmitters;
+import org.easyssf.receiver.transmitter.SsfTransmitter;
+import org.easyssf.receiver.transmitter.SsfTransmitters;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.boot.health.contributor.Status;
@@ -30,23 +30,23 @@ import org.springframework.boot.health.contributor.Status;
  */
 public class SsfReceiverHealthIndicator implements HealthIndicator {
 
-    private final SsfRemoteTransmitters transmitters;
+    private final SsfTransmitters transmitters;
 
-    public SsfReceiverHealthIndicator(SsfRemoteTransmitters transmitters) {
+    public SsfReceiverHealthIndicator(SsfTransmitters transmitters) {
         this.transmitters = transmitters;
     }
 
     @Override
     public Health health() {
-        List<SsfRemoteTransmitter> all = this.transmitters.all();
+        List<SsfTransmitter> all = this.transmitters.all();
         Health.Builder health = new Health.Builder();
         Status status = Status.UP;
         if (all.size() == 1) {
-            SsfRemoteTransmitter transmitter = all.get(0);
+            SsfTransmitter transmitter = all.get(0);
             status = status(transmitter, (key, value) -> detail(health, key, value));
         }
         else {
-            for (SsfRemoteTransmitter transmitter : all) {
+            for (SsfTransmitter transmitter : all) {
                 Map<String, Object> details = new LinkedHashMap<>();
                 Status own = status(transmitter, (key, value) -> {
                     if (value != null) {
@@ -61,7 +61,7 @@ public class SsfReceiverHealthIndicator implements HealthIndicator {
         return health.status(status).build();
     }
 
-    private static Status status(SsfRemoteTransmitter transmitter, Details details) {
+    private static Status status(SsfTransmitter transmitter, Details details) {
         Status status = Status.UNKNOWN;
         details.put("transmitter", transmitter.getIssuer());
         details.put("delivery", (transmitter.getPoller() != null) ? "poll" : "push");

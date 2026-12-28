@@ -17,7 +17,7 @@ import org.easyssf.receiver.set.NimbusSsfSetVerifier;
  * {@code easyssf.receiver.*} for the default transmitter, and at
  * {@code easyssf.receiver.transmitters.<name>.*} for every other one.
  */
-public class SsfRemoteTransmitterProperties {
+public class SsfTransmitterProperties {
 
     /**
      * Issuer of the SSF transmitter. Every inbound SET must carry this value as its 'iss'

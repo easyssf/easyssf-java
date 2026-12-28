@@ -12,9 +12,9 @@ import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.push.SsfPushHandler;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
-import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterProperties;
+import org.easyssf.receiver.spring.boot.SsfTransmitterProperties;
 import org.easyssf.receiver.spring.boot.web.SsfPushEndpoint;
-import org.easyssf.receiver.transmitter.SsfRemoteTransmitters;
+import org.easyssf.receiver.transmitter.SsfTransmitters;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -51,7 +51,7 @@ import org.springframework.web.servlet.function.ServerResponse;
 @AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
 @ConditionalOnWebApplication(type = Type.SERVLET)
 @ConditionalOnClass({ DispatcherServlet.class, RouterFunction.class })
-@ConditionalOnBean({ SsfSetProcessor.class, SsfRemoteTransmitters.class })
+@ConditionalOnBean({ SsfSetProcessor.class, SsfTransmitters.class })
 @ConditionalOnBooleanProperty(name = "easyssf.receiver.push.enabled", matchIfMissing = true)
 @Conditional(SsfReceiverPushAutoConfiguration.AnyTransmitterPushesCondition.class)
 public final class SsfReceiverPushAutoConfiguration {
@@ -60,7 +60,7 @@ public final class SsfReceiverPushAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    SsfPushHandler ssfPushHandler(SsfSetProcessor processor, SsfRemoteTransmitters transmitters,
+    SsfPushHandler ssfPushHandler(SsfSetProcessor processor, SsfTransmitters transmitters,
             ObjectProvider<SsfReceiverMetrics> metrics) {
         // with one transmitter the header is checked before the SET is even parsed
         SsfPushHandler pushHandler = (transmitters.all().size() == 1)
@@ -72,7 +72,7 @@ public final class SsfReceiverPushAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    SsfPushEndpoint ssfPushEndpoint(SsfPushHandler pushHandler, SsfRemoteTransmitters transmitters,
+    SsfPushEndpoint ssfPushEndpoint(SsfPushHandler pushHandler, SsfTransmitters transmitters,
             SsfReceiverProperties properties) {
         Map<String, String> issuersByName = new LinkedHashMap<>();
         if (properties.getPush().getEndpoints().isPerTransmitter()) {
@@ -112,8 +112,8 @@ public final class SsfReceiverPushAutoConfiguration {
     /**
      * The transmitters that deliver by PUSH, by their names.
      */
-    private static Map<String, SsfRemoteTransmitterProperties> pushingTransmitters(SsfReceiverProperties properties) {
-        Map<String, SsfRemoteTransmitterProperties> pushing = new LinkedHashMap<>();
+    private static Map<String, SsfTransmitterProperties> pushingTransmitters(SsfReceiverProperties properties) {
+        Map<String, SsfTransmitterProperties> pushing = new LinkedHashMap<>();
         properties.getConfiguredTransmitters().forEach((name, transmitter) -> {
             if (transmitter.getDeliveryMethod() == SsfDeliveryMethod.PUSH) {
                 pushing.put(name, transmitter);
@@ -128,8 +128,8 @@ public final class SsfReceiverPushAutoConfiguration {
      * transmitter is most likely the one of the shared endpoint, which answers with 404.
      * A warning and no error: a reverse proxy may map another path to this one.
      */
-    private static void warnIfStreamNamesAnotherEndpoint(String name, SsfRemoteTransmitterProperties transmitter,
-            String path, SsfReceiverProperties.Push.Endpoints endpoints) {
+    private static void warnIfStreamNamesAnotherEndpoint(String name, SsfTransmitterProperties transmitter, String path,
+            SsfReceiverProperties.Push.Endpoints endpoints) {
         URI deliveryEndpointUrl = transmitter.getPush().getDeliveryEndpointUrl();
         if (endpoints.isShared() || deliveryEndpointUrl == null || deliveryEndpointUrl.getPath() == null) {
             return;
@@ -153,7 +153,7 @@ public final class SsfReceiverPushAutoConfiguration {
             SsfReceiverProperties properties = Binder.get(context.getEnvironment())
                 .bind("easyssf.receiver", SsfReceiverProperties.class)
                 .orElseGet(SsfReceiverProperties::new);
-            Map<String, SsfRemoteTransmitterProperties> transmitters;
+            Map<String, SsfTransmitterProperties> transmitters;
             try {
                 transmitters = properties.getConfiguredTransmitters();
             }

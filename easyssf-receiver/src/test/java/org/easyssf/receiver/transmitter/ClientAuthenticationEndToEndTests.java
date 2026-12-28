@@ -106,7 +106,7 @@ class ClientAuthenticationEndToEndTests {
     @Test
     void assertionSignedWithAnotherKeyThanTheOneOfTheClientIsRefused() throws Exception {
         transmitter.requirePrivateKeyJwt(publicKey(keyPair("RSA", 2048), "key-1"));
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
                     keyPair("RSA", 2048).getPrivate(), "key-1");
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(tokenProvider::getAccessToken);
@@ -120,7 +120,7 @@ class ClientAuthenticationEndToEndTests {
         // without arguments: has to compile next to the overloads for keys and for
         // certificates
         transmitter.requirePrivateKeyJwt();
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
                     keyPair("RSA", 2048).getPrivate(), "key-1");
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(tokenProvider::getAccessToken);
@@ -133,15 +133,15 @@ class ClientAuthenticationEndToEndTests {
     void expiredAssertionAndAssertionForAnotherAudienceAreRefused() throws Exception {
         KeyPair keyPair = keyPair("RSA", 2048);
         transmitter.requirePrivateKeyJwt(publicKey(keyPair, "key-1"));
-        SsfClientCredentialsAccessTokenProvider late = SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt(
-                new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID, keyPair.getPrivate(),
-                "key-1");
+        ClientCredentialsSsfTransmitterTokenProvider late = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
+                    keyPair.getPrivate(), "key-1");
         late.setClock(Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(late::getAccessToken);
 
-        SsfClientCredentialsAccessTokenProvider elsewhere = SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt(
-                new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID, keyPair.getPrivate(),
-                "key-1");
+        ClientCredentialsSsfTransmitterTokenProvider elsewhere = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
+                    keyPair.getPrivate(), "key-1");
         elsewhere.setClientAssertionAudience("https://other.example/token");
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(elsewhere::getAccessToken);
 
@@ -152,7 +152,7 @@ class ClientAuthenticationEndToEndTests {
     @Test
     void clientWithASecretIsRefusedWhereAnAssertionIsRequired() throws Exception {
         transmitter.requirePrivateKeyJwt(publicKey(keyPair("RSA", 2048), "key-1"));
-        SsfClientCredentialsAccessTokenProvider secret = new SsfClientCredentialsAccessTokenProvider(
+        ClientCredentialsSsfTransmitterTokenProvider secret = new ClientCredentialsSsfTransmitterTokenProvider(
                 new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
                 TestTransmitter.CLIENT_SECRET);
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(secret::getAccessToken);
@@ -163,7 +163,7 @@ class ClientAuthenticationEndToEndTests {
         KeyPair keyPair = keyPair("RSA", 2048);
         transmitter.requirePrivateKeyJwt(publicKey(keyPair, "key-1"));
         SsfHttpClient http = new JdkSsfHttpClient();
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(http, tokenUri(transmitter), TestTransmitter.CLIENT_ID, keyPair.getPrivate(), "key-1");
 
         registersItsStreamAndPolls(transmitter, http, tokenProvider);
@@ -181,7 +181,7 @@ class ClientAuthenticationEndToEndTests {
         KeyPair keyPair = keyPair("EC", 384);
         transmitter.requirePrivateKeyJwt(publicKey(keyPair("RSA", 2048), "other"), publicKey(keyPair, "key-ec"));
         SsfHttpClient http = new JdkSsfHttpClient();
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(http, tokenUri(transmitter), TestTransmitter.CLIENT_ID, keyPair.getPrivate(), "key-ec");
 
         registersItsStreamAndPolls(transmitter, http, tokenProvider);
@@ -194,15 +194,15 @@ class ClientAuthenticationEndToEndTests {
     void assertionThatDoesNotNameTheCertificateOfTheClientIsRefused() {
         transmitter.requirePrivateKeyJwt(receiverIdentity.certificate());
         // signed with the right key, but only a kid tells which
-        SsfClientCredentialsAccessTokenProvider withKeyId = SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt(
-                new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID, receiverIdentity.privateKey(),
-                "receiver");
+        ClientCredentialsSsfTransmitterTokenProvider withKeyId = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
+                    receiverIdentity.privateKey(), "receiver");
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(withKeyId::getAccessToken);
 
         // a certificate the client has not registered, with its key
-        SsfClientCredentialsAccessTokenProvider stranger = SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt(
-                new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID, strangerIdentity.privateKey(),
-                null);
+        ClientCredentialsSsfTransmitterTokenProvider stranger = ClientCredentialsSsfTransmitterTokenProvider
+            .withPrivateKeyJwt(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
+                    strangerIdentity.privateKey(), null);
         stranger.setClientAssertionCertificate(strangerIdentity.certificate());
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(stranger::getAccessToken);
 
@@ -216,7 +216,7 @@ class ClientAuthenticationEndToEndTests {
     void receiverThatNamesItsCertificateRegistersItsStreamAndPolls() throws Exception {
         transmitter.requirePrivateKeyJwt(strangerIdentity.certificate(), receiverIdentity.certificate());
         SsfHttpClient http = new JdkSsfHttpClient();
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(http, tokenUri(transmitter), TestTransmitter.CLIENT_ID, receiverIdentity.privateKey(),
                     null);
         tokenProvider.setClientAssertionCertificate(receiverIdentity.certificate());
@@ -232,7 +232,7 @@ class ClientAuthenticationEndToEndTests {
         RSAKey cluster = TestTransmitter.generateKey(2048, "cluster-key");
         transmitter.requireClientAssertion(CLUSTER, SERVICE_ACCOUNT, cluster.toPublicJWK());
         Path tokenFile = directory.resolve("token");
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withClientAssertion(new JdkSsfHttpClient(), tokenUri(transmitter), null,
                     new FileSsfClientAssertionProvider(tokenFile));
         Instant expiresAt = Instant.now().plusSeconds(600);
@@ -267,7 +267,7 @@ class ClientAuthenticationEndToEndTests {
         RSAKey cluster = TestTransmitter.generateKey(2048, "cluster-key");
         transmitter.requireClientAssertion(CLUSTER, SERVICE_ACCOUNT, cluster.toPublicJWK());
         Path tokenFile = directory.resolve("token");
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withClientAssertion(new JdkSsfHttpClient(), tokenUri(transmitter), TestTransmitter.CLIENT_ID,
                     new FileSsfClientAssertionProvider(tokenFile));
 
@@ -292,7 +292,7 @@ class ClientAuthenticationEndToEndTests {
                 transmitter.signClientAssertion(cluster, CLUSTER, SERVICE_ACCOUNT, Instant.now().plusSeconds(600)));
         SsfHttpClient http = new JdkSsfHttpClient();
         // no client id: the assertion tells the client
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withClientAssertion(http, tokenUri(transmitter), null, new FileSsfClientAssertionProvider(tokenFile));
 
         registersItsStreamAndPolls(transmitter, http, tokenProvider);
@@ -310,7 +310,7 @@ class ClientAuthenticationEndToEndTests {
     @Test
     void clientWithoutCertificateGetsNoToken() {
         SsfHttpClient http = httpClient(TestTlsIdentity.trusting(transmitterIdentity));
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withTlsClientAuthentication(http, tokenUri(tlsTransmitter), TestTransmitter.CLIENT_ID);
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(tokenProvider::getAccessToken);
         assertThat(tlsTransmitter.clientAuthenticationFailures())
@@ -321,7 +321,7 @@ class ClientAuthenticationEndToEndTests {
     @Test
     void clientWithACertificateTheTransmitterDoesNotTrustGetsNoToken() {
         SsfHttpClient http = httpClient(strangerIdentity.sslContext(transmitterIdentity));
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withTlsClientAuthentication(http, tokenUri(tlsTransmitter), TestTransmitter.CLIENT_ID);
         // the handshake fails, no request reaches the token endpoint
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(tokenProvider::getAccessToken);
@@ -331,7 +331,7 @@ class ClientAuthenticationEndToEndTests {
     @Test
     void accessTokenIsOfNoUseToAClientWithoutTheCertificateItIsBoundTo() {
         SsfHttpClient withCertificate = httpClient(receiverIdentity.sslContext(transmitterIdentity));
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withTlsClientAuthentication(withCertificate, tokenUri(tlsTransmitter), TestTransmitter.CLIENT_ID);
         assertThat(tokenProvider.getAccessToken()).isEqualTo(TestTransmitter.ACCESS_TOKEN);
 
@@ -349,7 +349,7 @@ class ClientAuthenticationEndToEndTests {
     @Test
     void receiverWithACertificateRegistersItsStreamAndPolls() {
         SsfHttpClient http = httpClient(receiverIdentity.sslContext(transmitterIdentity));
-        SsfClientCredentialsAccessTokenProvider tokenProvider = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider tokenProvider = ClientCredentialsSsfTransmitterTokenProvider
             .withTlsClientAuthentication(http, tokenUri(tlsTransmitter), TestTransmitter.CLIENT_ID);
 
         registersItsStreamAndPolls(tlsTransmitter, http, tokenProvider);
@@ -362,7 +362,7 @@ class ClientAuthenticationEndToEndTests {
      * acknowledges it.
      */
     private void registersItsStreamAndPolls(TestTransmitter transmitter, SsfHttpClient http,
-            SsfAccessTokenProvider tokenProvider) {
+            SsfTransmitterTokenProvider tokenProvider) {
         SsfTransmitterMetadataResolver metadata = new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http);
         SsfStreamClient streams = new SsfStreamClient(http, tokenProvider, metadata);
         SsfStreamConfiguration stream = streams

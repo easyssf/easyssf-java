@@ -31,9 +31,9 @@ import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.stream.SsfStreamClient;
 import org.easyssf.receiver.stream.SsfStreamIssuerMismatchException;
 import org.easyssf.receiver.stream.SsfStreamVerification;
-import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
-import org.easyssf.receiver.transmitter.SsfClientCredentialsAccessTokenProvider;
+import org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
+import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -133,7 +133,8 @@ public class ConformanceRun implements Runnable {
         this.properties = properties;
         this.idleTimeout = properties.getRun().getIdleTimeout();
         this.metadataResolver = new SsfTransmitterMetadataResolver(issuer, null, httpClient);
-        SsfAccessTokenProvider tokenProvider = tokenProvider(properties.getAuth(), httpClient, this.metadataResolver);
+        SsfTransmitterTokenProvider tokenProvider = tokenProvider(properties.getAuth(), httpClient,
+                this.metadataResolver);
         this.streamClient = new SsfStreamClient(httpClient, tokenProvider, this.metadataResolver);
         this.verification = new RecordingStreamVerification();
         this.verification.setStreamId(this::streamId);
@@ -159,8 +160,8 @@ public class ConformanceRun implements Runnable {
         }
     }
 
-    private static SsfAccessTokenProvider tokenProvider(ConformanceReceiverSettings.Auth auth, SsfHttpClient httpClient,
-            SsfTransmitterMetadataResolver metadataResolver) {
+    private static SsfTransmitterTokenProvider tokenProvider(ConformanceReceiverSettings.Auth auth,
+            SsfHttpClient httpClient, SsfTransmitterMetadataResolver metadataResolver) {
         if (auth.getMode() == ConformanceReceiverSettings.Auth.Mode.STATIC) {
             String accessToken = auth.getAccessToken();
             return () -> accessToken;
@@ -169,17 +170,17 @@ public class ConformanceRun implements Runnable {
         // transmitter;
         // it is looked up with the first call, so that a run can start while the suite is
         // down
-        return new SsfAccessTokenProvider() {
+        return new SsfTransmitterTokenProvider() {
 
-            private volatile SsfClientCredentialsAccessTokenProvider delegate;
+            private volatile ClientCredentialsSsfTransmitterTokenProvider delegate;
 
             @Override
             public String getAccessToken() {
-                SsfClientCredentialsAccessTokenProvider delegate = this.delegate;
+                ClientCredentialsSsfTransmitterTokenProvider delegate = this.delegate;
                 if (delegate == null) {
                     URI tokenUri = URI.create(metadataResolver.resolve().issuer() + "/token");
-                    delegate = new SsfClientCredentialsAccessTokenProvider(httpClient, tokenUri, auth.getClientId(),
-                            auth.getClientSecret());
+                    delegate = new ClientCredentialsSsfTransmitterTokenProvider(httpClient, tokenUri,
+                            auth.getClientId(), auth.getClientSecret());
                     delegate.setScopes(auth.getScopes());
                     delegate.setAuthenticateWithRequestBody(auth
                         .getClientAuthenticationMethod() == ConformanceReceiverSettings.Auth.ClientAuthenticationMethod.POST);
@@ -190,7 +191,7 @@ public class ConformanceRun implements Runnable {
 
             @Override
             public void invalidate() {
-                SsfClientCredentialsAccessTokenProvider delegate = this.delegate;
+                ClientCredentialsSsfTransmitterTokenProvider delegate = this.delegate;
                 if (delegate != null) {
                     delegate.invalidate();
                 }

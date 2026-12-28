@@ -31,7 +31,7 @@ import org.easyssf.receiver.set.SsfSetClaims;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
 import org.easyssf.receiver.thread.SsfReceiverThreads;
-import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
+import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.receiver.transmitter.SsfTransmitterUriPolicy;
 import org.slf4j.Logger;
@@ -64,8 +64,8 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  * poller looks again every {@link #setEndpointRetry(Duration) endpoint retry} (one
  * second) rather than waiting the interval: not knowing the endpoint is a condition of
  * the startup, not a request of the transmitter to slow down. {@link #wakeUp()} ends the
- * pause between two polls altogether; {@code SsfRemoteTransmitter} calls it when the
- * stream is registered, so that the first poll follows the registration at once.
+ * pause between two polls altogether; {@code SsfTransmitter} calls it when the stream is
+ * registered, so that the first poll follows the registration at once.
  *
  * <p>
  * The poll request carries the access token, so the poll endpoint is held to the
@@ -121,7 +121,7 @@ public class SsfPoller {
 
     private final SsfHttpClient httpClient;
 
-    private final SsfAccessTokenProvider tokenProvider;
+    private final SsfTransmitterTokenProvider tokenProvider;
 
     private final Supplier<URI> endpoint;
 
@@ -210,7 +210,7 @@ public class SsfPoller {
      * @param endpoint supplies the poll endpoint, {@code null} as long as it is not known
      * @param processor processes the fetched SETs
      */
-    public SsfPoller(SsfHttpClient httpClient, SsfAccessTokenProvider tokenProvider, Supplier<URI> endpoint,
+    public SsfPoller(SsfHttpClient httpClient, SsfTransmitterTokenProvider tokenProvider, Supplier<URI> endpoint,
             SsfSetProcessor processor) {
         SsfAssert.notNull(httpClient, "httpClient must not be null");
         SsfAssert.notNull(tokenProvider, "tokenProvider must not be null");

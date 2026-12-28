@@ -14,7 +14,7 @@ import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
 import org.easyssf.receiver.stream.SsfReceiverStream;
-import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
+import org.easyssf.receiver.transmitter.SsfTransmitter;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.test.TestTransmitter;
@@ -27,11 +27,10 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
 
 /**
- * Which audience the verifier {@link SsfRemoteTransmitterFactory} builds requires, and
- * what a push delivery gets back while the stream that tells the audience is not
- * registered yet.
+ * Which audience the verifier {@link SsfTransmitterFactory} builds requires, and what a
+ * push delivery gets back while the stream that tells the audience is not registered yet.
  */
-class SsfRemoteTransmitterFactoryAudienceTests {
+class SsfTransmitterFactoryAudienceTests {
 
     private static final TestTransmitter transmitter = new TestTransmitter();
 
@@ -46,7 +45,7 @@ class SsfRemoteTransmitterFactoryAudienceTests {
 
     @Test
     void refusesToVerifyAnythingWithoutAKnownAudience() {
-        SsfRemoteTransmitterProperties properties = properties();
+        SsfTransmitterProperties properties = properties();
         assertThatExceptionOfType(InvalidConfigurationPropertyValueException.class)
             .isThrownBy(() -> verifier(properties))
             .withMessageContaining("easyssf.receiver.expected-audience")
@@ -55,7 +54,7 @@ class SsfRemoteTransmitterFactoryAudienceTests {
 
     @Test
     void acceptsAnyAudienceOnlyWhenAllowed() {
-        SsfRemoteTransmitterProperties properties = properties();
+        SsfTransmitterProperties properties = properties();
         properties.getSetValidation().setAllowAnyAudience(true);
         NimbusSsfSetVerifier verifier = verifier(properties);
         assertThat(verifier.verify(set("https://other.example")).aud()).containsExactly("https://other.example");
@@ -63,7 +62,7 @@ class SsfRemoteTransmitterFactoryAudienceTests {
 
     @Test
     void pushIsAnsweredWith503UntilTheStreamTellsTheAudienceAndCheckedAgainstItAfterwards() {
-        SsfRemoteTransmitterProperties properties = properties();
+        SsfTransmitterProperties properties = properties();
         properties.getStream().setId("stream-1");
         SsfPushHandler push = new SsfPushHandler(new SsfSetProcessor(verifier(properties), null, List.of()),
                 (String) null);
@@ -85,7 +84,7 @@ class SsfRemoteTransmitterFactoryAudienceTests {
 
     @Test
     void streamWithoutAudienceAcceptsAnyAudienceOnlyWhenAllowed() {
-        SsfRemoteTransmitterProperties properties = properties();
+        SsfTransmitterProperties properties = properties();
         properties.getStream().setId("stream-1");
         NimbusSsfSetVerifier verifier = verifier(properties);
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class)
@@ -101,15 +100,15 @@ class SsfRemoteTransmitterFactoryAudienceTests {
         assertThat(lenient.verify(set("https://other.example")).aud()).containsExactly("https://other.example");
     }
 
-    private NimbusSsfSetVerifier verifier(SsfRemoteTransmitterProperties properties) {
-        SsfTransmitterMetadataResolver metadataResolver = SsfRemoteTransmitterFactory
-            .metadataResolver(SsfRemoteTransmitter.DEFAULT_NAME, properties, this.http);
-        return SsfRemoteTransmitterFactory.verifier(SsfRemoteTransmitter.DEFAULT_NAME, properties, this.http,
-                metadataResolver, this.receiverStream);
+    private NimbusSsfSetVerifier verifier(SsfTransmitterProperties properties) {
+        SsfTransmitterMetadataResolver metadataResolver = SsfTransmitterFactory
+            .metadataResolver(SsfTransmitter.DEFAULT_NAME, properties, this.http);
+        return SsfTransmitterFactory.verifier(SsfTransmitter.DEFAULT_NAME, properties, this.http, metadataResolver,
+                this.receiverStream);
     }
 
-    private static SsfRemoteTransmitterProperties properties() {
-        SsfRemoteTransmitterProperties properties = new SsfRemoteTransmitterProperties();
+    private static SsfTransmitterProperties properties() {
+        SsfTransmitterProperties properties = new SsfTransmitterProperties();
         properties.setTransmitterIssuer(transmitter.issuer());
         properties.setTransmitterJwksUrl(URI.create(transmitter.jwksUri()));
         return properties;

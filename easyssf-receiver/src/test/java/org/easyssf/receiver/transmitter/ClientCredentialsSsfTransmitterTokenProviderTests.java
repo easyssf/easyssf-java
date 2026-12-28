@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.entry;
 
-class SsfClientCredentialsAccessTokenProviderTests {
+class ClientCredentialsSsfTransmitterTokenProviderTests {
 
     private static final String TOKEN_RESPONSE = "{\"access_token\":\"t-%d\",\"token_type\":\"Bearer\",\"expires_in\":300}";
 
@@ -50,10 +50,10 @@ class SsfClientCredentialsAccessTokenProviderTests {
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-10-03T10:00:00Z"));
 
-    private final SsfClientCredentialsAccessTokenProvider provider = new SsfClientCredentialsAccessTokenProvider(
+    private final ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
             this.http, TOKEN_URI, "receiver", "secret");
 
-    SsfClientCredentialsAccessTokenProviderTests() {
+    ClientCredentialsSsfTransmitterTokenProviderTests() {
         this.provider.setClock(this.clock);
     }
 
@@ -61,8 +61,8 @@ class SsfClientCredentialsAccessTokenProviderTests {
     void basicCredentialsAreFormEncodedBeforeTheyAreJoined() {
         // RFC 6749, section 2.3.1: a server that decodes them would otherwise read
         // another secret
-        SsfClientCredentialsAccessTokenProvider provider = new SsfClientCredentialsAccessTokenProvider(this.http,
-                TOKEN_URI, "urn:receiver one", "a+b%2Fc:d");
+        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
+                this.http, TOKEN_URI, "urn:receiver one", "a+b%2Fc:d");
         this.http.respond(200, TOKEN_RESPONSE.formatted(1));
         provider.getAccessToken();
         String authorization = this.http.requests().get(0).headers().get("Authorization");
@@ -88,16 +88,17 @@ class SsfClientCredentialsAccessTokenProviderTests {
     @Test
     void clientWithoutCertificateAuthenticationNeedsItsSecret() {
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new SsfClientCredentialsAccessTokenProvider(this.http, TOKEN_URI, "receiver", null))
+            .isThrownBy(() -> new ClientCredentialsSsfTransmitterTokenProvider(this.http, TOKEN_URI, "receiver", null))
             .withMessageContaining("clientSecret");
-        assertThatIllegalArgumentException().isThrownBy(
-                () -> SsfClientCredentialsAccessTokenProvider.withTlsClientAuthentication(this.http, TOKEN_URI, " "))
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider.withTlsClientAuthentication(this.http,
+                    TOKEN_URI, " "))
             .withMessageContaining("clientId");
     }
 
     @Test
     void clientAuthenticatingWithItsCertificateSendsItsIdAndNoSecret() {
-        SsfClientCredentialsAccessTokenProvider mtls = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider mtls = ClientCredentialsSsfTransmitterTokenProvider
             .withTlsClientAuthentication(this.http, TOKEN_URI, "receiver");
         // the secret methods do not apply, whatever is asked for
         mtls.setAuthenticateWithRequestBody(true);
@@ -113,15 +114,15 @@ class SsfClientCredentialsAccessTokenProviderTests {
     @Test
     void privateKeyJwtNeedsAKeyAndAnAlgorithmThatFitsIt() throws Exception {
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt(this.http, TOKEN_URI,
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt(this.http, TOKEN_URI,
                     "receiver", null, null))
             .withMessageContaining("privateKey");
         PrivateKey ed25519 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPrivate();
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> SsfClientCredentialsAccessTokenProvider.withPrivateKeyJwt(this.http, TOKEN_URI,
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider.withPrivateKeyJwt(this.http, TOKEN_URI,
                     "receiver", ed25519, null))
             .withMessageContaining("RSA key or an EC key");
-        SsfClientCredentialsAccessTokenProvider ec = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider ec = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", keyPair("EC", 256).getPrivate(), null);
         assertThatIllegalArgumentException().isThrownBy(() -> ec.setClientAssertionAlgorithm("RS256"))
             .withMessageContaining("does not fit");
@@ -135,7 +136,7 @@ class SsfClientCredentialsAccessTokenProviderTests {
     @Test
     void privateKeyJwtSendsANewSignedAssertionWithEveryTokenRequest() throws Exception {
         KeyPair keyPair = keyPair("RSA", 2048);
-        SsfClientCredentialsAccessTokenProvider privateKeyJwt = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider privateKeyJwt = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", keyPair.getPrivate(), "key-1");
         privateKeyJwt.setClock(this.clock);
         this.http.respond(200, TOKEN_RESPONSE.formatted(1)).respond(200, TOKEN_RESPONSE.formatted(2));
@@ -173,26 +174,27 @@ class SsfClientCredentialsAccessTokenProviderTests {
     void certificateOfTheClientAssertionHasToBeTheOneOfTheKey(@TempDir Path directory) throws Exception {
         TestTlsIdentity receiver = TestTlsIdentity.create(directory, "receiver");
         TestTlsIdentity other = TestTlsIdentity.create(directory, "other");
-        SsfClientCredentialsAccessTokenProvider ec = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider ec = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", receiver.privateKey(), null);
         assertThatIllegalArgumentException().isThrownBy(() -> ec.setClientAssertionCertificate(other.certificate()))
             .withMessageContaining("CN=other")
             .withMessageContaining("not the one of the private key");
         // a certificate for a key of another type
-        SsfClientCredentialsAccessTokenProvider rsa = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider rsa = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", keyPair("RSA", 2048).getPrivate(), null);
         assertThatIllegalArgumentException().isThrownBy(() -> rsa.setClientAssertionCertificate(receiver.certificate()))
             .withMessageContaining("not the one of the private key");
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new SsfClientCredentialsAccessTokenProvider(this.http, TOKEN_URI, "receiver", "secret")
-                .setClientAssertionCertificate(receiver.certificate()))
+            .isThrownBy(
+                    () -> new ClientCredentialsSsfTransmitterTokenProvider(this.http, TOKEN_URI, "receiver", "secret")
+                        .setClientAssertionCertificate(receiver.certificate()))
             .withMessageContaining("private_key_jwt");
     }
 
     @Test
     void privateKeyJwtNamesTheCertificateOfItsKeyByItsThumbprint(@TempDir Path directory) throws Exception {
         TestTlsIdentity receiver = TestTlsIdentity.create(directory, "receiver");
-        SsfClientCredentialsAccessTokenProvider privateKeyJwt = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider privateKeyJwt = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", receiver.privateKey(), "key-1");
         privateKeyJwt.setClientAssertionCertificate(receiver.certificate());
         this.http.respond(200, TOKEN_RESPONSE.formatted(1)).respond(200, TOKEN_RESPONSE.formatted(2));
@@ -221,7 +223,7 @@ class SsfClientCredentialsAccessTokenProviderTests {
     @Test
     void privateKeyJwtAlgorithmFollowsTheKeyAndAudienceAndAlgorithmAreConfigurable() throws Exception {
         KeyPair ec = keyPair("EC", 384);
-        SsfClientCredentialsAccessTokenProvider withEcKey = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider withEcKey = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", ec.getPrivate(), null);
         withEcKey.setClientAssertionAudience("https://idp.example");
         this.http.respond(200, TOKEN_RESPONSE.formatted(1));
@@ -233,7 +235,7 @@ class SsfClientCredentialsAccessTokenProviderTests {
         assertThat(assertion.getJWTClaimsSet().getAudience()).containsExactly("https://idp.example");
 
         KeyPair rsa = keyPair("RSA", 2048);
-        SsfClientCredentialsAccessTokenProvider withPss = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider withPss = ClientCredentialsSsfTransmitterTokenProvider
             .withPrivateKeyJwt(this.http, TOKEN_URI, "receiver", rsa.getPrivate(), null);
         withPss.setClientAssertionAlgorithm("PS256");
         this.http.respond(200, TOKEN_RESPONSE.formatted(2));
@@ -246,7 +248,7 @@ class SsfClientCredentialsAccessTokenProviderTests {
     @Test
     void failsWithoutClientAssertionAndAsksForItAgain(@TempDir Path directory) throws Exception {
         Path file = directory.resolve("token");
-        SsfClientCredentialsAccessTokenProvider federated = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider federated = ClientCredentialsSsfTransmitterTokenProvider
             .withClientAssertion(this.http, TOKEN_URI, "receiver", new FileSsfClientAssertionProvider(file));
         // no file yet, an empty one, a provider without an assertion: no token request
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(federated::getAccessToken)
@@ -257,11 +259,11 @@ class SsfClientCredentialsAccessTokenProviderTests {
             .havingCause()
             .withMessageContaining("is empty");
         assertThatExceptionOfType(SsfTransmitterUnavailableException.class)
-            .isThrownBy(() -> SsfClientCredentialsAccessTokenProvider
+            .isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider
                 .withClientAssertion(this.http, TOKEN_URI, "receiver", () -> null)
                 .getAccessToken());
         assertThat(this.http.requests()).isEmpty();
-        assertThatIllegalArgumentException().isThrownBy(() -> SsfClientCredentialsAccessTokenProvider
+        assertThatIllegalArgumentException().isThrownBy(() -> ClientCredentialsSsfTransmitterTokenProvider
             .withClientAssertion(this.http, TOKEN_URI, "receiver", null));
 
         Files.writeString(file, "header.claims.signature\n");
@@ -272,7 +274,7 @@ class SsfClientCredentialsAccessTokenProviderTests {
     @Test
     void clientAssertionIsReadFromTheFileForEveryTokenRequest(@TempDir Path directory) throws Exception {
         Path file = Files.writeString(directory.resolve("token"), "first.jwt.assertion\n");
-        SsfClientCredentialsAccessTokenProvider federated = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider federated = ClientCredentialsSsfTransmitterTokenProvider
             .withClientAssertion(this.http, TOKEN_URI, null, new FileSsfClientAssertionProvider(file));
         this.http.respond(200, TOKEN_RESPONSE.formatted(1)).respond(200, TOKEN_RESPONSE.formatted(2));
         assertThat(federated.getAccessToken()).isEqualTo("t-1");
@@ -291,7 +293,7 @@ class SsfClientCredentialsAccessTokenProviderTests {
 
     @Test
     void clientAssertionOfAProviderIsSentWithTheClientId() {
-        SsfClientCredentialsAccessTokenProvider federated = SsfClientCredentialsAccessTokenProvider
+        ClientCredentialsSsfTransmitterTokenProvider federated = ClientCredentialsSsfTransmitterTokenProvider
             .withClientAssertion(this.http, TOKEN_URI, "receiver", () -> "a.b.c");
         this.http.respond(200, TOKEN_RESPONSE.formatted(1));
         federated.getAccessToken();

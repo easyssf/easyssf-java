@@ -5,10 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
-import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterFactory;
-import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterProperties;
-import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterProperties.Oauth2.ClientAuthenticationMethod;
-import org.easyssf.receiver.transmitter.SsfRemoteTransmitter;
+import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
+import org.easyssf.receiver.spring.boot.SsfTransmitterProperties;
+import org.easyssf.receiver.spring.boot.SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod;
+import org.easyssf.receiver.transmitter.SsfTransmitter;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -48,8 +48,8 @@ public class SsfReceiverClientRegistrationAutoConfiguration {
             @Override
             public Object postProcessAfterInitialization(Object bean, String beanName) {
                 if (bean instanceof SsfReceiverProperties properties) {
-                    Map<String, SsfRemoteTransmitterProperties> transmitters = new LinkedHashMap<>();
-                    transmitters.put(SsfRemoteTransmitter.DEFAULT_NAME, properties);
+                    Map<String, SsfTransmitterProperties> transmitters = new LinkedHashMap<>();
+                    transmitters.put(SsfTransmitter.DEFAULT_NAME, properties);
                     transmitters.putAll(properties.getTransmitters());
                     transmitters.forEach((name, transmitter) -> apply(name, transmitter.getOauth2(), registrations));
                 }
@@ -59,13 +59,13 @@ public class SsfReceiverClientRegistrationAutoConfiguration {
         };
     }
 
-    private static void apply(String name, SsfRemoteTransmitterProperties.Oauth2 oauth2,
+    private static void apply(String name, SsfTransmitterProperties.Oauth2 oauth2,
             ObjectProvider<ClientRegistrationRepository> registrations) {
         String registrationId = oauth2.getClientRegistration();
         if (!StringUtils.hasText(registrationId)) {
             return;
         }
-        String property = SsfRemoteTransmitterFactory.prefix(name) + "oauth2.client-registration";
+        String property = SsfTransmitterFactory.prefix(name) + "oauth2.client-registration";
         // asked for only now: an application without this property keeps the order in
         // which its beans are created
         ClientRegistrationRepository repository = registrations.getIfAvailable();

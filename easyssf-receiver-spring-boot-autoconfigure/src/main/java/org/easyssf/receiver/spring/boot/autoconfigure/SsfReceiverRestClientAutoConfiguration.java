@@ -6,7 +6,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
-import org.easyssf.receiver.spring.boot.SsfRemoteTransmitterFactory;
+import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
 import org.easyssf.receiver.spring.boot.http.RestClientSsfHttpClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -59,7 +59,7 @@ public final class SsfReceiverRestClientAutoConfiguration {
             ObjectProvider<HttpClientSettings> httpClientSettings, SsfReceiverProperties properties,
             ObjectProvider<SslBundles> sslBundles) {
         SsfReceiverProperties.Http http = properties.getHttp();
-        SslBundle sslBundle = SsfRemoteTransmitterFactory.sslBundle(http, sslBundles.getIfAvailable());
+        SslBundle sslBundle = SsfTransmitterFactory.sslBundle(http, sslBundles.getIfAvailable());
         // the builder may be shared with the application
         RestClient.Builder builder = restClientBuilder.clone();
         ClientHttpRequestFactoryBuilder<?> factoryBuilder = requestFactoryBuilder.getIfAvailable();

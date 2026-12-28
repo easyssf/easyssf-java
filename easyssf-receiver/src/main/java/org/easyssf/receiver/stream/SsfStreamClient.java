@@ -20,8 +20,8 @@ import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.receiver.transmitter.SsfAccessTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
+import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 
 import com.nimbusds.jose.util.JSONArrayUtils;
@@ -42,7 +42,7 @@ public class SsfStreamClient {
 
     private final SsfHttpClient httpClient;
 
-    private final SsfAccessTokenProvider tokenProvider;
+    private final SsfTransmitterTokenProvider tokenProvider;
 
     private final SsfTransmitterMetadataResolver metadataResolver;
 
@@ -51,7 +51,7 @@ public class SsfStreamClient {
      * @param tokenProvider provides the access token to authenticate with
      * @param metadataResolver resolves the endpoints of the transmitter
      */
-    public SsfStreamClient(SsfHttpClient httpClient, SsfAccessTokenProvider tokenProvider,
+    public SsfStreamClient(SsfHttpClient httpClient, SsfTransmitterTokenProvider tokenProvider,
             SsfTransmitterMetadataResolver metadataResolver) {
         SsfAssert.notNull(httpClient, "httpClient must not be null");
         SsfAssert.notNull(tokenProvider, "tokenProvider must not be null");

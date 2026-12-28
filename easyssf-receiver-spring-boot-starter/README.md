@@ -376,8 +376,8 @@ easyssf:
   `poll.interval`.
   With long polling on, the poller calls the transmitter with the JDK HTTP client even if the
   application has a `RestClient`, because the `RestClient` has no timeout per request
-  (`SsfRemoteTransmitterFactory.pollHttpClient`); a poller bean of your own, built with
-  `SsfRemoteTransmitterFactory.poller(...)`, uses whatever client you pass.
+  (`SsfTransmitterFactory.pollHttpClient`); a poller bean of your own, built with
+  `SsfTransmitterFactory.poller(...)`, uses whatever client you pass.
 
 ## Stream management
 
@@ -480,8 +480,8 @@ easyssf:
   are polled independently. To give every transmitter a push endpoint of its own, see
   [An endpoint per transmitter](#an-endpoint-per-transmitter).
 - The beans (`SsfStreamClient`, `SsfReceiverStream`, `SsfPoller`, ...) belong to the default
-  transmitter, so replacing them works as before. The `SsfRemoteTransmitters` bean holds every transmitter
-  by name and by issuer, with its stream client, stream, registrar and poller; `SsfRemoteTransmitterCustomizer`
+  transmitter, so replacing them works as before. The `SsfTransmitters` bean holds every transmitter
+  by name and by issuer, with its stream client, stream, registrar and poller; `SsfTransmitterCustomizer`
   beans customize transmitters before they are built. Only named transmitters, without a default one,
   are fine as well.
 - Each transmitter is responsible for its own issuer only, see [Tenants](#tenants). Handlers see the
@@ -856,8 +856,8 @@ easyssf:
   `poll.interval`.
   With long polling on, the poller calls the transmitter with the JDK HTTP client even if the
   application has a `RestClient`, because the `RestClient` has no timeout per request
-  (`SsfRemoteTransmitterFactory.pollHttpClient`); a poller bean of your own, built with
-  `SsfRemoteTransmitterFactory.poller(...)`, uses whatever client you pass.
+  (`SsfTransmitterFactory.pollHttpClient`); a poller bean of your own, built with
+  `SsfTransmitterFactory.poller(...)`, uses whatever client you pass.
 
 ## Stream management
 
@@ -960,8 +960,8 @@ easyssf:
   are polled independently. To give every transmitter a push endpoint of its own, see
   [An endpoint per transmitter](#an-endpoint-per-transmitter).
 - The beans (`SsfStreamClient`, `SsfReceiverStream`, `SsfPoller`, ...) belong to the default
-  transmitter, so replacing them works as before. The `SsfRemoteTransmitters` bean holds every transmitter
-  by name and by issuer, with its stream client, stream, registrar and poller; `SsfRemoteTransmitterCustomizer`
+  transmitter, so replacing them works as before. The `SsfTransmitters` bean holds every transmitter
+  by name and by issuer, with its stream client, stream, registrar and poller; `SsfTransmitterCustomizer`
   beans customize transmitters before they are built. Only named transmitters, without a default one,
   are fine as well.
 - Each transmitter is responsible for its own issuer only, see [Tenants](#tenants). Handlers see the
@@ -1190,7 +1190,7 @@ SsfReceiverThreads ssfReceiverThreads() {
 }
 ```
 
-A `SsfRemoteTransmitterCustomizer` still has the last word for one transmitter. The threads a push
+A `SsfTransmitterCustomizer` still has the last word for one transmitter. The threads a push
 arrives on are those of the web server.
 
 ## Calling the transmitter
@@ -1209,7 +1209,7 @@ easyssf:
     # transmitter-access-token: ${SSF_TRANSMITTER_TOKEN}
 ```
 
-For anything else provide a `SsfAccessTokenProvider` bean. Metadata and JWK Set are fetched
+For anything else provide a `SsfTransmitterTokenProvider` bean. Metadata and JWK Set are fetched
 without authentication.
 
 An authorization server that authenticates its clients with a signed JWT (`private_key_jwt`, OpenID
@@ -1289,7 +1289,7 @@ easyssf:
   ```
 
   The bean serves the default transmitter. A transmitter under `easyssf.receiver.transmitters` reads
-  a file, or gets its token provider from a `SsfRemoteTransmitterCustomizer`.
+  a file, or gets its token provider from a `SsfTransmitterCustomizer`.
 
 An authorization server that authenticates its clients with mutual TLS (RFC 8705, `tls_client_auth`
 or `self_signed_tls_client_auth`) gets the client certificate of the receiver from an
@@ -1453,7 +1453,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 Beans you can replace: `SsfSetVerifier`, `SsfTransmitterMetadataResolver`, `SsfJtiDedupStore`,
 `SsfTokenRevocationStore`, `SsfRevokedTokenValidator`, `SsfSessionTerminator`, `SsfSessionMatcher`,
 `SsfPrincipalNameResolver`,
-`SsfAccessTokenProvider`, `SsfClientAssertionProvider`, `SsfStreamClient`, `SsfStreamRegistrar`, `SsfPoller`, `SsfReceiverMetrics`,
+`SsfTransmitterTokenProvider`, `SsfClientAssertionProvider`, `SsfStreamClient`, `SsfStreamRegistrar`, `SsfPoller`, `SsfReceiverMetrics`,
 `SsfHttpClient`, `SsfPushHandler`.
 
 ## Not included (yet)
