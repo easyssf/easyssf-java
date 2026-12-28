@@ -76,8 +76,8 @@ public class SsfSessionTerminationEventHandler implements SsfEventHandler {
     @Override
     public void handle(SsfEventContext eventContext) {
         for (String eventType : this.sessionEventTypes) {
-            // an event type of both lists ends the sessions of the user, which the
-            // session it names is one of: once, below
+            // an event type of both lists ends the session it names and the sessions
+            // of the user, both below
             if (!this.userEventTypes.contains(eventType) && eventContext.hasEvent(eventType)) {
                 terminate(eventContext, eventType, eventContext.subjectFor(eventType));
             }
@@ -85,10 +85,15 @@ public class SsfSessionTerminationEventHandler implements SsfEventHandler {
         for (String eventType : this.userEventTypes) {
             if (eventContext.hasEvent(eventType)) {
                 SsfSubject subject = eventContext.subjectFor(eventType);
-                // an event that names a session and no user: the session is what there
-                // is to end, and ending nothing would leave a revoked session open
-                boolean sessionOnly = subject.session() != null && !subject.hasUser();
-                terminate(eventContext, eventType, sessionOnly ? subject : subject.withoutSession());
+                // the session the event names first, by itself: it is ended whether or
+                // not the receiver finds the user of the event in it, and it is all
+                // there is to end for an event that names no user
+                if (subject.session() != null) {
+                    terminate(eventContext, eventType, subject);
+                }
+                if (subject.hasUser() || subject.session() == null) {
+                    terminate(eventContext, eventType, subject.withoutSession());
+                }
             }
         }
         for (String eventType : this.reauthenticationEventTypes) {

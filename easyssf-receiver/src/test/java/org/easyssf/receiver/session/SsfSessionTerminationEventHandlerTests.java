@@ -155,11 +155,22 @@ class SsfSessionTerminationEventHandlerTests {
 
     @Test
     void userEventTerminatesAllSessionsOfTheUser() {
-        this.handler.handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE,
-                complex(issSub("https://idp.example", "alice"), opaque("session-1"))));
+        this.handler.handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, issSub("https://idp.example", "alice")));
         assertThat(this.terminated).hasSize(1);
         assertThat(this.terminated.get(0).sessionId()).isNull();
         assertThat(this.terminated.get(0).subject()).isEqualTo("alice");
+    }
+
+    @Test
+    void userEventThatNamesASessionTerminatesThatSessionAndAllSessionsOfTheUser() {
+        // the session by itself: a receiver that does not find the user of the event
+        // in it would otherwise leave open the one session the transmitter names
+        this.handler.handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE,
+                complex(issSub("https://idp.example", "alice"), opaque("session-1"))));
+        assertThat(this.terminated).hasSize(2);
+        assertThat(this.terminated.get(0).sessionId()).isEqualTo("session-1");
+        assertThat(this.terminated.get(1).sessionId()).isNull();
+        assertThat(this.terminated.get(1).subject()).isEqualTo("alice");
     }
 
     @Test
@@ -174,7 +185,7 @@ class SsfSessionTerminationEventHandlerTests {
     }
 
     @Test
-    void eventTypeOfBothListsTerminatesOnce() {
+    void eventTypeOfBothListsTerminatesTheSessionAndTheSessionsOfTheUserOnceEach() {
         List<SsfSubject> ended = new ArrayList<>();
         SsfSessionTerminationEventHandler both = new SsfSessionTerminationEventHandler((subject) -> {
             ended.add(subject);
@@ -184,13 +195,15 @@ class SsfSessionTerminationEventHandlerTests {
         both.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED, complex(Map.of("session", opaque("session-1")))));
         assertThat(ended).hasSize(1);
         assertThat(ended.get(0).sessionId()).isEqualTo("session-1");
-        // and all sessions of the user, which the one it names is one of
+        // the session and all sessions of the user, as until 0.9.0: the session also
+        // where the receiver does not find the user of the event in it
         ended.clear();
         both.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED,
                 complex(issSub("https://idp.example", "alice"), opaque("session-1"))));
-        assertThat(ended).hasSize(1);
-        assertThat(ended.get(0).sessionId()).isNull();
-        assertThat(ended.get(0).subject()).isEqualTo("alice");
+        assertThat(ended).hasSize(2);
+        assertThat(ended.get(0).sessionId()).isEqualTo("session-1");
+        assertThat(ended.get(1).sessionId()).isNull();
+        assertThat(ended.get(1).subject()).isEqualTo("alice");
     }
 
     @Test
