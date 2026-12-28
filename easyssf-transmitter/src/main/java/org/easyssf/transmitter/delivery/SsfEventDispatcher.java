@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
 
@@ -100,6 +101,14 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final SsfEventMapper eventMapper;
 
+    /** how long a publisher waits for a change of the streams that is under way */
+    private static final Duration STREAM_LOCK_WAIT = Duration.ofSeconds(10);
+
+    private static final Duration STREAM_LOCK_LEASE = Duration.ofSeconds(30);
+
+    /** the lock the stream service changes the streams under */
+    private final SsfTransmitterLock streamLock;
+
     /**
      * For a subclass:
      * {@code new MyDispatcher(SsfEventDispatcher.builder(issuer, signer)...)}.
@@ -119,6 +128,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         this.metrics = builder.metrics;
         this.subjectMapper = builder.subjectMapper;
         this.eventMapper = builder.eventMapper;
+        this.streamLock = (builder.lock != null) ? builder.lock : SsfTransmitterLock.local();
         this.ownsDelivery = builder.delivery == null;
         this.delivery = (builder.delivery != null) ? builder.delivery : builder.outboxDelivery();
     }
@@ -359,15 +369,55 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      * wait for good. So the stream is read once more after its SET is queued, and the
      * delivery is told if it is another than it was. A change that comes after this look
      * finds the SET itself.
+     *
+     * <p>
+     * The delivery is told under the lock the streams are changed under, and of the
+     * stream as it is then. What it does is for all that waits for the stream: told of a
+     * stream that was disabled when it was read and is enabled again by now, it would
+     * drop what was published since.
      */
     private void settle(SsfEventStream queuedFor) {
-        Optional<SsfEventStream> current = this.streamStore.find(this.issuer, queuedFor.streamId());
-        if (current.isEmpty()) {
-            this.delivery.streamDeleted(queuedFor);
+        if (!changedSince(queuedFor, this.streamStore.find(this.issuer, queuedFor.streamId()))) {
+            return;
         }
-        else if (!current.get().status().status().equals(queuedFor.status().status())
-                || current.get().isPush() != queuedFor.isPush()) {
-            this.delivery.streamChanged(current.get());
+        String name = SsfTransmitterLock.streamsOf(this.issuer);
+        String holder = UUID.randomUUID().toString();
+        long deadline = System.nanoTime() + STREAM_LOCK_WAIT.toNanos();
+        while (!this.streamLock.tryAcquire(name, holder, STREAM_LOCK_LEASE)) {
+            if (System.nanoTime() >= deadline || !pause()) {
+                // the SET stays as it was queued; the next change of the stream finds it
+                logger.warn("The stream " + queuedFor.streamId() + " was changed while a SET was queued for it, and "
+                        + "the streams are locked for too long to see what became of it");
+                return;
+            }
+        }
+        try {
+            Optional<SsfEventStream> current = this.streamStore.find(this.issuer, queuedFor.streamId());
+            if (current.isEmpty()) {
+                this.delivery.streamDeleted(queuedFor);
+            }
+            else if (changedSince(queuedFor, current)) {
+                this.delivery.streamChanged(current.get());
+            }
+        }
+        finally {
+            this.streamLock.release(name, holder);
+        }
+    }
+
+    private static boolean changedSince(SsfEventStream queuedFor, Optional<SsfEventStream> current) {
+        return current.isEmpty() || !current.get().status().status().equals(queuedFor.status().status())
+                || current.get().isPush() != queuedFor.isPush();
+    }
+
+    private static boolean pause() {
+        try {
+            Thread.sleep(20);
+            return true;
+        }
+        catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -621,7 +671,9 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         /**
          * @param lock keeps the nodes that drain one outbox from claiming at the same
-         * instant; needed as soon as the outbox is a database several nodes share
+         * instant; needed as soon as the outbox is a database several nodes share. It has
+         * to be the lock of the stream service too: the dispatcher takes it to see what
+         * became of a stream that was changed while a SET was queued for it
          */
         public Builder lock(SsfTransmitterLock lock) {
             SsfAssert.notNull(lock, "lock must not be null");

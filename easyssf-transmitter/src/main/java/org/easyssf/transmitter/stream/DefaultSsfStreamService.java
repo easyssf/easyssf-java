@@ -334,7 +334,7 @@ public class DefaultSsfStreamService
      * @return who holds the shared lock, to give it back with
      */
     private String lockStreams() {
-        String name = "easyssf-streams:" + this.settings.issuer();
+        String name = SsfTransmitterLock.streamsOf(this.settings.issuer());
         String holder = UUID.randomUUID().toString();
         long deadline = System.nanoTime() + LOCK_WAIT.toNanos();
         while (!this.lock.tryAcquire(name, holder, LOCK_LEASE)) {
@@ -357,7 +357,7 @@ public class DefaultSsfStreamService
 
     private void unlockStreams(String holder) {
         this.streamChangeLock.unlock();
-        this.lock.release("easyssf-streams:" + this.settings.issuer(), holder);
+        this.lock.release(SsfTransmitterLock.streamsOf(this.settings.issuer()), holder);
     }
 
     private void deleteLocked(String receiver, String streamId) {

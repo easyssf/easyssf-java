@@ -38,6 +38,14 @@ public interface SsfTransmitterLock {
     void release(String name, String holder);
 
     /**
+     * @param issuer the issuer of a transmitter
+     * @return the name of the lock the streams of that transmitter are changed under
+     */
+    static String streamsOf(String issuer) {
+        return "easyssf-streams:" + issuer;
+    }
+
+    /**
      * @return a lock within one process, which is all a transmitter that keeps its state
      * in memory needs
      */

@@ -607,6 +607,78 @@ class SsfTransmitterEndpointsTests {
         assertThat(poll(stream, Map.of())).hasSize(1);
     }
 
+    /**
+     * A stream is disabled while a SET is queued for it, which the publisher sees when it
+     * reads the stream again. Before it has told the delivery, the stream is enabled and
+     * gets another event: the publisher tells the delivery while the streams are locked,
+     * so that what it drops for the disabled stream is not the event of the enabled one.
+     */
+    @Test
+    void publisherThatFindsItsStreamDisabledDoesNotDropWhatIsPublishedOnceItIsEnabledAgain() throws Exception {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        AtomicReference<Runnable> beforeDropped = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+
+            @Override
+            public int discardQueued(SsfOutboxOwner owner, Collection<String> exceptTypes) {
+                Runnable meanwhile = beforeDropped.getAndSet(null);
+                if (meanwhile != null) {
+                    meanwhile.run();
+                }
+                return super.discardQueued(owner, exceptTypes);
+            }
+        };
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        try {
+            AtomicReference<Future<?>> enabledAndPublished = new AtomicReference<>();
+            beforeQueued.set(() -> {
+                this.transmitter.streamManagementService()
+                    .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+                // from here on it is the publisher that drops
+                beforeDropped.set(() -> {
+                    enabledAndPublished.set(other.submit(() -> {
+                        this.transmitter.streamManagementService()
+                            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+                        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+                    }));
+                    try {
+                        // it gets its turn when the publisher is done; if it got it now,
+                        // what it publishes would be dropped right after
+                        enabledAndPublished.get().get(500, TimeUnit.MILLISECONDS);
+                    }
+                    catch (TimeoutException ex) {
+                        // as it should be: it waits
+                    }
+                    catch (Exception ex) {
+                        throw new IllegalStateException(ex);
+                    }
+                });
+            });
+            this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            enabledAndPublished.get().get(30, TimeUnit.SECONDS);
+        }
+        finally {
+            other.shutdownNow();
+        }
+        assertThat(poll(stream, Map.of())).hasSize(1);
+    }
+
     @Test
     void disabledStreamDropsItsEvents() {
         SsfStreamConfiguration stream = createPollStream();
