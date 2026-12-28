@@ -3,7 +3,9 @@ package org.easyssf.receiver.stream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -189,8 +191,8 @@ public class SsfStreamRegistrar {
      * {@link #forManagedStream(SsfStreamClient, SsfReceiverStream, SsfStreamRequest)};
      * kept for code written for 0.9.0 and removed in a release after 0.10.0. As it was
      * until 0.9.0, a stream is created with all members of the given configuration, also
-     * ones this library does not know, and an existing one is updated with the delivery,
-     * the events and the description only
+     * ones this library does not know, and an existing one is updated with the delivery
+     * as it is given, the events and the description only
      */
     @Deprecated(since = "0.10.0", forRemoval = true)
     public static SsfStreamRegistrar forManagedStream(SsfStreamClient streamClient, SsfReceiverStream receiverStream,
@@ -490,6 +492,24 @@ public class SsfStreamRegistrar {
                 : this.streamClient.createStream(this.desiredStream);
     }
 
+    /**
+     * As until 0.9.0: the delivery with all its members, also ones this library does not
+     * know, the events and the description.
+     */
+    @SuppressWarnings("removal")
+    private SsfStreamConfiguration update(String streamId) {
+        if (this.createdFrom == null) {
+            return this.streamClient.updateStream(streamId, this.desiredStream);
+        }
+        Map<String, Object> changes = new LinkedHashMap<>();
+        changes.put("delivery", this.createdFrom.claims().get("delivery"));
+        changes.put("events_requested", this.createdFrom.eventsRequested());
+        if (this.createdFrom.description() != null) {
+            changes.put("description", this.createdFrom.description());
+        }
+        return this.streamClient.updateStream(streamId, changes);
+    }
+
     private Registration lookUp() {
         if (this.desiredStream == null) {
             return new Registration(this.streamClient.getStream(this.streamId), "Using", false);
@@ -506,8 +526,7 @@ public class SsfStreamRegistrar {
             return new Registration(existing, "Using existing", false);
         }
         if (existing != null) {
-            return new Registration(this.streamClient.updateStream(existing.streamId(), this.desiredStream), "Updated",
-                    false);
+            return new Registration(update(existing.streamId()), "Updated", false);
         }
         try {
             return new Registration(create(), "Created", true);
@@ -524,8 +543,7 @@ public class SsfStreamRegistrar {
             if (ex.getStatusCode() != 409 || streams.size() != 1 || deleting.contains(streams.getFirst().streamId())) {
                 throw ex;
             }
-            return new Registration(this.streamClient.updateStream(streams.getFirst().streamId(), this.desiredStream),
-                    "Updated", false);
+            return new Registration(update(streams.getFirst().streamId()), "Updated", false);
         }
     }
 

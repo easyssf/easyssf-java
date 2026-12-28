@@ -19,6 +19,7 @@ import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
@@ -187,6 +188,21 @@ class SsfStreamManagementTests {
             .register();
         assertThat(this.receiverStream.getStreamId()).isEqualTo(registered.streamId());
         assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "high");
+
+        // and the delivery it updates an existing stream with: other events, and a
+        // member of the delivery this library does not know
+        Map<String, Object> delivery = new LinkedHashMap<>(SsfStreamDelivery.poll().claims());
+        delivery.put("https://vendor.example/batch", 10);
+        pollWithVendorMember.put("delivery", delivery);
+        pollWithVendorMember.put("events_requested", List.of(SsfEventTypes.CAEP_CREDENTIAL_CHANGE));
+        SsfStreamConfiguration again = SsfStreamRegistrar
+            .forManagedStream(this.streamClient, new SsfReceiverStream(),
+                    new SsfStreamConfiguration(pollWithVendorMember))
+            .register();
+        assertThat(again.streamId()).isEqualTo(registered.streamId());
+        assertThat(again.eventsRequested()).containsExactly(SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
+        assertThat(String.valueOf(transmitter.streams().getLast().get("delivery")))
+            .contains("https://vendor.example/batch");
     }
 
     @Test
