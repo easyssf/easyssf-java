@@ -250,6 +250,8 @@ public final class SsfTransmitterAutoConfiguration {
             case ISSUER -> new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
                     receiver.getIssuerUri(),
                     ex.getMessage() + ": set it, or the issuer-uri of the provider of its " + "client registration");
+            case JWK_SET_URI -> new InvalidConfigurationPropertyValueException(property + ".jwk-set-uri",
+                    receiver.getJwkSetUri(), ex.getMessage() + " (easyssf.transmitter.oauth2.insecure-urls)");
             case INTROSPECTION, INTROSPECTION_URI -> new InvalidConfigurationPropertyValueException(
                     property + ".introspection.uri", introspection.getUri(), ex.getMessage());
             case INTROSPECTION_CLIENT_ID ->

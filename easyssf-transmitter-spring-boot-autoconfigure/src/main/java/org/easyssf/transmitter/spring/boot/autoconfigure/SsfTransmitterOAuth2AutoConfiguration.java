@@ -95,8 +95,19 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
                         .build());
         });
         SsfTransmitterProperties.Oauth2 oauth2 = properties.getOauth2();
-        SsfOAuth2Settings settings = SsfOAuth2Settings.builder()
-            .manageScope(oauth2.getManageScope())
+        SsfOAuth2Settings.Builder builder = SsfOAuth2Settings.builder();
+        try {
+            builder.insecureUrlPatterns(oauth2.getInsecureUrls());
+        }
+        catch (IllegalArgumentException ex) {
+            throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.oauth2.insecure-urls",
+                    oauth2.getInsecureUrls(), ex.getMessage());
+        }
+        if (!oauth2.getInsecureUrls().isEmpty()) {
+            logger.warn("The SSF transmitter calls authorization servers without TLS at " + oauth2.getInsecureUrls()
+                    + " (easyssf.transmitter.oauth2.insecure-urls), which is for development only");
+        }
+        SsfOAuth2Settings settings = builder.manageScope(oauth2.getManageScope())
             .readScope(oauth2.getReadScope())
             .clientCredentialsOnly(oauth2.isClientCredentialsOnly())
             .audiences(oauth2.getAudiences())

@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.auth.oauth2;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +62,19 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
 
     private final Map<String, SsfAccessTokenVerifier> verifiersByIssuer = new ConcurrentHashMap<>();
 
+    /**
+     * For how long an issuer whose tokens could not be verified is not asked again, by
+     * default.
+     */
+    public static final Duration DEFAULT_FAILURE_PAUSE = Duration.ofSeconds(10);
+
+    /**
+     * when the tokens of an issuer could last not be verified, {@link System#nanoTime()}
+     */
+    private final Map<String, Long> failedAt = new ConcurrentHashMap<>();
+
+    private volatile long failurePauseNanos = DEFAULT_FAILURE_PAUSE.toNanos();
+
     private List<String> audiences = List.of();
 
     private List<String> clientIdClaims = DEFAULT_CLIENT_ID_CLAIMS;
@@ -115,6 +129,18 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         this.clientTokenClaims = Map.copyOf(clientTokenClaims);
     }
 
+    /**
+     * Sets for how long the tokens of an issuer are refused without asking, after its
+     * metadata or its keys could not be read; {@link #DEFAULT_FAILURE_PAUSE} by default,
+     * zero to ask every time. The issuer of a token is read before anything is verified,
+     * so without this pause everybody who sends a token that names an authorization
+     * server that is away has the transmitter call it, with every request.
+     */
+    public void setFailurePause(Duration failurePause) {
+        SsfAssert.isTrue(failurePause != null && !failurePause.isNegative(), "failurePause must not be negative");
+        this.failurePauseNanos = failurePause.toNanos();
+    }
+
     @Override
     protected AccessToken accessToken(String token, SsfAuthenticationRequest request) {
         String issuer = extractIssuer(token);
@@ -122,12 +148,19 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         if (issuer == null || this.receivers.keySet().stream().noneMatch((client) -> client.issuer().equals(issuer))) {
             return null;
         }
+        Long failed = this.failedAt.get(issuer);
+        if (failed != null && System.nanoTime() - failed < this.failurePauseNanos) {
+            return null;
+        }
         Map<String, Object> claims;
         try {
             claims = this.verifiersByIssuer.computeIfAbsent(issuer, this.verifiers).verify(token);
+            this.failedAt.remove(issuer);
         }
         catch (RuntimeException ex) {
-            // its metadata or its keys could not be read: nobody of it is let in
+            // its metadata or its keys could not be read: nobody of it is let in, and it
+            // is not asked again for a moment
+            this.failedAt.put(issuer, System.nanoTime());
             logger.warn("Could not verify an access token of " + issuer + ": " + ex.getMessage());
             return null;
         }

@@ -1,11 +1,14 @@
 package org.easyssf.transmitter.auth.oauth2;
 
 import java.text.ParseException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
@@ -219,6 +222,38 @@ class IssuerSsfReceiverAuthenticatorTests {
             .build());
         assertThat(result.isAuthenticated()).isFalse();
         assertThat(result.refused()).isTrue();
+    }
+
+    /**
+     * The issuer of a token is read before anything is verified. An authorization server
+     * whose metadata or keys cannot be read is not asked again with every token that
+     * names it, by whoever sends one.
+     */
+    @Test
+    void issuerThatCannotBeAskedIsNotAskedAgainForAMoment() throws Exception {
+        AtomicInteger asked = new AtomicInteger();
+        AtomicBoolean away = new AtomicBoolean(true);
+        IssuerSsfReceiverAuthenticator authenticator = new IssuerSsfReceiverAuthenticator(
+                Map.of(new Client(ACME, "ssf-client"), "acme"), (issuer) -> {
+                    asked.incrementAndGet();
+                    if (away.get()) {
+                        throw new IllegalStateException("The metadata of " + issuer + " could not be read");
+                    }
+                    return verifier(issuer);
+                });
+        String token = token(acmeKey, ACME, (claims) -> {
+        });
+        for (int requests = 0; requests < 5; requests++) {
+            assertThat(authenticator.authenticate(TRANSMITTER, "Bearer " + token).isAuthenticated()).isFalse();
+        }
+        assertThat(asked).hasValue(1);
+
+        // and once it is back, after the pause
+        away.set(false);
+        assertThat(authenticator.authenticate(TRANSMITTER, "Bearer " + token).isAuthenticated()).isFalse();
+        authenticator.setFailurePause(Duration.ZERO);
+        assertThat(authenticator.authenticate(TRANSMITTER, "Bearer " + token).isAuthenticated()).isTrue();
+        assertThat(asked).hasValue(2);
     }
 
     private void assertRefused(String token) {

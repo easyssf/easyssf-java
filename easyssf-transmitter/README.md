@@ -151,7 +151,8 @@ write it again; the Spring Boot starter uses all of it:
   `handles` on a thread that may.
 - `SsfTransmitterEndpoints.setMaxRequestSize` is the largest request body, 256 KiB by default; a
   larger one is answered with 413. The adapter reads one byte more than `getMaxRequestSize()` at
-  most and hands over what it has.
+  most and hands over what it has. An integration sets the limit of its configuration with
+  `setDefaultMaxRequestSize`, which leaves a limit an application set itself.
 - `NimbusSsfSetSigner.ofJwk(json)` and `ofJwkSet(json)` read the signing keys as a file or a secret
   holds them.
 - `SsfOutboxHealth` tells whether the outbox can be reached, for a health check, and keeps its
@@ -172,8 +173,12 @@ write it again; the Spring Boot starter uses all of it:
 - `SsfTransmitterCustomizer` and `SsfReceiverAuthenticatorContribution` (`auth`) are the two
   callbacks an application gives an integration: to change the transmitter before it is built, and
   to add a way to know receivers.
-- `JdbcSsfTransmitterSchema.missingTables` and `mismatch` in `easyssf-transmitter-jdbc` are what
-  an application checks that does not have its tables created on startup.
+- `JdbcSsfTransmitterSchema.prepare(jdbc, tablePrefix, createTables)` in `easyssf-transmitter-jdbc`
+  has the tables in place before the stores are used: created and migrated, or required to be there
+  and at the schema of this release. What it refuses names the script to apply; an integration adds
+  the name of its setting.
+- `SsfAccessTokenVerifierFactory.nimbus(httpClient)` is the factory of verifiers an integration
+  without JWT verification of its own hands to `SsfOAuth2Receivers.authenticators`.
 
 ## Receivers that are OAuth 2.0 clients
 

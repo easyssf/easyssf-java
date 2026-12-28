@@ -7,11 +7,9 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -46,24 +44,24 @@ public final class SsfOAuth2Receivers {
      * @param receivers the receivers of the configuration
      * @param settings what holds for all of them
      * @param registrations where receivers are registered
-     * @param verifiers gives what verifies the access tokens of an issuer that are JWTs,
-     * from the issuer and the URI of its JWK Set, which is {@code null} where none is
-     * set; asked when the first token of the issuer comes
+     * @param verifiers makes what verifies the access tokens of an issuer that are JWTs;
+     * {@link SsfAccessTokenVerifierFactory#nimbus(SsfHttpClient)} for an integration that
+     * has no JWT verification of its own
      * @param httpClient calls the introspection endpoints
      * @param dpopProofVerifier verifies DPoP proofs, {@code null} to refuse tokens that
      * are bound to a key
      * @return the authenticators, empty if no receiver is such a client
      * @throws SsfReceiverSettingsException if the issuer of a receiver is not known, two
-     * receivers are the same client of an authorization server, a receiver is
-     * introspected that is no client of another authorization server, an introspection
+     * receivers are the same client of an authorization server, a JWK Set URI is not
+     * https or two receivers of an authorization server name different ones, a receiver
+     * is introspected that is no client of another authorization server, an introspection
      * endpoint is not https, its client or secret is missing or too short, two receivers
      * of an authorization server name different ones, or more than one authorization
      * server is to be asked
      */
     public static List<SsfReceiverAuthenticator> authenticators(Collection<SsfReceiverSettings> receivers,
             SsfOAuth2Settings settings, SsfReceiverRegistrationStore registrations,
-            BiFunction<String, String, SsfAccessTokenVerifier> verifiers, SsfHttpClient httpClient,
-            SsfDpopProofVerifier dpopProofVerifier) {
+            SsfAccessTokenVerifierFactory verifiers, SsfHttpClient httpClient, SsfDpopProofVerifier dpopProofVerifier) {
         SsfAssert.notNull(receivers, "receivers must not be null");
         SsfAssert.notNull(settings, "settings must not be null");
         SsfAssert.notNull(registrations, "registrations must not be null");
@@ -91,9 +89,24 @@ public final class SsfOAuth2Receivers {
                 throw new SsfReceiverSettingsException(receiver.name(), Setting.CLIENT_ID,
                         "Another receiver is the client " + clientId + " of " + issuer + " already");
             }
-            receiver.jwkSetUri().ifPresent((jwkSetUri) -> jwkSetUris.put(issuer, jwkSetUri));
+            if (receiver.jwkSetUri().isPresent()) {
+                String jwkSetUri = receiver.jwkSetUri().get();
+                // checked now and not with the first token, as an introspection endpoint
+                // is
+                if (!isAllowed(settings, jwkSetUri)) {
+                    throw new SsfReceiverSettingsException(receiver.name(), Setting.JWK_SET_URI,
+                            "The JWK Set URI has to be an https URL, or an http one of this machine or one that is "
+                                    + "allowed for development");
+                }
+                String other = jwkSetUris.putIfAbsent(issuer, jwkSetUri);
+                // one authorization server has its keys in one place
+                if (other != null && !other.equals(jwkSetUri)) {
+                    throw new SsfReceiverSettingsException(receiver.name(), Setting.JWK_SET_URI, "Another receiver of "
+                            + issuer + " names another JWK Set URI for it: say it at one " + "of them");
+                }
+            }
             if (receiver.introspection().isPresent()) {
-                Introspection introspection = checked(receiver, issuer);
+                Introspection introspection = checked(receiver, issuer, settings);
                 Introspection other = introspections.putIfAbsent(issuer, introspection);
                 // one authorization server is asked in one way
                 if (other != null && !other.equals(introspection)) {
@@ -126,7 +139,7 @@ public final class SsfOAuth2Receivers {
         });
         if (!verified.isEmpty()) {
             IssuerSsfReceiverAuthenticator authenticator = new IssuerSsfReceiverAuthenticator(verified,
-                    (issuer) -> verifiers.apply(issuer, jwkSetUris.get(issuer)));
+                    (issuer) -> verifiers.create(issuer, jwkSetUris.get(issuer)));
             configure(authenticator, settings, registrations, dpopProofVerifier);
             authenticator.setAudiences(settings.audiences());
             authenticator.setClientIdClaims(settings.clientIdClaims());
@@ -171,23 +184,28 @@ public final class SsfOAuth2Receivers {
     }
 
     /**
+     * @return whether the text is a URL the transmitter calls an authorization server at
+     */
+    private static boolean isAllowed(SsfOAuth2Settings settings, String url) {
+        try {
+            return url != null && settings.allowsUrl(URI.create(url));
+        }
+        catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    /**
      * RFC 7662, section 2.1: the endpoint is called by a client that authenticates, and
      * with TLS, as the token and the secret go there.
      * @return the introspection with what it leaves to its defaults
      */
-    private static Introspection checked(SsfReceiverSettings receiver, String issuer) {
+    private static Introspection checked(SsfReceiverSettings receiver, String issuer, SsfOAuth2Settings settings) {
         Introspection introspection = receiver.introspection().orElseThrow();
-        URI uri;
-        try {
-            uri = (introspection.uri() != null) ? URI.create(introspection.uri()) : null;
-        }
-        catch (IllegalArgumentException ex) {
-            uri = null;
-        }
-        if (uri == null || uri.getHost() == null || !("https".equalsIgnoreCase(uri.getScheme())
-                || ("http".equalsIgnoreCase(uri.getScheme()) && SsfUris.isLoopback(uri)))) {
+        if (!isAllowed(settings, introspection.uri())) {
             throw new SsfReceiverSettingsException(receiver.name(), Setting.INTROSPECTION_URI,
-                    "The introspection endpoint has to be an https URL, or an http one of this machine");
+                    "The introspection endpoint has to be an https URL, or an http one of this machine or one "
+                            + "that is allowed for development");
         }
         if (introspection.clientId() == null || introspection.clientId().isBlank()) {
             throw new SsfReceiverSettingsException(receiver.name(), Setting.INTROSPECTION_CLIENT_ID,

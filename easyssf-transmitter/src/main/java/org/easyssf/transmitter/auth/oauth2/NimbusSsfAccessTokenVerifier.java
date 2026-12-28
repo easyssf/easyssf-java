@@ -16,7 +16,6 @@ import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.core.support.SsfUris;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
@@ -58,10 +57,24 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
      * @param httpClient reads the keys
      */
     public NimbusSsfAccessTokenVerifier(String issuer, URI jwkSetUri, SsfHttpClient httpClient) {
+        this(issuer, jwkSetUri, httpClient, SsfOAuth2Settings.DEFAULTS);
+    }
+
+    /**
+     * @param issuer the issuer of the authorization server, the {@code iss} of its tokens
+     * @param jwkSetUri where its keys are
+     * @param httpClient reads the keys
+     * @param settings say which {@code http} URLs the keys may be read from,
+     * {@link SsfOAuth2Settings#allowsUrl(URI)}
+     */
+    public NimbusSsfAccessTokenVerifier(String issuer, URI jwkSetUri, SsfHttpClient httpClient,
+            SsfOAuth2Settings settings) {
         SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.notNull(jwkSetUri, "jwkSetUri must not be null");
         SsfAssert.notNull(httpClient, "httpClient must not be null");
-        SsfAssert.isTrue(isSecure(jwkSetUri), "jwkSetUri must be an https URL, or an http URL of a loopback address");
+        SsfAssert.notNull(settings, "settings must not be null");
+        SsfAssert.isTrue(settings.allowsUrl(jwkSetUri), "jwkSetUri must be an https URL, or an http URL of a "
+                + "loopback address or one that is allowed for development");
         URL keys;
         try {
             keys = jwkSetUri.toURL();
@@ -89,6 +102,36 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
     }
 
     /**
+     * A verifier with the keys at a JWK Set URI, or with the ones the metadata of the
+     * issuer names where there is none.
+     * @param issuer the issuer of the authorization server
+     * @param jwkSetUri where its keys are, {@code null} or blank to find them through its
+     * metadata, see {@link #ofIssuer(String, SsfHttpClient)}
+     * @param httpClient reads the metadata and the keys
+     * @throws IllegalArgumentException if the JWK Set URI is no URL the keys may be read
+     * from
+     * @throws IllegalStateException if the metadata is needed and cannot be read
+     */
+    public static NimbusSsfAccessTokenVerifier of(String issuer, String jwkSetUri, SsfHttpClient httpClient) {
+        return of(issuer, jwkSetUri, httpClient, SsfOAuth2Settings.DEFAULTS);
+    }
+
+    /**
+     * A verifier with the keys at a JWK Set URI, or with the ones the metadata of the
+     * issuer names where there is none.
+     * @param settings say which {@code http} URLs the metadata and the keys may be read
+     * from, {@link SsfOAuth2Settings#allowsUrl(URI)}
+     * @see #of(String, String, SsfHttpClient)
+     */
+    public static NimbusSsfAccessTokenVerifier of(String issuer, String jwkSetUri, SsfHttpClient httpClient,
+            SsfOAuth2Settings settings) {
+        if (jwkSetUri == null || jwkSetUri.isBlank()) {
+            return ofIssuer(issuer, httpClient, settings);
+        }
+        return new NimbusSsfAccessTokenVerifier(issuer, URI.create(jwkSetUri), httpClient, settings);
+    }
+
+    /**
      * A verifier with the keys the metadata of the issuer names ({@code jwks_uri}):
      * OpenID Connect Discovery 1.0, section 4, or RFC 8414, section 3.
      * @param issuer the issuer of the authorization server
@@ -97,10 +140,22 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
      * (RFC 8414, section 3.3) or names no keys
      */
     public static NimbusSsfAccessTokenVerifier ofIssuer(String issuer, SsfHttpClient httpClient) {
+        return ofIssuer(issuer, httpClient, SsfOAuth2Settings.DEFAULTS);
+    }
+
+    /**
+     * A verifier with the keys the metadata of the issuer names.
+     * @param settings say which {@code http} URLs the metadata and the keys may be read
+     * from, {@link SsfOAuth2Settings#allowsUrl(URI)}
+     * @see #ofIssuer(String, SsfHttpClient)
+     */
+    public static NimbusSsfAccessTokenVerifier ofIssuer(String issuer, SsfHttpClient httpClient,
+            SsfOAuth2Settings settings) {
         SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.notNull(httpClient, "httpClient must not be null");
-        SsfAssert.isTrue(isSecure(URI.create(issuer)),
-                "issuer must be an https URL, or an http URL of a loopback address");
+        SsfAssert.notNull(settings, "settings must not be null");
+        SsfAssert.isTrue(settings.allowsUrl(URI.create(issuer)), "issuer must be an https URL, or an http URL of "
+                + "a loopback address or one that is allowed for development");
         List<String> failures = new ArrayList<>();
         for (URI location : metadataLocations(issuer)) {
             try {
@@ -118,7 +173,7 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
                     throw new IllegalStateException("The metadata at " + location + " names no jwks_uri");
                 }
                 try {
-                    return new NimbusSsfAccessTokenVerifier(issuer, URI.create(jwksUri), httpClient);
+                    return new NimbusSsfAccessTokenVerifier(issuer, URI.create(jwksUri), httpClient, settings);
                 }
                 catch (IllegalArgumentException ex) {
                     throw new IllegalStateException(
@@ -163,11 +218,6 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
         catch (URISyntaxException ex) {
             throw new IOException(ex);
         }
-    }
-
-    private static boolean isSecure(URI uri) {
-        return "https".equalsIgnoreCase(uri.getScheme())
-                || ("http".equalsIgnoreCase(uri.getScheme()) && SsfUris.isLoopback(uri));
     }
 
     private static List<URI> metadataLocations(String issuer) {

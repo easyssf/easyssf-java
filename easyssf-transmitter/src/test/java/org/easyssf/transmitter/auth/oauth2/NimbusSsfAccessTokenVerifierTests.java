@@ -131,6 +131,19 @@ class NimbusSsfAccessTokenVerifierTests {
                 URI.create("http://login.acme.example/keys"), this.httpClient));
         assertThatIllegalArgumentException()
             .isThrownBy(() -> NimbusSsfAccessTokenVerifier.ofIssuer("http://login.acme.example", this.httpClient));
+        // and from where it is allowed for development
+        SsfOAuth2Settings development = SsfOAuth2Settings.builder()
+            .insecureUrlPatterns(List.of("http://keycloak:8080/*"))
+            .build();
+        assertThat(new NimbusSsfAccessTokenVerifier("http://keycloak:8080/realms/main",
+                URI.create("http://keycloak:8080/realms/main/keys"), this.httpClient, development))
+            .isNotNull();
+        assertThatIllegalArgumentException().isThrownBy(() -> new NimbusSsfAccessTokenVerifier(ISSUER,
+                URI.create("http://login.acme.example/keys"), this.httpClient, development));
+        assertThatIllegalStateException()
+            .isThrownBy(() -> SsfAccessTokenVerifierFactory.nimbus(this.httpClient, development)
+                .create("http://keycloak:8080/realms/main", null))
+            .withMessageContaining("could not be read");
         assertThat(new NimbusSsfAccessTokenVerifier("http://localhost:8080/realms/main",
                 URI.create("http://localhost:8080/realms/main/keys"), this.httpClient))
             .isNotNull();
@@ -184,6 +197,14 @@ class NimbusSsfAccessTokenVerifierTests {
         String token = token(key, (claims) -> {
         });
         assertThat(NimbusSsfAccessTokenVerifier.ofIssuer(ISSUER, this.httpClient).verify(token)).isNotNull();
+        // what an integration asks for, with a JWK Set URI or without
+        SsfAccessTokenVerifierFactory factory = SsfAccessTokenVerifierFactory.nimbus(this.httpClient);
+        assertThat(factory.create(ISSUER, null).verify(token)).isNotNull();
+        assertThat(factory.create(ISSUER, " ").verify(token)).isNotNull();
+        this.answers.remove(oidc);
+        assertThat(factory.create(ISSUER, JWKS.toString()).verify(token)).isNotNull();
+        this.answers.put(oidc,
+                json(JSONObjectUtils.toJSONString(Map.of("issuer", ISSUER, "jwks_uri", JWKS.toString()))));
         // and RFC 8414, section 3, where there is no such document
         this.answers.put(oauth, this.answers.remove(oidc));
         assertThat(NimbusSsfAccessTokenVerifier.ofIssuer(ISSUER, this.httpClient).verify(token)).isNotNull();

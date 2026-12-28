@@ -35,7 +35,10 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
     }
 
     /**
-     * The settings of a receiver that can be wrong.
+     * The settings of a receiver that can be wrong. An integration maps each onto the
+     * name the setting has in its configuration, with a {@code switch} that names them
+     * all: a value that is added here does not compile there until it has a name, which
+     * is wanted, and makes a new value a change every integration has to follow.
      */
     public enum Setting {
 
@@ -53,6 +56,9 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
 
         /** the issuer of the authorization server whose client it is */
         ISSUER,
+
+        /** where the keys of that authorization server are */
+        JWK_SET_URI,
 
         /** that its access tokens are introspected at all */
         INTROSPECTION,

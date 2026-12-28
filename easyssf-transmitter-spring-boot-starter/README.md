@@ -149,6 +149,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.oauth2.client-id-claims` | `client_id`, `azp` | The claims the client of such a token is read from, the first that is there. |
 | `easyssf.transmitter.oauth2.client-token-claims` | `sub` is `{client_id}` | How such a token shows that the client got it for itself: the value one of these claims has to have, with `{client_id}` for the client and `{client_id:lowercase}` for it in lower case. What is set takes the place of the default. |
 | `easyssf.transmitter.oauth2.introspection-cache-duration` | `0` | How long the answer of an introspection endpoint for an active token is kept, at most until the token expires; `0` asks with every request. A revoked token is accepted for that long at most. |
+| `easyssf.transmitter.oauth2.insecure-urls` | none | Patterns of the `http` URLs of authorization servers the transmitter calls without TLS: for their metadata, their keys (`jwk-set-uri`) and their introspection endpoint. Without them it calls https only, and http on this machine. For development: `http://keycloak:8080/*`, or `http://*` for any. |
 | `easyssf.transmitter.event-aliases.<alias>` | | Aliases for event type URIs of the application, usable wherever an event type is named. |
 
 Without `signing.jwk-location` the key is generated for the run and a warning is logged: every
@@ -526,6 +527,22 @@ easyssf:
 A pattern is an `http` URL the push endpoint has to be, such a URL with `*` at its end that it has
 to begin with, or `http://*` for all of them; scheme, host and port are always the ones of the
 pattern. What a single receiver may name of these is `receivers.<name>.push-endpoint-urls`.
+
+The same holds for the authorization servers of receivers: their metadata, their keys
+(`jwk-set-uri`) and their introspection endpoint are read over https, or over http on this machine.
+An authorization server that is reached without TLS in development, at the name of a container for
+instance, has to be named, in patterns of the same form, and a warning is logged at startup:
+
+```yaml
+easyssf:
+  transmitter:
+    oauth2:
+      insecure-urls:
+        - http://keycloak:8080/*
+```
+
+What is read over http can be changed by whoever is on the way, and with the keys of an
+authorization server so can every access token: not for production.
 
 ## Beans
 

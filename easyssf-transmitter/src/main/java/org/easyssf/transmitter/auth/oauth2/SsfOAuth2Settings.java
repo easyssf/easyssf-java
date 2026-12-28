@@ -1,10 +1,14 @@
 package org.easyssf.transmitter.auth.oauth2;
 
+import java.net.URI;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
+import org.easyssf.transmitter.settings.SsfPushEndpointPatterns;
 
 /**
  * What holds for all receivers of a transmitter that call with an access token of an
@@ -32,6 +36,8 @@ public final class SsfOAuth2Settings {
 
     private final Duration introspectionCacheDuration;
 
+    private final List<String> insecureUrlPatterns;
+
     private SsfOAuth2Settings(Builder builder) {
         this.manageScope = builder.manageScope;
         this.readScope = builder.readScope;
@@ -40,6 +46,7 @@ public final class SsfOAuth2Settings {
         this.clientIdClaims = builder.clientIdClaims;
         this.clientTokenClaims = builder.clientTokenClaims;
         this.introspectionCacheDuration = builder.introspectionCacheDuration;
+        this.insecureUrlPatterns = builder.insecureUrlPatterns;
     }
 
     public static Builder builder() {
@@ -100,6 +107,34 @@ public final class SsfOAuth2Settings {
     }
 
     /**
+     * @return the patterns of the {@code http} URLs of authorization servers the
+     * transmitter calls without TLS; none by default
+     */
+    public List<String> insecureUrlPatterns() {
+        return this.insecureUrlPatterns;
+    }
+
+    /**
+     * Whether the transmitter calls an authorization server at a URL: for its metadata,
+     * its keys or its introspection endpoint. Access tokens, the secret of a client and
+     * the keys tokens are trusted by go there or come from there (RFC 7662, section 4;
+     * RFC 8414, section 6.1), so it has to be an {@code https} URL. An {@code http} URL
+     * is called if it is one of a loopback address, or fits one of the
+     * {@link #insecureUrlPatterns()}, which is for development.
+     * @param url the URL, may be {@code null}
+     */
+    public boolean allowsUrl(URI url) {
+        if (url == null || url.getHost() == null) {
+            return false;
+        }
+        if ("https".equalsIgnoreCase(url.getScheme())) {
+            return true;
+        }
+        return "http".equalsIgnoreCase(url.getScheme())
+                && (SsfUris.isLoopback(url) || SsfPushEndpointPatterns.matches(this.insecureUrlPatterns, url));
+    }
+
+    /**
      * Sets on an authenticator what is the same for every source of access tokens.
      */
     public void applyTo(AccessTokenSsfReceiverAuthenticator authenticator) {
@@ -127,6 +162,8 @@ public final class SsfOAuth2Settings {
         private Map<String, String> clientTokenClaims = IssuerSsfReceiverAuthenticator.DEFAULT_CLIENT_TOKEN_CLAIMS;
 
         private Duration introspectionCacheDuration = Duration.ZERO;
+
+        private List<String> insecureUrlPatterns = List.of();
 
         private Builder() {
         }
@@ -201,6 +238,25 @@ public final class SsfOAuth2Settings {
             SsfAssert.isTrue(introspectionCacheDuration != null && !introspectionCacheDuration.isNegative(),
                     "introspectionCacheDuration must not be negative");
             this.introspectionCacheDuration = introspectionCacheDuration;
+            return this;
+        }
+
+        /**
+         * @param insecureUrlPatterns patterns of the {@code http} URLs of authorization
+         * servers the transmitter calls without TLS, for their metadata, their keys and
+         * their introspection endpoint; in the form of the patterns for push endpoints,
+         * {@code http://keycloak:8080/*} or {@code http://*} for any. For development:
+         * what is read over http can be changed by whoever is on the way, and with the
+         * keys of an authorization server so can every token
+         */
+        public Builder insecureUrlPatterns(Collection<String> insecureUrlPatterns) {
+            SsfAssert.notNull(insecureUrlPatterns, "insecureUrlPatterns must not be null");
+            SsfPushEndpointPatterns.validate(insecureUrlPatterns);
+            for (String pattern : insecureUrlPatterns) {
+                SsfAssert.isTrue("http".equals(SsfPushEndpointPatterns.schemeOf(pattern)),
+                        "A pattern for insecure URLs is one for http URLs: " + pattern);
+            }
+            this.insecureUrlPatterns = List.copyOf(insecureUrlPatterns);
             return this;
         }
 

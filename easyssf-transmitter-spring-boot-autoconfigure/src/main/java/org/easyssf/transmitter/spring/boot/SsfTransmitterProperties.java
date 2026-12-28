@@ -873,6 +873,14 @@ public class SsfTransmitterProperties {
         private Duration introspectionCacheDuration = Duration.ZERO;
 
         /**
+         * Patterns of the http URLs of authorization servers the transmitter calls
+         * without TLS, for their metadata, their keys (jwk-set-uri) and their
+         * introspection endpoint; without them only https and this machine. For
+         * development: 'http://keycloak:8080/*', or 'http://*' for any.
+         */
+        private List<String> insecureUrls = new ArrayList<>();
+
+        /**
          * How an access token of another authorization server shows that the client got
          * it for itself: the value one of these claims has to have, by the name of the
          * claim, with '{client_id}' for the client and '{client_id:lowercase}' for it in
@@ -935,6 +943,14 @@ public class SsfTransmitterProperties {
 
         public void setIntrospectionCacheDuration(Duration introspectionCacheDuration) {
             this.introspectionCacheDuration = introspectionCacheDuration;
+        }
+
+        public List<String> getInsecureUrls() {
+            return this.insecureUrls;
+        }
+
+        public void setInsecureUrls(List<String> insecureUrls) {
+            this.insecureUrls = insecureUrls;
         }
 
     }

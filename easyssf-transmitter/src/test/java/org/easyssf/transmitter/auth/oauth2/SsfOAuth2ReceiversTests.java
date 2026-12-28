@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * The receivers of a configuration that are clients of other authorization servers: what
@@ -62,7 +63,12 @@ class SsfOAuth2ReceiversTests {
     }
 
     private List<SsfReceiverAuthenticator> authenticators(SsfReceiverSettings... receivers) {
-        return SsfOAuth2Receivers.authenticators(List.of(receivers), SsfOAuth2Settings.DEFAULTS, this.registrations,
+        return authenticators(SsfOAuth2Settings.DEFAULTS, receivers);
+    }
+
+    private List<SsfReceiverAuthenticator> authenticators(SsfOAuth2Settings settings,
+            SsfReceiverSettings... receivers) {
+        return SsfOAuth2Receivers.authenticators(List.of(receivers), settings, this.registrations,
                 (issuer, jwkSetUri) -> {
                     this.verifiersAskedFor.add(issuer + " " + jwkSetUri);
                     return (token) -> Map.of("iss", issuer, "aud", TRANSMITTER, "client_id", "ssf-client", "sub",
@@ -89,6 +95,56 @@ class SsfOAuth2ReceiversTests {
     @Test
     void sameClientOfAnAuthorizationServerTwiceIsRefused() {
         assertRefused("second", Setting.CLIENT_ID, client("first", ACME).build(), client("second", ACME).build());
+    }
+
+    /**
+     * Checked when the authenticators are put together and not with the first token,
+     * where it would be a warning in the log and a 401 for the receiver.
+     */
+    @Test
+    void jwkSetUriThatIsNotSecureOrNamedTwiceIsRefused() {
+        assertRefused("acme", Setting.JWK_SET_URI,
+                client("acme", ACME).jwkSetUri("http://login.acme.example/keys").build());
+        assertRefused("acme", Setting.JWK_SET_URI, client("acme", ACME).jwkSetUri("not a url").build());
+        // one authorization server has its keys in one place
+        assertRefused("second", Setting.JWK_SET_URI, client("first", ACME).jwkSetUri(ACME + "/keys").build(),
+                client("second", ACME).clientId("other-client").jwkSetUri(ACME + "/other-keys").build());
+        assertThat(authenticators(client("first", ACME).jwkSetUri(ACME + "/keys").build(),
+                client("second", ACME).clientId("other-client").jwkSetUri(ACME + "/keys").build(),
+                client("third", ACME).clientId("third-client").build()))
+            .hasSize(1);
+    }
+
+    /**
+     * In development an authorization server is often reached without TLS, at a host name
+     * of a container network. That is allowed where it is said, for the URLs that are
+     * named and no others.
+     */
+    @Test
+    void urlWithoutTlsIsCalledWhereThatIsAllowed() {
+        SsfOAuth2Settings development = SsfOAuth2Settings.builder()
+            .insecureUrlPatterns(List.of("http://keycloak:8080/*"))
+            .build();
+        SsfReceiverSettings keys = client("acme", "http://keycloak:8080/realms/acme")
+            .jwkSetUri("http://keycloak:8080/realms/acme/keys")
+            .build();
+        SsfReceiverSettings asked = client("globex", "http://keycloak:8080/realms/globex")
+            .introspection(introspection("http://keycloak:8080/realms/globex/introspect"))
+            .build();
+        assertRefused("acme", Setting.JWK_SET_URI, keys);
+        assertRefused("globex", Setting.INTROSPECTION_URI, asked);
+        assertThat(authenticators(development, keys, asked)).hasSize(2);
+        // another host is not allowed with it
+        assertThatExceptionOfType(SsfReceiverSettingsException.class).isThrownBy(() -> authenticators(development,
+                client("acme", ACME).jwkSetUri("http://login.acme.example/keys").build()));
+
+        assertThat(development.allowsUrl(java.net.URI.create("https://login.acme.example/keys"))).isTrue();
+        assertThat(development.allowsUrl(java.net.URI.create("http://localhost:8080/keys"))).isTrue();
+        assertThat(development.allowsUrl(java.net.URI.create("ftp://keycloak:8080/keys"))).isFalse();
+        assertThat(development.allowsUrl(null)).isFalse();
+        // a pattern for https would allow nothing that is not allowed
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfOAuth2Settings.builder().insecureUrlPatterns(List.of("https://keycloak/*")));
     }
 
     @Test
