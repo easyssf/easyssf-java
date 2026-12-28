@@ -67,6 +67,28 @@ class SsfReceiverSettingsTests {
                 receiver("acme").accessToken("token").clientOfAnotherAuthorizationServer(true).build());
     }
 
+    /**
+     * An application that authenticates its receivers itself never asks for the
+     * authenticators of the ones with a token: what a receiver has to be like is checked
+     * where it is registered as well.
+     */
+    @Test
+    void receiverThatCannotBeIsNotRegisteredEither() {
+        SsfReceiverSettings none = SsfReceiverSettings
+            .builder(SsfReceiverRegistration.builder("acme").access(SsfReceiverAccess.NONE).build())
+            .accessToken("token")
+            .build();
+        assertThatExceptionOfType(SsfReceiverSettingsException.class)
+            .isThrownBy(() -> SsfReceiverSettings.register(this.store, this.transmitter, List.of(none)))
+            .satisfies((ex) -> assertThat(ex.setting()).isEqualTo(Setting.ACCESS));
+        SsfReceiverSettings both = receiver("globex").accessToken("token").clientId("globex-client").build();
+        assertThatExceptionOfType(SsfReceiverSettingsException.class)
+            .isThrownBy(() -> SsfReceiverSettings.register(this.store, this.transmitter, List.of(both)))
+            .satisfies((ex) -> assertThat(ex.setting()).isEqualTo(Setting.ACCESS_TOKEN));
+        assertThat(this.store.findByName(ISSUER, "acme")).isEmpty();
+        assertThat(this.store.findByName(ISSUER, "globex")).isEmpty();
+    }
+
     @Test
     void receiverOfAProfileTheTransmitterDoesNotSpeakIsRefused() {
         SsfReceiverSettings legacy = SsfReceiverSettings

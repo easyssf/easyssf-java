@@ -108,8 +108,9 @@ public final class SsfReceiverSettings {
      * Registers the receivers of a configuration for a transmitter.
      * @param store where receivers are registered
      * @param transmitter the settings of the transmitter they are receivers of
-     * @throws SsfReceiverSettingsException if a receiver speaks a profile the transmitter
-     * does not, or is the client another receiver of the transmitter is already
+     * @throws SsfReceiverSettingsException if a receiver has no access, has a token and
+     * is a client as well, speaks a profile the transmitter does not, or is the client
+     * another receiver of the transmitter is already
      */
     public static void register(SsfReceiverRegistrationStore store, SsfTransmitterSettings transmitter,
             Collection<SsfReceiverSettings> receivers) {
@@ -117,6 +118,7 @@ public final class SsfReceiverSettings {
         SsfAssert.notNull(transmitter, "transmitter must not be null");
         SsfAssert.notNull(receivers, "receivers must not be null");
         for (SsfReceiverSettings receiver : receivers) {
+            receiver.check();
             SsfReceiverRegistration registration = receiver.registration();
             if (!transmitter.profiles().contains(registration.profile())) {
                 throw new SsfReceiverSettingsException(receiver.name(), Setting.PROFILE,
@@ -136,36 +138,47 @@ public final class SsfReceiverSettings {
      * What knows the receivers of a configuration that call with a fixed access token,
      * one for each of them. The other receivers are clients of an authorization server
      * and known by what knows its access tokens.
-     * @param authorizationServer whether the application is an authorization server
-     * itself, with clients that can be receivers
-     * @throws SsfReceiverSettingsException if a receiver has no access, has neither a
-     * token nor an authorization server whose client it could be, or has both
+     * @param clientsAreKnown whether something knows a receiver by its client that is no
+     * client of another authorization server: the authorization server the application is
+     * itself, or an authenticator the application adds
+     * @throws SsfReceiverSettingsException if a receiver has no access, has a token and
+     * is a client as well, or has no token and nothing that knows it by its client
      */
     public static List<SsfReceiverAuthenticator> fixedTokenAuthenticators(Collection<SsfReceiverSettings> receivers,
-            boolean authorizationServer) {
+            boolean clientsAreKnown) {
         SsfAssert.notNull(receivers, "receivers must not be null");
         List<SsfReceiverAuthenticator> authenticators = new ArrayList<>();
         for (SsfReceiverSettings receiver : receivers) {
-            SsfReceiverAccess access = receiver.registration.access();
-            if (access == SsfReceiverAccess.NONE) {
-                throw new SsfReceiverSettingsException(receiver.name(), Setting.ACCESS,
-                        "The access of a receiver is 'read' or 'manage'");
-            }
+            receiver.check();
             if (receiver.isClient()) {
-                if (!authorizationServer && !receiver.clientOfAnotherAuthorizationServer) {
+                if (!clientsAreKnown && !receiver.clientOfAnotherAuthorizationServer) {
                     throw new SsfReceiverSettingsException(receiver.name(), Setting.ACCESS_TOKEN,
-                            "The receiver needs an access token, or the authorization server whose client it is: "
-                                    + "the application is none itself");
+                            "The receiver needs an access token, or something that knows it by its client: the "
+                                    + "authorization server whose client it is, or an authenticator of the "
+                                    + "application");
                 }
                 continue;
             }
-            if (receiver.clientId != null || receiver.clientOfAnotherAuthorizationServer) {
-                throw new SsfReceiverSettingsException(receiver.name(), Setting.ACCESS_TOKEN,
-                        "A receiver has an access token or is a client of an authorization server, not both");
-            }
-            authenticators.add(new FixedTokenSsfReceiverAuthenticator(receiver.name(), receiver.accessToken, access));
+            authenticators.add(new FixedTokenSsfReceiverAuthenticator(receiver.name(), receiver.accessToken,
+                    receiver.registration.access()));
         }
         return authenticators;
+    }
+
+    /**
+     * What a receiver has to be like whoever knows it, checked where it is registered and
+     * where it is authenticated: an application that authenticates its receivers itself
+     * registers them all the same.
+     */
+    private void check() {
+        if (this.registration.access() == SsfReceiverAccess.NONE) {
+            throw new SsfReceiverSettingsException(name(), Setting.ACCESS,
+                    "The access of a receiver is 'read' or 'manage'");
+        }
+        if (!isClient() && (this.clientId != null || this.clientOfAnotherAuthorizationServer)) {
+            throw new SsfReceiverSettingsException(name(), Setting.ACCESS_TOKEN,
+                    "A receiver has an access token or is a client of an authorization server, not both");
+        }
     }
 
     /**
