@@ -81,18 +81,14 @@ public final class SsfTransmitterJdbcAutoConfiguration {
             }
         }
         else {
-            for (String table : List.of(JdbcSsfTransmitterSchema.outboxTable(tablePrefix),
-                    JdbcSsfTransmitterSchema.lockTable(tablePrefix), JdbcSsfTransmitterSchema.streamTable(tablePrefix),
-                    JdbcSsfTransmitterSchema.streamSubjectTable(tablePrefix),
-                    JdbcSsfTransmitterSchema.receiverTable(tablePrefix))) {
-                if (!operations.tableExists(table)) {
-                    throw new IllegalStateException(
-                            "The table " + table + " of the SSF transmitter is missing: " + "create it with the script "
-                                    + JdbcSsfTransmitterSchema.schemaResource(operations.databaseProductName())
-                                    + ", set easyssf.transmitter.jdbc.initialize-schema=always to have it created on "
-                                    + "startup, or set easyssf.transmitter.jdbc.enabled=false to keep the state of the "
-                                    + "transmitter in memory");
-                }
+            List<String> missing = JdbcSsfTransmitterSchema.missingTables(operations, tablePrefix);
+            if (!missing.isEmpty()) {
+                throw new IllegalStateException("The table " + missing.getFirst()
+                        + " of the SSF transmitter is missing: " + "create it with the script "
+                        + JdbcSsfTransmitterSchema.schemaResource(operations.databaseProductName())
+                        + ", set easyssf.transmitter.jdbc.initialize-schema=always to have it created on "
+                        + "startup, or set easyssf.transmitter.jdbc.enabled=false to keep the state of the "
+                        + "transmitter in memory");
             }
             // tables the library brought to a version are checked against this release;
             // an installation with a migration tool has no such table and is trusted

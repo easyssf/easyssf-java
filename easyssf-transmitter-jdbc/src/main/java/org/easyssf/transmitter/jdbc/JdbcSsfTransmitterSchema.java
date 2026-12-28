@@ -74,6 +74,24 @@ public final class JdbcSsfTransmitterSchema {
     private JdbcSsfTransmitterSchema() {
     }
 
+    /**
+     * @return the names of the tables of the transmitter, without the version table
+     */
+    public static List<String> tables(String tablePrefix) {
+        return List.of(outboxTable(tablePrefix), lockTable(tablePrefix), streamTable(tablePrefix),
+                streamSubjectTable(tablePrefix), receiverTable(tablePrefix));
+    }
+
+    /**
+     * The tables of the transmitter that are not there, for an application that does not
+     * have them created on startup and refuses to start without them.
+     * @return the names of the missing tables, empty if all are there
+     */
+    public static List<String> missingTables(SsfJdbcOperations jdbc, String tablePrefix) {
+        SsfAssert.notNull(jdbc, "jdbc must not be null");
+        return tables(tablePrefix).stream().filter((table) -> !jdbc.tableExists(table)).toList();
+    }
+
     public static String outboxTable(String tablePrefix) {
         return validPrefix(tablePrefix) + "OUTBOX";
     }

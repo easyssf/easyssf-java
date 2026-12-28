@@ -103,6 +103,18 @@ class JdbcSsfTransmitterTests {
         return this.outbox.countByStatus(SsfOutboxKinds.PUSH, ISSUER);
     }
 
+    /**
+     * What an application asks that does not have the tables created on startup.
+     */
+    @Test
+    void tablesThatAreNotThereAreNamed() {
+        assertThat(JdbcSsfTransmitterSchema.missingTables(this.jdbc, JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX))
+            .isEmpty();
+        assertThat(JdbcSsfTransmitterSchema.missingTables(this.jdbc, "NOWHERE_"))
+            .containsExactlyElementsOf(JdbcSsfTransmitterSchema.tables("NOWHERE_"))
+            .hasSize(5);
+    }
+
     @Test
     void streamAndWhatWaitsForItSurviveARestart() {
         SsfStreamConfiguration stream;

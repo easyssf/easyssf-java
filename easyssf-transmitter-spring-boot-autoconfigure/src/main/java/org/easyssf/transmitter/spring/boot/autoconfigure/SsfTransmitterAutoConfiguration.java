@@ -3,7 +3,6 @@ package org.easyssf.transmitter.spring.boot.autoconfigure;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -12,9 +11,10 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.transmitter.SsfTransmitter;
-import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
+import org.easyssf.transmitter.SsfTransmitterCustomizer;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.SsfReceiverAuthenticatorContribution;
 import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
 import org.easyssf.transmitter.delivery.SsfSetDelivery;
 import org.easyssf.transmitter.delivery.poll.SsfPollService;
@@ -34,14 +34,14 @@ import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverSettings;
+import org.easyssf.transmitter.receiver.SsfReceiverSettingsException;
 import org.easyssf.transmitter.registry.SsfTransmitterResolver;
 import org.easyssf.transmitter.registry.SsfTransmitters;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
-import org.easyssf.transmitter.spring.boot.SsfReceiverAuthenticatorContribution;
-import org.easyssf.transmitter.spring.boot.SsfTransmitterCustomizer;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.transaction.SsfAfterCommitExecutor;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
@@ -70,10 +70,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.Resource;
 import org.springframework.util.ClassUtils;
-import org.springframework.util.StringUtils;
-
-import com.nimbusds.jose.jwk.JWK;
-import com.nimbusds.jose.jwk.JWKSet;
 
 /**
  * {@link AutoConfiguration Auto-configuration} for the parts of the SSF transmitter that
@@ -161,24 +157,31 @@ public final class SsfTransmitterAutoConfiguration {
             ObjectProvider<SsfTransmitterSettings> settings) {
         SsfTransmitterSettings transmitter = settings.getIfUnique();
         if (transmitter != null) {
-            properties.getReceivers()
-                .forEach((name, receiver) -> register(store, transmitter.issuer(), name, receiver));
+            try {
+                SsfReceiverSettings.register(store, transmitter, receiverSettings(properties));
+            }
+            catch (SsfReceiverSettingsException ex) {
+                throw invalid(properties, ex);
+            }
         }
     }
 
-    private static void register(SsfReceiverRegistrationStore store, String issuer, String name,
-            SsfTransmitterProperties.Receiver receiver) {
+    /**
+     * The receivers of the properties as the library takes them; what they have to be
+     * like is decided there, for every framework alike.
+     */
+    static List<SsfReceiverSettings> receiverSettings(SsfTransmitterProperties properties) {
+        List<SsfReceiverSettings> receivers = new ArrayList<>();
+        properties.getReceivers().forEach((name, receiver) -> receivers.add(receiverSettings(name, receiver)));
+        return receivers;
+    }
+
+    private static SsfReceiverSettings receiverSettings(String name, SsfTransmitterProperties.Receiver receiver) {
         String property = "easyssf.transmitter.receivers." + name;
         SsfReceiverRegistration.Builder registration = SsfReceiverRegistration.builder(name)
             .audience(receiver.getAudience())
-            .access((receiver.getAccess() != null) ? receiver.getAccess() : SsfReceiverAccess.MANAGE);
-        if (receiver.isClient() && !receiver.isClientOfAnotherIssuer()) {
-            // a client of this authorization server: the name of a receiver is the
-            // identifier of its client, unless it names another. A client of another
-            // authorization server is not found by its identifier, which is unique
-            // there only
-            registration.clientId(StringUtils.hasText(receiver.getClientId()) ? receiver.getClientId() : name);
-        }
+            // no access is none, which the library refuses
+            .access((receiver.getAccess() != null) ? receiver.getAccess() : SsfReceiverAccess.NONE);
         if (!receiver.getEvents().isEmpty()) {
             try {
                 registration.events(receiver.getEvents());
@@ -207,13 +210,30 @@ public final class SsfTransmitterAutoConfiguration {
             throw new InvalidConfigurationPropertyValueException(property + ".push-endpoint-urls",
                     receiver.getPushEndpointUrls(), ex.getMessage());
         }
-        try {
-            store.save(issuer, registration.build());
-        }
-        catch (IllegalArgumentException ex) {
-            throw new InvalidConfigurationPropertyValueException(property + ".client-id", receiver.getClientId(),
+        return SsfReceiverSettings.builder(registration.build())
+            .accessToken(receiver.getAccessToken())
+            .clientId(receiver.getClientId())
+            .clientOfAnotherAuthorizationServer(receiver.isClientOfAnotherIssuer())
+            .build();
+    }
+
+    /**
+     * What the library refuses of a receiver, said with the name of its property.
+     */
+    private static InvalidConfigurationPropertyValueException invalid(SsfTransmitterProperties properties,
+            SsfReceiverSettingsException ex) {
+        SsfTransmitterProperties.Receiver receiver = properties.getReceivers().get(ex.receiver());
+        String property = "easyssf.transmitter.receivers." + ex.receiver();
+        return switch (ex.setting()) {
+            case ACCESS -> new InvalidConfigurationPropertyValueException(property + ".access", receiver.getAccess(),
                     ex.getMessage());
-        }
+            case ACCESS_TOKEN -> new InvalidConfigurationPropertyValueException(property + ".access-token",
+                    receiver.isClient() ? receiver.getAccessToken() : "(hidden)", ex.getMessage());
+            case CLIENT_ID -> new InvalidConfigurationPropertyValueException(property + ".client-id",
+                    receiver.getClientId(), ex.getMessage());
+            case PROFILE -> new InvalidConfigurationPropertyValueException(property + ".profile", receiver.getProfile(),
+                    ex.getMessage() + ", see easyssf.transmitter.profiles");
+        };
     }
 
     @Bean
@@ -300,30 +320,12 @@ public final class SsfTransmitterAutoConfiguration {
      * @param authorizationServer whether the application is an authorization server
      */
     static List<SsfReceiverAuthenticator> receivers(SsfTransmitterProperties properties, boolean authorizationServer) {
-        List<SsfReceiverAuthenticator> receivers = new ArrayList<>();
-        properties.getReceivers().forEach((name, receiver) -> {
-            String property = "easyssf.transmitter.receivers." + name;
-            if (receiver.getAccess() == null || receiver.getAccess() == SsfReceiverAccess.NONE) {
-                throw new InvalidConfigurationPropertyValueException(property + ".access", receiver.getAccess(),
-                        "The access of a receiver is 'read' or 'manage'");
-            }
-            if (receiver.isClient()) {
-                if (!authorizationServer && !receiver.isClientOfAnotherIssuer()) {
-                    throw new InvalidConfigurationPropertyValueException(property + ".access-token",
-                            receiver.getAccessToken(),
-                            "The receiver needs an access token, or the authorization server whose client it is "
-                                    + "(issuer-uri or client-registration): the application is none itself");
-                }
-                return;
-            }
-            if (StringUtils.hasText(receiver.getClientId()) || receiver.isClientOfAnotherIssuer()) {
-                throw new InvalidConfigurationPropertyValueException(property + ".access-token", "(hidden)",
-                        "A receiver has an access token or is a client of an authorization server, not both");
-            }
-            receivers
-                .add(new FixedTokenSsfReceiverAuthenticator(name, receiver.getAccessToken(), receiver.getAccess()));
-        });
-        return receivers;
+        try {
+            return SsfReceiverSettings.fixedTokenAuthenticators(receiverSettings(properties), authorizationServer);
+        }
+        catch (SsfReceiverSettingsException ex) {
+            throw invalid(properties, ex);
+        }
     }
 
     // ---- the transmitter configured at easyssf.transmitter.*
@@ -351,13 +353,6 @@ public final class SsfTransmitterAutoConfiguration {
             throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.profiles", "",
                     "The transmitter needs a profile");
         }
-        properties.getReceivers().forEach((name, receiver) -> {
-            if (receiver.getProfile() != null && !properties.getProfiles().contains(receiver.getProfile())) {
-                throw new InvalidConfigurationPropertyValueException(
-                        "easyssf.transmitter.receivers." + name + ".profile", receiver.getProfile(),
-                        "The transmitter does not speak this profile, see easyssf.transmitter.profiles");
-            }
-        });
         try {
             settings.insecurePushEndpointPatterns(properties.getInsecurePushEndpointUrls());
         }
@@ -412,12 +407,12 @@ public final class SsfTransmitterAutoConfiguration {
         if (keys != null) {
             try (InputStream input = keys.getInputStream()) {
                 NimbusSsfSetSigner signer = NimbusSsfSetSigner
-                    .of(JWKSet.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)));
+                    .ofJwkSet(new String(input.readAllBytes(), StandardCharsets.UTF_8));
                 logger.info("The SSF transmitter signs with the key " + signer.keyId() + " and publishes "
                         + signer.publishedKeyIds());
                 return signer;
             }
-            catch (IOException | ParseException | IllegalArgumentException ex) {
+            catch (IOException | IllegalArgumentException ex) {
                 throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.signing.jwk-set-location",
                         keys, "The signing keys could not be read: " + ex.getMessage());
             }
@@ -430,10 +425,9 @@ public final class SsfTransmitterAutoConfiguration {
      */
     static NimbusSsfSetSigner signer(Resource location) {
         try (InputStream input = location.getInputStream()) {
-            JWK key = JWK.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-            return new NimbusSsfSetSigner(key, NimbusSsfSetSigner.algorithmOf(key));
+            return NimbusSsfSetSigner.ofJwk(new String(input.readAllBytes(), StandardCharsets.UTF_8));
         }
-        catch (IOException | ParseException | IllegalArgumentException ex) {
+        catch (IOException | IllegalArgumentException ex) {
             throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.signing.jwk-location", location,
                     "The signing key could not be read: " + ex.getMessage());
         }

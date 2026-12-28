@@ -140,6 +140,35 @@ with 403 and `insufficient_scope` (RFC 6750, section 3.1), credentials nobody kn
 receiver with a fixed token may do everything unless it is given `READ`. The profile does not
 name the poll endpoint; it is open to `READ`.
 
+## For an integration with a framework
+
+What a framework's integration needs besides the parts above, so that a second one does not
+write it again; the Spring Boot starter uses all of it:
+
+- `SsfTransmitterEndpoints.mayHandle(path)` tells by the path alone whether a request may be one
+  for a transmitter. `handles(uri)` asks the `SsfTransmitterResolver`, which may look into a
+  database: where a thread must not block, the event loop of a server, ask `mayHandle` there and
+  `handles` on a thread that may.
+- `SsfTransmitterEndpoints.setMaxRequestSize` is the largest request body, 256 KiB by default; a
+  larger one is answered with 413. The adapter reads one byte more than `getMaxRequestSize()` at
+  most and hands over what it has.
+- `NimbusSsfSetSigner.ofJwk(json)` and `ofJwkSet(json)` read the signing keys as a file or a secret
+  holds them.
+- `SsfOutboxHealth` tells whether the outbox can be reached, for a health check, and keeps its
+  answer for ten seconds.
+- `SsfTransmitters.all()` lists the transmitters that are in service, to close them when the
+  application stops.
+- `SsfReceiverSettings` (`receiver`) is a receiver as a configuration names it: its registration,
+  and its fixed access token or the client it is. `SsfReceiverSettings.register` writes them to the
+  store for a transmitter and `fixedTokenAuthenticators` knows the ones with a token; what is
+  refused is refused there, with a `SsfReceiverSettingsException` that names the receiver and the
+  setting, which the integration says with the name of its property.
+- `SsfTransmitterCustomizer` and `SsfReceiverAuthenticatorContribution` (`auth`) are the two
+  callbacks an application gives an integration: to change the transmitter before it is built, and
+  to add a way to know receivers.
+- `JdbcSsfTransmitterSchema.missingTables` and `mismatch` in `easyssf-transmitter-jdbc` are what
+  an application checks that does not have its tables created on startup.
+
 ## Receivers that are OAuth 2.0 clients
 
 A receiver that calls with an access token of an authorization server is authenticated by one

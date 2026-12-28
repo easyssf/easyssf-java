@@ -14,6 +14,7 @@ import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.SsfReceiverAuthenticatorContribution;
 import org.easyssf.transmitter.auth.oauth2.AccessTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector;
 import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
@@ -21,7 +22,6 @@ import org.easyssf.transmitter.auth.oauth2.IntrospectionSsfReceiverAuthenticator
 import org.easyssf.transmitter.auth.oauth2.IssuerSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.oauth2.SsfAccessTokenVerifier;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
-import org.easyssf.transmitter.spring.boot.SsfReceiverAuthenticatorContribution;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.oauth2.JwtDecoderSsfAccessTokenVerifier;
 import org.easyssf.transmitter.spring.boot.oauth2.SpringSsfDpopProofVerifier;

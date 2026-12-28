@@ -42,6 +42,35 @@ class SsfSetSignerRotationTests {
                 : set.verify(new RSASSAVerifier((RSAKey) key));
     }
 
+    /**
+     * The keys as a file or a secret holds them: what is no key, or no key to sign with,
+     * is refused with a reason, whatever framework reads the file.
+     */
+    @Test
+    void signerIsReadFromAJwkAndFromAJwkSet() throws Exception {
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk("{\"kty\":\"none\"}"))
+            .withMessageContaining("Not a JWK");
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk("not json"));
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk(" "));
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwkSet("{\"keys\":\"none\"}"))
+            .withMessageContaining("Not a JWK Set");
+        ECKey ec = new ECKeyGenerator(Curve.P_256).keyID("ec-1").generate();
+        RSAKey rsa = NimbusSsfSetSigner.generateKey();
+        // public keys only: nothing to sign with
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> NimbusSsfSetSigner.ofJwkSet(new JWKSet(List.of(ec.toPublicJWK())).toString(true)));
+
+        NimbusSsfSetSigner one = NimbusSsfSetSigner.ofJwk(ec.toJSONString());
+        assertThat(one.keyId()).isEqualTo("ec-1");
+        assertThat(SignedJWT.parse(one.sign(Map.of("iss", "https://transmitter.example")))
+            .verify(new ECDSAVerifier(ec.toECPublicKey()))).isTrue();
+
+        NimbusSsfSetSigner several = NimbusSsfSetSigner
+            .ofJwkSet(new JWKSet(List.of(rsa, ec.toPublicJWK())).toString(false));
+        assertThat(several.keyId()).isEqualTo(rsa.getKeyID());
+        assertThat(several.publishedKeyIds()).containsExactlyInAnyOrder(rsa.getKeyID(), "ec-1");
+    }
+
     @Test
     void keysWithoutAKeyIdOrWithTheSameOneAreRefused() throws Exception {
         RSAKey first = NimbusSsfSetSigner.generateKey();

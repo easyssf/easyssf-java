@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.set;
 
+import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -108,6 +109,38 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
             .orElseThrow(() -> new IllegalArgumentException("The JWK Set has no private key to sign with"));
         List<JWK> others = jwkSet.getKeys().stream().filter((key) -> key != signing).toList();
         return new NimbusSsfSetSigner(signing, algorithmOf(signing), others);
+    }
+
+    /**
+     * A signer for a private key as a file or a secret holds it, with
+     * {@linkplain #algorithmOf(JWK) its algorithm}.
+     * @param jwk the private key as a JWK (RFC 7517), in JSON
+     * @throws IllegalArgumentException if it is no JWK, or none to sign with
+     */
+    public static NimbusSsfSetSigner ofJwk(String jwk) {
+        SsfAssert.hasText(jwk, "jwk must not be empty");
+        try {
+            JWK key = JWK.parse(jwk);
+            return new NimbusSsfSetSigner(key, algorithmOf(key));
+        }
+        catch (ParseException ex) {
+            throw new IllegalArgumentException("Not a JWK: " + ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * A signer for a set of keys as a file or a secret holds it, see {@link #of(JWKSet)}.
+     * @param jwkSet the keys as a JWK Set (RFC 7517, section 5), in JSON
+     * @throws IllegalArgumentException if it is no JWK Set, or has no key to sign with
+     */
+    public static NimbusSsfSetSigner ofJwkSet(String jwkSet) {
+        SsfAssert.hasText(jwkSet, "jwkSet must not be empty");
+        try {
+            return of(JWKSet.parse(jwkSet));
+        }
+        catch (ParseException ex) {
+            throw new IllegalArgumentException("Not a JWK Set: " + ex.getMessage(), ex);
+        }
     }
 
     /**

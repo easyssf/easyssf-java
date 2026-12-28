@@ -2,10 +2,10 @@ package org.easyssf.transmitter.spring.boot.health;
 
 import java.time.Duration;
 
+import org.easyssf.transmitter.outbox.SsfOutboxHealth;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
-import org.springframework.util.Assert;
 
 /**
  * Health of the SSF transmitter: whether its outbox can be read. Without it nothing can
@@ -23,17 +23,10 @@ import org.springframework.util.Assert;
  */
 public class SsfTransmitterHealthIndicator implements HealthIndicator {
 
-    /** the identifier that is looked up; no entry has it */
-    private static final String PROBE = "health";
-
-    private final SsfOutboxStore outbox;
-
-    private final long maxAgeNanos;
-
-    private volatile Checked last;
+    private final SsfOutboxHealth outbox;
 
     public SsfTransmitterHealthIndicator(SsfOutboxStore outbox) {
-        this(outbox, Duration.ofSeconds(10));
+        this.outbox = new SsfOutboxHealth(outbox);
     }
 
     /**
@@ -42,38 +35,14 @@ public class SsfTransmitterHealthIndicator implements HealthIndicator {
      * to ask every time
      */
     public SsfTransmitterHealthIndicator(SsfOutboxStore outbox, Duration maxAge) {
-        Assert.notNull(outbox, "outbox must not be null");
-        Assert.isTrue(maxAge != null && !maxAge.isNegative(), "maxAge must not be negative");
-        this.outbox = outbox;
-        this.maxAgeNanos = maxAge.toNanos();
+        this.outbox = new SsfOutboxHealth(outbox, maxAge);
     }
 
     @Override
     public Health health() {
-        Checked last = this.last;
-        long now = System.nanoTime();
-        if (last != null && now - last.at() < this.maxAgeNanos) {
-            return last.health();
-        }
-        Health health = check();
-        this.last = new Checked(health, now);
-        return health;
-    }
-
-    private Health check() {
-        try {
-            this.outbox.find(PROBE);
-            return Health.up().build();
-        }
-        catch (RuntimeException ex) {
-            return Health.down(ex).build();
-        }
-    }
-
-    private record Checked(
-            Health health,
-            long at
-    ) {
+        return this.outbox.failure()
+            .map((failure) -> Health.down(failure).build())
+            .orElseGet(() -> Health.up().build());
     }
 
 }
