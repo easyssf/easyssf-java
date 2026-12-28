@@ -92,6 +92,41 @@ public final class JdbcSsfTransmitterSchema {
         return tables(tablePrefix).stream().filter((table) -> !jdbc.tableExists(table)).toList();
     }
 
+    /**
+     * Has the tables of the transmitter in place before its stores are used: created and
+     * brought to the schema of this release, or required to be there and at that schema.
+     * What an integration does when it starts, with the setting of its configuration that
+     * says which of the two.
+     * @param createTables whether the tables are created and migrated here,
+     * {@link #migrate}; otherwise they have to be there, {@link #missingTables}, and
+     * where the library brought them to a version, at the one of this release,
+     * {@link #mismatch}. An installation with a migration tool of its own has no version
+     * table and is trusted
+     * @return the migrations that were applied, empty if none was
+     * @throws IllegalStateException if the tables are not created here and one is missing
+     * or they are behind; the message names the script to apply, and an integration adds
+     * the name of its setting
+     */
+    public static List<SsfJdbcMigrator.Migration> prepare(SsfJdbcOperations jdbc, String tablePrefix,
+            boolean createTables) {
+        SsfAssert.notNull(jdbc, "jdbc must not be null");
+        if (createTables) {
+            return migrate(jdbc, tablePrefix);
+        }
+        List<String> missing = missingTables(jdbc, tablePrefix);
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException(
+                    "The table " + missing.getFirst() + " of the SSF transmitter is missing: create it with the script "
+                            + schemaResource(jdbc.databaseProductName()));
+        }
+        String mismatch = mismatch(jdbc, tablePrefix);
+        if (mismatch != null) {
+            throw new IllegalStateException("The tables of the SSF transmitter are not at the schema of this "
+                    + "release: " + mismatch + ". Apply the scripts under " + MIGRATION_RESOURCES);
+        }
+        return List.of();
+    }
+
     public static String outboxTable(String tablePrefix) {
         return validPrefix(tablePrefix) + "OUTBOX";
     }

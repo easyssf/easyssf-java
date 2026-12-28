@@ -31,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * A transmitter that keeps its streams, their subjects and its outbox in a database, on
@@ -112,6 +113,16 @@ class JdbcSsfTransmitterTests {
         assertThat(JdbcSsfTransmitterSchema.missingTables(this.jdbc, "NOWHERE_"))
             .containsExactlyElementsOf(JdbcSsfTransmitterSchema.tables("NOWHERE_"))
             .hasSize(5);
+        // tables that are there and at the schema of this release are fine either way
+        assertThat(JdbcSsfTransmitterSchema.prepare(this.jdbc, JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, false))
+            .isEmpty();
+        assertThat(JdbcSsfTransmitterSchema.prepare(this.jdbc, JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, true))
+            .isEmpty();
+        // and ones that are missing stop an application that does not create them
+        assertThatIllegalStateException()
+            .isThrownBy(() -> JdbcSsfTransmitterSchema.prepare(this.jdbc, "NOWHERE_", false))
+            .withMessageContaining("NOWHERE_")
+            .withMessageContaining("create it with the script");
     }
 
     @Test

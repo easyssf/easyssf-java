@@ -70,35 +70,23 @@ public final class SsfTransmitterJdbcAutoConfiguration {
             SsfTransmitterProperties properties) {
         SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
         String tablePrefix = properties.getJdbc().getTablePrefix();
-        if (createTables(properties, dataSource)) {
-            List<SsfJdbcMigrator.Migration> applied = JdbcSsfTransmitterSchema.migrate(operations, tablePrefix);
-            if (!applied.isEmpty()) {
-                logger.info("Brought the tables of the SSF transmitter to schema version " + applied.getLast().version()
-                        + ": "
-                        + applied.stream()
-                            .map((migration) -> migration.version() + " " + migration.description())
-                            .toList());
-            }
+        List<SsfJdbcMigrator.Migration> applied;
+        try {
+            applied = JdbcSsfTransmitterSchema.prepare(operations, tablePrefix, createTables(properties, dataSource));
         }
-        else {
-            List<String> missing = JdbcSsfTransmitterSchema.missingTables(operations, tablePrefix);
-            if (!missing.isEmpty()) {
-                throw new IllegalStateException("The table " + missing.getFirst()
-                        + " of the SSF transmitter is missing: " + "create it with the script "
-                        + JdbcSsfTransmitterSchema.schemaResource(operations.databaseProductName())
-                        + ", set easyssf.transmitter.jdbc.initialize-schema=always to have it created on "
-                        + "startup, or set easyssf.transmitter.jdbc.enabled=false to keep the state of the "
-                        + "transmitter in memory");
-            }
-            // tables the library brought to a version are checked against this release;
-            // an installation with a migration tool has no such table and is trusted
-            String mismatch = JdbcSsfTransmitterSchema.mismatch(operations, tablePrefix);
-            if (mismatch != null) {
-                throw new IllegalStateException("The tables of the SSF transmitter are not at the schema of this "
-                        + "release: " + mismatch + ". Apply the scripts under "
-                        + JdbcSsfTransmitterSchema.MIGRATION_RESOURCES
-                        + ", or set easyssf.transmitter.jdbc.initialize-schema=always to have them applied on startup");
-            }
+        catch (IllegalStateException ex) {
+            // what is wrong and which script puts it right, with the settings of the
+            // starter that do; as the one reason there is
+            throw new IllegalStateException(ex.getMessage()
+                    + ", or set easyssf.transmitter.jdbc.initialize-schema=always to have that done on startup, or "
+                    + "easyssf.transmitter.jdbc.enabled=false to keep the state of the transmitter in memory");
+        }
+        if (!applied.isEmpty()) {
+            logger.info(
+                    "Brought the tables of the SSF transmitter to schema version " + applied.getLast().version() + ": "
+                            + applied.stream()
+                                .map((migration) -> migration.version() + " " + migration.description())
+                                .toList());
         }
         logger.info("Streams and undelivered SETs of the SSF transmitter are kept in the tables " + tablePrefix + "*");
         SsfJdbcDialect sql = dialect.getIfAvailable(() -> SsfJdbcDialect.of(operations.databaseProductName()));
