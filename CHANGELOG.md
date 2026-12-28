@@ -72,11 +72,6 @@ The notable changes of every release. The section of a version is the text of it
     a URI, where it threw before.
 
   The Quarkus extension is affected in its `SsfTransmitterFactory` and `SsfReceiverStreamClient`.
-- **The subject types moved to `org.easyssf.core.subject`:** `SsfSubject`, `SsfSubjectIdentifier`,
-  `SsfSubjectIdentifiers` and `SubjectCompatibilityMode` were in `org.easyssf.core.event`, where
-  they are not events. This one reaches event handlers: a handler that declares a `SsfSubject`
-  (from `eventContext.subject()`) or builds identifiers in a test changes the import. Nothing but
-  the package changed.
 - **The receiver plans of the conformance harness are in `easyssf-test-conformance-receiver`.**
   `easyssf-test-conformance` keeps what starts and drives the suite (`ConformanceSuite`,
   `ConformanceApiClient`, `ConformanceSettings`, `ConformanceModuleResult`, the TLS material) and no

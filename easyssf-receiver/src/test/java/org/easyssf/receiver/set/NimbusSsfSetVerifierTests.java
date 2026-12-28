@@ -13,9 +13,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpResponse;
-import org.easyssf.core.subject.SubjectCompatibilityMode;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
@@ -37,9 +37,9 @@ import com.nimbusds.jwt.SignedJWT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 class NimbusSsfSetVerifierTests {
 

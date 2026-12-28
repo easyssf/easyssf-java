@@ -1,4 +1,4 @@
-package org.easyssf.core.subject;
+package org.easyssf.core.event;
 
 /**
  * Which convention for the subject of a SET a peer follows. SSF 1.0 requires a top-level

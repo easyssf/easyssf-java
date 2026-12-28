@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
-import org.easyssf.core.subject.SubjectCompatibilityMode;
+import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 
 /**

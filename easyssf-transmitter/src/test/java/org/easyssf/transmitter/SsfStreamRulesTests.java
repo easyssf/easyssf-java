@@ -6,13 +6,13 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.core.stream.SsfStreamStatus;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.http.SsfEndpointRequest;

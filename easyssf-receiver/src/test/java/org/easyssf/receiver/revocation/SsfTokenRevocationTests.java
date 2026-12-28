@@ -13,10 +13,10 @@ import org.easyssf.receiver.event.SsfEventContext;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 class SsfTokenRevocationTests {
 

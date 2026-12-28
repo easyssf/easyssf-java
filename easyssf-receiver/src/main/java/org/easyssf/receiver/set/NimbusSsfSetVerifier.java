@@ -18,10 +18,10 @@ import java.util.function.Supplier;
 
 import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.event.SsfEventToken;
+import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
-import org.easyssf.core.subject.SubjectCompatibilityMode;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;

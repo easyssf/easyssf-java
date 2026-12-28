@@ -36,9 +36,9 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 /**
  * A resource server that registers its own stream at the transmitter, polls it for events

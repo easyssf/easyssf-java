@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
 
 class SsfRiscEventTests {
 

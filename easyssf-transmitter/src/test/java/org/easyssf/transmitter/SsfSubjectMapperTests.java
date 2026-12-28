@@ -6,10 +6,10 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;

@@ -16,13 +16,13 @@ import org.easyssf.core.event.SsfEventTimestamps;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfGenericEvent;
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.risc.SsfRiscEvent;
 import org.easyssf.core.risc.SsfRiscEventKind;
 import org.easyssf.core.scim.SsfScimEvent;
 import org.easyssf.core.scim.SsfScimOperation;
 import org.easyssf.core.scim.SsfScimSubject;
 import org.easyssf.core.stream.SsfStreamEvent;
-import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
 
 /**

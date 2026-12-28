@@ -2,7 +2,7 @@ package org.easyssf.transmitter.stream;
 
 import java.util.Map;
 
-import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.event.SsfSubject;
 
 /**
  * Says how a receiver knows a subject. An application publishes an event about a subject

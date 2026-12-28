@@ -8,10 +8,10 @@ import java.util.UUID;
 
 import org.awaitility.Awaitility;
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.jdbc.JdbcSsfOutboxStore;

@@ -14,7 +14,7 @@ import org.easyssf.core.stream.SsfStreamEvent;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 class SsfEventContextTests {
 

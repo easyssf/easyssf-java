@@ -8,7 +8,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;

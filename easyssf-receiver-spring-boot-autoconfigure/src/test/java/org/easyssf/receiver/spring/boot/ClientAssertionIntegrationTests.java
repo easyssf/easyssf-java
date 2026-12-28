@@ -29,7 +29,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 /**
  * A receiver that authenticates at the token endpoint with a JWT of the platform it runs

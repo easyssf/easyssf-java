@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;

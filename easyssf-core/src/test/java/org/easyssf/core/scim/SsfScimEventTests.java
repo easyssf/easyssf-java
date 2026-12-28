@@ -7,13 +7,13 @@ import java.util.Map;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.event.SsfSubject;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
 
 class SsfScimEventTests {
 

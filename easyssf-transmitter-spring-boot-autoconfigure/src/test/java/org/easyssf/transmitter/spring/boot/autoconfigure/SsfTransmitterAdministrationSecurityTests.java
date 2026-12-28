@@ -2,8 +2,8 @@ package org.easyssf.transmitter.spring.boot.autoconfigure;
 
 import java.util.List;
 
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.stream.SsfStreamRequest;
-import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;

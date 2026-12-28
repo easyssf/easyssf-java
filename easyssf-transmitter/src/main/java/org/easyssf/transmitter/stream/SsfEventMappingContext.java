@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 

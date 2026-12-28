@@ -19,14 +19,14 @@ import java.util.function.Supplier;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamEvent;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.core.stream.SsfStreamStatus;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;

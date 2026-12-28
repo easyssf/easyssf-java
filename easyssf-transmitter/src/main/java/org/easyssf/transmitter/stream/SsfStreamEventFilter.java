@@ -1,6 +1,6 @@
 package org.easyssf.transmitter.stream;
 
-import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.event.SsfSubject;
 
 /**
  * Decides whether an event about a subject is one for a stream at all. SSF 1.0 leaves to

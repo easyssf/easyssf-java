@@ -12,8 +12,8 @@ import java.util.Map;
 import java.util.Set;
 
 import org.easyssf.core.caep.SsfCaepEvent;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.test.TestTlsIdentity;
 import org.easyssf.test.conformance.ConformanceApiClient.PlanModule;
 import org.easyssf.test.conformance.ConformanceSuite;

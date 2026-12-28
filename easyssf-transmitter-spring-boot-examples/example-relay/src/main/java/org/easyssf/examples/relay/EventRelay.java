@@ -3,7 +3,7 @@ package org.easyssf.examples.relay;
 import java.util.List;
 
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.transmitter.SsfTransmitter;

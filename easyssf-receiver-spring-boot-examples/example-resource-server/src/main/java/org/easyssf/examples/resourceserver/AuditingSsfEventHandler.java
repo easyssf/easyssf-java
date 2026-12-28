@@ -1,7 +1,7 @@
 package org.easyssf.examples.resourceserver;
 
 import org.easyssf.core.event.SsfEventTypes;
-import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.slf4j.Logger;

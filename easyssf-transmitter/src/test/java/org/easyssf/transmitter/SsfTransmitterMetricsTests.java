@@ -8,11 +8,11 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Outcome;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Result;

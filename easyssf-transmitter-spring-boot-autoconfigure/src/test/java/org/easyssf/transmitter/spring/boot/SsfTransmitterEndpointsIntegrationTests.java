@@ -12,8 +12,8 @@ import java.util.Base64;
 import java.util.Map;
 
 import org.easyssf.core.caep.SsfCaepEvent;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

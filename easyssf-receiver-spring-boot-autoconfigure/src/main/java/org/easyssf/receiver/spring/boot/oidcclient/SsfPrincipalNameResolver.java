@@ -2,7 +2,7 @@ package org.easyssf.receiver.spring.boot.oidcclient;
 
 import java.util.Collection;
 
-import org.easyssf.core.subject.SsfSubject;
+import org.easyssf.core.event.SsfSubject;
 
 /**
  * Tells by which principal names the sessions of the subject of a security event are

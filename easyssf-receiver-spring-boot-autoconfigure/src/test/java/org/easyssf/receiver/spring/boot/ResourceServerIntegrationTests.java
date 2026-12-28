@@ -40,9 +40,9 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 import com.nimbusds.jwt.SignedJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 /**
  * A resource server that relies on Spring Boot's default security configuration, receives

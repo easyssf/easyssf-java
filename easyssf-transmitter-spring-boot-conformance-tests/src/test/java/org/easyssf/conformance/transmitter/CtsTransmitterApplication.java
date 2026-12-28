@@ -7,8 +7,8 @@ import java.util.Map;
 import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.caep.SsfCaepEvent;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;

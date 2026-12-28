@@ -11,10 +11,10 @@ import org.springframework.session.data.redis.RedisIndexedSessionRepository;
 import org.springframework.test.context.TestPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.complex;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.email;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.issSub;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.opaque;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.complex;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.email;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.issSub;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 /**
  * The sessions of Spring Session in Redis, with the repository that finds sessions by

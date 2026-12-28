@@ -24,7 +24,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
-import static org.easyssf.core.subject.SsfSubjectIdentifiers.scim;
+import static org.easyssf.core.event.SsfSubjectIdentifiers.scim;
 
 /**
  * Runs the application against the in-process transmitter, without the {@code demo}

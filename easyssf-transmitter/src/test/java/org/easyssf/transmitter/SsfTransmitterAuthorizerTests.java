@@ -5,10 +5,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
-import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.transmitter.auth.SsfAccessDeniedException;
 import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
 import org.easyssf.transmitter.auth.SsfTransmitterOperation;

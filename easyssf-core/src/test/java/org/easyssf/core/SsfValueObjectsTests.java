@@ -8,8 +8,8 @@ import java.util.Map;
 
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.easyssf.core.event.SsfEventToken;
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.stream.SsfStreamConfiguration;
-import org.easyssf.core.subject.SsfSubject;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

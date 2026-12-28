@@ -88,7 +88,7 @@ pins a released version. Consequences for a change here:
 
 - **Names.** Every public type is prefixed `Ssf` (`SsfSubject`, `SsfEventHandler`,
   `SsfScimEvent`; the one exception is what serves the SSE drafts only, prefixed `Sse`:
-  `SseTransmitterMetadataProvider`, `SseDefaultTransmitterMetadataProvider`) and lives in a package named after its concern (`event`, `subject`, `set`,
+  `SseTransmitterMetadataProvider`, `SseDefaultTransmitterMetadataProvider`) and lives in a package named after its concern (`event`, `set`,
   `stream`, `session`, `revocation`, `scim`, ...). Tests are `<Type>Tests`, JUnit 5 with AssertJ, test
   method names are sentences (`subjectFallsBackToEventSubjectOfEarlyDrafts`).
 - **Value objects are records**, immutable, with collections defensively copied in the compact

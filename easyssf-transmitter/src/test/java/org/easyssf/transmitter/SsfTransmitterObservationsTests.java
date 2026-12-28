@@ -11,11 +11,11 @@ import java.util.function.Supplier;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.event.SsfSubject;
+import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
-import org.easyssf.core.subject.SsfSubject;
-import org.easyssf.core.subject.SsfSubjectIdentifiers;
 import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.delivery.push.SsfHttpSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher.Outcome;

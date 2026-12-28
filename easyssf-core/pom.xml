@@ -23,7 +23,6 @@
             --add-opens org.easyssf.core/org.easyssf.core.risc=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.scim=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.stream=org.junit.platform.commons
-            --add-opens org.easyssf.core/org.easyssf.core.subject=org.junit.platform.commons
             --add-opens org.easyssf.core/org.easyssf.core.support=org.junit.platform.commons
         </ide.test.add-opens>
     </properties>

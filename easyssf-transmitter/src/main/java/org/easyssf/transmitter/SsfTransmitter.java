@@ -15,9 +15,9 @@ import java.util.stream.Stream;
 
 import org.easyssf.core.SsfProfile;
 import org.easyssf.core.event.SsfEvent;
+import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.scim.SsfScimEvent;
-import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.auth.SsfTransmitterAuthorizer;
 import org.easyssf.transmitter.delivery.SsfEventDispatcher;
