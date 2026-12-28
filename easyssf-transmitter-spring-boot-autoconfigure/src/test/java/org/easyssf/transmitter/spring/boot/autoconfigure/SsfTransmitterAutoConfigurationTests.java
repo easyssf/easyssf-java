@@ -388,6 +388,30 @@ class SsfTransmitterAutoConfigurationTests {
     }
 
     @Test
+    void refusesToIntrospectAtMoreThanOneAuthorizationServer() {
+        // an opaque token of the one would be shown to the other
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.issuer-uri=https://login.acme.example",
+                    "easyssf.transmitter.receivers.acme.introspection.uri=https://login.acme.example/introspect",
+                    "easyssf.transmitter.receivers.acme.introspection.client-id=transmitter",
+                    "easyssf.transmitter.receivers.acme.introspection.client-secret=s3cret",
+                    "easyssf.transmitter.receivers.initech.issuer-uri=https://login.initech.example",
+                    "easyssf.transmitter.receivers.initech.introspection.uri=https://login.initech.example/introspect",
+                    "easyssf.transmitter.receivers.initech.introspection.client-id=transmitter",
+                    "easyssf.transmitter.receivers.initech.introspection.client-secret=s3cret")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("https://login.acme.example")
+                    .hasMessageContaining("https://login.initech.example")
+                    .message()
+                    .doesNotContain("s3cret");
+            });
+    }
+
+    @Test
     void opaqueTokensOfAnotherAuthorizationServerAreIntrospected() {
         List<SsfHttpRequest> requests = new ArrayList<>();
         SsfHttpClient authorizationServer = (request) -> {

@@ -107,6 +107,17 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
                 }
             }
         });
+        if (introspections.size() > 1) {
+            // an opaque token does not say whose it is: with two authorization servers
+            // to ask, the token of the one would be shown to the other (RFC 7662, section
+            // 4)
+            throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.receivers", null,
+                    "The access tokens of more than one authorization server are to be introspected: "
+                            + String.join(", ", introspections.keySet()) + ". An opaque token does not say which of "
+                            + "them issued it and would be shown to all of them. Introspect at one, and have the "
+                            + "others issue JWTs, or declare a SsfReceiverAuthenticatorContribution that knows "
+                            + "which token goes where");
+        }
         if (receivers.isEmpty()) {
             return () -> SsfReceiverAuthenticator.anyOf(List.of());
         }

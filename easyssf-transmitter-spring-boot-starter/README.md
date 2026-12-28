@@ -471,8 +471,12 @@ authorization server than the `issuer-uri` of the receiver is refused at startup
 - **No answer, no access**: if the endpoint does not answer or answers with an error, the
   request is refused with `401`.
 - **Which tokens the authorization server gets to see.** A JWT is shown to its issuer only. An
-  opaque token does not say whose it is: with several authorization servers that are asked, it is
-  shown to each in turn until one knows it.
+  opaque token does not say whose it is, so every bearer token that is no JWT and no token of
+  `receivers.<name>.access-token` is shown to the authorization server that is asked, a token
+  somebody made up as well. For that reason only one authorization server can be asked: with
+  two, the token of the one would be shown to the other, and the application does not start. An
+  application that can tell which token goes where declares its own
+  `SsfReceiverAuthenticatorContribution` with an `IntrospectionSsfReceiverAuthenticator` each.
 - The endpoint is called with the `SsfHttpClient` bean of the application if it has one. Another
   way to authenticate at the endpoint is an `SsfTokenIntrospector` in an
   `IntrospectionSsfReceiverAuthenticator` of your own, as a `SsfReceiverAuthenticatorContribution`.
