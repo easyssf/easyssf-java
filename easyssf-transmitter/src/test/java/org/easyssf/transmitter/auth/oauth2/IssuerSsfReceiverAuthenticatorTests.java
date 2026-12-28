@@ -1,28 +1,28 @@
-package org.easyssf.transmitter.spring.boot;
+package org.easyssf.transmitter.auth.oauth2;
 
-import java.security.interfaces.RSAPublicKey;
+import java.text.ParseException;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 
+import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.IssuerSsfReceiverAuthenticator.Client;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
-import org.easyssf.transmitter.spring.boot.oauth2.IssuerSsfReceiverAuthenticator;
-import org.easyssf.transmitter.spring.boot.oauth2.IssuerSsfReceiverAuthenticator.Client;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
+import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
@@ -50,7 +50,7 @@ class IssuerSsfReceiverAuthenticatorTests {
 
     private final IssuerSsfReceiverAuthenticator authenticator = new IssuerSsfReceiverAuthenticator(
             Map.of(new Client(ACME, "ssf-client"), "acme", new Client(GLOBEX, "ssf-client"), "globex"),
-            IssuerSsfReceiverAuthenticatorTests::decoder);
+            IssuerSsfReceiverAuthenticatorTests::verifier);
 
     IssuerSsfReceiverAuthenticatorTests() {
         this.authenticator.setReceiverRegistrations(this.registrations);
@@ -62,16 +62,25 @@ class IssuerSsfReceiverAuthenticatorTests {
         globexKey = new RSAKeyGenerator(2048).keyID("globex").generate();
     }
 
-    private static JwtDecoder decoder(String issuer) {
-        try {
-            RSAPublicKey key = (ACME.equals(issuer) ? acmeKey : globexKey).toRSAPublicKey();
-            NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(key).build();
-            decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
-            return decoder;
-        }
-        catch (Exception ex) {
-            throw new IllegalStateException(ex);
-        }
+    /**
+     * What a framework brings: signature, issuer and expiry.
+     */
+    private static SsfAccessTokenVerifier verifier(String issuer) {
+        return (token) -> {
+            try {
+                SignedJWT jwt = SignedJWT.parse(token);
+                JWTClaimsSet claims = jwt.getJWTClaimsSet();
+                Date expiry = claims.getExpirationTime();
+                if (!jwt.verify(new RSASSAVerifier((ACME.equals(issuer) ? acmeKey : globexKey).toRSAPublicKey()))
+                        || !issuer.equals(claims.getIssuer()) || (expiry != null && expiry.before(new Date()))) {
+                    return null;
+                }
+                return claims.getClaims();
+            }
+            catch (ParseException | JOSEException ex) {
+                return null;
+            }
+        };
     }
 
     @Test
@@ -181,6 +190,35 @@ class IssuerSsfReceiverAuthenticatorTests {
                 SsfReceiverRegistration.builder("acme").access(SsfReceiverAccess.READ).build());
         assertThat(authenticate(token(acmeKey, ACME, (claims) -> {
         })).access()).isEqualTo(SsfReceiverAccess.READ);
+    }
+
+    /**
+     * RFC 9449, section 7.1: a token that is bound to a key is good with a proof of that
+     * key only. An authenticator that has nothing to verify a proof with refuses it,
+     * whatever comes with it, and it is no bearer token either.
+     */
+    @Test
+    void tokenBoundToAKeyIsRefusedWhereNothingVerifiesItsProof() throws Exception {
+        String bound = token(acmeKey, ACME, (claims) -> claims.claim("cnf", Map.of("jkt", "thumbprint")));
+        assertRefused(bound);
+        SsfReceiverAuthenticator.Result result = this.authenticator
+            .authenticate(SsfAuthenticationRequest.builder(TRANSMITTER)
+                .header("Authorization", "DPoP " + bound)
+                .header("DPoP", "a.proof.nobody-verifies")
+                .build());
+        assertThat(result.isAuthenticated()).isFalse();
+        assertThat(result.refused()).isTrue();
+
+        // and with a verifier that takes the proof, the key still has to be the token's
+        this.authenticator
+            .setDpopProofVerifier((proof, method, targetUri, accessToken) -> Optional.of(new SsfDpopProofVerifier.Proof(
+                    acmeKey.toPublicJWK().toJSONObject(), Map.of("ath", "not-the-hash-of-the-token"))));
+        result = this.authenticator.authenticate(SsfAuthenticationRequest.builder(TRANSMITTER)
+            .header("Authorization", "DPoP " + bound)
+            .header("DPoP", "a.proof.of-another-key")
+            .build());
+        assertThat(result.isAuthenticated()).isFalse();
+        assertThat(result.refused()).isTrue();
     }
 
     private void assertRefused(String token) {

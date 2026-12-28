@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.spring.boot.oauth2;
+package org.easyssf.transmitter.auth.oauth2;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -7,22 +7,18 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
-import org.apache.commons.logging.Log;
-import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
-import org.jspecify.annotations.Nullable;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtException;
-import org.springframework.util.Assert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The receivers that are clients of other authorization servers than this application: a
  * receiver calls the transmitter with an access token its authorization server issued to
- * its client, a JWT (RFC 9068), which the transmitter verifies as a resource server does.
- * What a token has to be like says {@link AccessTokenSsfReceiverAuthenticator}; on top of
- * that:
+ * its client, a JWT (RFC 9068), which the transmitter verifies as a resource server does,
+ * with a {@link SsfAccessTokenVerifier} of the issuer. What a token has to be like says
+ * {@link AccessTokenSsfReceiverAuthenticator}; on top of that:
  *
  * <ul>
  * <li><b>The issuer and the client have to be ones of a receiver.</b> Nobody is a
@@ -57,13 +53,13 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
      */
     public static final Map<String, String> DEFAULT_CLIENT_TOKEN_CLAIMS = Map.of("sub", "{client_id}");
 
-    private static final Log logger = LogFactory.getLog(IssuerSsfReceiverAuthenticator.class);
+    private static final Logger logger = LoggerFactory.getLogger(IssuerSsfReceiverAuthenticator.class);
 
     private final Map<Client, String> receivers;
 
-    private final Function<String, JwtDecoder> decoders;
+    private final Function<String, SsfAccessTokenVerifier> verifiers;
 
-    private final Map<String, JwtDecoder> decodersByIssuer = new ConcurrentHashMap<>();
+    private final Map<String, SsfAccessTokenVerifier> verifiersByIssuer = new ConcurrentHashMap<>();
 
     private List<String> audiences = List.of();
 
@@ -73,15 +69,16 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
 
     /**
      * @param receivers the names of the receivers, by the client each of them is
-     * @param decoders gives what verifies the access tokens of an issuer: signature,
+     * @param verifiers gives what verifies the access tokens of an issuer: signature,
      * expiry and that the token is of that issuer; asked once for every issuer, when the
      * first token of it comes
      */
-    public IssuerSsfReceiverAuthenticator(Map<Client, String> receivers, Function<String, JwtDecoder> decoders) {
-        Assert.notNull(receivers, "receivers must not be null");
-        Assert.notNull(decoders, "decoders must not be null");
+    public IssuerSsfReceiverAuthenticator(Map<Client, String> receivers,
+            Function<String, SsfAccessTokenVerifier> verifiers) {
+        SsfAssert.notNull(receivers, "receivers must not be null");
+        SsfAssert.notNull(verifiers, "verifiers must not be null");
         this.receivers = Map.copyOf(new LinkedHashMap<>(receivers));
-        this.decoders = decoders;
+        this.verifiers = verifiers;
     }
 
     /**
@@ -89,7 +86,7 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
      * default, for the issuer of the transmitter that is called.
      */
     public void setAudiences(List<String> audiences) {
-        Assert.notNull(audiences, "audiences must not be null");
+        SsfAssert.notNull(audiences, "audiences must not be null");
         this.audiences = List.copyOf(audiences);
     }
 
@@ -98,7 +95,7 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
      * {@link #DEFAULT_CLIENT_ID_CLAIMS} by default.
      */
     public void setClientIdClaims(List<String> clientIdClaims) {
-        Assert.notEmpty(clientIdClaims, "clientIdClaims must not be empty");
+        SsfAssert.notEmpty(clientIdClaims, "clientIdClaims must not be empty");
         this.clientIdClaims = List.copyOf(clientIdClaims);
     }
 
@@ -113,7 +110,8 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
      * {@code gty=client-credentials}.
      */
     public void setClientTokenClaims(Map<String, String> clientTokenClaims) {
-        Assert.notEmpty(clientTokenClaims, "clientTokenClaims must not be empty");
+        SsfAssert.isTrue(clientTokenClaims != null && !clientTokenClaims.isEmpty(),
+                "clientTokenClaims must not be empty");
         this.clientTokenClaims = Map.copyOf(clientTokenClaims);
     }
 
@@ -124,43 +122,44 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         if (issuer == null || this.receivers.keySet().stream().noneMatch((client) -> client.issuer().equals(issuer))) {
             return null;
         }
-        Jwt jwt;
+        Map<String, Object> claims;
         try {
-            jwt = this.decodersByIssuer.computeIfAbsent(issuer, this.decoders).decode(token);
-        }
-        catch (JwtException ex) {
-            return null;
+            claims = this.verifiersByIssuer.computeIfAbsent(issuer, this.verifiers).verify(token);
         }
         catch (RuntimeException ex) {
             // its metadata or its keys could not be read: nobody of it is let in
             logger.warn("Could not verify an access token of " + issuer + ": " + ex.getMessage());
             return null;
         }
-        if (jwt.getIssuer() == null || !issuer.equals(jwt.getIssuer().toString())
-                || !isForTheTransmitter(jwt, request)) {
+        // the issuer is checked here as well, whatever the verifier made of it
+        if (claims == null || claims.get("iss") == null || !issuer.equals(String.valueOf(claims.get("iss")))
+                || !isForTheTransmitter(claims, request)) {
             return null;
         }
-        String clientId = extractClientId(jwt);
+        String clientId = extractClientId(claims);
         if (clientId == null || !this.receivers.containsKey(new Client(issuer, clientId))) {
             return null;
         }
-        return new AccessToken(token, clientId, scopes(extractScopes(jwt)), isOfTheClient(jwt, clientId),
-                jwt.getClaim("cnf"));
+        return new AccessToken(token, clientId, scopes(extractScopes(claims)), isOfTheClient(claims, clientId),
+                claims.get("cnf"));
     }
 
-    protected boolean isOfTheClient(Jwt jwt, String clientId) {
-        return SsfAccessTokenClaims.isOfTheClient(jwt.getClaims(), clientId, this.clientTokenClaims);
+    /**
+     * @param claims the claims of the verified token
+     */
+    protected boolean isOfTheClient(Map<String, Object> claims, String clientId) {
+        return SsfAccessTokenClaims.isOfTheClient(claims, clientId, this.clientTokenClaims);
     }
 
-    protected List<String> extractScopes(Jwt jwt) {
-        return SsfAccessTokenClaims.scopes(jwt.getClaims());
+    protected List<String> extractScopes(Map<String, Object> claims) {
+        return SsfAccessTokenClaims.scopes(claims);
     }
 
-    protected @Nullable String extractClientId(Jwt jwt) {
-        return SsfAccessTokenClaims.clientId(jwt.getClaims(), this.clientIdClaims);
+    protected String extractClientId(Map<String, Object> claims) {
+        return SsfAccessTokenClaims.clientId(claims, this.clientIdClaims);
     }
 
-    protected @Nullable String extractIssuer(String token) {
+    protected String extractIssuer(String token) {
         return SsfAccessTokenClaims.unverifiedIssuer(token);
     }
 
@@ -172,20 +171,20 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
     @Override
     protected Optional<SsfReceiverRegistration> registration(AccessToken accessToken,
             SsfAuthenticationRequest request) {
-        String issuer = extractIssuer(accessToken.getTokenValue());
+        String issuer = extractIssuer(accessToken.value());
         String receiver = this.receivers.get(new Client(issuer, accessToken.clientId()));
         Optional<SsfReceiverRegistration> registration = receiverRegistrations().findByName(request.issuer(), receiver);
         // a receiver that was named is one, also where nothing else is known of it
         return registration.or(() -> Optional.of(SsfReceiverRegistration.builder(receiver).build()));
     }
 
-    private boolean isForTheTransmitter(Jwt jwt, SsfAuthenticationRequest request) {
+    private boolean isForTheTransmitter(Map<String, Object> claims, SsfAuthenticationRequest request) {
         List<String> expected = this.audiences.isEmpty() ? List.of(request.issuer()) : this.audiences;
-        return extractAudience(jwt).stream().anyMatch(expected::contains);
+        return extractAudience(claims).stream().anyMatch(expected::contains);
     }
 
-    protected List<String> extractAudience(Jwt jwt) {
-        return SsfAccessTokenClaims.audience(jwt.getClaims());
+    protected List<String> extractAudience(Map<String, Object> claims) {
+        return SsfAccessTokenClaims.audience(claims);
     }
 
     /**
@@ -200,8 +199,8 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
     ) {
 
         public Client {
-            Assert.hasText(issuer, "issuer must not be empty");
-            Assert.hasText(clientId, "clientId must not be empty");
+            SsfAssert.hasText(issuer, "issuer must not be empty");
+            SsfAssert.hasText(clientId, "clientId must not be empty");
         }
 
     }

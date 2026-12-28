@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.spring.boot;
+package org.easyssf.transmitter.auth.oauth2;
 
 import java.net.URI;
 import java.net.URLDecoder;
@@ -21,12 +21,10 @@ import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
-import org.easyssf.transmitter.spring.boot.oauth2.HttpSsfTokenIntrospector;
-import org.easyssf.transmitter.spring.boot.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
-import org.easyssf.transmitter.spring.boot.oauth2.IntrospectionSsfReceiverAuthenticator;
 import org.junit.jupiter.api.Test;
 
 import com.nimbusds.jose.JWSAlgorithm;

@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.spring.boot.oauth2;
+package org.easyssf.transmitter.auth.oauth2;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -13,11 +13,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.apache.commons.logging.Log;
-import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
-import org.springframework.util.Assert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The receivers that are clients of one other authorization server, which is asked about
@@ -55,7 +55,7 @@ import org.springframework.util.Assert;
  */
 public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthenticator {
 
-    private static final Log logger = LogFactory.getLog(IntrospectionSsfReceiverAuthenticator.class);
+    private static final Logger logger = LoggerFactory.getLogger(IntrospectionSsfReceiverAuthenticator.class);
 
     /** Answers kept at most; more than that is a flood of tokens, not receivers. */
     private static final int MAX_CACHED = 10_000;
@@ -87,9 +87,9 @@ public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceive
      */
     public IntrospectionSsfReceiverAuthenticator(String issuer, Map<String, String> receivers,
             SsfTokenIntrospector introspector) {
-        Assert.hasText(issuer, "issuer must not be empty");
-        Assert.notNull(receivers, "receivers must not be null");
-        Assert.notNull(introspector, "introspector must not be null");
+        SsfAssert.hasText(issuer, "issuer must not be empty");
+        SsfAssert.notNull(receivers, "receivers must not be null");
+        SsfAssert.notNull(introspector, "introspector must not be null");
         this.issuer = issuer;
         this.receivers = Map.copyOf(new LinkedHashMap<>(receivers));
         this.introspector = introspector;
@@ -100,7 +100,7 @@ public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceive
      * default, for the issuer of the transmitter that is called.
      */
     public void setAudiences(List<String> audiences) {
-        Assert.notNull(audiences, "audiences must not be null");
+        SsfAssert.notNull(audiences, "audiences must not be null");
         this.audiences = List.copyOf(audiences);
     }
 
@@ -109,7 +109,7 @@ public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceive
      * {@link IssuerSsfReceiverAuthenticator#DEFAULT_CLIENT_ID_CLAIMS} by default.
      */
     public void setClientIdClaims(List<String> clientIdClaims) {
-        Assert.notEmpty(clientIdClaims, "clientIdClaims must not be empty");
+        SsfAssert.notEmpty(clientIdClaims, "clientIdClaims must not be empty");
         this.clientIdClaims = List.copyOf(clientIdClaims);
     }
 
@@ -124,7 +124,8 @@ public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceive
      * {@code gty=client-credentials}.
      */
     public void setClientTokenClaims(Map<String, String> clientTokenClaims) {
-        Assert.notEmpty(clientTokenClaims, "clientTokenClaims must not be empty");
+        SsfAssert.isTrue(clientTokenClaims != null && !clientTokenClaims.isEmpty(),
+                "clientTokenClaims must not be empty");
         this.clientTokenClaims = Map.copyOf(clientTokenClaims);
     }
 
@@ -134,7 +135,7 @@ public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceive
      * a revoked token is still accepted.
      */
     public void setCacheDuration(Duration cacheDuration) {
-        Assert.isTrue(cacheDuration != null && !cacheDuration.isNegative(), "cacheDuration must not be negative");
+        SsfAssert.isTrue(cacheDuration != null && !cacheDuration.isNegative(), "cacheDuration must not be negative");
         this.cacheDuration = cacheDuration;
     }
 
@@ -142,7 +143,7 @@ public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceive
      * Sets the clock expiry is told by, the system clock by default.
      */
     public void setClock(Clock clock) {
-        Assert.notNull(clock, "clock must not be null");
+        SsfAssert.notNull(clock, "clock must not be null");
         this.clock = clock;
     }
 

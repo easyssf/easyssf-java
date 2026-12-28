@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.spring.boot.oauth2;
+package org.easyssf.transmitter.auth.oauth2;
 
 import java.util.Map;
 

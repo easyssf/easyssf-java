@@ -4,7 +4,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
-import org.easyssf.transmitter.spring.boot.oauth2.AccessTokenSsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.AccessTokenSsfReceiverAuthenticator;
+import org.easyssf.transmitter.spring.boot.oauth2.SpringSsfDpopProofVerifier;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -53,6 +54,7 @@ public class AuthorizationServerSsfReceiverAuthenticator extends AccessTokenSsfR
         this.clients = clients;
         this.authorizations = authorizations;
         this.jwtDecoder = jwtDecoder;
+        setDpopProofVerifier(new SpringSsfDpopProofVerifier());
     }
 
     @Override

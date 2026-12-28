@@ -14,14 +14,17 @@ import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.AccessTokenSsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector;
+import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
+import org.easyssf.transmitter.auth.oauth2.IntrospectionSsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.IssuerSsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.SsfAccessTokenVerifier;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.spring.boot.SsfReceiverAuthenticatorContribution;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
-import org.easyssf.transmitter.spring.boot.oauth2.AccessTokenSsfReceiverAuthenticator;
-import org.easyssf.transmitter.spring.boot.oauth2.HttpSsfTokenIntrospector;
-import org.easyssf.transmitter.spring.boot.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
-import org.easyssf.transmitter.spring.boot.oauth2.IntrospectionSsfReceiverAuthenticator;
-import org.easyssf.transmitter.spring.boot.oauth2.IssuerSsfReceiverAuthenticator;
+import org.easyssf.transmitter.spring.boot.oauth2.JwtDecoderSsfAccessTokenVerifier;
+import org.easyssf.transmitter.spring.boot.oauth2.SpringSsfDpopProofVerifier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -184,6 +187,7 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
         authenticator.setReadScope(oauth2.getReadScope());
         authenticator.setClientCredentialsOnly(oauth2.isClientCredentialsOnly());
         authenticator.setReceiverRegistrations(receiverRegistrations);
+        authenticator.setDpopProofVerifier(new SpringSsfDpopProofVerifier());
     }
 
     /**
@@ -274,15 +278,15 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
      * configured, or from its metadata, which is read when the first token of it comes,
      * so that the application starts without it.
      */
-    private static Function<String, JwtDecoder> decoders(Map<String, String> jwkSetUris) {
+    private static Function<String, SsfAccessTokenVerifier> decoders(Map<String, String> jwkSetUris) {
         return (issuer) -> {
             String jwkSetUri = jwkSetUris.get(issuer);
             if (jwkSetUri == null) {
-                return JwtDecoders.fromIssuerLocation(issuer);
+                return new JwtDecoderSsfAccessTokenVerifier(JwtDecoders.fromIssuerLocation(issuer));
             }
             NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
             decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
-            return decoder;
+            return new JwtDecoderSsfAccessTokenVerifier(decoder);
         };
     }
 

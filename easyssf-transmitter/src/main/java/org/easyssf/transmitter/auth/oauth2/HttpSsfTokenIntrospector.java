@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.spring.boot.oauth2;
+package org.easyssf.transmitter.auth.oauth2;
 
 import java.io.IOException;
 import java.net.URI;
@@ -16,7 +16,7 @@ import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
-import org.springframework.util.Assert;
+import org.easyssf.core.support.SsfAssert;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -201,9 +201,9 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
         private Clock clock = Clock.systemUTC();
 
         private Builder(URI uri, String clientId, String clientSecret) {
-            Assert.notNull(uri, "uri must not be null");
-            Assert.hasText(clientId, "clientId must not be empty");
-            Assert.hasText(clientSecret, "clientSecret must not be empty");
+            SsfAssert.notNull(uri, "uri must not be null");
+            SsfAssert.hasText(clientId, "clientId must not be empty");
+            SsfAssert.hasText(clientSecret, "clientSecret must not be empty");
             this.uri = uri;
             this.clientId = clientId;
             this.clientSecret = clientSecret;
@@ -214,7 +214,7 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
          * {@link ClientAuthentication#CLIENT_SECRET_BASIC} by default.
          */
         public Builder authentication(ClientAuthentication authentication) {
-            Assert.notNull(authentication, "authentication must not be null");
+            SsfAssert.notNull(authentication, "authentication must not be null");
             this.authentication = authentication;
             return this;
         }
@@ -234,7 +234,7 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
          * What sends the request, a {@link JdkSsfHttpClient} by default.
          */
         public Builder httpClient(SsfHttpClient httpClient) {
-            Assert.notNull(httpClient, "httpClient must not be null");
+            SsfAssert.notNull(httpClient, "httpClient must not be null");
             this.httpClient = httpClient;
             return this;
         }
@@ -243,15 +243,15 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
          * The clock a client assertion is dated by, the system clock by default.
          */
         public Builder clock(Clock clock) {
-            Assert.notNull(clock, "clock must not be null");
+            SsfAssert.notNull(clock, "clock must not be null");
             this.clock = clock;
             return this;
         }
 
         public HttpSsfTokenIntrospector build() {
             if (this.authentication == ClientAuthentication.CLIENT_SECRET_JWT) {
-                Assert.hasText(this.audience, "audience must not be empty for client_secret_jwt");
-                Assert.isTrue(this.clientSecret.getBytes(StandardCharsets.UTF_8).length >= MIN_SECRET_LENGTH_FOR_JWT,
+                SsfAssert.hasText(this.audience, "audience must not be empty for client_secret_jwt");
+                SsfAssert.isTrue(this.clientSecret.getBytes(StandardCharsets.UTF_8).length >= MIN_SECRET_LENGTH_FOR_JWT,
                         "the client secret must have 32 bytes or more for client_secret_jwt");
             }
             if (this.httpClient == null) {

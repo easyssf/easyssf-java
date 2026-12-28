@@ -15,6 +15,7 @@ module org.easyssf.transmitter {
 
     exports org.easyssf.transmitter;
     exports org.easyssf.transmitter.auth;
+    exports org.easyssf.transmitter.auth.oauth2;
     exports org.easyssf.transmitter.delivery;
     exports org.easyssf.transmitter.delivery.poll;
     exports org.easyssf.transmitter.delivery.push;

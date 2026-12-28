@@ -27,8 +27,12 @@ differs:
   and every `SsfReceiverAuthenticatorContribution` bean; the auto-configurations for the
   authorization server and for clients of other issuers (`SsfTransmitterOAuth2AutoConfiguration`)
   each contribute one. What is the same for every access token (scopes, client credentials only,
-  `cnf`) is in `AccessTokenSsfReceiverAuthenticator`; a new source of tokens extends it. Settings
-  for all of them are at `easyssf.transmitter.oauth2.*`.
+  `cnf`) is in `AccessTokenSsfReceiverAuthenticator`; a new source of tokens extends it. That
+  class and the authenticators for other issuers are in `easyssf-transmitter`
+  (`org.easyssf.transmitter.auth.oauth2`), without a Spring type, so that another framework uses
+  them as they are; what is Spring's is handed to them: `JwtDecoderSsfAccessTokenVerifier` and
+  `SpringSsfDpopProofVerifier` in `oauth2` here. Logic that is not Spring's goes there, not here.
+  Settings for all of them are at `easyssf.transmitter.oauth2.*`.
 - A receiver under `easyssf.transmitter.receivers.<name>` becomes an `SsfReceiverRegistration`
   in the `SsfReceiverRegistrationStore` bean, for the one transmitter of the application. A new
   setting of a receiver is a member of the registration first, then a property that sets it.

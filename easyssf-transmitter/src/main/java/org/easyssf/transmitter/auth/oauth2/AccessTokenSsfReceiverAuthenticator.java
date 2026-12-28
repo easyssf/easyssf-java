@@ -1,4 +1,4 @@
-package org.easyssf.transmitter.spring.boot.oauth2;
+package org.easyssf.transmitter.auth.oauth2;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -8,27 +8,19 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.text.ParseException;
-import java.time.Instant;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
-import org.springframework.security.oauth2.core.ClaimAccessor;
-import org.springframework.security.oauth2.core.OAuth2Token;
-import org.springframework.security.oauth2.jwt.DPoPProofContext;
-import org.springframework.security.oauth2.jwt.DPoPProofJwtDecoderFactory;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
-import org.springframework.security.oauth2.jwt.JwtException;
-import org.springframework.util.Assert;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.jwk.JWK;
@@ -53,8 +45,9 @@ import com.nimbusds.jose.jwk.JWK;
  * <b>A token bound to its holder</b> is accepted from that holder only: one bound to a
  * client certificate (RFC 8705, {@code cnf.x5t#S256}) with that certificate in the TLS
  * handshake, one bound to a key (DPoP, RFC 9449, {@code cnf.jkt}) with the {@code DPoP}
- * scheme and a proof for the request. A token bound in a way that is not known here is
- * refused.
+ * scheme and a proof for the request, which a {@link SsfDpopProofVerifier} verifies. A
+ * token bound in a way that is not known here is refused, and so is one bound to a key
+ * where there is no such verifier.
  *
  * <p>
  * <b>Which receiver the client is</b> says its {@link SsfReceiverRegistration}, found by
@@ -82,7 +75,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
     /** RFC 9449, section 6.1 */
     private static final String KEY_THUMBPRINT = "jkt";
 
-    private final JwtDecoderFactory<DPoPProofContext> dpopProofDecoders = new DPoPProofJwtDecoderFactory();
+    private SsfDpopProofVerifier dpopProofVerifier;
 
     private String manageScope = DEFAULT_MANAGE_SCOPE;
 
@@ -98,7 +91,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
      * Sets the scope that allows everything, {@value #DEFAULT_MANAGE_SCOPE} by default.
      */
     public void setManageScope(String manageScope) {
-        Assert.hasText(manageScope, "manageScope must not be empty");
+        SsfAssert.hasText(manageScope, "manageScope must not be empty");
         this.manageScope = manageScope;
     }
 
@@ -106,7 +99,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
      * Sets the scope that allows reading, {@value #DEFAULT_READ_SCOPE} by default.
      */
     public void setReadScope(String readScope) {
-        Assert.hasText(readScope, "readScope must not be empty");
+        SsfAssert.hasText(readScope, "readScope must not be empty");
         this.readScope = readScope;
     }
 
@@ -127,7 +120,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
      * what its token allows.
      */
     public void setReceiverRegistrations(SsfReceiverRegistrationStore receiverRegistrations) {
-        Assert.notNull(receiverRegistrations, "receiverRegistrations must not be null");
+        SsfAssert.notNull(receiverRegistrations, "receiverRegistrations must not be null");
         this.receiverRegistrations = receiverRegistrations;
     }
 
@@ -138,6 +131,15 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
      */
     public void setConfiguredClientsOnly(boolean configuredClientsOnly) {
         this.configuredClientsOnly = configuredClientsOnly;
+    }
+
+    /**
+     * Sets what verifies the DPoP proof of a request (RFC 9449). Without it, which is the
+     * default, a token that is bound to a key is refused.
+     */
+    public void setDpopProofVerifier(SsfDpopProofVerifier dpopProofVerifier) {
+        SsfAssert.notNull(dpopProofVerifier, "dpopProofVerifier must not be null");
+        this.dpopProofVerifier = dpopProofVerifier;
     }
 
     @Override
@@ -256,7 +258,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
      */
     private boolean hasProof(AccessToken accessToken, String keyThumbprint, SsfAuthenticationRequest request) {
         String proof = request.header(DPOP);
-        if (proof == null || proof.isBlank() || proof.contains(",")) {
+        if (this.dpopProofVerifier == null || proof == null || proof.isBlank() || proof.contains(",")) {
             return false;
         }
         try {
@@ -264,26 +266,21 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
             String targetUri = new URI(request.uri().getScheme(), request.uri().getRawAuthority(),
                     request.uri().getRawPath(), null, null)
                 .toString();
-            DPoPProofContext context = DPoPProofContext.withDPoPProof(proof)
-                .method(request.method())
-                .targetUri(targetUri)
-                .accessToken(accessToken)
-                .build();
-            Jwt verified = this.dpopProofDecoders.createDecoder(context).decode(proof);
-            // checked here as well, whatever the decoder makes of the token it was given
-            Object jwk = verified.getHeaders().get("jwk");
-            if (!(jwk instanceof Map<?, ?> key)) {
+            SsfDpopProofVerifier.Proof verified = this.dpopProofVerifier
+                .verify(proof, request.method(), targetUri, accessToken)
+                .orElse(null);
+            // checked here, whatever the verifier makes of the token it was given
+            if (verified == null || verified.jwk() == null || verified.claims() == null) {
                 return false;
             }
-            @SuppressWarnings("unchecked")
-            String thumbprint = JWK.parse((Map<String, Object>) key).computeThumbprint().toString();
+            String thumbprint = JWK.parse(verified.jwk()).computeThumbprint().toString();
             String tokenHash = Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(MessageDigest.getInstance("SHA-256")
-                    .digest(accessToken.getTokenValue().getBytes(StandardCharsets.US_ASCII)));
-            return thumbprint.equals(keyThumbprint) && tokenHash.equals(verified.getClaimAsString("ath"));
+                    .digest(accessToken.value().getBytes(StandardCharsets.US_ASCII)));
+            return thumbprint.equals(keyThumbprint) && tokenHash.equals(verified.claims().get("ath"));
         }
-        catch (JwtException | ParseException | JOSEException | NoSuchAlgorithmException | URISyntaxException
+        catch (ParseException | JOSEException | NoSuchAlgorithmException | URISyntaxException
                 | IllegalArgumentException ex) {
             return false;
         }
@@ -297,8 +294,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
     }
 
     /**
-     * An access token, as far as it matters here; a token with claims for what verifies a
-     * DPoP proof against it.
+     * An access token, as far as it matters here.
      *
      * @param value the token as it was sent
      * @param clientId the client it was issued for
@@ -312,28 +308,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
             Set<String> scopes,
             boolean ofTheClient,
             Object confirmation
-    ) implements OAuth2Token, ClaimAccessor {
-
-        @Override
-        public String getTokenValue() {
-            return this.value;
-        }
-
-        @Override
-        public Instant getIssuedAt() {
-            return null;
-        }
-
-        @Override
-        public Instant getExpiresAt() {
-            return null;
-        }
-
-        @Override
-        public Map<String, Object> getClaims() {
-            return (this.confirmation != null) ? Map.of("cnf", this.confirmation) : Map.of();
-        }
-
+    ) {
     }
 
 }

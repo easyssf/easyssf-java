@@ -24,6 +24,7 @@
         <ide.test.add-opens>
             ${test.add-reads}
             --add-opens org.easyssf.transmitter/org.easyssf.transmitter=org.junit.platform.commons
+            --add-opens org.easyssf.transmitter/org.easyssf.transmitter.auth.oauth2=org.junit.platform.commons
             --add-opens org.easyssf.transmitter/org.easyssf.transmitter.conformance=org.junit.platform.commons
             --add-opens org.easyssf.transmitter/org.easyssf.transmitter.outbox=org.junit.platform.commons
             --add-opens org.easyssf.transmitter/org.easyssf.transmitter.contract=org.junit.platform.commons

@@ -140,6 +140,36 @@ with 403 and `insufficient_scope` (RFC 6750, section 3.1), credentials nobody kn
 receiver with a fixed token may do everything unless it is given `READ`. The profile does not
 name the poll endpoint; it is open to `READ`.
 
+## Receivers that are OAuth 2.0 clients
+
+A receiver that calls with an access token of an authorization server is authenticated by one
+of the authenticators of `org.easyssf.transmitter.auth.oauth2`. They know no framework; what a
+framework has already is handed to them:
+
+| Authenticator | For | What the framework hands over |
+|---|---|---|
+| `IssuerSsfReceiverAuthenticator` | Access tokens that are JWTs (RFC 9068) of the authorization servers that are named | An `SsfAccessTokenVerifier` for each issuer: it verifies signature, issuer and expiry and returns the claims. A JWT decoder of the framework does that |
+| `IntrospectionSsfReceiverAuthenticator` | Opaque tokens, and tokens whose revocation has to be seen at once | An `SsfTokenIntrospector`; `HttpSsfTokenIntrospector` calls the introspection endpoint (RFC 7662) with the `SsfHttpClient` |
+| `AccessTokenSsfReceiverAuthenticator` | The base of both, and of an authenticator for another source of tokens | The token as an `AccessToken`: client, scopes, whether the client got it for itself, and `cnf` |
+
+What is the same for all of them is in the base: the scopes decide the access (`ssf.manage`,
+`ssf.read`), only a token the client got for itself is accepted unless that is switched off, a
+client that is registered as a receiver has the name and at most the access of its registration,
+and a token that is bound to its holder is accepted from that holder only. A token bound to a
+client certificate (RFC 8705) is compared with the certificate of the request. A token bound to
+a key (DPoP, RFC 9449) needs an `SsfDpopProofVerifier`, which verifies the proof of the request;
+without one such a token is refused.
+
+```java
+IssuerSsfReceiverAuthenticator authenticator = new IssuerSsfReceiverAuthenticator(
+        Map.of(new IssuerSsfReceiverAuthenticator.Client("https://login.acme.example", "ssf-client"), "acme"),
+        (issuer) -> (token) -> verifiedClaimsOrNull(issuer, token));
+authenticator.setReceiverRegistrations(receiverRegistrations);
+```
+
+The Spring Boot starter hands over the `JwtDecoder` and the DPoP proof decoder of Spring
+Security (`JwtDecoderSsfAccessTokenVerifier`, `SpringSsfDpopProofVerifier`).
+
 ## Receiver registrations
 
 A receiver need not be registered: one that is not gets what the transmitter offers to everybody.
@@ -726,6 +756,9 @@ in which several instances get the same keys, and change them together.
 - `SsfReceiverAccessTests`, `SsfReceiverAuthenticatorTests`, `SsfReceiverRegistrationStoreTests`:
   what read access allows and what needs more, what a registered receiver may have, and where
   it may be pushed to.
+- `IssuerSsfReceiverAuthenticatorTests`, `IntrospectionSsfReceiverAuthenticatorTests`
+  (`auth.oauth2`): which access tokens of other authorization servers make a receiver, verified
+  as JWTs or asked about at the introspection endpoint.
 - `SsfLegacyProfileTests`: a receiver of the drafts and one of SSF 1.0 at the same transmitter.
 - `SsfLocalTransmitterTests`: a transmitter with an http issuer on a loopback address.
 - `SsfTransmittersTests`: three tenants that share their store and outbox, two by path and one by
