@@ -111,4 +111,35 @@ public final class SsfJdbcScripts {
         return "unknown";
     }
 
+    /**
+     * Gives the names in a statement of a script the prefix of an installation. A script
+     * names everything with the default prefix; a prefix may carry a schema
+     * ({@code ssf.EASYSSF_}), which a table takes and the name of a constraint or an
+     * index does not: PostgreSQL and others refuse a qualified name there, and an index
+     * is in the schema of its table anyway. Such a name gets the prefix with {@code _} in
+     * place of the dot, which keeps it apart from the same name in another schema where
+     * the database wants that.
+     * @param statement a statement of a script
+     * @param defaultPrefix the prefix the script names its tables with
+     * @param tablePrefix the prefix of the installation
+     */
+    public static String prefixed(String statement, String defaultPrefix, String tablePrefix) {
+        SsfAssert.notNull(statement, "statement must not be null");
+        SsfAssert.hasText(defaultPrefix, "defaultPrefix must not be empty");
+        SsfAssert.notNull(tablePrefix, "tablePrefix must not be null");
+        String namePrefix = tablePrefix.replace('.', '_');
+        Matcher names = Pattern
+            .compile("(\\b(?:CONSTRAINT|INDEX)(?:\\s+IF\\s+(?:NOT\\s+)?EXISTS)?\\s+)?" + Pattern.quote(defaultPrefix),
+                    Pattern.CASE_INSENSITIVE)
+            .matcher(statement);
+        StringBuilder prefixed = new StringBuilder();
+        while (names.find()) {
+            String keyword = names.group(1);
+            names.appendReplacement(prefixed,
+                    Matcher.quoteReplacement((keyword != null) ? keyword + namePrefix : tablePrefix));
+        }
+        names.appendTail(prefixed);
+        return prefixed.toString();
+    }
+
 }

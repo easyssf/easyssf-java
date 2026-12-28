@@ -23,7 +23,9 @@ import org.easyssf.core.support.SsfAssert;
  * A migration is a number, a few words and its statements: a new table or column, another
  * type for a column, an index. Migrations are applied in the order of their numbers, each
  * once. Of several nodes that start at the same time one applies a migration and the
- * others wait for it: the node that writes the row of a version first is the one.
+ * others wait for it: the node that writes the row of a version first is the one. A node
+ * therefore decides nothing by the tables it finds before it has that row, see
+ * {@link Applier}.
  *
  * <p>
  * Most databases do not undo the statements of a schema change when a later one fails. So
@@ -63,6 +65,25 @@ public final class SsfJdbcMigrator {
         public Migration(int version, String description, List<String> statements) {
             this(version, description, statements, null);
         }
+
+    }
+
+    /**
+     * Brings a schema to a migration in another way than by its statements, where the
+     * state of the database asks for it: tables that are there from a release before the
+     * schema had versions, for example.
+     */
+    @FunctionalInterface
+    public interface Applier {
+
+        /**
+         * Called by the node that applies the migration and by no other, after it noted
+         * the migration as started: what it finds in the database is not changed by
+         * another node meanwhile.
+         * @return whether the schema is where the migration leaves it now; {@code false}
+         * to have the statements of the migration run
+         */
+        boolean apply(Migration migration);
 
     }
 
@@ -201,6 +222,26 @@ public final class SsfJdbcMigrator {
      * elsewhere has not finished: nothing after it is applied
      */
     public List<Migration> migrate(List<Migration> migrations) {
+        return migrate(migrations, (migration) -> false);
+    }
+
+    /**
+     * Applies the migrations that have not run yet, in the order of their versions, each
+     * by the given applier or, where that declines, by its statements.
+     *
+     * <p>
+     * What depends on the state of the database belongs into the applier and not before
+     * this call: several nodes that look at a database at the same time see the tables
+     * one of them is just creating.
+     * @param migrations all migrations of the release; the ones that ran are passed over
+     * @param applier asked for every migration this node applies
+     * @return the migrations whose statements this call ran; not the ones the applier
+     * found the schema at
+     * @throws SsfJdbcException if a migration fails, or one that was started earlier or
+     * elsewhere has not finished: nothing after it is applied
+     */
+    public List<Migration> migrate(List<Migration> migrations, Applier applier) {
+        SsfAssert.notNull(applier, "applier must not be null");
         List<Migration> ordered = ordered(migrations);
         createVersionTable();
         List<Migration> applied = new ArrayList<>();
@@ -217,7 +258,16 @@ public final class SsfJdbcMigrator {
                 awaitFinished(migration);
                 continue;
             }
-            for (String statement : migration.statements()) {
+            boolean there;
+            try {
+                there = applier.apply(migration);
+            }
+            catch (RuntimeException ex) {
+                throw new SsfJdbcException(
+                        "Migration " + name(migration) + " failed: " + ex.getMessage() + ". " + repair(migration),
+                        (ex instanceof SsfJdbcException jdbc) ? jdbc.getSqlState() : null, ex);
+            }
+            for (String statement : there ? List.<String>of() : migration.statements()) {
                 try {
                     this.jdbc.execute(statement);
                 }
@@ -230,7 +280,9 @@ public final class SsfJdbcMigrator {
             }
             this.jdbc.update("UPDATE " + this.versionTable + " SET FINISHED_AT = ? WHERE COMPONENT = ? AND VERSION = ?",
                     this.clock.millis(), this.component, migration.version());
-            applied.add(migration);
+            if (!there) {
+                applied.add(migration);
+            }
         }
         return applied;
     }

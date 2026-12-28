@@ -155,7 +155,7 @@ public final class JdbcSsfSchema {
         // refuses a prefix that is no part of a name
         tables(tablePrefix);
         return SsfJdbcScripts.migrations(MIGRATIONS, databaseProductName, JdbcSsfSchema::script,
-                (statement) -> statement.replace(DEFAULT_TABLE_PREFIX, tablePrefix));
+                (statement) -> SsfJdbcScripts.prefixed(statement, DEFAULT_TABLE_PREFIX, tablePrefix));
     }
 
     /**
@@ -201,14 +201,18 @@ public final class JdbcSsfSchema {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
         List<SsfJdbcMigrator.Migration> migrations = migrations(tablePrefix, jdbc.databaseProductName());
         SsfJdbcMigrator migrator = new SsfJdbcMigrator(jdbc, schemaVersionTable(tablePrefix), COMPONENT);
-        if (!migrator.started() && tables(tablePrefix).stream().anyMatch(jdbc::tableExists)) {
+        // decided by the node that applies version 1 and by no other: one that looked
+        // before would take the tables another node is just creating for old ones
+        return migrator.migrate(migrations, (migration) -> {
+            if (migration.version() != 1 || tables(tablePrefix).stream().noneMatch(jdbc::tableExists)) {
+                return false;
+            }
             prepareTable(jdbc, processedSetTable(tablePrefix), createProcessedSetTable(tablePrefix),
                     processedSetUpgrades(tablePrefix), true, null);
             prepareTable(jdbc, revocationTable(tablePrefix), createRevocationTable(tablePrefix), true, null);
             prepareTable(jdbc, pollAckTable(tablePrefix), createPollAckTable(tablePrefix), true, null);
-            migrator.baseline(migrations.subList(0, 1));
-        }
-        return migrator.migrate(migrations);
+            return true;
+        });
     }
 
     /**

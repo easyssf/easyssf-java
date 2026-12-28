@@ -155,7 +155,7 @@ public final class JdbcSsfTransmitterSchema {
     public static List<SsfJdbcMigrator.Migration> migrations(String tablePrefix, String databaseProductName) {
         validPrefix(tablePrefix);
         return SsfJdbcScripts.migrations(MIGRATIONS, databaseProductName, (script) -> read("migration/" + script),
-                (statement) -> statement.replace(DEFAULT_TABLE_PREFIX, tablePrefix));
+                (statement) -> SsfJdbcScripts.prefixed(statement, DEFAULT_TABLE_PREFIX, tablePrefix));
     }
 
     /**
@@ -176,7 +176,7 @@ public final class JdbcSsfTransmitterSchema {
         SsfAssert.notNull(script, "the script is missing: " + location);
         return SsfJdbcScripts.statements(script)
             .stream()
-            .map((statement) -> statement.replace(DEFAULT_TABLE_PREFIX, tablePrefix))
+            .map((statement) -> SsfJdbcScripts.prefixed(statement, DEFAULT_TABLE_PREFIX, tablePrefix))
             .toList();
     }
 
@@ -198,11 +198,10 @@ public final class JdbcSsfTransmitterSchema {
         SsfAssert.notNull(jdbc, "jdbc must not be null");
         List<SsfJdbcMigrator.Migration> migrations = migrations(tablePrefix, jdbc.databaseProductName());
         SsfJdbcMigrator migrator = new SsfJdbcMigrator(jdbc, schemaVersionTable(tablePrefix), COMPONENT);
-        // the version table may be there for a receiver in the same database
-        if (!migrator.started() && jdbc.tableExists(outboxTable(tablePrefix))) {
-            migrator.baseline(migrations.subList(0, 1));
-        }
-        return migrator.migrate(migrations);
+        // decided by the node that applies version 1 and by no other: one that looked
+        // before would take the tables another node is just creating for old ones
+        return migrator.migrate(migrations,
+                (migration) -> migration.version() == 1 && jdbc.tableExists(outboxTable(tablePrefix)));
     }
 
     /**

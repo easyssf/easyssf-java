@@ -57,6 +57,24 @@ class SsfJdbcScriptsTests {
     }
 
     @Test
+    void schemaOfAPrefixQualifiesTablesAndNotTheNamesOfConstraintsAndIndexes() {
+        String table = "CREATE TABLE EASYSSF_A (ID INT, CONSTRAINT EASYSSF_A_PK PRIMARY KEY (ID))";
+        // PostgreSQL refuses a qualified name for either
+        assertThat(SsfJdbcScripts.prefixed(table, "EASYSSF_", "ssf.APP_"))
+            .isEqualTo("CREATE TABLE ssf.APP_A (ID INT, CONSTRAINT ssf_APP_A_PK PRIMARY KEY (ID))");
+        assertThat(SsfJdbcScripts.prefixed("create unique index if not exists EASYSSF_A_IX1 on EASYSSF_A (ID)",
+                "EASYSSF_", "ssf.EASYSSF_"))
+            .isEqualTo("create unique index if not exists ssf_EASYSSF_A_IX1 on ssf.EASYSSF_A (ID)");
+        assertThat(SsfJdbcScripts.prefixed("ALTER TABLE EASYSSF_A ADD CONSTRAINT EASYSSF_A_UK UNIQUE (ID)", "EASYSSF_",
+                "ssf.EASYSSF_"))
+            .isEqualTo("ALTER TABLE ssf.EASYSSF_A ADD CONSTRAINT ssf_EASYSSF_A_UK UNIQUE (ID)");
+        // a prefix without a schema is the prefix of every name, as it was
+        assertThat(SsfJdbcScripts.prefixed(table, "EASYSSF_", "APP_"))
+            .isEqualTo("CREATE TABLE APP_A (ID INT, CONSTRAINT APP_A_PK PRIMARY KEY (ID))");
+        assertThat(SsfJdbcScripts.prefixed(table, "EASYSSF_", "EASYSSF_")).isEqualTo(table);
+    }
+
+    @Test
     void databaseIsNamedAsTheVariantsOfScriptsAre() {
         assertThat(SsfJdbcScripts.database("Microsoft SQL Server")).isEqualTo("sqlserver");
         assertThat(SsfJdbcScripts.database("Oracle")).isEqualTo("oracle");

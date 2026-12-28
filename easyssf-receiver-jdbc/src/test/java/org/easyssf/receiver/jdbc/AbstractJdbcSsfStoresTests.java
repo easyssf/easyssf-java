@@ -1,5 +1,7 @@
 package org.easyssf.receiver.jdbc;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -10,6 +12,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.jdbc.SsfJdbcException;
@@ -258,6 +268,132 @@ abstract class AbstractJdbcSsfStoresTests {
         assertStoresWork(fresh);
         // and every later start finds nothing to do
         assertThat(JdbcSsfSchema.migrate(fresh, PREFIX)).isEmpty();
+    }
+
+    /**
+     * Two nodes start on a new database. The second looks at the version table before the
+     * first has noted anything there, and goes on when the first has created its first
+     * table: it must not take that table for one of a release before the schema had
+     * versions and create the others, as the first node then fails on them and leaves its
+     * migration started and never finished.
+     */
+    @Test
+    void nodeThatStartsWhileAnotherCreatesTheTablesWaitsForIt() throws Exception {
+        SsfJdbcOperations fresh = emptyDatabase();
+        // makes the version table, so that both nodes read it and neither creates it
+        versions(fresh).baseline(List.of());
+        CountDownLatch secondLooked = new CountDownLatch(1);
+        CountDownLatch firstCreatedATable = new CountDownLatch(1);
+        AtomicInteger callsOfTheSecond = new AtomicInteger();
+        AtomicBoolean secondDone = new AtomicBoolean();
+        SsfJdbcOperations first = intercepted(fresh, (method, phase) -> {
+            if (method.equals("execute") && phase.equals("after") && firstCreatedATable.getCount() > 0) {
+                firstCreatedATable.countDown();
+                // gives the second node the time to do what it does with that table
+                int seen = callsOfTheSecond.get();
+                long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+                while (!secondDone.get() && callsOfTheSecond.get() < seen + 3 && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+            }
+        });
+        SsfJdbcOperations second = intercepted(fresh, (method, phase) -> {
+            if (!phase.equals("after")) {
+                return;
+            }
+            callsOfTheSecond.incrementAndGet();
+            if (method.equals("query") && secondLooked.getCount() > 0) {
+                // it has read the versions and found none: now the first node starts
+                secondLooked.countDown();
+                await(firstCreatedATable);
+            }
+        });
+        ExecutorService nodes = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> secondNode = nodes.submit(() -> {
+                try {
+                    return JdbcSsfSchema.migrate(second, PREFIX);
+                }
+                finally {
+                    secondDone.set(true);
+                }
+            });
+            await(secondLooked);
+            Future<?> firstNode = nodes.submit(() -> JdbcSsfSchema.migrate(first, PREFIX));
+            firstNode.get(30, TimeUnit.SECONDS);
+            secondNode.get(30, TimeUnit.SECONDS);
+        }
+        finally {
+            nodes.shutdownNow();
+        }
+        assertThat(JdbcSsfSchema.mismatch(fresh, PREFIX)).isNull();
+        assertThat(versions(fresh).version()).hasValue(2);
+        assertStoresWork(fresh);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        }
+        catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    /**
+     * The database as a node sees it, with a listener that is told of every call, before
+     * and after it.
+     */
+    private static SsfJdbcOperations intercepted(SsfJdbcOperations database, BiConsumer<String, String> listener) {
+        return (SsfJdbcOperations) Proxy.newProxyInstance(SsfJdbcOperations.class.getClassLoader(),
+                new Class<?>[] { SsfJdbcOperations.class }, (proxy, method, arguments) -> {
+                    listener.accept(method.getName(), "before");
+                    try {
+                        return method.invoke(database, arguments);
+                    }
+                    catch (InvocationTargetException ex) {
+                        throw ex.getCause();
+                    }
+                    finally {
+                        listener.accept(method.getName(), "after");
+                    }
+                });
+    }
+
+    /**
+     * A prefix that names a schema, {@code SSFQ.EASYSSF_}: the tables are in that schema,
+     * and a constraint and an index are not named with it, which PostgreSQL refuses.
+     */
+    @Test
+    void tablesAreCreatedInTheSchemaAPrefixNames() {
+        SsfJdbcOperations fresh = emptyDatabase();
+        try {
+            fresh.execute("DROP SCHEMA IF EXISTS SSFQ CASCADE");
+        }
+        catch (SsfJdbcException ex) {
+            // MySQL and MariaDB have no CASCADE there, and no schema to drop on a first
+            // run
+        }
+        try {
+            fresh.execute("CREATE SCHEMA SSFQ");
+        }
+        catch (SsfJdbcException ex) {
+            Assumptions.abort("the user of this database may not create a schema: " + ex.getMessage());
+        }
+        String prefix = "SSFQ." + PREFIX;
+        assertThat(JdbcSsfSchema.migrate(fresh, prefix)).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(1, 2);
+        assertThat(JdbcSsfSchema.mismatch(fresh, prefix)).isNull();
+        assertThat(fresh.tableExists("SSFQ." + JdbcSsfSchema.processedSetTable(PREFIX))).isTrue();
+        // and none outside of it
+        assertThat(fresh.tableExists(JdbcSsfSchema.processedSetTable(PREFIX))).isFalse();
+        assertThat(new JdbcSsfJtiDedupStore(fresh, prefix).claim(set("jti-1")).isNew()).isTrue();
+        JdbcSsfPollAckStore acks = new JdbcSsfPollAckStore(fresh, prefix);
+        acks.record(ISSUER, SsfPendingAck.ack("jti-1"));
+        assertThat(acks.size(ISSUER)).isEqualTo(1);
+        new JdbcSsfTokenRevocationStore(fresh, prefix, Duration.ofMinutes(1)).revokeSession(ISSUER, "s");
+        assertThat(JdbcSsfSchema.migrate(fresh, prefix)).isEmpty();
     }
 
     @Test
