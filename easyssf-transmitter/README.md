@@ -202,6 +202,13 @@ through its metadata (OpenID Connect Discovery, then RFC 8414) with the `SsfHttp
 RSA and EC algorithms and the types `at+jwt` and `JWT`, and requires `iss` and an `exp` that has
 not passed.
 
+`NimbusSsfDpopProofVerifier` verifies the DPoP proof of a request by the rules of RFC 9449,
+section 4.3: a signed JWT of the type `dpop+jwt` with an RSA or EC algorithm, signed with the
+public key in its header, made for the method and the URL of the request within the last minute,
+and not used before. What was used is remembered by an `SsfDpopProofStore`, in memory by default
+(`InMemorySsfDpopProofStore`, 100,000 proofs, refusing further ones while it is full); several
+instances of an application need a store they share to refuse a proof one of them has seen.
+
 The Spring Boot starter hands over the `JwtDecoder` and the DPoP proof decoder of Spring
 Security instead (`JwtDecoderSsfAccessTokenVerifier`, `SpringSsfDpopProofVerifier`).
 
