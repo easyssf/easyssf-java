@@ -34,8 +34,10 @@ import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.observation.MicrometerSsfTransmitterObservations;
 import org.easyssf.transmitter.observation.SsfTransmitterObservations;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
+import org.easyssf.transmitter.registry.SsfTransmitterResolver;
 import org.easyssf.transmitter.registry.SsfTransmitters;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.set.SsfSetSigner;
@@ -103,6 +105,44 @@ class SsfTransmitterAutoConfigurationTests {
                 .isInstanceOf(InvalidConfigurationPropertyValueException.class)
                 .hasMessageContaining("easyssf.transmitter.issuer");
         });
+    }
+
+    /**
+     * The receivers of the configuration are checked whatever store there is: a store of
+     * the application is not written to, and what is wrong with a receiver would go
+     * unnoticed there.
+     */
+    @Test
+    void refusesAReceiverOfAProfileTheTransmitterDoesNotSpeakAlsoWithAStoreOfTheApplication() {
+        this.runner.withUserConfiguration(OwnRegistrationStore.class)
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.access-token=token",
+                    "easyssf.transmitter.receivers.acme.profile=sse-caep")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                // thrown once all beans are there, by nothing that wraps it
+                assertThat(context.getStartupFailure()).isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.profile");
+            });
+    }
+
+    /**
+     * The largest request body of the properties holds for the endpoints an application
+     * declares itself as well, unless it gave them a limit of their own.
+     */
+    @Test
+    void requestSizeOfThePropertiesHoldsForTheEndpointsOfTheApplication() {
+        new WebApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(SsfTransmitterAutoConfiguration.class,
+                    SsfTransmitterEndpointsAutoConfiguration.class))
+            .withUserConfiguration(OwnEndpoints.class)
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.access-token=token",
+                    "easyssf.transmitter.endpoints.max-request-size=4KB")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBean(SsfTransmitterEndpoints.class).getMaxRequestSize()).isEqualTo(4096);
+            });
     }
 
     @Test
@@ -949,6 +989,27 @@ class SsfTransmitterAutoConfigurationTests {
         @Bean
         SsfTransmitterCustomizer customizer() {
             return customized::set;
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OwnRegistrationStore {
+
+        @Bean
+        SsfReceiverRegistrationStore ownRegistrationStore() {
+            return new InMemorySsfReceiverRegistrationStore();
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OwnEndpoints {
+
+        @Bean
+        SsfTransmitterEndpoints ownEndpoints(SsfTransmitterResolver transmitters,
+                SsfReceiverAuthenticator authenticator) {
+            return new SsfTransmitterEndpoints(transmitters, authenticator);
         }
 
     }

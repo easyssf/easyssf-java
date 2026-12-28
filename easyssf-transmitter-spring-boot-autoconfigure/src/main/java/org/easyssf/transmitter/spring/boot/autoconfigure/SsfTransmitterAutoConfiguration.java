@@ -56,6 +56,7 @@ import org.easyssf.transmitter.stream.SsfSubjectMapper;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -262,6 +263,27 @@ public final class SsfTransmitterAutoConfiguration {
                                 ex.getMessage())
                         : new InvalidConfigurationPropertyValueException(property + ".introspection.client-secret",
                                 null, ex.getMessage());
+        };
+    }
+
+    /**
+     * Checks the receivers of the configuration against the transmitter of the
+     * application whatever store there is: a store of the application is not written to,
+     * and a receiver that cannot be would go unnoticed there.
+     */
+    @Bean
+    SmartInitializingSingleton ssfReceiverSettingsValidator(SsfTransmitterProperties properties,
+            ObjectProvider<SsfTransmitterSettings> settings) {
+        return () -> {
+            SsfTransmitterSettings transmitter = settings.getIfUnique();
+            if (transmitter != null) {
+                try {
+                    SsfReceiverSettings.validate(transmitter, receiverSettings(properties));
+                }
+                catch (SsfReceiverSettingsException ex) {
+                    throw invalid(properties, ex);
+                }
+            }
         };
     }
 

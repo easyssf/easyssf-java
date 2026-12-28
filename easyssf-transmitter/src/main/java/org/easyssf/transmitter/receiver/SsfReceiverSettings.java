@@ -153,19 +153,34 @@ public final class SsfReceiverSettings {
         SsfAssert.notNull(store, "store must not be null");
         SsfAssert.notNull(transmitter, "transmitter must not be null");
         SsfAssert.notNull(receivers, "receivers must not be null");
+        validate(transmitter, receivers);
         for (SsfReceiverSettings receiver : receivers) {
-            receiver.check();
             SsfReceiverRegistration registration = receiver.registration();
-            if (!transmitter.profiles().contains(registration.profile())) {
-                throw new SsfReceiverSettingsException(receiver.name(), Setting.PROFILE,
-                        "The transmitter does not speak the profile " + registration.profile()
-                                + " of the receiver, it speaks " + transmitter.profiles());
-            }
             try {
                 store.save(transmitter.issuer(), registration);
             }
             catch (IllegalArgumentException ex) {
                 throw new SsfReceiverSettingsException(receiver.name(), Setting.CLIENT_ID, ex.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Checks the receivers of a configuration against the transmitter they are receivers
+     * of, without registering them: for an application that keeps its receivers in a
+     * store of its own, where {@link #register} is not called.
+     * @throws SsfReceiverSettingsException if a receiver has no access, has a token and
+     * is a client as well, or speaks a profile the transmitter does not
+     */
+    public static void validate(SsfTransmitterSettings transmitter, Collection<SsfReceiverSettings> receivers) {
+        SsfAssert.notNull(transmitter, "transmitter must not be null");
+        SsfAssert.notNull(receivers, "receivers must not be null");
+        for (SsfReceiverSettings receiver : receivers) {
+            receiver.check();
+            if (!transmitter.profiles().contains(receiver.registration.profile())) {
+                throw new SsfReceiverSettingsException(receiver.name(), Setting.PROFILE,
+                        "The transmitter does not speak the profile " + receiver.registration.profile()
+                                + " of the receiver, it speaks " + transmitter.profiles());
             }
         }
     }
