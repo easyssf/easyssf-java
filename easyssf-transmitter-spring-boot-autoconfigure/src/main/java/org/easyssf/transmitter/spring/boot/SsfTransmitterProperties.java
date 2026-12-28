@@ -770,6 +770,15 @@ public class SsfTransmitterProperties {
          */
         private List<String> clientIdClaims = new ArrayList<>(List.of("client_id", "azp"));
 
+        /**
+         * How an access token of another authorization server shows that the client got
+         * it for itself: the value one of these claims has to have, by the name of the
+         * claim, with '{client_id}' for the client and '{client_id:lowercase}' for it in
+         * lower case. Defaults to 'sub' being the client; what is set takes the place of
+         * that.
+         */
+        private Map<String, String> clientTokenClaims = new LinkedHashMap<>();
+
         public String getManageScope() {
             return this.manageScope;
         }
@@ -808,6 +817,14 @@ public class SsfTransmitterProperties {
 
         public void setClientIdClaims(List<String> clientIdClaims) {
             this.clientIdClaims = clientIdClaims;
+        }
+
+        public Map<String, String> getClientTokenClaims() {
+            return this.clientTokenClaims;
+        }
+
+        public void setClientTokenClaims(Map<String, String> clientTokenClaims) {
+            this.clientTokenClaims = clientTokenClaims;
         }
 
     }

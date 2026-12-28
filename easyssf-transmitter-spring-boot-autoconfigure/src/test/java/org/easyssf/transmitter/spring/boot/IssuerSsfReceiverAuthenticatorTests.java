@@ -129,20 +129,34 @@ class IssuerSsfReceiverAuthenticatorTests {
     }
 
     @Test
-    void clientIsReadFromTheClaimsAuthorizationServersUse() throws Exception {
-        // Keycloak: azp, and the service account of the client as the user
-        String keycloak = token(globexKey, GLOBEX,
-                (claims) -> claims.claim("client_id", null)
-                    .claim("azp", "ssf-client")
-                    .subject("6f1c0d5e-service-account")
-                    .claim("preferred_username", "service-account-ssf-client"));
-        assertThat(authenticate(keycloak).receiver()).isEqualTo("globex");
-        // gty, and the scopes as an array in scp
+    void tokenThatShowsInAnotherWayWhoseItIsIsRefusedUnlessThatWayIsSet() throws Exception {
+        // Keycloak: the service account of the client as the user
+        String keycloak = token(globexKey, GLOBEX, (claims) -> claims.subject("6f1c0d5e-service-account")
+            .claim("preferred_username", "service-account-ssf-client"));
         String other = token(acmeKey, ACME,
-                (claims) -> claims.subject("ssf-client@clients")
-                    .claim("gty", "client-credentials")
-                    .claim("scope", null)
-                    .claim("scp", List.of("ssf.read")));
+                (claims) -> claims.subject("ssf-client@clients").claim("gty", "client-credentials"));
+        assertRefused(keycloak);
+        assertRefused(other);
+        this.authenticator.setClientTokenClaims(
+                Map.of("preferred_username", "service-account-{client_id:lowercase}", "gty", "client-credentials"));
+        assertThat(authenticate(keycloak).receiver()).isEqualTo("globex");
+        assertThat(authenticate(other).receiver()).isEqualTo("acme");
+        // a user who is called like the client is not the client
+        assertRefused(
+                token(acmeKey, ACME, (claims) -> claims.subject("alice").claim("preferred_username", "ssf-client")));
+        // and what is set takes the place of the default
+        assertRefused(token(acmeKey, ACME, (claims) -> {
+        }));
+    }
+
+    @Test
+    void clientIsReadFromTheClaimsAuthorizationServersUse() throws Exception {
+        // Keycloak: azp
+        String keycloak = token(globexKey, GLOBEX,
+                (claims) -> claims.claim("client_id", null).claim("azp", "ssf-client"));
+        assertThat(authenticate(keycloak).receiver()).isEqualTo("globex");
+        // the scopes as an array in scp
+        String other = token(acmeKey, ACME, (claims) -> claims.claim("scope", null).claim("scp", List.of("ssf.read")));
         assertThat(authenticate(other).access()).isEqualTo(SsfReceiverAccess.READ);
         // a claim of its own
         this.authenticator.setClientIdClaims(List.of("cid"));

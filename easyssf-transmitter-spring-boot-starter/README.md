@@ -142,6 +142,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.oauth2.client-credentials-only` | `true` | Whether only a token of the client itself is accepted, not one a user got for the client. |
 | `easyssf.transmitter.oauth2.audiences` | the issuer of the transmitter | What the `aud` of an access token of another authorization server has to name one of. |
 | `easyssf.transmitter.oauth2.client-id-claims` | `client_id`, `azp` | The claims the client of such a token is read from, the first that is there. |
+| `easyssf.transmitter.oauth2.client-token-claims` | `sub` is `{client_id}` | How such a token shows that the client got it for itself: the value one of these claims has to have, with `{client_id}` for the client and `{client_id:lowercase}` for it in lower case. What is set takes the place of the default. |
 | `easyssf.transmitter.event-aliases.<alias>` | | Aliases for event type URIs of the application, usable wherever an event type is named. |
 
 Without `signing.jwk-location` the key is generated for the run and a warning is logged: every
@@ -381,9 +382,18 @@ easyssf.transmitter.receivers.acme.client-registration: acme
   audience into a token unless they are told to; Keycloak needs an audience mapper.
 - **The client is read from `client_id` or `azp`** (`oauth2.client-id-claims`); authorization
   servers do not agree on the claim.
-- **Whether the client got the token for itself** cannot always be told from a JWT. It is taken
-  for the client's own if `sub` is the client, `gty` is `client-credentials`, or
-  `preferred_username` is `service-account-<client>` as Keycloak has it. For an authorization
+- **Whether the client got the token for itself** is told by `sub`, which is the client then
+  (RFC 9068, section 2.2). Authorization servers that show it in another way are named with
+  `oauth2.client-token-claims`, the value a claim has to have; what is set takes the place of
+  `sub`, so name it again if it is to hold too. For Keycloak, whose `sub` is the service account
+  of the client:
+
+  ```yaml
+  easyssf.transmitter.oauth2.client-token-claims:
+    preferred_username: "service-account-{client_id:lowercase}"
+  ```
+
+  For one that has `gty`, `gty: client-credentials`. For an authorization
   server that shows it in another way, switch `oauth2.client-credentials-only` off.
 - Scopes, and tokens bound to a certificate or a key, are checked as for the clients of an
   authorization server the application is itself.

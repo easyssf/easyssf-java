@@ -85,6 +85,9 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
         if (!oauth2.getClientIdClaims().isEmpty()) {
             authenticator.setClientIdClaims(oauth2.getClientIdClaims());
         }
+        if (!oauth2.getClientTokenClaims().isEmpty()) {
+            authenticator.setClientTokenClaims(oauth2.getClientTokenClaims());
+        }
         authenticator.setReceiverRegistrations(receiverRegistrations);
         logger.info("SSF receivers that are clients of other authorization servers: " + receivers.values());
         return () -> authenticator;

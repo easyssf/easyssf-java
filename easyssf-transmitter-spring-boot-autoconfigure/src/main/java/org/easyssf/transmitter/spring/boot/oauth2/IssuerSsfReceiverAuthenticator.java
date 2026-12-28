@@ -1,9 +1,7 @@
 package org.easyssf.transmitter.spring.boot.oauth2;
 
-import java.text.ParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,12 +11,11 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
+import org.jspecify.annotations.Nullable;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.util.Assert;
-
-import com.nimbusds.jwt.JWTParser;
 
 /**
  * The receivers that are clients of other authorization servers than this application: a
@@ -38,12 +35,9 @@ import com.nimbusds.jwt.JWTParser;
  * <li><b>The client</b> is read from the claim {@code client_id} (RFC 9068, section 2.2)
  * or {@code azp}, or the claims that are set: authorization servers do not agree on
  * it.</li>
- * <li><b>Whether the client got the token for itself</b> cannot always be told from a
- * JWT. It is taken for the client's own if its {@code sub} is the client, its {@code gty}
- * is {@code client-credentials}, or its {@code preferred_username} is
- * {@code service-account-} and the client, as Keycloak has it. Where an authorization
- * server shows it in another way, {@link #setClientCredentialsOnly(boolean)} has to be
- * switched off.</li>
+ * <li><b>Whether the client got the token for itself</b> is told by its {@code sub},
+ * which is the client then (RFC 9068, section 2.2). Authorization servers that show it in
+ * another way are provided for with {@link #setClientTokenClaims(Map)}.</li>
  * </ul>
  *
  * A JWT is verified without asking its issuer: a token that was revoked is accepted until
@@ -56,6 +50,12 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
      */
     public static final List<String> DEFAULT_CLIENT_ID_CLAIMS = List.of("client_id", "azp");
 
+    /**
+     * How a token shows that the client got it for itself: its {@code sub} is the client
+     * (RFC 9068, section 2.2).
+     */
+    public static final Map<String, String> DEFAULT_CLIENT_TOKEN_CLAIMS = Map.of("sub", "{client_id}");
+
     private static final Log logger = LogFactory.getLog(IssuerSsfReceiverAuthenticator.class);
 
     private final Map<Client, String> receivers;
@@ -67,6 +67,8 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
     private List<String> audiences = List.of();
 
     private List<String> clientIdClaims = DEFAULT_CLIENT_ID_CLAIMS;
+
+    private Map<String, String> clientTokenClaims = DEFAULT_CLIENT_TOKEN_CLAIMS;
 
     /**
      * @param receivers the names of the receivers, by the client each of them is
@@ -99,9 +101,24 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         this.clientIdClaims = List.copyOf(clientIdClaims);
     }
 
+    /**
+     * Sets how a token shows that the client got it for itself: the value one of these
+     * claims has to have, by the name of the claim, with {@code {client_id}} for the
+     * client and {@code {client_id:lowercase}} for it in lower case;
+     * {@link #DEFAULT_CLIENT_TOKEN_CLAIMS} by default. Authorization servers do not agree
+     * on it: Keycloak has
+     * {@code preferred_username=service-account-{client_id:lowercase}} in a JWT and the
+     * same as {@code username} in an introspection response, others
+     * {@code gty=client-credentials}.
+     */
+    public void setClientTokenClaims(Map<String, String> clientTokenClaims) {
+        Assert.notEmpty(clientTokenClaims, "clientTokenClaims must not be empty");
+        this.clientTokenClaims = Map.copyOf(clientTokenClaims);
+    }
+
     @Override
     protected AccessToken accessToken(String token, SsfAuthenticationRequest request) {
-        String issuer = unverifiedIssuer(token);
+        String issuer = extractIssuer(token);
         // only to find what verifies the token, which checks the issuer itself
         if (issuer == null || this.receivers.keySet().stream().noneMatch((client) -> client.issuer().equals(issuer))) {
             return null;
@@ -122,12 +139,28 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
                 || !isForTheTransmitter(jwt, request)) {
             return null;
         }
-        String clientId = clientId(jwt);
+        String clientId = extractClientId(jwt);
         if (clientId == null || !this.receivers.containsKey(new Client(issuer, clientId))) {
             return null;
         }
-        return new AccessToken(token, clientId, scopes(scopesOf(jwt)), isOfTheClient(jwt, clientId),
+        return new AccessToken(token, clientId, scopes(extractScopes(jwt)), isOfTheClient(jwt, clientId),
                 jwt.getClaim("cnf"));
+    }
+
+    protected boolean isOfTheClient(Jwt jwt, String clientId) {
+        return SsfAccessTokenClaims.isOfTheClient(jwt.getClaims(), clientId, this.clientTokenClaims);
+    }
+
+    protected List<String> extractScopes(Jwt jwt) {
+        return SsfAccessTokenClaims.scopes(jwt.getClaims());
+    }
+
+    protected @Nullable String extractClientId(Jwt jwt) {
+        return SsfAccessTokenClaims.clientId(jwt.getClaims(), this.clientIdClaims);
+    }
+
+    protected @Nullable String extractIssuer(String token) {
+        return SsfAccessTokenClaims.unverifiedIssuer(token);
     }
 
     /**
@@ -138,7 +171,7 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
     @Override
     protected Optional<SsfReceiverRegistration> registration(AccessToken accessToken,
             SsfAuthenticationRequest request) {
-        String issuer = unverifiedIssuer(accessToken.getTokenValue());
+        String issuer = extractIssuer(accessToken.getTokenValue());
         String receiver = this.receivers.get(new Client(issuer, accessToken.clientId()));
         Optional<SsfReceiverRegistration> registration = receiverRegistrations().findByName(request.issuer(), receiver);
         // a receiver that was named is one, also where nothing else is known of it
@@ -146,56 +179,12 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
     }
 
     private boolean isForTheTransmitter(Jwt jwt, SsfAuthenticationRequest request) {
-        List<String> audience = jwt.getAudience();
-        if (audience == null) {
-            return false;
-        }
         List<String> expected = this.audiences.isEmpty() ? List.of(request.issuer()) : this.audiences;
-        return audience.stream().anyMatch(expected::contains);
+        return extractAudience(jwt).stream().anyMatch(expected::contains);
     }
 
-    private String clientId(Jwt jwt) {
-        for (String claim : this.clientIdClaims) {
-            String clientId = jwt.getClaimAsString(claim);
-            if (clientId != null && !clientId.isBlank()) {
-                return clientId;
-            }
-        }
-        return null;
-    }
-
-    private static boolean isOfTheClient(Jwt jwt, String clientId) {
-        String grantType = jwt.getClaimAsString("gty");
-        String username = jwt.getClaimAsString("preferred_username");
-        return clientId.equals(jwt.getSubject())
-                || (grantType != null && grantType.replace('_', '-').equals("client-credentials"))
-                || ("service-account-" + clientId.toLowerCase(Locale.ROOT)).equals(username);
-    }
-
-    /**
-     * {@code scope} as one string (RFC 9068, section 2.2.3) or as an array, or
-     * {@code scp}.
-     */
-    private static List<String> scopesOf(Jwt jwt) {
-        for (String claim : List.of("scope", "scp")) {
-            Object value = jwt.getClaim(claim);
-            if (value instanceof String scopes) {
-                return List.of(scopes.trim().split("\\s+"));
-            }
-            if (value instanceof List<?> scopes) {
-                return scopes.stream().map(String::valueOf).toList();
-            }
-        }
-        return List.of();
-    }
-
-    private static String unverifiedIssuer(String token) {
-        try {
-            return JWTParser.parse(token).getJWTClaimsSet().getIssuer();
-        }
-        catch (ParseException ex) {
-            return null;
-        }
+    protected List<String> extractAudience(Jwt jwt) {
+        return SsfAccessTokenClaims.audience(jwt.getClaims());
     }
 
     /**
