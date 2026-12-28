@@ -341,6 +341,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
         if (this.delivery.deliver(stream, token.jti(), eventType, encoded, delay)) {
             this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
+            settle(stream);
         }
         else {
             // published at the same moment under the same key: the stream has the SET
@@ -348,6 +349,26 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                     SsfTransmitterMetrics.SuppressReason.DUPLICATE);
         }
         return token.jti();
+    }
+
+    /**
+     * A SET is queued by what the stream was when the event was published: held for a
+     * paused stream, due for an enabled one. If the status of the stream was changed
+     * between that look and the SET being queued, the change did not see the SET: a
+     * stream that was enabled released what was held before this one was, and it would
+     * wait for good. So the stream is read once more after its SET is queued, and the
+     * delivery is told if it is another than it was. A change that comes after this look
+     * finds the SET itself.
+     */
+    private void settle(SsfEventStream queuedFor) {
+        Optional<SsfEventStream> current = this.streamStore.find(this.issuer, queuedFor.streamId());
+        if (current.isEmpty()) {
+            this.delivery.streamDeleted(queuedFor);
+        }
+        else if (!current.get().status().status().equals(queuedFor.status().status())
+                || current.get().isPush() != queuedFor.isPush()) {
+            this.delivery.streamChanged(current.get());
+        }
     }
 
     /**

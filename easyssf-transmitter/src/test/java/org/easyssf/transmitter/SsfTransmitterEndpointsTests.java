@@ -6,6 +6,8 @@ import java.text.ParseException;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfVersion;
@@ -26,6 +28,11 @@ import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.junit.jupiter.api.AfterEach;
@@ -475,6 +482,58 @@ class SsfTransmitterEndpointsTests {
         this.transmitter.streamManagementService()
             .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
         assertThat(poll(stream, Map.of())).hasSize(2);
+    }
+
+    /**
+     * The status of a stream changes between the look at the stream an event is published
+     * with and its SET being queued: the SET is where the stream is now, not held for a
+     * stream that was enabled meanwhile, which nothing would release again.
+     */
+    @Test
+    void setQueuedWhileTheStatusOfItsStreamChangesFollowsTheStream() {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+        };
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+
+        // paused when the event is published, enabled before its SET is queued
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        beforeQueued.set(() -> this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null));
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        Map<String, String> released = poll(stream, Map.of());
+        assertThat(released).hasSize(1);
+        poll(stream, Map.of("ack", List.copyOf(released.keySet())));
+
+        // and the other way: enabled when it is published, paused before it is queued
+        beforeQueued.set(() -> this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null));
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        assertThat(poll(stream, Map.of())).isEmpty();
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(poll(stream, Map.of())).hasSize(1);
+
+        // deleted before it is queued: nothing waits for a stream that is gone
+        beforeQueued.set(() -> this.transmitter.streamManagementService().deleteStream("receiver", stream.streamId()));
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, ISSUER, stream.streamId());
+        assertThat(outbox.count(owner, SsfOutboxStatus.PENDING) + outbox.count(owner, SsfOutboxStatus.HELD)).isZero();
     }
 
     @Test
