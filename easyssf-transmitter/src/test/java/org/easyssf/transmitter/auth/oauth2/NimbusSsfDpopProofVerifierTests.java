@@ -279,6 +279,52 @@ class NimbusSsfDpopProofVerifierTests {
         assertThat(authenticate(authenticator, "DPoP bound-token", proof).isAuthenticated()).isFalse();
     }
 
+    /**
+     * The URL of a request is compared as it was sent: a tenant whose path has an escaped
+     * slash is called at a URL with {@code %2F}, and the proof names that URL.
+     */
+    @Test
+    void proofForAUrlWithAnEscapeInItsPathFits() throws Exception {
+        String jkt = key.computeThumbprint().toString();
+        AccessTokenSsfReceiverAuthenticator authenticator = new AccessTokenSsfReceiverAuthenticator() {
+            @Override
+            protected AccessToken accessToken(String token, SsfAuthenticationRequest request) {
+                return new AccessToken(token, "ssf-client", Set.of("ssf.manage"), true, Map.of("jkt", jkt));
+            }
+        };
+        authenticator.setDpopProofVerifier(this.verifier);
+        String ath = Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest("bound-token".getBytes(StandardCharsets.US_ASCII)));
+        String url = "https://transmitter.example/tenants/a%2Fb/streams";
+        SsfAuthenticationRequest.Builder request = SsfAuthenticationRequest
+            .builder("https://transmitter.example/tenants/a%2Fb")
+            .method("POST")
+            .uri(java.net.URI.create(url + "?a=b"))
+            .header("Authorization", "DPoP bound-token");
+        // not for the URL with the slash, which is another path
+        assertThat(
+                authenticator
+                    .authenticate(
+                            request
+                                .header("DPoP",
+                                        proof(key,
+                                                (claims) -> claims.claim("ath", ath)
+                                                    .claim("htu", "https://transmitter.example/tenants/a/b/streams")))
+                                .build())
+                    .isAuthenticated())
+            .isFalse();
+        request = SsfAuthenticationRequest.builder("https://transmitter.example/tenants/a%2Fb")
+            .method("POST")
+            .uri(java.net.URI.create(url + "?a=b"))
+            .header("Authorization", "DPoP bound-token");
+        assertThat(authenticator
+            .authenticate(
+                    request.header("DPoP", proof(key, (claims) -> claims.claim("ath", ath).claim("htu", url))).build())
+            .isAuthenticated()).isTrue();
+    }
+
     private static SsfReceiverAuthenticator.Result authenticate(SsfReceiverAuthenticator authenticator,
             String authorization, String proof) {
         return authenticator.authenticate(SsfAuthenticationRequest.builder("https://transmitter.example")

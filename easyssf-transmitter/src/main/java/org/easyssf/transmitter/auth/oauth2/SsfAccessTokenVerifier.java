@@ -13,6 +13,20 @@ import java.util.Map;
 public interface SsfAccessTokenVerifier {
 
     /**
+     * Verifies a token and returns its claims. The claims may be as the JSON of the token
+     * has them or as a framework has converted them; what is read of them takes both:
+     * <ul>
+     * <li>{@code iss}: a string, or anything whose {@code toString()} is the issuer, a
+     * {@code URL} for instance;</li>
+     * <li>{@code aud}: a string or a list of strings (RFC 7519, section 4.1.3);</li>
+     * <li>{@code scope} or {@code scp}: a string of scopes separated by spaces (RFC 9068,
+     * section 2.2.3), or a list of strings;</li>
+     * <li>the claims the client is read from and the ones that show whose token it is,
+     * {@code client_id}, {@code azp}, {@code sub} and what is configured: strings;</li>
+     * <li>{@code cnf}: a map (RFC 7800, section 3.1).</li>
+     * </ul>
+     * {@code exp}, {@code nbf} and {@code iat} are not read again: checking them is the
+     * verifier's, and they may be numbers, dates or instants.
      * @param token the access token as it was sent
      * @return the claims of the token, {@code null} if it is not a good token of the
      * issuer

@@ -1,7 +1,6 @@
 package org.easyssf.transmitter.auth.oauth2;
 
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -262,10 +261,15 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
             return false;
         }
         try {
-            // without query and fragment, RFC 9449, section 4.2
-            String targetUri = new URI(request.uri().getScheme(), request.uri().getRawAuthority(),
-                    request.uri().getRawPath(), null, null)
-                .toString();
+            // without query and fragment, RFC 9449, section 4.2. As it was sent: a path
+            // that is put through a URI once more has its escapes escaped, and the proof
+            // of a request below a tenant with %2F in its path would never fit
+            URI uri = request.uri();
+            if (uri.getScheme() == null || uri.getRawAuthority() == null) {
+                return false;
+            }
+            String targetUri = uri.getScheme() + "://" + uri.getRawAuthority()
+                    + ((uri.getRawPath() != null) ? uri.getRawPath() : "");
             SsfDpopProofVerifier.Proof verified = this.dpopProofVerifier
                 .verify(proof, request.method(), targetUri, accessToken)
                 .orElse(null);
@@ -280,8 +284,7 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
                     .digest(accessToken.value().getBytes(StandardCharsets.US_ASCII)));
             return thumbprint.equals(keyThumbprint) && tokenHash.equals(verified.claims().get("ath"));
         }
-        catch (ParseException | JOSEException | NoSuchAlgorithmException | URISyntaxException
-                | IllegalArgumentException ex) {
+        catch (ParseException | JOSEException | NoSuchAlgorithmException | IllegalArgumentException ex) {
             return false;
         }
     }
