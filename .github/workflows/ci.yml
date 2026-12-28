@@ -152,8 +152,11 @@ jobs:
           path: ~/.m2/repository/org/easyssf/
 
       - name: Build and test the Spring Boot modules
-        # -amd adds the modules that depend on these two: the starter and every example
-        run: ./mvnw verify -pl easyssf-receiver-spring-boot-autoconfigure,easyssf-receiver-spring-boot-conformance-tests -amd
+        # -amd adds the modules that depend on these two: the starter and every example of the
+        # receiver. example-relay is one of them and a transmitter as well; the transmitter is
+        # not built here while it is not published (#55), so it is left out. It is built and
+        # tested with the whole reactor in the jdk job.
+        run: ./mvnw verify -pl 'easyssf-receiver-spring-boot-autoconfigure,easyssf-receiver-spring-boot-conformance-tests,!:example-relay' -amd
 
       - name: Upload test reports
         if: always()
