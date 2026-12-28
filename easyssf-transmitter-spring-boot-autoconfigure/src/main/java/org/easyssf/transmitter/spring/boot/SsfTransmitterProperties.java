@@ -410,6 +410,13 @@ public class SsfTransmitterProperties {
         private String jwkSetUri;
 
         /**
+         * For a client of another authorization server that is asked about every access
+         * token (RFC 7662), which allows opaque tokens and refuses revoked ones. It holds
+         * for all receivers of that 'issuer-uri'.
+         */
+        private final Introspection introspection = new Introspection();
+
+        /**
          * The Spring Security client registration ('spring.security.oauth2.client.
          * registration.<id>') that is this receiver: stands for the 'issuer-uri' and the
          * 'jwk-set-uri' of its provider and for its 'client-id'.
@@ -524,6 +531,10 @@ public class SsfTransmitterProperties {
 
         public void setJwkSetUri(String jwkSetUri) {
             this.jwkSetUri = jwkSetUri;
+        }
+
+        public Introspection getIntrospection() {
+            return this.introspection;
         }
 
         public String getClientRegistration() {
@@ -732,6 +743,90 @@ public class SsfTransmitterProperties {
     }
 
     /**
+     * How the authorization server of a receiver is asked about its access tokens (OAuth
+     * 2.0 Token Introspection, RFC 7662).
+     */
+    public static class Introspection {
+
+        /**
+         * The introspection endpoint of the authorization server. With it the access
+         * tokens of that authorization server are not verified as JWTs but asked about.
+         */
+        private String uri;
+
+        /**
+         * The Spring Security client registration ('spring.security.oauth2.client.
+         * registration.<id>') the transmitter is at that authorization server, in place
+         * of 'client-id' and 'client-secret': the endpoint is called as that client, with
+         * its 'client-authentication-method' (client_secret_basic, client_secret_post or
+         * client_secret_jwt), and is read from the metadata of its provider if 'uri' is
+         * not set.
+         */
+        private String clientRegistration;
+
+        /**
+         * The client the transmitter is at that authorization server, to call the
+         * introspection endpoint; it authenticates with its secret in the 'Authorization'
+         * header (client_secret_basic).
+         */
+        private String clientId;
+
+        /**
+         * The secret of that client. It is a secret: keep it out of the sources.
+         */
+        private String clientSecret;
+
+        /**
+         * Who the assertion of a client registration that authenticates with
+         * 'client_secret_jwt' is for, its 'aud'. Defaults to the issuer of the
+         * authorization server; one that expects the URL of its token endpoint or of its
+         * introspection endpoint there gets that URL here.
+         */
+        private String clientAssertionAudience;
+
+        public String getClientAssertionAudience() {
+            return this.clientAssertionAudience;
+        }
+
+        public void setClientAssertionAudience(String clientAssertionAudience) {
+            this.clientAssertionAudience = clientAssertionAudience;
+        }
+
+        public String getUri() {
+            return this.uri;
+        }
+
+        public void setUri(String uri) {
+            this.uri = uri;
+        }
+
+        public String getClientId() {
+            return this.clientId;
+        }
+
+        public void setClientId(String clientId) {
+            this.clientId = clientId;
+        }
+
+        public String getClientSecret() {
+            return this.clientSecret;
+        }
+
+        public String getClientRegistration() {
+            return this.clientRegistration;
+        }
+
+        public void setClientRegistration(String clientRegistration) {
+            this.clientRegistration = clientRegistration;
+        }
+
+        public void setClientSecret(String clientSecret) {
+            this.clientSecret = clientSecret;
+        }
+
+    }
+
+    /**
      * What an access token has to be like that a receiver calls the transmitter with,
      * whichever authorization server issued it: the one the application is, or the one of
      * a receiver ('receivers.<name>.issuer-uri').
@@ -769,6 +864,13 @@ public class SsfTransmitterProperties {
          * read from, the first that is there.
          */
         private List<String> clientIdClaims = new ArrayList<>(List.of("client_id", "azp"));
+
+        /**
+         * How long the answer of an introspection endpoint for an active token is kept,
+         * and at most until the token expires; 0 for asking with every request. A token
+         * that was revoked is accepted for that long at most.
+         */
+        private Duration introspectionCacheDuration = Duration.ZERO;
 
         /**
          * How an access token of another authorization server shows that the client got
@@ -825,6 +927,14 @@ public class SsfTransmitterProperties {
 
         public void setClientTokenClaims(Map<String, String> clientTokenClaims) {
             this.clientTokenClaims = clientTokenClaims;
+        }
+
+        public Duration getIntrospectionCacheDuration() {
+            return this.introspectionCacheDuration;
+        }
+
+        public void setIntrospectionCacheDuration(Duration introspectionCacheDuration) {
+            this.introspectionCacheDuration = introspectionCacheDuration;
         }
 
     }

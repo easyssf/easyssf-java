@@ -85,6 +85,11 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.receivers.<name>.client-id` | the name | The OAuth 2.0 client that is this receiver. |
 | `easyssf.transmitter.receivers.<name>.issuer-uri` | | For a client of another authorization server: its issuer, the `iss` of the access tokens. |
 | `easyssf.transmitter.receivers.<name>.jwk-set-uri` | from the metadata of the issuer | Where the keys of that authorization server are. |
+| `easyssf.transmitter.receivers.<name>.introspection.uri` | | The introspection endpoint (RFC 7662) of that authorization server. With it its access tokens are asked about rather than verified as JWTs, for all receivers of that issuer: opaque tokens work and a revoked one is refused. `https`, or `http` on this machine. |
+| `easyssf.transmitter.receivers.<name>.introspection.client-id` | | The client the transmitter is at that authorization server, to call the introspection endpoint with `client_secret_basic`. |
+| `easyssf.transmitter.receivers.<name>.introspection.client-secret` | | The secret of that client. |
+| `easyssf.transmitter.receivers.<name>.introspection.client-registration` | | A Spring Security client registration in place of `client-id` and `client-secret`: the endpoint is called as that client, with its `client-authentication-method`, and is read from the metadata of its provider unless `uri` is set. |
+| `easyssf.transmitter.receivers.<name>.introspection.client-assertion-audience` | the `issuer-uri` | Who the assertion of a client registration with `client_secret_jwt` is for, its `aud`. An authorization server that expects the URL of its token endpoint or of its introspection endpoint there gets that URL here. |
 | `easyssf.transmitter.receivers.<name>.client-registration` | | A Spring Security client registration that stands for `issuer-uri`, `jwk-set-uri` and `client-id`. |
 | `easyssf.transmitter.receivers.<name>.events` | all supported | The event types the receiver may get. |
 | `easyssf.transmitter.receivers.<name>.delivery-methods` | all offered | The delivery methods the receiver may ask for. |
@@ -143,6 +148,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.oauth2.audiences` | the issuer of the transmitter | What the `aud` of an access token of another authorization server has to name one of. |
 | `easyssf.transmitter.oauth2.client-id-claims` | `client_id`, `azp` | The claims the client of such a token is read from, the first that is there. |
 | `easyssf.transmitter.oauth2.client-token-claims` | `sub` is `{client_id}` | How such a token shows that the client got it for itself: the value one of these claims has to have, with `{client_id}` for the client and `{client_id:lowercase}` for it in lower case. What is set takes the place of the default. |
+| `easyssf.transmitter.oauth2.introspection-cache-duration` | `0` | How long the answer of an introspection endpoint for an active token is kept, at most until the token expires; `0` asks with every request. A revoked token is accepted for that long at most. |
 | `easyssf.transmitter.event-aliases.<alias>` | | Aliases for event type URIs of the application, usable wherever an event type is named. |
 
 Without `signing.jwk-location` the key is generated for the run and a warning is logged: every
@@ -348,8 +354,9 @@ an authorization server and a client that receives its events.
 ## Receivers of other authorization servers
 
 The application need not be an authorization server. A receiver that is a client of another one
-calls with an access token of that one, a JWT, and the transmitter verifies it as a resource
-server does. The receiver names the issuer of its tokens and its client:
+calls with an access token of that one. By default that is a JWT, and the transmitter verifies
+it as a resource server does; for opaque tokens see
+[token introspection](#opaque-tokens-and-revoked-ones-token-introspection). The receiver names the issuer of its tokens and its client:
 
 ```yaml
 easyssf:
@@ -390,7 +397,8 @@ easyssf.transmitter.receivers.acme.client-registration: acme
 
   ```yaml
   easyssf.transmitter.oauth2.client-token-claims:
-    preferred_username: "service-account-{client_id:lowercase}"
+    preferred_username: "service-account-{client_id:lowercase}"   # in a JWT
+    username: "service-account-{client_id:lowercase}"             # in an introspection response
   ```
 
   For one that has `gty`, `gty: client-credentials`. For an authorization
@@ -398,8 +406,76 @@ easyssf.transmitter.receivers.acme.client-registration: acme
 - Scopes, and tokens bound to a certificate or a key, are checked as for the clients of an
   authorization server the application is itself.
 - The metadata of the issuer is read when its first token comes, so the application starts
-  without it. Tokens are verified offline: a revoked JWT is accepted until it expires, and opaque
-  tokens are not supported.
+  without it. Tokens are verified offline: a revoked JWT is accepted until it expires, and an
+  opaque token is not known. Both need the authorization server to be asked, see below.
+
+### Opaque tokens and revoked ones: token introspection
+
+A receiver that names the introspection endpoint of its authorization server (RFC 7662) has its
+access tokens asked about there, with every request, in place of the verification of a JWT. The
+transmitter calls the endpoint as a client of that authorization server, with its identifier and
+secret in the `Authorization` header:
+
+```yaml
+easyssf:
+  transmitter:
+    receivers:
+      acme:
+        issuer-uri: https://login.acme.example
+        client-id: acme-ssf-client
+        introspection:
+          uri: https://login.acme.example/oauth2/introspect
+          client-id: transmitter
+          client-secret: ${ACME_INTROSPECTION_SECRET}
+```
+
+Where the application has a Spring Security client registration at that authorization server, it
+can be the client that asks, with the `client-authentication-method` of the registration:
+`client_secret_basic`, `client_secret_post` or `client_secret_jwt` (an assertion signed with the
+secret, which needs 32 bytes or more and is not sent then). The endpoint is the
+`introspection_endpoint` of the metadata of its provider, which is there when the provider is
+configured with `issuer-uri`; otherwise set `introspection.uri` as well. The assertion of
+`client_secret_jwt` names the issuer of the authorization server as its audience, which newer
+authorization servers expect; for one that expects the URL of its token endpoint or of its
+introspection endpoint, as RFC 7523 was read before, set `introspection.client-assertion-audience`
+to that URL.
+
+```yaml
+spring.security.oauth2.client:
+  registration.acme-introspection:
+    provider: acme
+    client-id: transmitter
+    client-secret: ${ACME_INTROSPECTION_SECRET}
+    client-authentication-method: client_secret_post
+    authorization-grant-type: client_credentials
+  provider.acme.issuer-uri: https://login.acme.example
+
+easyssf.transmitter.receivers.acme:
+  issuer-uri: https://login.acme.example
+  client-id: acme-ssf-client
+  introspection.client-registration: acme-introspection
+```
+
+This registration is the transmitter at the authorization server of the receiver; it is not
+`receivers.<name>.client-registration`, which is the receiver. A registration of another
+authorization server than the `issuer-uri` of the receiver is refused at startup.
+
+- **It holds for the authorization server**, not for one receiver: every receiver of that
+  `issuer-uri` is asked about, and it is enough to say it at one of them.
+- **The token has to be active**, for a client that is a receiver, and for the transmitter: the
+  rules above hold for the response as they do for a JWT, `aud` included. An authorization server
+  that leaves `aud` out of its introspection response gets no receiver in.
+- **Every request is a call** to the authorization server, a poll every few seconds as well.
+  `oauth2.introspection-cache-duration` keeps the answer for an active token for that long; a
+  revoked token is accepted for that long at most. A refusal is never kept.
+- **No answer, no access**: if the endpoint does not answer or answers with an error, the
+  request is refused with `401`.
+- **Which tokens the authorization server gets to see.** A JWT is shown to its issuer only. An
+  opaque token does not say whose it is: with several authorization servers that are asked, it is
+  shown to each in turn until one knows it.
+- The endpoint is called with the `SsfHttpClient` bean of the application if it has one. Another
+  way to authenticate at the endpoint is an `SsfTokenIntrospector` in an
+  `IntrospectionSsfReceiverAuthenticator` of your own, as a `SsfReceiverAuthenticatorContribution`.
 
 An application adds further ways to know receivers with `SsfReceiverAuthenticatorContribution`
 beans, which are asked next to the ones above.
@@ -530,7 +606,8 @@ services behind it under `easyssf.transmitter`. The two share no property, bean 
 
 ## What is not there yet
 
-- Opaque access tokens of other authorization servers (token introspection).
+- Ways for the transmitter to authenticate at an introspection endpoint that need no client
+  secret: `private_key_jwt`, a client certificate.
 - An instance of the event types per transmitter: aliases are registered for the whole
   application.
 - A signing key in PEM format or from an SSL bundle.

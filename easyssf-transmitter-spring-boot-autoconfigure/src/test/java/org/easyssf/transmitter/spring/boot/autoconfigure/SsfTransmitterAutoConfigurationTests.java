@@ -5,7 +5,9 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -14,6 +16,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfEventTypes;
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpRequest;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.subject.SsfSubject;
 import org.easyssf.core.subject.SsfSubjectIdentifiers;
@@ -52,6 +57,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
@@ -63,6 +69,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import com.nimbusds.jwt.SignedJWT;
 
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
@@ -224,6 +231,196 @@ class SsfTransmitterAutoConfigurationTests {
                 assertThat(context.getStartupFailure()).rootCause()
                     .isInstanceOf(InvalidConfigurationPropertyValueException.class)
                     .hasMessageContaining("easyssf.transmitter.receivers.acme.client-registration");
+            });
+    }
+
+    @Test
+    void refusesIntrospectionForAReceiverThatIsNoClientOfAnotherAuthorizationServer() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.fixed.access-token=secret",
+                    "easyssf.transmitter.receivers.fixed.introspection.uri=https://login.acme.example/introspect")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.transmitter.receivers.fixed.introspection.uri");
+            });
+    }
+
+    @Test
+    void refusesAnIntrospectionEndpointWithoutTlsOrWithoutTheClientThatCallsIt() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.issuer-uri=https://login.acme.example",
+                    "easyssf.transmitter.receivers.acme.introspection.uri=http://login.acme.example/introspect",
+                    "easyssf.transmitter.receivers.acme.introspection.client-id=transmitter",
+                    "easyssf.transmitter.receivers.acme.introspection.client-secret=s3cret")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.introspection.uri");
+            });
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.issuer-uri=https://login.acme.example",
+                    "easyssf.transmitter.receivers.acme.introspection.uri=https://login.acme.example/introspect",
+                    "easyssf.transmitter.receivers.acme.introspection.client-id=transmitter")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.introspection.client-secret");
+            });
+    }
+
+    @Test
+    void refusesTwoWaysToAskOneAuthorizationServer() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.one.issuer-uri=https://login.acme.example",
+                    "easyssf.transmitter.receivers.one.introspection.uri=https://login.acme.example/introspect",
+                    "easyssf.transmitter.receivers.one.introspection.client-id=transmitter",
+                    "easyssf.transmitter.receivers.one.introspection.client-secret=s3cret",
+                    "easyssf.transmitter.receivers.two.issuer-uri=https://login.acme.example",
+                    "easyssf.transmitter.receivers.two.introspection.uri=https://login.acme.example/introspect",
+                    "easyssf.transmitter.receivers.two.introspection.client-id=transmitter",
+                    "easyssf.transmitter.receivers.two.introspection.client-secret=another")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                // and does not show a secret
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.transmitter.receivers.two.introspection")
+                    .message()
+                    .doesNotContain("s3cret");
+            });
+    }
+
+    @Test
+    void refusesAClientRegistrationThatCannotCallTheIntrospectionEndpoint() {
+        String introspection = "easyssf.transmitter.receivers.acme.introspection.";
+        // none of that name
+        assertIntrospectionRefused(introspection + "client-registration", "https://login.globex.example",
+                introspection + "client-registration=missing");
+        // a client of another authorization server
+        assertIntrospectionRefused(introspection + "client-registration", "https://login.acme.example",
+                introspection + "client-registration=globex-introspection");
+        // one that authenticates in a way that is not known here
+        assertIntrospectionRefused(introspection + "client-registration", "https://login.globex.example",
+                introspection + "client-registration=globex-key");
+        // a secret that is no key for an assertion
+        assertIntrospectionRefused(introspection + "client-registration", "https://login.globex.example",
+                introspection + "client-registration=globex-short");
+        // a client that is named twice
+        assertIntrospectionRefused(introspection + "client-registration", "https://login.globex.example",
+                introspection + "client-registration=globex-introspection", introspection + "client-id=transmitter");
+        // no endpoint in the metadata of its provider, and none set
+        assertIntrospectionRefused(introspection + "uri", "https://login.globex.example",
+                introspection + "client-registration=globex");
+    }
+
+    private void assertIntrospectionRefused(String property, String issuer, String... properties) {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.issuer-uri=" + issuer)
+            .withPropertyValues(properties)
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining(property)
+                    .message()
+                    .doesNotContain("introspection-secret");
+            });
+    }
+
+    @Test
+    void introspectionEndpointIsCalledAsAClientRegistrationOfTheApplication() {
+        List<SsfHttpRequest> requests = new ArrayList<>();
+        SsfHttpClient authorizationServer = (request) -> {
+            requests.add(request);
+            return new SsfHttpResponse(200, Map.of(), "{\"active\":true,\"client_id\":\"acme\",\"sub\":\"acme\","
+                    + "\"scope\":\"ssf.manage\",\"aud\":\"" + ISSUER + "\"}");
+        };
+        this.clientOfOtherIssuers.withBean(SsfHttpClient.class, () -> authorizationServer)
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.issuer-uri=https://login.globex.example",
+                    "easyssf.transmitter.receivers.acme.introspection.client-registration=globex-introspection")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+                assertThat(authenticator.authenticate(ISSUER, "Bearer opaque").receiver()).isEqualTo("acme");
+                SsfHttpRequest request = requests.getFirst();
+                // the endpoint of the metadata of the provider, and the way of the client
+                assertThat(request.uri()).hasToString("https://login.globex.example/introspect");
+                assertThat(request.body()).contains("client_id=transmitter&client_secret=introspection-secret");
+                assertThat(request.headers()).doesNotContainKey("Authorization");
+            });
+    }
+
+    @Test
+    void clientAssertionIsForTheIssuerUnlessTheAuthorizationServerExpectsAnotherAudience() {
+        List<SsfHttpRequest> requests = new ArrayList<>();
+        SsfHttpClient authorizationServer = (request) -> {
+            requests.add(request);
+            return new SsfHttpResponse(200, Map.of(), "{\"active\":false}");
+        };
+        ApplicationContextRunner introspecting = this.clientOfOtherIssuers
+            .withBean(SsfHttpClient.class, () -> authorizationServer)
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.issuer-uri=https://login.globex.example",
+                    "easyssf.transmitter.receivers.acme.introspection.client-registration=globex-assertion");
+        introspecting.run((context) -> {
+            context.getBean(SsfReceiverAuthenticator.class).authenticate(ISSUER, "Bearer opaque");
+            assertThat(assertionAudience(requests.getLast())).containsExactly("https://login.globex.example");
+        });
+        introspecting
+            .withPropertyValues("easyssf.transmitter.receivers.acme.introspection.client-assertion-audience="
+                    + "https://login.globex.example/token")
+            .run((context) -> {
+                context.getBean(SsfReceiverAuthenticator.class).authenticate(ISSUER, "Bearer opaque");
+                assertThat(assertionAudience(requests.getLast())).containsExactly("https://login.globex.example/token");
+            });
+    }
+
+    private static List<String> assertionAudience(SsfHttpRequest request) throws Exception {
+        String assertion = request.body().substring(request.body().indexOf("client_assertion=") + 17);
+        return SignedJWT.parse(assertion).getJWTClaimsSet().getAudience();
+    }
+
+    @Test
+    void opaqueTokensOfAnotherAuthorizationServerAreIntrospected() {
+        List<SsfHttpRequest> requests = new ArrayList<>();
+        SsfHttpClient authorizationServer = (request) -> {
+            requests.add(request);
+            boolean known = request.body().startsWith("token=opaque-of-two&");
+            return new SsfHttpResponse(200, Map.of(),
+                    known ? "{\"active\":true,\"client_id\":\"two\",\"sub\":\"two\",\"scope\":\"ssf.read\",\"aud\":\""
+                            + ISSUER + "\"}" : "{\"active\":false}");
+        };
+        this.clientOfOtherIssuers.withBean(SsfHttpClient.class, () -> authorizationServer)
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.one.issuer-uri=https://login.acme.example",
+                    "easyssf.transmitter.receivers.one.introspection.uri=https://login.acme.example/introspect",
+                    "easyssf.transmitter.receivers.one.introspection.client-id=transmitter",
+                    "easyssf.transmitter.receivers.one.introspection.client-secret=s3cret",
+                    // of the same authorization server, so asked about in the same way
+                    "easyssf.transmitter.receivers.two.issuer-uri=https://login.acme.example",
+                    // another one, whose tokens are JWTs that are verified
+                    "easyssf.transmitter.receivers.globex.client-registration=globex",
+                    "easyssf.transmitter.receivers.fixed.access-token=secret")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfReceiverAuthenticator authenticator = context.getBean(SsfReceiverAuthenticator.class);
+                assertThat(authenticator.authenticate(ISSUER, "Bearer unknown").refused()).isTrue();
+                SsfReceiverAuthenticator.Result two = authenticator.authenticate(ISSUER, "Bearer opaque-of-two");
+                assertThat(two.receiver()).isEqualTo("two");
+                assertThat(two.access()).isEqualTo(SsfReceiverAccess.READ);
+                assertThat(requests).hasSize(2)
+                    .allSatisfy((request) -> assertThat(request.uri())
+                        .hasToString("https://login.acme.example/introspect"));
+                // a fixed token is known before anybody is asked
+                assertThat(authenticator.authenticate(ISSUER, "Bearer secret").receiver()).isEqualTo("fixed");
+                assertThat(requests).hasSize(2);
             });
     }
 
@@ -676,14 +873,36 @@ class SsfTransmitterAutoConfigurationTests {
 
         @Bean
         ClientRegistrationRepository clientRegistrations() {
-            return new InMemoryClientRegistrationRepository(ClientRegistration.withRegistrationId("globex")
-                .clientId("globex-ssf")
-                .clientSecret("secret")
+            return new InMemoryClientRegistrationRepository(
+                    ClientRegistration.withRegistrationId("globex")
+                        .clientId("globex-ssf")
+                        .clientSecret("secret")
+                        .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                        .tokenUri("https://login.globex.example/token")
+                        .issuerUri("https://login.globex.example")
+                        .jwkSetUri("https://login.globex.example/keys")
+                        .build(),
+                    // what the transmitter is at that authorization server
+                    transmitterAt("globex-introspection", ClientAuthenticationMethod.CLIENT_SECRET_POST,
+                            "introspection-secret"),
+                    transmitterAt("globex-key", ClientAuthenticationMethod.PRIVATE_KEY_JWT, "introspection-secret"),
+                    transmitterAt("globex-short", ClientAuthenticationMethod.CLIENT_SECRET_JWT, "introspection-secret"),
+                    transmitterAt("globex-assertion", ClientAuthenticationMethod.CLIENT_SECRET_JWT,
+                            "an-introspection-secret-of-thirty-two-bytes"));
+        }
+
+        private static ClientRegistration transmitterAt(String registrationId, ClientAuthenticationMethod method,
+                String secret) {
+            return ClientRegistration.withRegistrationId(registrationId)
+                .clientId("transmitter")
+                .clientSecret(secret)
+                .clientAuthenticationMethod(method)
                 .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
                 .tokenUri("https://login.globex.example/token")
                 .issuerUri("https://login.globex.example")
-                .jwkSetUri("https://login.globex.example/keys")
-                .build());
+                .providerConfigurationMetadata(
+                        Map.of("introspection_endpoint", "https://login.globex.example/introspect"))
+                .build();
         }
 
     }

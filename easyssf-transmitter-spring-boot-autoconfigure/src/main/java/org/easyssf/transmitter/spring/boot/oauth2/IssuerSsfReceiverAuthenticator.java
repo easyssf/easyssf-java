@@ -41,7 +41,8 @@ import org.springframework.util.Assert;
  * </ul>
  *
  * A JWT is verified without asking its issuer: a token that was revoked is accepted until
- * it expires. Opaque tokens are not supported.
+ * it expires. Opaque tokens, and asking the issuer about every token, are what
+ * {@link IntrospectionSsfReceiverAuthenticator} is for.
  */
 public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthenticator {
 
