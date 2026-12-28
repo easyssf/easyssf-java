@@ -53,7 +53,9 @@ jobs:
           case "$version" in *-SNAPSHOT) echo "::error::refusing to release a snapshot"; exit 1;; esac
 
       - name: Build, test, sign and publish
-        run: ./mvnw -B --no-transfer-progress -Prelease deploy
+        # without the modules of the transmitter, which are not published (#55): a release is
+        # built from what it publishes, and a fault of the transmitter does not hold it up
+        run: ./mvnw -B --no-transfer-progress -Prelease -DskipTransmitter deploy
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}

@@ -153,10 +153,10 @@ jobs:
 
       - name: Build and test the Spring Boot modules
         # -amd adds the modules that depend on these two: the starter and every example of the
-        # receiver. example-relay is one of them and a transmitter as well; the transmitter is
-        # not built here while it is not published (#55), so it is left out. It is built and
-        # tested with the whole reactor in the jdk job.
-        run: ./mvnw verify -pl 'easyssf-receiver-spring-boot-autoconfigure,easyssf-receiver-spring-boot-conformance-tests,!:example-relay' -amd
+        # receiver. Two examples of the transmitter use the receiver as well; the transmitter is
+        # not built here while it is not published (#55), so its modules are left out of the
+        # reactor. They are built and tested with everything else in the jdk job.
+        run: ./mvnw verify -DskipTransmitter -pl easyssf-receiver-spring-boot-autoconfigure,easyssf-receiver-spring-boot-conformance-tests -amd
 
       - name: Upload test reports
         if: always()
@@ -301,7 +301,7 @@ jobs:
         run: |
           version=$(./mvnw -q -N org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.version -DforceStdout)
           case "$version" in
-            *-SNAPSHOT) ./mvnw -Prelease -DskipTests deploy ;;
+            *-SNAPSHOT) ./mvnw -Prelease -DskipTests -DskipTransmitter deploy ;;
             *) echo "version $version is a release, nothing to publish from main" ;;
           esac
         env:

@@ -65,7 +65,13 @@ pins a released version. Consequences for a change here:
 ./mvnw spotless:apply                            # format; the build fails on unformatted sources
 ./mvnw -q -o -pl easyssf-receiver -am test       # one module and what it depends on, offline
 ./mvnw -o -pl easyssf-receiver-spring-boot-autoconfigure -am test
+./mvnw -DskipTransmitter install                 # what a release builds: without the transmitter
 ```
+
+- The modules of the transmitter are in the profile `transmitter` of the root POM, active unless
+  `-DskipTransmitter` is given. A release and the Spring job of the CI build without them; a
+  change to core or the receiver has to build that way too, so nothing published may depend on a
+  transmitter module.
 
 - Always pass `-am` when building a subset. Without it Maven takes the modules upstream from the
   local repository, where they may predate your change, and the compiler reports packages that do

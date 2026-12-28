@@ -35,6 +35,9 @@ The library and the starter are released together under the group id `org.easyss
 Java 21 or later; the extension follows every easyssf release under the same version, 0.8.0 on
 easyssf 0.8.0.
 
+The modules of the transmitter are in the repository and in no release yet: they are planned
+for 0.11.0, and until then their API changes without notice and they are not on Maven Central.
+
 | Module | | Depends on |
 |---|---|---|
 | `easyssf-core` | The data structures of SSF shared by receivers and (later) transmitters: SETs, subjects, event types, stream configuration, transmitter metadata. | nothing |

@@ -51,17 +51,11 @@
         <module>easyssf-receiver-jdbc</module>
         <module>easyssf-test-conformance</module>
         <module>easyssf-test-conformance-receiver</module>
-        <module>easyssf-test-conformance-transmitter</module>
-        <module>easyssf-transmitter</module>
-        <module>easyssf-transmitter-jdbc</module>
         <module>easyssf-receiver-spring-boot-autoconfigure</module>
         <module>easyssf-receiver-spring-boot-starter</module>
         <module>easyssf-receiver-spring-boot-examples</module>
         <module>easyssf-receiver-spring-boot-conformance-tests</module>
-        <module>easyssf-transmitter-spring-boot-autoconfigure</module>
-        <module>easyssf-transmitter-spring-boot-starter</module>
-        <module>easyssf-transmitter-spring-boot-examples</module>
-        <module>easyssf-transmitter-spring-boot-conformance-tests</module>
+        <!-- the modules of the transmitter are in the profile "transmitter" below -->
     </modules>
 
     <properties>
@@ -440,6 +434,28 @@
     </build>
 
     <profiles>
+        <profile>
+            <!-- The transmitter (#55): built and tested with everything else, and published with
+                 none of it until its release, 0.11.0. A release leaves it out of its build with
+                 -DskipTransmitter, so that it stands on what it publishes and on nothing else. When
+                 the transmitter is released, its modules go back into the list above, this
+                 profile goes, and the modules lose their maven.deploy.skip. -->
+            <id>transmitter</id>
+            <activation>
+                <property>
+                    <name>!skipTransmitter</name>
+                </property>
+            </activation>
+            <modules>
+                <module>easyssf-test-conformance-transmitter</module>
+                <module>easyssf-transmitter</module>
+                <module>easyssf-transmitter-jdbc</module>
+                <module>easyssf-transmitter-spring-boot-autoconfigure</module>
+                <module>easyssf-transmitter-spring-boot-starter</module>
+                <module>easyssf-transmitter-spring-boot-examples</module>
+                <module>easyssf-transmitter-spring-boot-conformance-tests</module>
+            </modules>
+        </profile>
         <profile>
             <!-- Active in IntelliJ IDEA only, which sets idea.version: the IDE runs the tests of an explicit
                  module with JUnit on the module path, where surefire keeps JUnit on the class path, so the IDE
