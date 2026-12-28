@@ -163,6 +163,17 @@ class SsfSessionTerminationEventHandlerTests {
     }
 
     @Test
+    void userEventThatNamesASessionAndNoUserTerminatesThatSession() {
+        // nothing says whose session it is: ending no session would leave open the one
+        // the transmitter revoked
+        this.handler
+            .handle(context(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, complex(Map.of("session", opaque("session-1")))));
+        assertThat(this.terminated).hasSize(1);
+        assertThat(this.terminated.get(0).sessionId()).isEqualTo("session-1");
+        assertThat(this.terminated.get(0).hasUser()).isFalse();
+    }
+
+    @Test
     void scimDeactivateAndDeleteTerminateTheSessionsOfTheResource() {
         this.handler.handle(context(SsfEventTypes.SCIM_PROV_DEACTIVATE, scim("/Users/2b2f880a", "alice")));
         this.handler.handle(context(SsfEventTypes.SCIM_PROV_DELETE, scim("/Users/2b2f880a")));

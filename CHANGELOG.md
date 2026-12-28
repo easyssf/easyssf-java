@@ -221,7 +221,9 @@ The notable changes of every release. The section of a version is the text of it
   `session-event-types` and `user-event-types`, which are deprecated and still work: a list that is
   set replaces the events mapped to its action. An event type of `session-event-types` that logs
   the user out, by `user-event-types` or by its default, keeps doing that, as an event of both
-  lists ended all sessions of the user until now; `event-actions` is what makes it end one session. In `easyssf-receiver`, `SsfEventAction` and
+  lists ended all sessions of the user until now; `event-actions` is what makes it end one session.
+  An event that logs the user out and names a session and no user ends that session, where it
+  ended nothing (`SsfSessionTerminationEventHandler`). In `easyssf-receiver`, `SsfEventAction` and
   `SsfEventActionHandler` (`org.easyssf.receiver.event`) apply an action to the events of the types
   it is mapped to, and `SsfSessionTerminationEventHandler` has a builder, with the event types that
   ask for a new login and those that are only logged; the Quarkus extension can offer the same

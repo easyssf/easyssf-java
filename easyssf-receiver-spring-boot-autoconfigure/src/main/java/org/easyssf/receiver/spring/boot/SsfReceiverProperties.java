@@ -745,7 +745,7 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
 
             /**
              * All sessions of the user the event names are ended, whatever session it
-             * names besides.
+             * names besides. If it names a session and no user, that session is ended.
              */
             LOGOUT_USER,
 

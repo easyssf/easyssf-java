@@ -82,7 +82,11 @@ public class SsfSessionTerminationEventHandler implements SsfEventHandler {
         }
         for (String eventType : this.userEventTypes) {
             if (eventContext.hasEvent(eventType)) {
-                terminate(eventContext, eventType, eventContext.subjectFor(eventType).withoutSession());
+                SsfSubject subject = eventContext.subjectFor(eventType);
+                // an event that names a session and no user: the session is what there
+                // is to end, and ending nothing would leave a revoked session open
+                boolean sessionOnly = subject.session() != null && !subject.hasUser();
+                terminate(eventContext, eventType, sessionOnly ? subject : subject.withoutSession());
             }
         }
         for (String eventType : this.reauthenticationEventTypes) {
