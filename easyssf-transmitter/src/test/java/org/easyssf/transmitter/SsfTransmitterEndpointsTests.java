@@ -37,6 +37,7 @@ import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
+import org.easyssf.transmitter.metadata.SsfTransmitterEndpointPaths;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
@@ -130,6 +131,51 @@ class SsfTransmitterEndpointsTests {
         assertThat(response.status()).isEqualTo(200);
         assertThat(json(response)).containsOnlyKeys("sets", "moreAvailable");
         return (Map<String, String>) json(response).get("sets");
+    }
+
+    /**
+     * What tells by the path alone whether a request may be one for a transmitter, for a
+     * thread that must not wait for the resolver: it says yes to every endpoint, of any
+     * issuer, and no to what has not the shape of one.
+     */
+    @Test
+    void pathThatHasTheShapeOfAnEndpointMayBeHandled() {
+        String issuerPath = URI.create(ISSUER).getRawPath();
+        for (String path : List.of(SsfTransmitterEndpointPaths.JWKS_PATH,
+                SsfTransmitterEndpointPaths.CONFIGURATION_PATH, SsfTransmitterEndpointPaths.STATUS_PATH,
+                SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH, SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH,
+                SsfTransmitterEndpointPaths.VERIFICATION_PATH, SsfTransmitterEndpointPaths.POLL_PATH + "/stream-1")) {
+            assertThat(SsfTransmitterEndpoints.mayHandle(issuerPath + path)).as(path).isTrue();
+            assertThat(SsfTransmitterEndpoints.mayHandle("/unknown/issuer" + path)).as(path).isTrue();
+            assertThat(this.endpoints.handles(URI.create(ISSUER + path))).as(path).isTrue();
+        }
+        assertThat(SsfTransmitterEndpoints.mayHandle(SsfTransmitterEndpoints.metadataPath(ISSUER))).isTrue();
+        assertThat(SsfTransmitterEndpoints.mayHandle(SsfTransmitterEndpoints.WELL_KNOWN_PATH)).isTrue();
+        assertThat(SsfTransmitterEndpoints.mayHandle("/.well-known/sse-configuration/tenants/one")).isTrue();
+
+        assertThat(SsfTransmitterEndpoints.mayHandle(null)).isFalse();
+        assertThat(SsfTransmitterEndpoints.mayHandle("")).isFalse();
+        assertThat(SsfTransmitterEndpoints.mayHandle("/")).isFalse();
+        assertThat(SsfTransmitterEndpoints.mayHandle(issuerPath + "/accounts")).isFalse();
+        assertThat(SsfTransmitterEndpoints.mayHandle(SsfTransmitterEndpoints.WELL_KNOWN_PATH + "-other")).isFalse();
+        assertThat(SsfTransmitterEndpoints.mayHandle("/.well-known/openid-configuration")).isFalse();
+        assertThat(SsfTransmitterEndpoints.mayHandle(issuerPath + SsfTransmitterEndpointPaths.POLL_PATH)).isFalse();
+    }
+
+    /**
+     * RFC 9110, section 15.5.14: a request body that is larger than the endpoints take is
+     * answered with 413, before anybody is asked who is calling.
+     */
+    @Test
+    void requestBodyThatIsTooLargeIsRefused() {
+        this.endpoints.setMaxRequestSize(64);
+        assertThat(call("POST", "/streams", null, null, "x".repeat(65)).status()).isEqualTo(413);
+        // counted in bytes: 22 characters of three bytes each
+        assertThat(call("POST", "/streams", null, null, "\u20ac".repeat(22)).status()).isEqualTo(413);
+        assertThat(call("POST", "/streams", null, null, "\u20ac".repeat(21)).status()).isNotEqualTo(413);
+        assertThat(call("POST", "/streams", null, null, "x".repeat(64)).status()).isNotEqualTo(413);
+        assertThat(call("GET", "/streams", null, BEARER, null).status()).isEqualTo(200);
+        assertThatIllegalArgumentException().isThrownBy(() -> this.endpoints.setMaxRequestSize(0));
     }
 
     @Test

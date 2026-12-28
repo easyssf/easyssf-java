@@ -10,7 +10,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
-import org.springframework.http.HttpStatus;
 import org.springframework.util.Assert;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
@@ -32,17 +31,13 @@ public class SsfTransmitterMvcEndpoints {
 
     private final SsfTransmitterEndpoints endpoints;
 
-    private final int maxRequestSize;
-
     /**
-     * @param endpoints the endpoints of the transmitters
-     * @param maxRequestSize the largest request body that is read, in bytes
+     * @param endpoints the endpoints of the transmitters, which also say how large a
+     * request body may be ({@link SsfTransmitterEndpoints#setMaxRequestSize(int)})
      */
-    public SsfTransmitterMvcEndpoints(SsfTransmitterEndpoints endpoints, int maxRequestSize) {
+    public SsfTransmitterMvcEndpoints(SsfTransmitterEndpoints endpoints) {
         Assert.notNull(endpoints, "endpoints must not be null");
-        Assert.isTrue(maxRequestSize > 0, "maxRequestSize must be positive");
         this.endpoints = endpoints;
-        this.maxRequestSize = maxRequestSize;
     }
 
     /**
@@ -67,10 +62,9 @@ public class SsfTransmitterMvcEndpoints {
         }
         byte[] body;
         try (InputStream input = request.servletRequest().getInputStream()) {
-            body = input.readNBytes(this.maxRequestSize + 1);
-        }
-        if (body.length > this.maxRequestSize) {
-            return ServerResponse.status(HttpStatus.CONTENT_TOO_LARGE).build();
+            // one byte more than is taken: the endpoints answer that with 413, and the
+            // rest of a body that is too large is not read
+            body = input.readNBytes(this.endpoints.getMaxRequestSize() + 1);
         }
         SsfEndpointResponse response = this.endpoints.handle(new SsfEndpointRequest(request.method().name(), uri,
                 request.headers().asHttpHeaders().toSingleValueMap(),

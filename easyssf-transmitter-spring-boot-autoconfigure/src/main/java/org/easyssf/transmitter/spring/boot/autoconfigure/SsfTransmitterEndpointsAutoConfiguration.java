@@ -1,7 +1,6 @@
 package org.easyssf.transmitter.spring.boot.autoconfigure;
 
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
-import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.web.SsfTransmitterMvcEndpoints;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
@@ -33,10 +32,8 @@ public final class SsfTransmitterEndpointsAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    SsfTransmitterMvcEndpoints ssfTransmitterMvcEndpoints(SsfTransmitterEndpoints endpoints,
-            SsfTransmitterProperties properties) {
-        return new SsfTransmitterMvcEndpoints(endpoints,
-                Math.toIntExact(properties.getEndpoints().getMaxRequestSize().toBytes()));
+    SsfTransmitterMvcEndpoints ssfTransmitterMvcEndpoints(SsfTransmitterEndpoints endpoints) {
+        return new SsfTransmitterMvcEndpoints(endpoints);
     }
 
     /**

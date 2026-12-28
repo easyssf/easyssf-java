@@ -518,8 +518,10 @@ public final class SsfTransmitterAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     SsfTransmitterEndpoints ssfTransmitterEndpoints(SsfTransmitterResolver transmitters,
-            SsfReceiverAuthenticator authenticator) {
-        return new SsfTransmitterEndpoints(transmitters, authenticator);
+            SsfReceiverAuthenticator authenticator, SsfTransmitterProperties properties) {
+        SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitters, authenticator);
+        endpoints.setMaxRequestSize(Math.toIntExact(properties.getEndpoints().getMaxRequestSize().toBytes()));
+        return endpoints;
     }
 
     /**

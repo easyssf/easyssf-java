@@ -1,6 +1,7 @@
 package org.easyssf.transmitter.http;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,6 +62,13 @@ public class SsfTransmitterEndpoints {
     private final SsfReceiverAuthenticator authenticator;
 
     /**
+     * The largest request body the endpoints take by default, in bytes.
+     */
+    public static final int DEFAULT_MAX_REQUEST_SIZE = 256 * 1024;
+
+    private volatile int maxRequestSize = DEFAULT_MAX_REQUEST_SIZE;
+
+    /**
      * The endpoints of one transmitter.
      */
     public SsfTransmitterEndpoints(SsfTransmitter transmitter, SsfReceiverAuthenticator authenticator) {
@@ -81,6 +89,29 @@ public class SsfTransmitterEndpoints {
     }
 
     /**
+     * Sets the largest request body the endpoints take, in bytes;
+     * {@value #DEFAULT_MAX_REQUEST_SIZE} by default. A larger one is answered with 413
+     * (RFC 9110, section 15.5.14).
+     *
+     * <p>
+     * The body of a request is read by whatever serves HTTP, which is where a body that
+     * is too large has to stop being read: it reads one byte more than
+     * {@link #getMaxRequestSize()} at most and hands over what it has, and the answer is
+     * given here.
+     */
+    public void setMaxRequestSize(int maxRequestSize) {
+        SsfAssert.isTrue(maxRequestSize > 0, "maxRequestSize must be positive");
+        this.maxRequestSize = maxRequestSize;
+    }
+
+    /**
+     * @return the largest request body the endpoints take, in bytes
+     */
+    public int getMaxRequestSize() {
+        return this.maxRequestSize;
+    }
+
+    /**
      * @param issuer the issuer of a transmitter
      * @return the path of its metadata document: the well-known path, followed by the
      * path of the issuer (SSF 1.0, section 7.2)
@@ -95,11 +126,52 @@ public class SsfTransmitterEndpoints {
      * transmitter that is known. For whatever serves HTTP to tell the requests of the
      * transmitters from the ones of the application without knowing the issuers, which
      * may come and go.
+     *
+     * <p>
+     * This asks the {@link SsfTransmitterResolver} for the transmitter, which may look
+     * into a database: where a thread must not block, the event loop of a server for
+     * instance, ask {@link #mayHandle(String)} there first and this on a thread that may.
      * @param uri the URL as the receiver called it, with its host
      */
     public boolean handles(URI uri) {
         SsfAssert.notNull(uri, "uri must not be null");
-        return uri.getHost() != null && uri.getRawPath() != null && resolve(uri) != null;
+        return uri.getHost() != null && mayHandle(uri.getRawPath()) && resolve(uri) != null;
+    }
+
+    /**
+     * Whether a path has the shape of one of these endpoints, whatever the transmitters
+     * are: the well-known path of the metadata (SSF 1.0, section 7.2), a path that ends
+     * with one of the endpoints, or a poll endpoint with the identifier of a stream.
+     * Nothing is looked up, so this never blocks; a path it accepts is one of an endpoint
+     * only if {@link #handles(URI)} says so too.
+     * @param path the path of the request as it was sent, not decoded; may be
+     * {@code null}
+     */
+    public static boolean mayHandle(String path) {
+        if (path == null) {
+            return false;
+        }
+        for (String wellKnown : List.of(WELL_KNOWN_PATH, SseTransmitterMetadataProvider.WELL_KNOWN_PATH)) {
+            if (path.startsWith(wellKnown)) {
+                return path.length() == wellKnown.length() || path.charAt(wellKnown.length()) == '/';
+            }
+        }
+        for (String endpoint : ENDPOINTS) {
+            if (path.endsWith(endpoint)) {
+                return true;
+            }
+        }
+        int stream = path.lastIndexOf('/');
+        return stream > 0 && path.substring(0, stream).endsWith(SsfTransmitterEndpointPaths.POLL_PATH);
+    }
+
+    private boolean isTooLarge(String body) {
+        int max = this.maxRequestSize;
+        // a character is one to three bytes of UTF-8, a pair of surrogates four
+        if (body == null || body.length() <= max / 3) {
+            return false;
+        }
+        return body.length() > max || body.getBytes(StandardCharsets.UTF_8).length > max;
     }
 
     /**
@@ -186,6 +258,9 @@ public class SsfTransmitterEndpoints {
         Target target = resolve(request.uri());
         if (target == null) {
             return error(404, "not_found", "There is no such endpoint");
+        }
+        if (isTooLarge(request.body())) {
+            return SsfEndpointResponse.empty(413);
         }
         SsfTransmitter transmitter = target.transmitter();
         if (target.metadata()) {
