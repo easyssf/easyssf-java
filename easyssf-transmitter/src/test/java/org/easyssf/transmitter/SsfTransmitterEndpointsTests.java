@@ -437,6 +437,13 @@ class SsfTransmitterEndpointsTests {
                 call("POST", "/poll/" + stream.streamId(), null, Map.of("ack", List.of(jtis.get(0)), "setErrs", "none"))
                     .status())
             .isEqualTo(400);
+        // numbers that are negative and look good as an int: -2^32 is 0 there, -0.5 as
+        // well
+        for (Object maxEvents : List.of(-4294967296L, -0.5, -1e300, 1.5)) {
+            assertThat(call("POST", "/poll/" + stream.streamId(), null,
+                    Map.of("ack", List.of(jtis.get(0)), "maxEvents", maxEvents))
+                .status()).as("maxEvents " + maxEvents).isEqualTo(400);
+        }
         assertThat(call("POST", "/poll/" + stream.streamId(), null,
                 Map.of("setErrs", Map.of(jtis.get(1), Map.of("err", "invalid_request")), "maxEvents", "many"))
             .status()).isEqualTo(400);

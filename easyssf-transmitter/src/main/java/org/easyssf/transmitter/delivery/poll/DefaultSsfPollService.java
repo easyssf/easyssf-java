@@ -127,10 +127,15 @@ public class DefaultSsfPollService implements SsfPollService {
         }
         int maxEvents = this.settings.maxPollEvents();
         if (poll.get(SsfDeliveryProtocol.MAX_EVENTS) != null) {
-            if (!(poll.get(SsfDeliveryProtocol.MAX_EVENTS) instanceof Number number) || number.intValue() < 0) {
-                throw new SsfTransmitterException(Reason.INVALID_REQUEST, "maxEvents must not be negative");
+            // as a double: a number that is too large or too small for an int would wrap
+            // to one that looks good, and -0.5 would be cut to 0
+            double asked = (poll.get(SsfDeliveryProtocol.MAX_EVENTS) instanceof Number number) ? number.doubleValue()
+                    : Double.NaN;
+            if (Double.isNaN(asked) || asked < 0 || asked != Math.rint(asked)) {
+                throw new SsfTransmitterException(Reason.INVALID_REQUEST,
+                        "maxEvents must be an integer that is not negative");
             }
-            maxEvents = Math.min(number.intValue(), this.settings.maxPollEvents());
+            maxEvents = (asked >= this.settings.maxPollEvents()) ? this.settings.maxPollEvents() : (int) asked;
         }
         int settled = 0;
         int rejected = 0;
