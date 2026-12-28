@@ -192,12 +192,18 @@ without one such a token is refused.
 ```java
 IssuerSsfReceiverAuthenticator authenticator = new IssuerSsfReceiverAuthenticator(
         Map.of(new IssuerSsfReceiverAuthenticator.Client("https://login.acme.example", "ssf-client"), "acme"),
-        (issuer) -> (token) -> verifiedClaimsOrNull(issuer, token));
+        (issuer) -> NimbusSsfAccessTokenVerifier.ofIssuer(issuer, httpClient));
 authenticator.setReceiverRegistrations(receiverRegistrations);
 ```
 
+`NimbusSsfAccessTokenVerifier` is such a verifier for an application or an integration that has
+none: it verifies the signature with the keys of the issuer, read from its `jwk-set-uri` or found
+through its metadata (OpenID Connect Discovery, then RFC 8414) with the `SsfHttpClient`, accepts
+RSA and EC algorithms and the types `at+jwt` and `JWT`, and requires `iss` and an `exp` that has
+not passed.
+
 The Spring Boot starter hands over the `JwtDecoder` and the DPoP proof decoder of Spring
-Security (`JwtDecoderSsfAccessTokenVerifier`, `SpringSsfDpopProofVerifier`).
+Security instead (`JwtDecoderSsfAccessTokenVerifier`, `SpringSsfDpopProofVerifier`).
 
 ## Receiver registrations
 
