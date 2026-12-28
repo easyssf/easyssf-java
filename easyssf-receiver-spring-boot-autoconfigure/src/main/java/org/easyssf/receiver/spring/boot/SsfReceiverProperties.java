@@ -622,7 +622,9 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
         /**
          * Event types (alias or URI) that terminate the sessions identified by the
          * event's subject (session id and / or user). If set, the events that
-         * 'event-actions' gives 'terminate-session' are not looked at.
+         * 'event-actions' gives 'terminate-session' are not looked at. An event type that
+         * logs the user out, by 'user-event-types' or by its default, keeps doing that:
+         * only 'event-actions' makes it end one session.
          */
         private List<String> sessionEventTypes;
 
@@ -675,18 +677,22 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
                             action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
                 }
             });
-            replace(resolved, SessionAction.TERMINATE_SESSION, this.sessionEventTypes);
-            replace(resolved, SessionAction.LOGOUT_USER, this.userEventTypes);
+            if (this.userEventTypes != null) {
+                resolved.values().removeIf(SessionAction.LOGOUT_USER.actionName()::equals);
+                this.userEventTypes.forEach((eventType) -> resolved.put(SsfEventTypes.resolve(eventType),
+                        SessionAction.LOGOUT_USER.actionName()));
+            }
+            if (this.sessionEventTypes != null) {
+                resolved.values().removeIf(SessionAction.TERMINATE_SESSION.actionName()::equals);
+                // an event type of both lists did both until 0.9.0, which ended all
+                // sessions of the user: the list of sessions does not take that away
+                // from an event that logs the user out, by a list or by its default
+                this.sessionEventTypes.forEach((eventType) -> resolved.merge(SsfEventTypes.resolve(eventType),
+                        SessionAction.TERMINATE_SESSION.actionName(),
+                        (mapped, session) -> SessionAction.LOGOUT_USER.actionName().equals(mapped) ? mapped : session));
+            }
             resolved.values().removeIf(SessionAction.IGNORE.actionName()::equals);
             return resolved;
-        }
-
-        private static void replace(Map<String, String> resolved, SessionAction action, List<String> eventTypes) {
-            if (eventTypes == null) {
-                return;
-            }
-            resolved.values().removeIf(action.actionName()::equals);
-            eventTypes.forEach((eventType) -> resolved.put(SsfEventTypes.resolve(eventType), action.actionName()));
         }
 
         private static Map<String, String> defaultEventActions() {

@@ -60,6 +60,31 @@ class SsfReceiverOidcClientPropertiesTests {
             .containsExactly(Map.entry(SESSION_REVOKED, "terminate-session"));
     }
 
+    /**
+     * Until 0.9.0 an event type of both lists ended the sessions its subject names and
+     * all sessions of the user, the second of which is the stronger: a configuration of
+     * then does not end fewer sessions now.
+     */
+    @Test
+    void listOfSessionEventsDoesNotTakeTheLogoutOfTheUserAwayFromAnEvent() {
+        // credential change is in the list of 0.9.0's defaults that log the user out
+        assertThat(bind("session-event-types", "CaepSessionRevoked,CaepCredentialChange").resolvedEventActions())
+            .containsOnly(Map.entry(SESSION_REVOKED, "terminate-session"), Map.entry(CREDENTIAL_CHANGE, "logout-user"));
+        // in both lists
+        assertThat(bind("session-event-types", "CaepSessionRevoked,CaepCredentialChange", "user-event-types",
+                "CaepSessionRevoked")
+            .resolvedEventActions())
+            .containsOnly(Map.entry(SESSION_REVOKED, "logout-user"), Map.entry(CREDENTIAL_CHANGE, "terminate-session"));
+        // an action that is not as strong is replaced, as the list says
+        assertThat(bind("session-event-types", "CaepTokenClaimsChange", "event-actions.CaepTokenClaimsChange", "log")
+            .resolvedEventActions())
+            .containsOnly(Map.entry(SsfEventTypes.resolve("CaepTokenClaimsChange"), "terminate-session"),
+                    Map.entry(CREDENTIAL_CHANGE, "logout-user"));
+        // ending one session for such an event is said with its action
+        assertThat(bind("event-actions.CaepCredentialChange", "terminate-session").resolvedEventActions()).containsOnly(
+                Map.entry(SESSION_REVOKED, "terminate-session"), Map.entry(CREDENTIAL_CHANGE, "terminate-session"));
+    }
+
     @Test
     void listsThatWereThereBeforeStillSayWhichEventsHaveTheirAction() {
         SsfReceiverProperties.OidcClient oidcClient = bind("user-event-types", "CaepCredentialChange,ScimProvDelete");
