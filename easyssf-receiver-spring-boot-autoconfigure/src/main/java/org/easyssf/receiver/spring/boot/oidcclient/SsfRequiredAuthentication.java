@@ -16,8 +16,16 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
  *
  * <p>
  * It is kept in the session as a list of strings, which every way of storing sessions can
- * write: the name of the user, the issuer that named them, the client registration they
- * logged in through, and the names of the attributes of the session.
+ * write: the {@code sub} of the user, the issuer that named them, the client registration
+ * they logged in through, and the names of the attributes of the session.
+ *
+ * <p>
+ * A user is who the ID token says: its {@code iss} and {@code sub}, which an issuer never
+ * gives to another account (OpenID Connect Core 1.0, section 2). The name of the login is
+ * not compared. An application may take it from a claim that passes on, as
+ * {@code preferred_username} or {@code email} does when an account is renamed or deleted
+ * and its name given to the next one. A login without an ID token says nothing that
+ * identifies its user for good, so a session never goes on with what it held after one.
  */
 public final class SsfRequiredAuthentication {
 
@@ -27,8 +35,8 @@ public final class SsfRequiredAuthentication {
     public static final String ATTRIBUTE = "org.easyssf.receiver.REQUIRED_AUTHENTICATION";
 
     /**
-     * Where the names of the attributes begin, after the name, the issuer and the client
-     * registration.
+     * Where the names of the attributes begin, after the subject, the issuer and the
+     * client registration.
      */
     private static final int FIRST_ATTRIBUTE_NAME = 3;
 
@@ -42,7 +50,7 @@ public final class SsfRequiredAuthentication {
      */
     public static ArrayList<String> of(Authentication authentication, Collection<String> attributeNames) {
         ArrayList<String> remembered = new ArrayList<>();
-        remembered.add(String.valueOf(authentication.getName()));
+        remembered.add(subjectOf(authentication));
         remembered.add(issuerOf(authentication));
         remembered.add(registrationOf(authentication));
         for (String name : attributeNames) {
@@ -57,13 +65,14 @@ public final class SsfRequiredAuthentication {
      * @param remembered what the session kept under {@link #ATTRIBUTE}
      * @param authentication the user who logged in now
      * @return whether that is the user whose login was taken out of the session: the same
-     * name from the same issuer, through the same client registration. A name alone does
-     * not say who a user is: two providers may each have a user of that name, and a login
-     * without an ID token names no issuer, so the registration is compared as well
+     * {@code sub} from the same issuer, through the same client registration. Never for a
+     * login without an ID token, before or now: nothing of it says who the user is
      */
     public static boolean isSameUser(List<?> remembered, Authentication authentication) {
-        return remembered.size() >= FIRST_ATTRIBUTE_NAME && Objects.equals(remembered.get(0), authentication.getName())
-                && Objects.equals(remembered.get(1), issuerOf(authentication))
+        String subject = subjectOf(authentication);
+        String issuer = issuerOf(authentication);
+        return remembered.size() >= FIRST_ATTRIBUTE_NAME && !subject.isEmpty() && !issuer.isEmpty()
+                && Objects.equals(remembered.get(0), subject) && Objects.equals(remembered.get(1), issuer)
                 && Objects.equals(remembered.get(2), registrationOf(authentication));
     }
 
@@ -77,6 +86,15 @@ public final class SsfRequiredAuthentication {
             names.add(String.valueOf(remembered.get(i)));
         }
         return names;
+    }
+
+    /**
+     * The {@code sub} of the ID token of a login with OpenID Connect, empty for any other
+     * login.
+     */
+    private static String subjectOf(Authentication authentication) {
+        return (authentication.getPrincipal() instanceof OidcUser user && user.getSubject() != null) ? user.getSubject()
+                : "";
     }
 
     private static String issuerOf(Authentication authentication) {

@@ -96,30 +96,54 @@ class SsfRequiredAuthenticationListenerTests {
     }
 
     @Test
-    void userOfTheSameNameFromAnotherClientRegistrationIsAnotherUser() {
-        // a login without an ID token names no issuer: the registration it came through
-        // is what tells two providers apart that both have an "alice"
+    void anotherAccountThatTookOverTheNameOfTheUserIsAnotherUser() {
+        // the application names its users by preferred_username; the account of alice
+        // was deleted and its name given to a new one, which has another sub
         MockHttpSession session = new MockHttpSession();
         this.terminator.sessionCreated(new HttpSessionEvent(session));
         session.setAttribute("cart", "3 items");
-        session.setAttribute(KEY, new SecurityContextImpl(oauth2("github", "alice")));
-        session.setAttribute(SsfRequiredAuthentication.ATTRIBUTE,
-                SsfRequiredAuthentication.of(oauth2("github", "alice"), List.of("cart")));
-        session.removeAttribute(KEY);
+        session.setAttribute(KEY, new SecurityContextImpl(named(IDP, "sub-of-the-first", "alice")));
+        assertThat(this.terminator
+            .requireAuthentication(SsfSubject.from(SsfSubjectIdentifiers.issSub(IDP, "sub-of-the-first")), Set.of(IDP)))
+            .isEqualTo(1);
 
-        login(session, oauth2("gitlab", "alice"));
+        Authentication second = named(IDP, "sub-of-the-second", "alice");
+        assertThat(second.getName()).isEqualTo("alice");
+        login(session, second);
         assertThat(session.getAttribute("cart")).isNull();
-        assertThat(session.getAttribute(SsfRequiredAuthentication.ATTRIBUTE)).isNull();
     }
 
     @Test
-    void sameUserOfALoginWithoutAnIssuerGoesOnWithTheSession() {
+    void sameAccountUnderAnotherNameGoesOnWithTheSession() {
+        MockHttpSession session = new MockHttpSession();
+        this.terminator.sessionCreated(new HttpSessionEvent(session));
+        session.setAttribute("cart", "3 items");
+        session.setAttribute(KEY, new SecurityContextImpl(named(IDP, "sub-of-alice", "alice")));
+        this.terminator.requireAuthentication(SsfSubject.from(SsfSubjectIdentifiers.issSub(IDP, "sub-of-alice")),
+                Set.of(IDP));
+        login(session, named(IDP, "sub-of-alice", "alice.cooper"));
+        assertThat(session.getAttribute("cart")).isEqualTo("3 items");
+    }
+
+    @Test
+    void userOfTheSameSubjectFromAnotherClientRegistrationIsAnotherUser() {
+        MockHttpSession session = sessionOfAliceWhoHasToLogInAgain();
+        OAuth2AuthenticationToken same = (OAuth2AuthenticationToken) oidc(IDP, "alice");
+        login(session, new OAuth2AuthenticationToken(same.getPrincipal(), same.getAuthorities(), "another"));
+        assertThat(session.getAttribute("cart")).isNull();
+    }
+
+    @Test
+    void loginWithoutAnIdTokenNeverGoesOnWithWhatTheSessionHeld() {
+        // nothing of it identifies the user for good: "alice" at GitHub today need not
+        // be the "alice" of yesterday
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("cart", "3 items");
         session.setAttribute(SsfRequiredAuthentication.ATTRIBUTE,
                 SsfRequiredAuthentication.of(oauth2("github", "alice"), List.of("cart")));
         login(session, oauth2("github", "alice"));
-        assertThat(session.getAttribute("cart")).isEqualTo("3 items");
+        assertThat(session.getAttribute("cart")).isNull();
+        assertThat(session.getAttribute(SsfRequiredAuthentication.ATTRIBUTE)).isNull();
     }
 
     @Test
@@ -149,6 +173,18 @@ class SsfRequiredAuthenticationListenerTests {
         DefaultOAuth2User user = new DefaultOAuth2User(AuthorityUtils.createAuthorityList("OAUTH2_USER"),
                 Map.of("login", name), "login");
         return new OAuth2AuthenticationToken(user, user.getAuthorities(), registrationId);
+    }
+
+    /**
+     * A login with OpenID Connect in an application that names its users by their
+     * {@code preferred_username}.
+     */
+    private static Authentication named(String issuer, String subject, String username) {
+        OidcIdToken idToken = new OidcIdToken("token", Instant.now(), Instant.now().plusSeconds(60),
+                Map.of("iss", issuer, "sub", subject, "preferred_username", username));
+        DefaultOidcUser user = new DefaultOidcUser(AuthorityUtils.createAuthorityList("OIDC_USER"), idToken,
+                "preferred_username");
+        return new OAuth2AuthenticationToken(user, user.getAuthorities(), "idp");
     }
 
     private static Authentication oidc(String issuer, String subject) {
