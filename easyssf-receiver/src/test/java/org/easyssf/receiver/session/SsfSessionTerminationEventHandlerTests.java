@@ -174,6 +174,26 @@ class SsfSessionTerminationEventHandlerTests {
     }
 
     @Test
+    void eventTypeOfBothListsTerminatesOnce() {
+        List<SsfSubject> ended = new ArrayList<>();
+        SsfSessionTerminationEventHandler both = new SsfSessionTerminationEventHandler((subject) -> {
+            ended.add(subject);
+            return 1;
+        }, List.of("CaepSessionRevoked"), List.of("CaepSessionRevoked"));
+        // the session, where nothing says whose it is
+        both.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED, complex(Map.of("session", opaque("session-1")))));
+        assertThat(ended).hasSize(1);
+        assertThat(ended.get(0).sessionId()).isEqualTo("session-1");
+        // and all sessions of the user, which the one it names is one of
+        ended.clear();
+        both.handle(context(SsfEventTypes.CAEP_SESSION_REVOKED,
+                complex(issSub("https://idp.example", "alice"), opaque("session-1"))));
+        assertThat(ended).hasSize(1);
+        assertThat(ended.get(0).sessionId()).isNull();
+        assertThat(ended.get(0).subject()).isEqualTo("alice");
+    }
+
+    @Test
     void scimDeactivateAndDeleteTerminateTheSessionsOfTheResource() {
         this.handler.handle(context(SsfEventTypes.SCIM_PROV_DEACTIVATE, scim("/Users/2b2f880a", "alice")));
         this.handler.handle(context(SsfEventTypes.SCIM_PROV_DELETE, scim("/Users/2b2f880a")));

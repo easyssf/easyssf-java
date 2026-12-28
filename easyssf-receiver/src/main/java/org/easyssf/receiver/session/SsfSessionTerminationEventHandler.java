@@ -76,7 +76,9 @@ public class SsfSessionTerminationEventHandler implements SsfEventHandler {
     @Override
     public void handle(SsfEventContext eventContext) {
         for (String eventType : this.sessionEventTypes) {
-            if (eventContext.hasEvent(eventType)) {
+            // an event type of both lists ends the sessions of the user, which the
+            // session it names is one of: once, below
+            if (!this.userEventTypes.contains(eventType) && eventContext.hasEvent(eventType)) {
                 terminate(eventContext, eventType, eventContext.subjectFor(eventType));
             }
         }
