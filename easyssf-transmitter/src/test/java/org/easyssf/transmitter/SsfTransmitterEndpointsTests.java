@@ -408,6 +408,30 @@ class SsfTransmitterEndpointsTests {
     }
 
     @Test
+    void pollRequestThatIsRefusedAcknowledgesNothing() {
+        SsfStreamConfiguration stream = createPollStream();
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        Map<String, String> offered = poll(stream, Map.of());
+        assertThat(offered).hasSize(2);
+        List<String> jtis = List.copyOf(offered.keySet());
+        // RFC 8936, section 2.4.4: the request is in error as a whole
+        assertThat(
+                call("POST", "/poll/" + stream.streamId(), null, Map.of("ack", List.of(jtis.get(0)), "maxEvents", -1))
+                    .status())
+            .isEqualTo(400);
+        assertThat(
+                call("POST", "/poll/" + stream.streamId(), null, Map.of("ack", List.of(jtis.get(0)), "setErrs", "none"))
+                    .status())
+            .isEqualTo(400);
+        assertThat(call("POST", "/poll/" + stream.streamId(), null,
+                Map.of("setErrs", Map.of(jtis.get(1), Map.of("err", "invalid_request")), "maxEvents", "many"))
+            .status()).isEqualTo(400);
+        // so both are offered again
+        assertThat(poll(stream, Map.of())).isEqualTo(offered);
+    }
+
+    @Test
     void setsStayUntilTheyAreAcknowledged() {
         SsfStreamConfiguration stream = createPollStream();
         this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);

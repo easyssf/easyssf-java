@@ -114,22 +114,16 @@ public class DefaultSsfPollService implements SsfPollService {
         }
         SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, this.settings.issuer(), stream.streamId());
         Map<String, Object> poll = (request != null) ? request : Map.of();
+        // the whole request is read before any of it is acted on: a request that is
+        // refused (RFC 8936, section 2.4.4 answers with 400) has acknowledged nothing
         List<String> acknowledged = strings(poll.get(SsfDeliveryProtocol.ACK), SsfDeliveryProtocol.ACK);
-        int settled = 0;
-        int rejected = 0;
-        if (!acknowledged.isEmpty()) {
-            settled = this.outboxStore.acknowledge(owner, acknowledged).size();
-        }
+        // the receiver would report the same error for the same SET again
+        Map<String, String> reasons = new LinkedHashMap<>();
         if (poll.get(SsfDeliveryProtocol.SET_ERRS) != null) {
             if (!(poll.get(SsfDeliveryProtocol.SET_ERRS) instanceof Map<?, ?> errors)) {
                 throw new SsfTransmitterException(Reason.INVALID_REQUEST, "setErrs must be an object");
             }
-            // the receiver would report the same error for the same SET again
-            Map<String, String> reasons = new LinkedHashMap<>();
             errors.forEach((jti, error) -> reasons.put(String.valueOf(jti), String.valueOf(error)));
-            List<SsfOutboxEntry> refused = this.outboxStore.reject(owner, reasons);
-            rejected = refused.size();
-            refused.forEach((dead) -> givenUp(stream, dead, reasons.get(dead.correlationId())));
         }
         int maxEvents = this.settings.maxPollEvents();
         if (poll.get(SsfDeliveryProtocol.MAX_EVENTS) != null) {
@@ -137,6 +131,16 @@ public class DefaultSsfPollService implements SsfPollService {
                 throw new SsfTransmitterException(Reason.INVALID_REQUEST, "maxEvents must not be negative");
             }
             maxEvents = Math.min(number.intValue(), this.settings.maxPollEvents());
+        }
+        int settled = 0;
+        int rejected = 0;
+        if (!acknowledged.isEmpty()) {
+            settled = this.outboxStore.acknowledge(owner, acknowledged).size();
+        }
+        if (!reasons.isEmpty()) {
+            List<SsfOutboxEntry> refused = this.outboxStore.reject(owner, reasons);
+            rejected = refused.size();
+            refused.forEach((dead) -> givenUp(stream, dead, reasons.get(dead.correlationId())));
         }
         Map<String, String> sets = new LinkedHashMap<>();
         // a stream that is paused or disabled hands out the event that says so (SSF
