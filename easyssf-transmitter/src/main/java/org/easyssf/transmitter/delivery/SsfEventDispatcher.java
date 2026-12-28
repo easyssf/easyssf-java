@@ -101,8 +101,11 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final SsfEventMapper eventMapper;
 
-    /** how long a publisher waits for a change of the streams that is under way */
-    private static final Duration STREAM_LOCK_WAIT = Duration.ofSeconds(10);
+    /**
+     * how long a publisher waits for a change of the streams that is under way: longer
+     * than the lease, so that a node that died with the lock does not make it fail
+     */
+    private static final Duration STREAM_LOCK_WAIT = Duration.ofSeconds(40);
 
     private static final Duration STREAM_LOCK_LEASE = Duration.ofSeconds(30);
 
@@ -205,7 +208,10 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             }
             String jti = (idempotencyKey != null) ? jti(stream, resolved, idempotencyKey) : null;
             if (jti != null && this.delivery.hasTaken(stream, jti)) {
-                // the SET it was the first time: nothing to sign, and no second event
+                // the SET it was the first time: nothing to sign, and no second event.
+                // What waits for the stream is put right in any case: this may be the
+                // retry of a publisher that could not do so the first time
+                settle(stream, true);
                 this.metrics.eventSuppressed(this.issuer, stream.receiver(),
                         SsfTransmitterMetrics.SuppressReason.DUPLICATE);
                 jtis.add(jti);
@@ -351,10 +357,11 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
         if (this.delivery.deliver(stream, token.jti(), eventType, encoded, delay)) {
             this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
-            settle(stream);
+            settle(stream, false);
         }
         else {
             // published at the same moment under the same key: the stream has the SET
+            settle(stream, true);
             this.metrics.eventSuppressed(this.issuer, stream.receiver(),
                     SsfTransmitterMetrics.SuppressReason.DUPLICATE);
         }
@@ -375,9 +382,17 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      * stream as it is then. What it does is for all that waits for the stream: told of a
      * stream that was disabled when it was read and is enabled again by now, it would
      * drop what was published since.
+     *
+     * <p>
+     * A publisher that cannot have the lock fails: its SET is queued, but may be held for
+     * a stream that is enabled. Publishing the event again under its idempotency key
+     * queues nothing and puts that right.
+     * @param always whether the delivery is told also of a stream that is as it was: for
+     * a SET that was queued before, by a publisher that may have failed here
+     * @throws IllegalStateException if the streams stay locked for too long
      */
-    private void settle(SsfEventStream queuedFor) {
-        if (!changedSince(queuedFor, this.streamStore.find(this.issuer, queuedFor.streamId()))) {
+    private void settle(SsfEventStream queuedFor, boolean always) {
+        if (!always && !changedSince(queuedFor, this.streamStore.find(this.issuer, queuedFor.streamId()))) {
             return;
         }
         String name = SsfTransmitterLock.streamsOf(this.issuer);
@@ -385,10 +400,9 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         long deadline = System.nanoTime() + STREAM_LOCK_WAIT.toNanos();
         while (!this.streamLock.tryAcquire(name, holder, STREAM_LOCK_LEASE)) {
             if (System.nanoTime() >= deadline || !pause()) {
-                // the SET stays as it was queued; the next change of the stream finds it
-                logger.warn("The stream " + queuedFor.streamId() + " was changed while a SET was queued for it, and "
-                        + "the streams are locked for too long to see what became of it");
-                return;
+                throw new IllegalStateException("The streams of the transmitter are locked for too long to see "
+                        + "what became of the stream " + queuedFor.streamId()
+                        + " while a SET was queued for it; publish the event again under its idempotency key");
             }
         }
         try {
@@ -396,7 +410,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             if (current.isEmpty()) {
                 this.delivery.streamDeleted(queuedFor);
             }
-            else if (changedSince(queuedFor, current)) {
+            else if (always || changedSince(queuedFor, current)) {
                 this.delivery.streamChanged(current.get());
             }
         }

@@ -3,6 +3,7 @@ package org.easyssf.transmitter;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
@@ -13,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
@@ -34,6 +36,7 @@ import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.outbox.InMemorySsfOutboxStore;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
@@ -51,6 +54,7 @@ import com.nimbusds.jwt.SignedJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * The stream management API and the poll endpoint, without HTTP.
@@ -676,6 +680,69 @@ class SsfTransmitterEndpointsTests {
         finally {
             other.shutdownNow();
         }
+        assertThat(poll(stream, Map.of())).hasSize(1);
+    }
+
+    /**
+     * A publisher finds its stream changed and cannot have the lock of the streams: it
+     * fails, with its SET queued and held for a stream that is enabled. Publishing the
+     * event again under its key queues nothing and releases the SET.
+     */
+    @Test
+    void publisherThatCannotLockTheStreamsFailsAndItsRetryReleasesTheSet() {
+        AtomicBoolean locked = new AtomicBoolean();
+        SsfTransmitterLock lock = new SsfTransmitterLock() {
+            @Override
+            public boolean tryAcquire(String name, String holder, Duration lease) {
+                return !locked.get() && SsfTransmitterLock.local().tryAcquire(name, holder, lease);
+            }
+
+            @Override
+            public void release(String name, String holder) {
+                SsfTransmitterLock.local().release(name, holder);
+            }
+        };
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+        };
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .lock(lock)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        beforeQueued.set(() -> {
+            this.transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+            locked.set(true);
+            // so that the publisher gives up at once and not when its patience ends
+            Thread.currentThread().interrupt();
+        });
+        try {
+            assertThatIllegalStateException()
+                .isThrownBy(() -> this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "key-1"))
+                .withMessageContaining("idempotency key");
+        }
+        finally {
+            Thread.interrupted();
+        }
+        assertThat(poll(stream, Map.of())).isEmpty();
+
+        locked.set(false);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "key-1")).hasSize(1);
         assertThat(poll(stream, Map.of())).hasSize(1);
     }
 
