@@ -1,6 +1,7 @@
 package org.easyssf.transmitter.registry;
 
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.easyssf.transmitter.SsfTransmitter;
 
@@ -30,5 +31,17 @@ public interface SsfTransmitterRegistrar {
      * that issuer
      */
     Optional<SsfTransmitter> unregister(String issuer);
+
+    /**
+     * The transmitters that are in service here, for whoever has to reach them all: to
+     * close them when the application stops, or to show them. In no particular order; one
+     * that is registered or unregistered meanwhile may or may not be among them.
+     * @return the transmitters that were registered and not unregistered. A registrar
+     * that does not keep them, one that only passes them on, returns none, which is the
+     * default
+     */
+    default Stream<SsfTransmitter> all() {
+        return Stream.empty();
+    }
 
 }

@@ -39,6 +39,7 @@ public class InMemorySsfTransmitterRegistry implements SsfTransmitterResolver, S
      * reflects the registry as it is while it is read: one that is registered or
      * unregistered meanwhile may or may not be in it.
      */
+    @Override
     public Stream<SsfTransmitter> all() {
         return this.transmitters.values().stream();
     }

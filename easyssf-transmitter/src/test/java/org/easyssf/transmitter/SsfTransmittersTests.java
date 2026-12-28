@@ -296,6 +296,8 @@ class SsfTransmittersTests {
         transmitters.register(this.acme);
         assertThat(transmitters.resolve(ACME)).containsSame(this.acme);
         assertThat(registry.all()).containsExactly(this.acme);
+        // a registrar that only passes transmitters on lists none
+        assertThat(transmitters.all()).isEmpty();
         assertThat(transmitters.unregister(ACME)).containsSame(this.acme);
         assertThat(transmitters.resolve(ACME)).isEmpty();
         assertThat(registered).containsExactly("+" + ACME, "-" + ACME);
@@ -308,6 +310,11 @@ class SsfTransmittersTests {
         registry.register(this.acme);
         registry.register(this.globex);
         assertThat(registry.all()).containsExactlyInAnyOrder(this.acme, this.globex);
+        // and so do the transmitters that are held in memory
+        SsfTransmitters transmitters = SsfTransmitters.of(this.acme, this.globex);
+        assertThat(transmitters.all()).containsExactlyInAnyOrder(this.acme, this.globex);
+        transmitters.unregister(ACME);
+        assertThat(transmitters.all()).containsExactly(this.globex);
         assertThatIllegalArgumentException().isThrownBy(() -> registry.register(this.acme));
         registry.unregister(ACME);
         assertThat(registry.all()).containsExactly(this.globex);

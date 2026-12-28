@@ -1,6 +1,7 @@
 package org.easyssf.transmitter.registry;
 
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.SsfTransmitter;
@@ -73,6 +74,16 @@ public final class SsfTransmitters implements SsfTransmitterResolver, SsfTransmi
     @Override
     public Optional<SsfTransmitter> resolve(String issuer) {
         return this.resolver.resolve(issuer);
+    }
+
+    /**
+     * The transmitters that are in service, as the {@link SsfTransmitterRegistrar} behind
+     * this knows them: all of them where they are held in memory. Not closed by this;
+     * whoever made a transmitter closes it.
+     */
+    @Override
+    public Stream<SsfTransmitter> all() {
+        return this.registrar.all();
     }
 
 }
