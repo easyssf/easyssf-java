@@ -20,7 +20,8 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
     }
 
     /**
-     * @return the name of the receiver
+     * @return the name of the receiver, {@code null} for what is wrong with the receivers
+     * as a whole
      */
     public String receiver() {
         return this.receiver;
@@ -48,7 +49,22 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
         CLIENT_ID,
 
         /** the version of the protocol it speaks */
-        PROFILE
+        PROFILE,
+
+        /** the issuer of the authorization server whose client it is */
+        ISSUER,
+
+        /** that its access tokens are introspected at all */
+        INTROSPECTION,
+
+        /** the introspection endpoint */
+        INTROSPECTION_URI,
+
+        /** the client the introspection endpoint is called as */
+        INTROSPECTION_CLIENT_ID,
+
+        /** the secret of that client */
+        INTROSPECTION_CLIENT_SECRET
 
     }
 

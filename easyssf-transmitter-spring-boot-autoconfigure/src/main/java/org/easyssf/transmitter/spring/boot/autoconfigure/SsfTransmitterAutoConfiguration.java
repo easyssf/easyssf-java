@@ -177,6 +177,15 @@ public final class SsfTransmitterAutoConfiguration {
     }
 
     private static SsfReceiverSettings receiverSettings(String name, SsfTransmitterProperties.Receiver receiver) {
+        return receiverSettingsBuilder(name, receiver).build();
+    }
+
+    /**
+     * A receiver of the properties, for whoever knows more of it: the authorization
+     * server a client registration names.
+     */
+    static SsfReceiverSettings.Builder receiverSettingsBuilder(String name,
+            SsfTransmitterProperties.Receiver receiver) {
         String property = "easyssf.transmitter.receivers." + name;
         SsfReceiverRegistration.Builder registration = SsfReceiverRegistration.builder(name)
             .audience(receiver.getAudience())
@@ -213,16 +222,20 @@ public final class SsfTransmitterAutoConfiguration {
         return SsfReceiverSettings.builder(registration.build())
             .accessToken(receiver.getAccessToken())
             .clientId(receiver.getClientId())
-            .clientOfAnotherAuthorizationServer(receiver.isClientOfAnotherIssuer())
-            .build();
+            .clientOfAnotherAuthorizationServer(receiver.isClientOfAnotherIssuer());
     }
 
     /**
      * What the library refuses of a receiver, said with the name of its property.
      */
-    private static InvalidConfigurationPropertyValueException invalid(SsfTransmitterProperties properties,
+    static InvalidConfigurationPropertyValueException invalid(SsfTransmitterProperties properties,
             SsfReceiverSettingsException ex) {
+        if (ex.receiver() == null) {
+            return new InvalidConfigurationPropertyValueException("easyssf.transmitter.receivers", null,
+                    ex.getMessage());
+        }
         SsfTransmitterProperties.Receiver receiver = properties.getReceivers().get(ex.receiver());
+        SsfTransmitterProperties.Introspection introspection = receiver.getIntrospection();
         String property = "easyssf.transmitter.receivers." + ex.receiver();
         return switch (ex.setting()) {
             case ACCESS -> new InvalidConfigurationPropertyValueException(property + ".access", receiver.getAccess(),
@@ -233,6 +246,22 @@ public final class SsfTransmitterAutoConfiguration {
                     receiver.getClientId(), ex.getMessage());
             case PROFILE -> new InvalidConfigurationPropertyValueException(property + ".profile", receiver.getProfile(),
                     ex.getMessage() + ", see easyssf.transmitter.profiles");
+            case ISSUER -> new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
+                    receiver.getIssuerUri(),
+                    ex.getMessage() + ": set it, or the issuer-uri of the provider of its " + "client registration");
+            case INTROSPECTION, INTROSPECTION_URI -> new InvalidConfigurationPropertyValueException(
+                    property + ".introspection.uri", introspection.getUri(), ex.getMessage());
+            case INTROSPECTION_CLIENT_ID ->
+                new InvalidConfigurationPropertyValueException(property + ".introspection.client-id",
+                        introspection.getClientId(), ex.getMessage() + ": name it, or a client-registration");
+            // not the value: it is a secret
+            case INTROSPECTION_CLIENT_SECRET ->
+                (introspection.getClientRegistration() != null && !introspection.getClientRegistration().isBlank())
+                        ? new InvalidConfigurationPropertyValueException(
+                                property + ".introspection.client-registration", introspection.getClientRegistration(),
+                                ex.getMessage())
+                        : new InvalidConfigurationPropertyValueException(property + ".introspection.client-secret",
+                                null, ex.getMessage());
         };
     }
 

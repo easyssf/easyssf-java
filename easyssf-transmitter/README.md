@@ -163,6 +163,12 @@ write it again; the Spring Boot starter uses all of it:
   store for a transmitter and `fixedTokenAuthenticators` knows the ones with a token; what is
   refused is refused there, with a `SsfReceiverSettingsException` that names the receiver and the
   setting, which the integration says with the name of its property.
+- `SsfOAuth2Receivers.authenticators` (`auth.oauth2`) puts together what knows the receivers that
+  are clients of other authorization servers, from their `SsfReceiverSettings` (issuer, JWK Set
+  URI, introspection) and the `SsfOAuth2Settings` that hold for all of them: which receiver is
+  verified here and which is asked about, with the refusals that go with it (the same client
+  twice, an introspection endpoint without TLS, two authorization servers to ask). A framework
+  resolves what is its own first, a client registration for instance, and hands over the rest.
 - `SsfTransmitterCustomizer` and `SsfReceiverAuthenticatorContribution` (`auth`) are the two
   callbacks an application gives an integration: to change the transmitter before it is built, and
   to add a way to know receivers.

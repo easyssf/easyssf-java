@@ -9,6 +9,7 @@ import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
+import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector;
 import org.easyssf.transmitter.receiver.SsfReceiverSettingsException.Setting;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 
@@ -39,11 +40,21 @@ public final class SsfReceiverSettings {
 
     private final boolean clientOfAnotherAuthorizationServer;
 
+    private final String authorizationServer;
+
+    private final String jwkSetUri;
+
+    private final Introspection introspection;
+
     private SsfReceiverSettings(Builder builder) {
         this.registration = builder.registration;
         this.accessToken = builder.accessToken;
         this.clientId = builder.clientId;
-        this.clientOfAnotherAuthorizationServer = builder.clientOfAnotherAuthorizationServer;
+        this.clientOfAnotherAuthorizationServer = builder.clientOfAnotherAuthorizationServer
+                || builder.authorizationServer != null;
+        this.authorizationServer = builder.authorizationServer;
+        this.jwkSetUri = builder.jwkSetUri;
+        this.introspection = builder.introspection;
     }
 
     /**
@@ -88,6 +99,31 @@ public final class SsfReceiverSettings {
      */
     public boolean isClientOfAnotherAuthorizationServer() {
         return this.clientOfAnotherAuthorizationServer;
+    }
+
+    /**
+     * @return the issuer of the other authorization server the receiver is a client of,
+     * the {@code iss} of its access tokens; empty if it is none or the issuer is not
+     * known
+     */
+    public Optional<String> authorizationServer() {
+        return Optional.ofNullable(this.authorizationServer);
+    }
+
+    /**
+     * @return where the keys of that authorization server are; empty to find them through
+     * its metadata
+     */
+    public Optional<String> jwkSetUri() {
+        return Optional.ofNullable(this.jwkSetUri);
+    }
+
+    /**
+     * @return how that authorization server is asked about the access tokens of the
+     * receiver (RFC 7662); empty for access tokens that are JWTs and verified here
+     */
+    public Optional<Introspection> introspection() {
+        return Optional.ofNullable(this.introspection);
     }
 
     /**
@@ -192,6 +228,37 @@ public final class SsfReceiverSettings {
     }
 
     /**
+     * How the introspection endpoint of an authorization server is called (RFC 7662,
+     * section 2.1): by a client that authenticates.
+     *
+     * @param uri the introspection endpoint
+     * @param clientId the client the transmitter calls it as
+     * @param clientSecret the secret of that client
+     * @param authentication how the client authenticates, {@code null} for
+     * {@code client_secret_basic}
+     * @param assertionAudience the audience of the assertion of
+     * {@code client_secret_jwt}, {@code null} for the issuer of the authorization server
+     */
+    public record Introspection(
+            String uri,
+            String clientId,
+            String clientSecret,
+            HttpSsfTokenIntrospector.ClientAuthentication authentication,
+            String assertionAudience
+    ) {
+
+        /**
+         * Without the secret.
+         */
+        @Override
+        public String toString() {
+            return "Introspection[uri=" + this.uri + ", clientId=" + this.clientId + ", authentication="
+                    + this.authentication + "]";
+        }
+
+    }
+
+    /**
      * Builds the {@link SsfReceiverSettings} of one receiver.
      */
     public static final class Builder {
@@ -203,6 +270,12 @@ public final class SsfReceiverSettings {
         private String clientId;
 
         private boolean clientOfAnotherAuthorizationServer;
+
+        private String authorizationServer;
+
+        private String jwkSetUri;
+
+        private Introspection introspection;
 
         private Builder(SsfReceiverRegistration registration) {
             this.registration = registration;
@@ -232,6 +305,34 @@ public final class SsfReceiverSettings {
          */
         public Builder clientOfAnotherAuthorizationServer(boolean clientOfAnotherAuthorizationServer) {
             this.clientOfAnotherAuthorizationServer = clientOfAnotherAuthorizationServer;
+            return this;
+        }
+
+        /**
+         * @param issuer the issuer of the other authorization server the receiver is a
+         * client of, which makes it a client of another authorization server;
+         * {@code null} or blank for none
+         */
+        public Builder authorizationServer(String issuer) {
+            this.authorizationServer = (issuer != null && !issuer.isBlank()) ? issuer : null;
+            return this;
+        }
+
+        /**
+         * @param jwkSetUri where the keys of that authorization server are; {@code null}
+         * or blank to find them through its metadata
+         */
+        public Builder jwkSetUri(String jwkSetUri) {
+            this.jwkSetUri = (jwkSetUri != null && !jwkSetUri.isBlank()) ? jwkSetUri : null;
+            return this;
+        }
+
+        /**
+         * @param introspection how that authorization server is asked about the access
+         * tokens of the receiver; {@code null} for access tokens that are verified here
+         */
+        public Builder introspection(Introspection introspection) {
+            this.introspection = introspection;
             return this;
         }
 
