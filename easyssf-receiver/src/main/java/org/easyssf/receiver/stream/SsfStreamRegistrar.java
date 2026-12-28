@@ -51,6 +51,12 @@ public class SsfStreamRegistrar {
 
     private final SsfStreamRequest desiredStream;
 
+    /**
+     * What a stream is created with if it was asked for as a configuration, see
+     * {@link #forManagedStream(SsfStreamClient, SsfReceiverStream, SsfStreamConfiguration)}.
+     */
+    private final SsfStreamConfiguration createdFrom;
+
     private boolean deleteOnShutdown;
 
     private Duration initialRetryDelay = Duration.ofSeconds(1);
@@ -173,7 +179,7 @@ public class SsfStreamRegistrar {
     public static SsfStreamRegistrar forExistingStream(SsfStreamClient streamClient, SsfReceiverStream receiverStream,
             String streamId) {
         SsfAssert.hasText(streamId, "streamId must not be empty");
-        return new SsfStreamRegistrar(streamClient, receiverStream, streamId, null);
+        return new SsfStreamRegistrar(streamClient, receiverStream, streamId, null, null);
     }
 
     /**
@@ -181,15 +187,18 @@ public class SsfStreamRegistrar {
      * @param desiredStream the stream the receiver wants to have, with its delivery
      * @deprecated use
      * {@link #forManagedStream(SsfStreamClient, SsfReceiverStream, SsfStreamRequest)};
-     * kept for code written for 0.9.0 and removed in a release after 0.10.0. Of the given
-     * configuration the delivery, the events and the description are what the registrar
-     * asks for; a member this library does not know is not sent, as it was until 0.9.0
+     * kept for code written for 0.9.0 and removed in a release after 0.10.0. As it was
+     * until 0.9.0, a stream is created with all members of the given configuration, also
+     * ones this library does not know, and an existing one is updated with the delivery,
+     * the events and the description only
      */
     @Deprecated(since = "0.10.0", forRemoval = true)
     public static SsfStreamRegistrar forManagedStream(SsfStreamClient streamClient, SsfReceiverStream receiverStream,
             SsfStreamConfiguration desiredStream) {
         SsfAssert.notNull(desiredStream, "desiredStream must not be null");
-        return forManagedStream(streamClient, receiverStream, desiredStream.request());
+        SsfStreamRequest request = desiredStream.request();
+        SsfAssert.isTrue(request.delivery().isPresent(), "desiredStream must name its delivery");
+        return new SsfStreamRegistrar(streamClient, receiverStream, null, request, desiredStream);
     }
 
     /**
@@ -202,17 +211,18 @@ public class SsfStreamRegistrar {
             SsfStreamRequest desiredStream) {
         SsfAssert.notNull(desiredStream, "desiredStream must not be null");
         SsfAssert.isTrue(desiredStream.delivery().isPresent(), "desiredStream must name its delivery");
-        return new SsfStreamRegistrar(streamClient, receiverStream, null, desiredStream);
+        return new SsfStreamRegistrar(streamClient, receiverStream, null, desiredStream, null);
     }
 
     private SsfStreamRegistrar(SsfStreamClient streamClient, SsfReceiverStream receiverStream, String streamId,
-            SsfStreamRequest desiredStream) {
+            SsfStreamRequest desiredStream, SsfStreamConfiguration createdFrom) {
         SsfAssert.notNull(streamClient, "streamClient must not be null");
         SsfAssert.notNull(receiverStream, "receiverStream must not be null");
         this.streamClient = streamClient;
         this.receiverStream = receiverStream;
         this.streamId = streamId;
         this.desiredStream = desiredStream;
+        this.createdFrom = createdFrom;
     }
 
     /**
@@ -474,6 +484,12 @@ public class SsfStreamRegistrar {
     ) {
     }
 
+    @SuppressWarnings("removal")
+    private SsfStreamConfiguration create() {
+        return (this.createdFrom != null) ? this.streamClient.createStream(this.createdFrom)
+                : this.streamClient.createStream(this.desiredStream);
+    }
+
     private Registration lookUp() {
         if (this.desiredStream == null) {
             return new Registration(this.streamClient.getStream(this.streamId), "Using", false);
@@ -494,7 +510,7 @@ public class SsfStreamRegistrar {
                     false);
         }
         try {
-            return new Registration(this.streamClient.createStream(this.desiredStream), "Created", true);
+            return new Registration(create(), "Created", true);
         }
         catch (SsfStreamIssuerMismatchException ex) {
             // the stream was created but must not be used, and trying again would only

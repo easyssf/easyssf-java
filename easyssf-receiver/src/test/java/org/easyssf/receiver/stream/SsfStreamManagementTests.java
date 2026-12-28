@@ -178,11 +178,15 @@ class SsfStreamManagementTests {
         assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "low");
         this.streamClient.deleteStream(vendor.streamId());
 
+        // and so is the stream a registrar creates
+        Map<String, Object> pollWithVendorMember = new LinkedHashMap<>(
+                SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null).claims());
+        pollWithVendorMember.put("https://vendor.example/priority", "high");
         SsfStreamConfiguration registered = SsfStreamRegistrar
-            .forManagedStream(this.streamClient, this.receiverStream,
-                    SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null))
+            .forManagedStream(this.streamClient, this.receiverStream, new SsfStreamConfiguration(pollWithVendorMember))
             .register();
         assertThat(this.receiverStream.getStreamId()).isEqualTo(registered.streamId());
+        assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "high");
     }
 
     @Test

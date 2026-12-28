@@ -73,7 +73,8 @@ The notable changes of every release. The section of a version is the text of it
   `replaceStream(String, SsfStreamConfiguration)`, `updateStream(String, Map)` and
   `SsfStreamRegistrar.forManagedStream(..., SsfStreamConfiguration)` are there as deprecated
   methods that are marked for removal. The two of `SsfStreamClient` that take a
-  `SsfStreamConfiguration` send all its members as they are, as until now.
+  `SsfStreamConfiguration` send all its members as they are, as until now, and so does the
+  registrar when it creates the stream.
   `SsfStreamConfiguration` is the record it was.
 
   The Quarkus extension is affected in its `SsfTransmitterFactory` and `SsfReceiverStreamClient`.
