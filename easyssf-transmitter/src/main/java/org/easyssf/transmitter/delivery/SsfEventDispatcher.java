@@ -174,6 +174,10 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      * same event is dispatched; {@code null} for an event that is dispatched once
      * @return the {@code jti}s of the SETs of the event, the same as the first time,
      * empty if the event is for no stream
+     * @throws IllegalStateException if a stream was changed while its SET was queued and
+     * the streams stay locked for too long to see what became of it. The SETs of the
+     * event are taken back as far as the delivery can, so that it can be published again;
+     * under an idempotency key that is safe with any delivery
      */
     public List<String> dispatch(String eventType, SsfSubject subject, Map<String, Object> payload,
             String idempotencyKey) {
@@ -189,6 +193,24 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             String idempotencyKey) {
         String txn = this.setFactory.newTransactionId();
         List<String> jtis = new ArrayList<>();
+        List<Map.Entry<SsfEventStream, String>> queued = new ArrayList<>();
+        try {
+            dispatchResolved(resolved, subject, payload, idempotencyKey, txn, jtis, queued);
+        }
+        catch (StreamsLockedException ex) {
+            // the event is published to all its streams or to none: what the streams
+            // before this one got is taken back, so that publishing it again does not
+            // send it to them twice
+            queued.forEach((set) -> this.delivery.withdraw(set.getKey(), set.getValue()));
+            throw ex;
+        }
+        String alias = SsfEventTypes.aliasOf(resolved);
+        logger.debug(((alias != null) ? alias : resolved) + ": queued for " + jtis.size() + " stream(s)");
+        return jtis;
+    }
+
+    private void dispatchResolved(String resolved, SsfSubject subject, Map<String, Object> payload,
+            String idempotencyKey, String txn, List<String> jtis, List<Map.Entry<SsfEventStream, String>> queued) {
         for (SsfEventStream stream : streamsFor(resolved, subject)) {
             SsfEventMappingContext context = SsfEventMappingContext.of(stream, resolved, subject,
                     () -> this.receiverRegistrations.findByName(this.issuer, stream.receiver()), this.subjectMapper);
@@ -217,11 +239,9 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                 jtis.add(jti);
                 continue;
             }
-            jtis.add(enqueue(stream, resolved, subjectId, mapped, txn, jti, context.receiverRegistration(), null));
+            jtis.add(enqueue(stream, resolved, subjectId, mapped, txn, jti, context.receiverRegistration(), null,
+                    queued));
         }
-        String alias = SsfEventTypes.aliasOf(resolved);
-        logger.debug(((alias != null) ? alias : resolved) + ": queued for " + jtis.size() + " stream(s)");
-        return jtis;
     }
 
     /**
@@ -262,7 +282,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             this.metrics.verificationRequested(this.issuer, stream.receiver());
         }
         return enqueue(stream, resolved, subjectId, payload, this.setFactory.newTransactionId(), null,
-                this.receiverRegistrations.findByName(this.issuer, stream.receiver()), delay);
+                this.receiverRegistrations.findByName(this.issuer, stream.receiver()), delay, null);
     }
 
     /**
@@ -341,7 +361,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private String enqueue(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload, String txn, String jti, Optional<SsfReceiverRegistration> registration,
-            Duration delay) {
+            Duration delay, List<Map.Entry<SsfEventStream, String>> queued) {
         // a receiver of the drafts gets a SET of the shape it knows
         SsfProfile profile = registration.map(SsfReceiverRegistration::profile).orElse(SsfProfile.SSF_1_0);
         SsfEventToken token = this.setFactory.create(profile, this.issuer, stream.configuration().audience(), eventType,
@@ -357,7 +377,23 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
         if (this.delivery.deliver(stream, token.jti(), eventType, encoded, delay)) {
             this.metrics.eventQueued(this.issuer, stream.receiver(), stream.isPush() ? "push" : "poll", eventType);
-            settle(stream, false);
+            try {
+                settle(stream, false);
+            }
+            catch (StreamsLockedException ex) {
+                // nobody knows whether the SET is queued as its stream is now: it is
+                // taken back, so that it does not wait for a stream that was disabled,
+                // and is not a second SET of the event when that is published again
+                if (this.delivery.withdraw(stream, token.jti())) {
+                    throw new StreamsLockedException("The streams of the transmitter are locked for too long to see "
+                            + "what became of the stream " + stream.streamId()
+                            + " while a SET was queued for it. The SET was taken back; publish the event again");
+                }
+                throw ex;
+            }
+            if (queued != null) {
+                queued.add(Map.entry(stream, token.jti()));
+            }
         }
         else {
             // published at the same moment under the same key: the stream has the SET
@@ -384,9 +420,10 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      * drop what was published since.
      *
      * <p>
-     * A publisher that cannot have the lock fails: its SET is queued, but may be held for
-     * a stream that is enabled. Publishing the event again under its idempotency key
-     * queues nothing and puts that right.
+     * A publisher that cannot have the lock fails, and its SET is taken back by whoever
+     * called. A delivery that cannot take a SET back keeps it, held perhaps for a stream
+     * that is enabled: publishing the event again under its idempotency key queues
+     * nothing then and puts that right.
      * @param always whether the delivery is told also of a stream that is as it was: for
      * a SET that was queued before, by a publisher that may have failed here
      * @throws IllegalStateException if the streams stay locked for too long
@@ -400,7 +437,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         long deadline = System.nanoTime() + STREAM_LOCK_WAIT.toNanos();
         while (!this.streamLock.tryAcquire(name, holder, STREAM_LOCK_LEASE)) {
             if (System.nanoTime() >= deadline || !pause()) {
-                throw new IllegalStateException("The streams of the transmitter are locked for too long to see "
+                throw new StreamsLockedException("The streams of the transmitter are locked for too long to see "
                         + "what became of the stream " + queuedFor.streamId()
                         + " while a SET was queued for it; publish the event again under its idempotency key");
             }
@@ -417,6 +454,17 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         finally {
             this.streamLock.release(name, holder);
         }
+    }
+
+    /** The lock of the streams was not to be had. */
+    private static final class StreamsLockedException extends IllegalStateException {
+
+        private static final long serialVersionUID = 1L;
+
+        StreamsLockedException(String message) {
+            super(message);
+        }
+
     }
 
     private static boolean changedSince(SsfEventStream queuedFor, Optional<SsfEventStream> current) {

@@ -685,12 +685,94 @@ class SsfTransmitterEndpointsTests {
 
     /**
      * A publisher finds its stream changed and cannot have the lock of the streams: it
-     * fails, with its SET queued and held for a stream that is enabled. Publishing the
-     * event again under its key queues nothing and releases the SET.
+     * fails and takes its SET back. Nothing waits for a stream that was disabled
+     * meanwhile and is enabled later, and the event that is published again, with no
+     * idempotency key, is delivered once.
      */
     @Test
-    void publisherThatCannotLockTheStreamsFailsAndItsRetryReleasesTheSet() {
+    void publisherThatCannotLockTheStreamsFailsAndTakesItsSetBack() {
         AtomicBoolean locked = new AtomicBoolean();
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        SsfStreamConfiguration stream = createPollStreamOfTransmitterWith(locked, beforeQueued, false);
+
+        // disabled before the SET is queued
+        beforeQueued.set(() -> changeAndLock(stream, SsfStreamStatus.DISABLED, locked));
+        publishFails(null, "taken back");
+        locked.set(false);
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(poll(stream, Map.of())).isEmpty();
+
+        // paused when the event is published, enabled before the SET is queued
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        beforeQueued.set(() -> changeAndLock(stream, SsfStreamStatus.ENABLED, locked));
+        publishFails(null, "taken back");
+        locked.set(false);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        assertThat(poll(stream, Map.of())).hasSize(1);
+        // and nothing is released later
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(poll(stream, Map.of())).hasSize(1);
+    }
+
+    /**
+     * The same with a delivery that cannot take the SET back: it stays, held for a stream
+     * that is enabled. Publishing the event again under its key queues nothing and
+     * releases the SET.
+     */
+    @Test
+    void publisherWhoseSetCannotBeTakenBackFailsAndItsRetryReleasesTheSet() {
+        AtomicBoolean locked = new AtomicBoolean();
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        SsfStreamConfiguration stream = createPollStreamOfTransmitterWith(locked, beforeQueued, true);
+
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        beforeQueued.set(() -> changeAndLock(stream, SsfStreamStatus.ENABLED, locked));
+        publishFails("key-1", "idempotency key");
+        assertThat(poll(stream, Map.of())).isEmpty();
+
+        locked.set(false);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "key-1")).hasSize(1);
+        assertThat(poll(stream, Map.of())).hasSize(1);
+    }
+
+    private void changeAndLock(SsfStreamConfiguration stream, String status, AtomicBoolean locked) {
+        this.transmitter.streamManagementService().updateStatus("receiver", stream.streamId(), status, null);
+        locked.set(true);
+        // so that the publisher gives up at once and not when its patience ends
+        Thread.currentThread().interrupt();
+    }
+
+    private void publishFails(String idempotencyKey, String message) {
+        try {
+            SsfCaepEvent event = SsfCaepEvent.of("CaepSessionRevoked", null);
+            assertThatIllegalStateException().isThrownBy(() -> {
+                if (idempotencyKey != null) {
+                    this.transmitter.publish(event, USER, idempotencyKey);
+                }
+                else {
+                    this.transmitter.publish(event, USER);
+                }
+            }).withMessageContaining(message);
+        }
+        finally {
+            Thread.interrupted();
+        }
+    }
+
+    /**
+     * A transmitter whose lock of the streams is not to be had while {@code locked}, and
+     * whose outbox runs {@code beforeQueued} once before it queues an entry.
+     * @param keepsEntries whether the outbox removes no entry that is asked for by its
+     * identifier, so that a SET cannot be taken back
+     */
+    private SsfStreamConfiguration createPollStreamOfTransmitterWith(AtomicBoolean locked,
+            AtomicReference<Runnable> beforeQueued, boolean keepsEntries) {
         SsfTransmitterLock lock = new SsfTransmitterLock() {
             @Override
             public boolean tryAcquire(String name, String holder, Duration lease) {
@@ -702,7 +784,6 @@ class SsfTransmitterEndpointsTests {
                 SsfTransmitterLock.local().release(name, holder);
             }
         };
-        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
         InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
             @Override
             public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
@@ -712,6 +793,11 @@ class SsfTransmitterEndpointsTests {
                 }
                 return super.enqueueIfAbsent(entry);
             }
+
+            @Override
+            public int delete(String kind, Collection<String> ids) {
+                return keepsEntries ? 0 : super.delete(kind, ids);
+            }
         };
         close();
         this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
@@ -720,30 +806,7 @@ class SsfTransmitterEndpointsTests {
             .build();
         this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
                 new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
-        SsfStreamConfiguration stream = createPollStream();
-
-        this.transmitter.streamManagementService()
-            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
-        beforeQueued.set(() -> {
-            this.transmitter.streamManagementService()
-                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
-            locked.set(true);
-            // so that the publisher gives up at once and not when its patience ends
-            Thread.currentThread().interrupt();
-        });
-        try {
-            assertThatIllegalStateException()
-                .isThrownBy(() -> this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "key-1"))
-                .withMessageContaining("idempotency key");
-        }
-        finally {
-            Thread.interrupted();
-        }
-        assertThat(poll(stream, Map.of())).isEmpty();
-
-        locked.set(false);
-        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "key-1")).hasSize(1);
-        assertThat(poll(stream, Map.of())).hasSize(1);
+        return createPollStream();
     }
 
     @Test

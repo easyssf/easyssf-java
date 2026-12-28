@@ -4,7 +4,10 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfSubject;
@@ -16,7 +19,9 @@ import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.contract.TestClock;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
+import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
+import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -26,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * A transmitter that keeps its streams, their subjects and its outbox in a database, on
@@ -171,6 +177,98 @@ class JdbcSsfTransmitterTests {
             transmitter.streamManagementService()
                 .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
             assertThat(pushed()).containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, 1L));
+        }
+    }
+
+    /**
+     * A publisher finds its stream changed while its SET was queued and cannot have the
+     * lock of the streams: it fails and takes the SET back, out of the database. Nothing
+     * waits for a stream that was disabled meanwhile, and the event that is published
+     * again is there once.
+     */
+    @Test
+    void publisherThatCannotLockTheStreamsTakesItsSetOutOfTheOutbox() {
+        SsfJdbcDialect dialect = SsfJdbcDialect.of(this.jdbc.databaseProductName());
+        AtomicBoolean locked = new AtomicBoolean();
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        SsfTransmitterLock shared = new JdbcSsfTransmitterLock(this.jdbc, dialect,
+                JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock);
+        SsfTransmitterLock lock = new SsfTransmitterLock() {
+            @Override
+            public boolean tryAcquire(String name, String holder, Duration lease) {
+                return !locked.get() && shared.tryAcquire(name, holder, lease);
+            }
+
+            @Override
+            public void release(String name, String holder) {
+                shared.release(name, holder);
+            }
+        };
+        SsfOutboxStore store = new JdbcSsfOutboxStore(this.jdbc, dialect, JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX,
+                this.clock) {
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+        };
+        try (SsfTransmitter transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .streamStore(new JdbcSsfStreamStore(this.jdbc))
+            .subjectStore(new JdbcSsfStreamSubjectStore(this.jdbc))
+            .outboxStore(store)
+            .lock(lock)
+            .clock(this.clock)
+            .build()) {
+            SsfStreamConfiguration stream = transmitter.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null));
+            SsfCaepEvent event = SsfCaepEvent.of("CaepSessionRevoked", null);
+
+            // disabled before the SET is queued
+            beforeQueued.set(() -> {
+                transmitter.streamManagementService()
+                    .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+                locked.set(true);
+                // so that the publisher gives up at once and not when its patience ends
+                Thread.currentThread().interrupt();
+            });
+            try {
+                assertThatIllegalStateException().isThrownBy(() -> transmitter.publish(event, USER))
+                    .withMessageContaining("taken back");
+            }
+            finally {
+                Thread.interrupted();
+            }
+            locked.set(false);
+            assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER)).isEmpty();
+            transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+            assertThat(sets(transmitter.pollService().poll("receiver", stream.streamId(), Map.of()))).isEmpty();
+
+            // paused when the event is published, enabled before the SET is queued
+            transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+            beforeQueued.set(() -> {
+                transmitter.streamManagementService()
+                    .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+                locked.set(true);
+                Thread.currentThread().interrupt();
+            });
+            try {
+                assertThatIllegalStateException().isThrownBy(() -> transmitter.publish(event, USER))
+                    .withMessageContaining("taken back");
+            }
+            finally {
+                Thread.interrupted();
+            }
+            locked.set(false);
+            assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER)).isEmpty();
+            assertThat(transmitter.publish(event, USER)).hasSize(1);
+            assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER))
+                .containsOnly(Map.entry(SsfOutboxStatus.PENDING, 1L));
+            assertThat(sets(transmitter.pollService().poll("receiver", stream.streamId(), Map.of()))).hasSize(1);
         }
     }
 

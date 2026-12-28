@@ -72,6 +72,18 @@ public interface SsfSetDelivery extends AutoCloseable {
     }
 
     /**
+     * Takes a SET back that was just handed over and is not delivered yet: its publisher
+     * fails, and what it publishes again is to be the only SET of the event. A delivery
+     * that cannot take a SET back says no, which is what this does by default.
+     * @param stream the stream
+     * @param jti the {@code jti} of the SET
+     * @return whether the SET was taken back and is not delivered
+     */
+    default boolean withdraw(SsfEventStream stream, String jti) {
+        return false;
+    }
+
+    /**
      * Something that waited is due before its time: entries that whoever operates the
      * transmitter queued anew. A delivery that looks for what is due by itself needs not
      * do anything, which is what this does by default.
@@ -124,6 +136,11 @@ public interface SsfSetDelivery extends AutoCloseable {
             @Override
             public boolean hasTaken(SsfEventStream stream, String jti) {
                 return (stream.isPush() ? push : poll).hasTaken(stream, jti);
+            }
+
+            @Override
+            public boolean withdraw(SsfEventStream stream, String jti) {
+                return (stream.isPush() ? push : poll).withdraw(stream, jti);
             }
 
             @Override
