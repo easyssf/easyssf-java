@@ -78,7 +78,7 @@ The notable changes of every release. The section of a version is the text of it
   is given.
   `SsfStreamConfiguration` is the record it was.
 
-  The Quarkus extension is affected in its `SsfTransmitterFactory` and `SsfReceiverStreamClient`.
+  The Quarkus extension is affected in its `SsfTransmitterFactory`.
 - **The receiver plans of the conformance harness are in `easyssf-test-conformance-receiver`.**
   `easyssf-test-conformance` keeps what starts and drives the suite (`ConformanceSuite`,
   `ConformanceApiClient`, `ConformanceSettings`, `ConformanceModuleResult`, the TLS material) and no
