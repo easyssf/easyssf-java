@@ -432,15 +432,19 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      * was. The transmitter calls this when it is built.
      */
     public void reconcileStreams() {
-        this.reconcileThreads.newThread(() -> {
-            try {
-                this.streamStore.findAll(this.issuer).forEach(this::reconcileLater);
-            }
-            catch (RuntimeException ex) {
-                logger.warn("Could not read the streams of " + this.issuer + " to see what waits for them: "
-                        + ex.getMessage());
-            }
-        }).start();
+        // read here and not in the background: the streams there are now, and none that
+        // is created a moment later, which the delivery was told of as it was created.
+        // They are put right in the background
+        List<SsfEventStream> streams;
+        try {
+            streams = this.streamStore.findAll(this.issuer);
+        }
+        catch (RuntimeException ex) {
+            logger.warn(
+                    "Could not read the streams of " + this.issuer + " to see what waits for them: " + ex.getMessage());
+            return;
+        }
+        streams.forEach(this::reconcileLater);
     }
 
     private void reconcileLater(SsfEventStream stream) {
