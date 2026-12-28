@@ -179,6 +179,21 @@ class SsfStreamManagementTests {
         assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "low");
         this.streamClient.deleteStream(vendor.streamId());
 
+        // what takes the place of that: a request with the member, and with one of its
+        // delivery
+        SsfStreamConfiguration extended = this.streamClient.createStream(SsfStreamRequest.builder()
+            .delivery(SsfStreamDelivery.poll().withProperty("https://vendor.example/batch", 10))
+            .eventsRequested("CaepSessionRevoked")
+            .property("https://vendor.example/priority", "high")
+            .build());
+        assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "high");
+        assertThat(String.valueOf(transmitter.streams().getLast().get("delivery")))
+            .contains("https://vendor.example/batch");
+        this.streamClient.updateStream(extended.streamId(),
+                SsfStreamRequest.builder().property("https://vendor.example/priority", "low").build());
+        assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "low");
+        this.streamClient.deleteStream(extended.streamId());
+
         // and so is the stream a registrar creates
         Map<String, Object> pollWithVendorMember = new LinkedHashMap<>(
                 SsfStreamConfiguration.poll(List.of("CaepSessionRevoked"), null).claims());

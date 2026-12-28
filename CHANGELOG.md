@@ -78,6 +78,12 @@ The notable changes of every release. The section of a version is the text of it
   is given.
   `SsfStreamConfiguration` is the record it was.
 
+  A member a transmitter defines for itself, which went into the map of a
+  `SsfStreamConfiguration` until now, is said with `SsfStreamRequest.builder().property(name, value)`
+  or `request.withProperty(name, value)`, and an option of the delivery with
+  `SsfStreamDelivery.withProperty(name, value)`. They are sent as they are with a create, an update
+  and a replace; `additionalProperties()` returns them. What a peer sent is read without them.
+
   The Quarkus extension is affected in its `SsfTransmitterFactory`.
 - **The receiver plans of the conformance harness are in `easyssf-test-conformance-receiver`.**
   `easyssf-test-conformance` keeps what starts and drives the suite (`ConformanceSuite`,

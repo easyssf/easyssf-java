@@ -111,6 +111,62 @@ class SsfStreamRequestTests {
     }
 
     @Test
+    void propertyTheSpecificationDefinesIsNoAdditionalOne() {
+        for (String name : List.of("stream_id", "iss", "aud", "events_supported", "events_requested",
+                "events_delivered", "delivery", "min_verification_interval", "inactivity_timeout", "description")) {
+            assertThatIllegalArgumentException().as(name)
+                .isThrownBy(() -> SsfStreamRequest.builder().property(name, "value"));
+        }
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfStreamRequest.builder().property(" ", "value"));
+        for (String name : List.of("method", "endpoint_url", "authorization_header")) {
+            assertThatIllegalArgumentException().as(name)
+                .isThrownBy(() -> SsfStreamDelivery.poll().withProperty(name, "value"));
+        }
+    }
+
+    /**
+     * What a transmitter defines for itself: sent as it is, with the request and with its
+     * delivery, and not read from what a peer sent.
+     */
+    @Test
+    void additionalPropertiesAreSentAsTheyAre() {
+        SsfStreamRequest request = SsfStreamRequest.builder()
+            .delivery(SsfStreamDelivery.push(PUSH_ENDPOINT).withProperty("https://vendor.example/batch", 10))
+            .eventsRequested("CaepSessionRevoked")
+            .property("https://vendor.example/priority", "high")
+            .property("https://vendor.example/labels", List.of("a", "b"))
+            .build();
+        assertThat(request.additionalProperties()).containsOnlyKeys("https://vendor.example/priority",
+                "https://vendor.example/labels");
+        assertThat(request.claims()).containsEntry("https://vendor.example/priority", "high")
+            .containsEntry("https://vendor.example/labels", List.of("a", "b"))
+            .containsKeys("delivery", "events_requested");
+        assertThat(request.claims().get("delivery")).isEqualTo(Map.of("method", SsfDeliveryMethod.PUSH.uri(),
+                "endpoint_url", PUSH_ENDPOINT.toString(), "https://vendor.example/batch", 10));
+
+        // taken out again, and added to a request a factory made
+        assertThat(request.withProperty("https://vendor.example/priority", null).additionalProperties())
+            .containsOnlyKeys("https://vendor.example/labels");
+        assertThat(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null)
+            .withProperty("https://vendor.example/priority", "low")
+            .claims()).containsEntry("https://vendor.example/priority", "low").containsKey("events_requested");
+        assertThat(SsfStreamDelivery.poll().withProperty("x", 1).withProperty("x", null))
+            .isEqualTo(SsfStreamDelivery.poll());
+
+        // an update changes the ones it names
+        assertThat(request.merge(SsfStreamRequest.builder().property("https://vendor.example/priority", "low").build())
+            .additionalProperties()).containsEntry("https://vendor.example/priority", "low")
+            .containsKey("https://vendor.example/labels");
+
+        // what a peer sent is read without them
+        assertThat(SsfStreamRequest.from(request.claims()).additionalProperties()).isEmpty();
+        assertThat(SsfStreamRequest.parse(request.claims()).additionalProperties()).isEmpty();
+        assertThat(SsfStreamDelivery.from(request.claims().get("delivery")).additionalProperties()).isEmpty();
+        // their values may be secrets
+        assertThat(request.toString()).contains("https://vendor.example/priority").doesNotContain("high");
+    }
+
+    @Test
     void authorizationHeaderIsNotPrinted() {
         SsfStreamRequest request = SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of(), null);
         assertThat(request.toString()).doesNotContain("secret").contains("(set)");

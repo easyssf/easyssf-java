@@ -6,9 +6,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfCollections;
 
 /**
  * What a receiver supplies for an event stream (SSF 1.0, section 8.1.1, the members
@@ -29,10 +31,22 @@ public final class SsfStreamRequest {
 
     private final String description;
 
-    private SsfStreamRequest(SsfStreamDelivery delivery, List<String> eventsRequested, String description) {
+    private final Map<String, Object> additionalProperties;
+
+    /**
+     * The members of a stream configuration the specification defines (SSF 1.0, section
+     * 8.1.1), which are no additional properties.
+     */
+    private static final Set<String> KNOWN_PROPERTIES = Set.of("stream_id", "iss", "aud", "events_supported",
+            "events_requested", "events_delivered", "delivery", "min_verification_interval", "inactivity_timeout",
+            "description");
+
+    private SsfStreamRequest(SsfStreamDelivery delivery, List<String> eventsRequested, String description,
+            Map<String, Object> additionalProperties) {
         this.delivery = delivery;
         this.eventsRequested = eventsRequested;
         this.description = description;
+        this.additionalProperties = SsfCollections.copyOf(additionalProperties);
     }
 
     public static Builder builder() {
@@ -138,15 +152,41 @@ public final class SsfStreamRequest {
     }
 
     /**
+     * The members of the request the specification does not define, which a transmitter
+     * defines for itself, by their names; empty if there are none. They are sent as they
+     * are. What a peer sent is read without them, see {@link #from(Map)} and
+     * {@link #parse(Map)}.
+     */
+    public Map<String, Object> additionalProperties() {
+        return this.additionalProperties;
+    }
+
+    /**
+     * This request with a member the specification does not define.
+     * @param name the name of the member, none of the ones of a stream configuration
+     * @param value its value as JSON has it: a string, a number, a boolean, a list or a
+     * map of these; {@code null} to take the member out
+     * @see Builder#property(String, Object)
+     */
+    public SsfStreamRequest withProperty(String name, Object value) {
+        Builder builder = builder().delivery(this.delivery).description(this.description);
+        builder.eventsRequested = this.eventsRequested;
+        builder.additionalProperties.putAll(this.additionalProperties);
+        return builder.property(name, value).build();
+    }
+
+    /**
      * This request with what the given one names in place of what this one holds: the
      * outcome of an update (SSF 1.0, section 8.1.1.3). The delivery is replaced as a
-     * whole.
+     * whole, and so is each additional property the given request names.
      */
     public SsfStreamRequest merge(SsfStreamRequest changes) {
         SsfAssert.notNull(changes, "changes must not be null");
+        Map<String, Object> members = new LinkedHashMap<>(this.additionalProperties);
+        members.putAll(changes.additionalProperties);
         return new SsfStreamRequest((changes.delivery != null) ? changes.delivery : this.delivery,
                 (changes.eventsRequested != null) ? changes.eventsRequested : this.eventsRequested,
-                (changes.description != null) ? changes.description : this.description);
+                (changes.description != null) ? changes.description : this.description, members);
     }
 
     /**
@@ -163,6 +203,7 @@ public final class SsfStreamRequest {
         if (this.description != null) {
             claims.put("description", this.description);
         }
+        claims.putAll(this.additionalProperties);
         return claims;
     }
 
@@ -182,7 +223,8 @@ public final class SsfStreamRequest {
     @Override
     public String toString() {
         return "SsfStreamRequest[delivery=" + this.delivery + ", eventsRequested=" + this.eventsRequested
-                + ", description=" + this.description + "]";
+                + ", description=" + this.description + ", additionalProperties=" + this.additionalProperties.keySet()
+                + "]";
     }
 
     /**
@@ -195,6 +237,8 @@ public final class SsfStreamRequest {
         private List<String> eventsRequested;
 
         private String description;
+
+        private final Map<String, Object> additionalProperties = new LinkedHashMap<>();
 
         private Builder() {
         }
@@ -232,8 +276,32 @@ public final class SsfStreamRequest {
             return this;
         }
 
+        /**
+         * Adds a member the specification does not define, an extension a transmitter
+         * offers for itself. It is sent as it is, with a create, an update and a replace
+         * alike.
+         * @param name the name of the member, none of the ones of a stream configuration
+         * (SSF 1.0, section 8.1.1); a URI the transmitter owns is a name nobody else uses
+         * @param value its value as JSON has it: a string, a number, a boolean, a list or
+         * a map of these; {@code null} to take the member out
+         * @throws IllegalArgumentException if the name is one the specification defines
+         */
+        public Builder property(String name, Object value) {
+            SsfAssert.hasText(name, "name must not be empty");
+            SsfAssert.isTrue(!KNOWN_PROPERTIES.contains(name),
+                    "'" + name + "' is a property of a stream configuration, no additional one");
+            if (value != null) {
+                this.additionalProperties.put(name, value);
+            }
+            else {
+                this.additionalProperties.remove(name);
+            }
+            return this;
+        }
+
         public SsfStreamRequest build() {
-            return new SsfStreamRequest(this.delivery, this.eventsRequested, this.description);
+            return new SsfStreamRequest(this.delivery, this.eventsRequested, this.description,
+                    this.additionalProperties);
         }
 
     }

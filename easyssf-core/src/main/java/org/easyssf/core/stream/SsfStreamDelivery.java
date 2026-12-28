@@ -5,9 +5,11 @@ import java.net.URISyntaxException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfCollections;
 
 /**
  * How the SETs of a stream are delivered: the {@code delivery} member of a stream
@@ -20,15 +22,33 @@ import org.easyssf.core.support.SsfAssert;
  * @param authorizationHeader the {@code Authorization} header the transmitter sends with
  * every push (SSF 1.0, section 6.1.1), a secret; {@code null} if the receiver asks for
  * none or the transmitter does not return it
+ * @param additionalProperties members of the delivery this library does not know, which a
+ * transmitter defines for itself, by their names; sent as they are, see
+ * {@link #withProperty(String, Object)}
  */
 public record SsfStreamDelivery(
         String method,
         URI endpointUrl,
-        String authorizationHeader
+        String authorizationHeader,
+        Map<String, Object> additionalProperties
 ) {
+
+    private static final Set<String> KNOWN_PROPERTIES = Set.of("method", "endpoint_url", "authorization_header");
 
     public SsfStreamDelivery {
         SsfAssert.hasText(method, "method must not be empty");
+        additionalProperties = SsfCollections.copyOf((additionalProperties != null) ? additionalProperties : Map.of());
+        for (String name : additionalProperties.keySet()) {
+            SsfAssert.isTrue(name != null && !name.isBlank() && !KNOWN_PROPERTIES.contains(name),
+                    "'" + name + "' is no additional property of a delivery");
+        }
+    }
+
+    /**
+     * A delivery with the members the specification defines.
+     */
+    public SsfStreamDelivery(String method, URI endpointUrl, String authorizationHeader) {
+        this(method, endpointUrl, authorizationHeader, Map.of());
     }
 
     /**
@@ -109,7 +129,7 @@ public record SsfStreamDelivery(
     }
 
     public SsfStreamDelivery withEndpointUrl(URI endpointUrl) {
-        return new SsfStreamDelivery(this.method, endpointUrl, this.authorizationHeader);
+        return new SsfStreamDelivery(this.method, endpointUrl, this.authorizationHeader, this.additionalProperties);
     }
 
     /**
@@ -117,7 +137,27 @@ public record SsfStreamDelivery(
      * send, {@code null} for none
      */
     public SsfStreamDelivery withAuthorizationHeader(String authorizationHeader) {
-        return new SsfStreamDelivery(this.method, this.endpointUrl, authorizationHeader);
+        return new SsfStreamDelivery(this.method, this.endpointUrl, authorizationHeader, this.additionalProperties);
+    }
+
+    /**
+     * This delivery with a member the specification does not define, an option of the
+     * delivery a transmitter offers for itself. It is sent as it is; what a peer sent is
+     * read without such members, see {@link #from(Object)}.
+     * @param name the name of the member, none of the ones the specification defines
+     * @param value its value as JSON has it: a string, a number, a boolean, a list or a
+     * map of these; {@code null} to take the member out
+     */
+    public SsfStreamDelivery withProperty(String name, Object value) {
+        SsfAssert.hasText(name, "name must not be empty");
+        Map<String, Object> members = new LinkedHashMap<>(this.additionalProperties);
+        if (value != null) {
+            members.put(name, value);
+        }
+        else {
+            members.remove(name);
+        }
+        return new SsfStreamDelivery(this.method, this.endpointUrl, this.authorizationHeader, members);
     }
 
     /**
@@ -175,16 +215,19 @@ public record SsfStreamDelivery(
         if (this.authorizationHeader != null) {
             claims.put("authorization_header", this.authorizationHeader);
         }
+        claims.putAll(this.additionalProperties);
         return claims;
     }
 
     /**
-     * Without the {@code Authorization} header, which is a secret.
+     * Without the {@code Authorization} header, which is a secret, and with the names of
+     * the additional members only, which may be secrets too.
      */
     @Override
     public String toString() {
         return "SsfStreamDelivery[method=" + this.method + ", endpointUrl=" + this.endpointUrl
-                + ", authorizationHeader=" + ((this.authorizationHeader != null) ? "(set)" : "(none)") + "]";
+                + ", authorizationHeader=" + ((this.authorizationHeader != null) ? "(set)" : "(none)")
+                + ", additionalProperties=" + this.additionalProperties.keySet() + "]";
     }
 
 }
