@@ -4,9 +4,15 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
@@ -534,6 +540,64 @@ class SsfTransmitterEndpointsTests {
         this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
         SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, ISSUER, stream.streamId());
         assertThat(outbox.count(owner, SsfOutboxStatus.PENDING) + outbox.count(owner, SsfOutboxStatus.HELD)).isZero();
+    }
+
+    /**
+     * A stream is disabled, and before the delivery has dropped what waited for it, it is
+     * enabled again and gets an event: the change that was made first is told to the
+     * delivery first, so that the event of the stream that is enabled is not dropped for
+     * the stream that was disabled.
+     */
+    @Test
+    void streamThatIsEnabledAgainKeepsWhatIsPublishedWhileItsDisablingIsStillUnderWay() throws Exception {
+        AtomicReference<Runnable> beforeDropped = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public int discardQueued(SsfOutboxOwner owner, Collection<String> exceptTypes) {
+                Runnable meanwhile = beforeDropped.getAndSet(null);
+                if (meanwhile != null) {
+                    meanwhile.run();
+                }
+                return super.discardQueued(owner, exceptTypes);
+            }
+        };
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        try {
+            AtomicReference<Future<?>> enabledAndPublished = new AtomicReference<>();
+            beforeDropped.set(() -> {
+                enabledAndPublished.set(other.submit(() -> {
+                    this.transmitter.streamManagementService()
+                        .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+                    this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+                }));
+                try {
+                    // it gets its turn when the disabling is done; if it got it now, what
+                    // it publishes would be dropped right after
+                    enabledAndPublished.get().get(500, TimeUnit.MILLISECONDS);
+                }
+                catch (TimeoutException ex) {
+                    // as it should be: it waits
+                }
+                catch (Exception ex) {
+                    throw new IllegalStateException(ex);
+                }
+            });
+            this.transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+            enabledAndPublished.get().get(30, TimeUnit.SECONDS);
+        }
+        finally {
+            other.shutdownNow();
+        }
+        assertThat(poll(stream, Map.of())).hasSize(1);
     }
 
     @Test

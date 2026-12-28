@@ -262,6 +262,7 @@ public class DefaultSsfStreamService
         SsfAssert.notNull(request, "request must not be null");
         String changing = lockStreams();
         SsfEventStream changed;
+        boolean saved = false;
         String reference = null;
         String replaced = null;
         SsfSecretStore.Context secretOf = null;
@@ -294,10 +295,13 @@ public class DefaultSsfStreamService
                 .metadata(stream.metadata().withUpdatedAt(this.clock.instant()))
                 .build();
             this.streamStore.save(changed);
+            saved = true;
+            // while the streams are locked, see setStatus
+            this.dispatcher.streamChanged(changed);
         }
         catch (RuntimeException ex) {
             // the stream stays as it was, with the secret it had
-            if (reference != null && !reference.equals(replaced)) {
+            if (!saved && reference != null && !reference.equals(replaced)) {
                 forget(secretOf, reference);
             }
             throw ex;
@@ -309,7 +313,6 @@ public class DefaultSsfStreamService
             forget(secretOf, replaced);
         }
         logger.info((merge ? "Updated" : "Replaced") + " stream " + changed.streamId());
-        this.dispatcher.streamChanged(changed);
         return changed.configuration();
     }
 
@@ -420,14 +423,17 @@ public class DefaultSsfStreamService
                 .metadata(stream.metadata().withUpdatedAt(this.clock.instant()))
                 .build();
             this.streamStore.save(changed);
+            // first what waits is held or dropped, then the event about it is sent: it is
+            // the one event a paused or disabled stream still gets. And while the streams
+            // are locked: a change that is told to the delivery after a later one was
+            // made would undo it, and drop for a stream that is enabled again what
+            // was published since
+            this.dispatcher.streamChanged(changed);
         }
         finally {
             unlockStreams(changing);
         }
         logger.info("Stream " + changed.streamId() + " is " + status);
-        // first what waits is held or dropped, then the event about it is sent: it is
-        // the one event a paused or disabled stream still gets
-        this.dispatcher.streamChanged(changed);
         if (byTransmitter) {
             SsfStreamEvent updated = SsfStreamEvent.updated(status, reason);
             this.dispatcher.dispatch(changed, updated.eventType(), SsfSubjectIdentifiers.opaque(changed.streamId()),
