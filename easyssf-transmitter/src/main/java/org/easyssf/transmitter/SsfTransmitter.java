@@ -164,6 +164,10 @@ public class SsfTransmitter implements AutoCloseable {
         this.streamAdministration = SsfStreamAdministrationService.authorized(this.streamService,
                 this.settings.issuer(), builder.authorizer);
         this.metrics.transmitterStarted(this.settings.issuer(), builder.outboxStore);
+        if (ownsDispatcher) {
+            // what a node that stopped in the middle of a publication left
+            this.dispatcher.reconcileStreams();
+        }
     }
 
     /**

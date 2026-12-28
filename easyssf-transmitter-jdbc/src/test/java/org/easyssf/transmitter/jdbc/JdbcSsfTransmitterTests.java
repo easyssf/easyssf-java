@@ -31,7 +31,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * A transmitter that keeps its streams, their subjects and its outbox in a database, on
@@ -116,7 +115,7 @@ class JdbcSsfTransmitterTests {
     }
 
     @Test
-    void streamAndWhatWaitsForItSurviveARestart() {
+    void streamAndWhatWaitsForItSurviveARestart() throws Exception {
         SsfStreamConfiguration stream;
         try (SsfTransmitter first = transmitter()) {
             stream = first.streamManagementService()
@@ -135,8 +134,14 @@ class JdbcSsfTransmitterTests {
             assertThat(second.streamReaderService().getStreams("receiver")).hasSize(1);
             assertThat(second.streamReaderService().getStream("receiver", stream.streamId()).deliveryEndpointUrl())
                 .isEqualTo(ENDPOINT);
-            // and the SET that could not be pushed goes out with the next one
+            // and the SET that could not be pushed goes out with the next one: by this
+            // publication, or by the transmitter that looks at its streams as it starts,
+            // whichever claims them
             second.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (!pushed().equals(Map.of(SsfOutboxStatus.DELIVERED, 2L)) && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
             assertThat(this.pushes).hasSize(3);
             assertThat(pushed()).containsOnly(Map.entry(SsfOutboxStatus.DELIVERED, 2L));
         }
@@ -194,12 +199,11 @@ class JdbcSsfTransmitterTests {
 
     /**
      * A publisher finds its stream changed while its SET was queued and cannot have the
-     * lock of the streams: it fails and takes the SET back, out of the database. Nothing
-     * waits for a stream that was disabled meanwhile, and the event that is published
-     * again is there once.
+     * lock of the streams: the SET is published all the same, and its stream is put right
+     * in the database once the lock is to be had.
      */
     @Test
-    void publisherThatCannotLockTheStreamsTakesItsSetOutOfTheOutbox() {
+    void streamOfAPublisherThatCouldNotLockTheStreamsIsPutRight() throws Exception {
         SsfJdbcDialect dialect = SsfJdbcDialect.of(this.jdbc.databaseProductName());
         AtomicBoolean locked = new AtomicBoolean();
         AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
@@ -243,23 +247,23 @@ class JdbcSsfTransmitterTests {
                 transmitter.streamManagementService()
                     .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
                 locked.set(true);
-                // so that the publisher gives up at once and not when its patience ends
+                // so that the publisher does not wait for the lock
                 Thread.currentThread().interrupt();
             });
             try {
-                assertThatIllegalStateException().isThrownBy(() -> transmitter.publish(event, USER))
-                    .withMessageContaining("taken back");
+                assertThat(transmitter.publish(event, USER)).hasSize(1);
             }
             finally {
                 Thread.interrupted();
             }
+            assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER))
+                .containsOnly(Map.entry(SsfOutboxStatus.PENDING, 1L));
             locked.set(false);
-            assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER)).isEmpty();
-            transmitter.streamManagementService()
-                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
-            assertThat(sets(transmitter.pollService().poll("receiver", stream.streamId(), Map.of()))).isEmpty();
+            awaitOutbox(Map.of());
 
             // paused when the event is published, enabled before the SET is queued
+            transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
             transmitter.streamManagementService()
                 .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
             beforeQueued.set(() -> {
@@ -269,18 +273,24 @@ class JdbcSsfTransmitterTests {
                 Thread.currentThread().interrupt();
             });
             try {
-                assertThatIllegalStateException().isThrownBy(() -> transmitter.publish(event, USER))
-                    .withMessageContaining("taken back");
+                assertThat(transmitter.publish(event, USER)).hasSize(1);
             }
             finally {
                 Thread.interrupted();
             }
-            locked.set(false);
-            assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER)).isEmpty();
-            assertThat(transmitter.publish(event, USER)).hasSize(1);
             assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER))
-                .containsOnly(Map.entry(SsfOutboxStatus.PENDING, 1L));
+                .containsOnly(Map.entry(SsfOutboxStatus.HELD, 1L));
+            locked.set(false);
+            awaitOutbox(Map.of(SsfOutboxStatus.PENDING, 1L));
             assertThat(sets(transmitter.pollService().poll("receiver", stream.streamId(), Map.of()))).hasSize(1);
+        }
+    }
+
+    private void awaitOutbox(Map<SsfOutboxStatus, Long> expected) throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER).equals(expected)) {
+            assertThat(System.nanoTime()).as("waited ten seconds for " + expected).isLessThan(deadline);
+            Thread.sleep(20);
         }
     }
 

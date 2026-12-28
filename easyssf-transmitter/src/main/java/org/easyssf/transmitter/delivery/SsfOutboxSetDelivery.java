@@ -3,7 +3,6 @@ package org.easyssf.transmitter.delivery;
 import java.time.Duration;
 import java.time.InstantSource;
 import java.util.Collection;
-import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -231,24 +230,6 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     public boolean hasTaken(SsfEventStream stream, String jti) {
         SsfAssert.notNull(stream, "stream must not be null");
         return this.store.find(ownerOf(stream), jti).isPresent();
-    }
-
-    /**
-     * Removes the entry of the SET while it waits, pending or held. One that is under way
-     * or delivered stays: the receiver has it, or is about to.
-     */
-    @Override
-    public boolean withdraw(SsfEventStream stream, String jti) {
-        SsfAssert.notNull(stream, "stream must not be null");
-        // under either kind: the delivery method of the stream may have changed since
-        for (String kind : List.of(SsfOutboxKinds.PUSH, SsfOutboxKinds.POLL)) {
-            Optional<SsfOutboxEntry> entry = this.store.find(ownerOf(stream).withKind(kind), jti);
-            if (entry.isPresent()) {
-                return entry.get().status().isQueued()
-                        && this.store.delete(entry.get().kind(), List.of(entry.get().id())) > 0;
-            }
-        }
-        return false;
     }
 
     /**

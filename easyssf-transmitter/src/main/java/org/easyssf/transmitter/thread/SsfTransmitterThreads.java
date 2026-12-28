@@ -70,4 +70,14 @@ public interface SsfTransmitterThreads {
         return Thread.ofVirtual().name("easyssf-transmitter-outbox-" + kind + "-delivery-", 0).factory();
     }
 
+    /**
+     * @param issuer the issuer of the transmitter
+     * @return makes the thread that puts right what waits for the streams of a
+     * transmitter, when a publisher could not: it lives while there is something to put
+     * right
+     */
+    default ThreadFactory streamReconciler(String issuer) {
+        return Thread.ofVirtual().name("easyssf-transmitter-reconciler-" + issuer).factory();
+    }
+
 }

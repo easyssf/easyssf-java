@@ -617,6 +617,23 @@ says whether it has a SET with `hasTaken(stream, jti)`, and whether it took one 
 returns; one that does not remember is handed the SET again. A stream that is created between the two calls gets the SET with the second.
 The `jti` is the SHA-256 of the three in hexadecimal and tells nothing of the key.
 
+### What a publication guarantees
+
+A SET the delivery has taken for a stream is published, stream by stream: `publish` does not take
+it back and does not fail for what comes after. An event for several streams is not published to
+all or none; publishing it again under its idempotency key reaches the streams that were missed
+and passes over the ones that have it.
+
+A SET is queued by what its stream was when the event was published: held for a paused stream, due
+for an enabled one. If the status of the stream changes in that moment, the publisher looks at the
+stream again under the lock the streams are changed under and has the delivery put right what
+waits. If it cannot have that lock within two seconds, or is interrupted, it returns all the same
+and a thread of the dispatcher (`SsfTransmitterThreads.streamReconciler`) asks for the lock until
+it has it. A transmitter that starts does the same for all its streams
+(`SsfEventDispatcher.reconcileStreams`), for what a node that stopped in between left. Until then
+a SET may wait as the stream was: held though the stream is enabled, or queued though it is
+disabled.
+
 ## Administering streams
 
 `streamManagementService()` is what a receiver does with its own stream, behind the endpoints.
