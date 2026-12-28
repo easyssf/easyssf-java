@@ -65,16 +65,16 @@ The notable changes of every release. The section of a version is the text of it
     `SsfStreamClient.createStream` and `replaceStream` take a `SsfStreamRequest`.
   - `SsfStreamClient.updateStream(streamId, Map)` takes a `SsfStreamRequest` as well:
     `SsfStreamRequest.builder().description("...").build()` in place of `Map.of("description", "...")`.
-  - `SsfStreamConfiguration` is a final class and no longer a record: `new SsfStreamConfiguration(claims)`
-    is `SsfStreamConfiguration.from(claims)`. Its accessors and `claims()` are unchanged.
   - `SsfStreamConfiguration.deliveryEndpointUrl()` returns `null` for an `endpoint_url` that is not
     a URI, where it threw before.
 
   Code written for 0.9.0 keeps compiling for one release: `SsfStreamConfiguration.push(...)` and
-  `poll(...)`, `new SsfStreamConfiguration(claims)`, `SsfStreamClient.createStream(SsfStreamConfiguration)`,
+  `poll(...)`, `SsfStreamClient.createStream(SsfStreamConfiguration)`,
   `replaceStream(String, SsfStreamConfiguration)`, `updateStream(String, Map)` and
   `SsfStreamRegistrar.forManagedStream(..., SsfStreamConfiguration)` are there as deprecated
-  methods that are marked for removal.
+  methods that are marked for removal. The two of `SsfStreamClient` that take a
+  `SsfStreamConfiguration` send all its members as they are, as until now.
+  `SsfStreamConfiguration` is the record it was.
 
   The Quarkus extension is affected in its `SsfTransmitterFactory` and `SsfReceiverStreamClient`.
 - **The receiver plans of the conformance harness are in `easyssf-test-conformance-receiver`.**

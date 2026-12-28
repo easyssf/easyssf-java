@@ -26,19 +26,16 @@ import org.easyssf.core.support.SsfTypeUtil;
  * A receiver {@link #from(Map) reads} one, leniently. A transmitter
  * {@link #builder(SsfStreamRequest) builds} one from the {@link SsfStreamRequest} of the
  * receiver.
+ *
+ * @param claims all members of the stream configuration
  */
-public final class SsfStreamConfiguration {
-
-    private final Map<String, Object> claims;
+public record SsfStreamConfiguration(Map<String, Object> claims) {
 
     /**
      * @param claims the members of the stream configuration, may be {@code null}
-     * @deprecated use {@link #from(Map)}; kept for code written for 0.9.0, where this
-     * type was a record, and removed in a release after 0.10.0
      */
-    @Deprecated(since = "0.10.0", forRemoval = true)
-    public SsfStreamConfiguration(Map<String, Object> claims) {
-        this.claims = SsfCollections.copyOf((claims != null) ? claims : Map.of());
+    public SsfStreamConfiguration {
+        claims = SsfCollections.copyOf((claims != null) ? claims : Map.of());
     }
 
     /**
@@ -82,13 +79,6 @@ public final class SsfStreamConfiguration {
     public static Builder builder(SsfStreamRequest request) {
         SsfAssert.notNull(request, "request must not be null");
         return new Builder(request);
-    }
-
-    /**
-     * All members of the stream configuration.
-     */
-    public Map<String, Object> claims() {
-        return this.claims;
     }
 
     public String streamId() {
@@ -235,16 +225,6 @@ public final class SsfStreamConfiguration {
         Set<String> uris = new HashSet<>();
         eventTypes.forEach((eventType) -> uris.add(SsfEventTypes.resolve(eventType)));
         return uris;
-    }
-
-    @Override
-    public boolean equals(Object other) {
-        return other instanceof SsfStreamConfiguration configuration && this.claims.equals(configuration.claims);
-    }
-
-    @Override
-    public int hashCode() {
-        return this.claims.hashCode();
     }
 
     /**

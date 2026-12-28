@@ -116,13 +116,15 @@ public class SsfStreamClient {
 
     /**
      * Creates a stream.
-     * @param stream what the receiver supplies for the stream
+     * @param stream what the receiver supplies for the stream; all its members are sent
+     * as they are, also ones this library does not know
      * @deprecated use {@link #createStream(SsfStreamRequest)}; kept for code written for
      * 0.9.0 and removed in a release after 0.10.0
      */
     @Deprecated(since = "0.10.0", forRemoval = true)
     public SsfStreamConfiguration createStream(SsfStreamConfiguration stream) {
-        return createStream(stream.request());
+        return checkIssuer(
+                SsfStreamConfiguration.from(parse(exchange("POST", configurationEndpoint(), stream.claims()))));
     }
 
     /**
@@ -139,12 +141,15 @@ public class SsfStreamClient {
 
     /**
      * Replaces what the receiver supplied for a stream: what is not named is removed.
+     * @param stream the stream as it is to be; all its members are sent as they are, also
+     * ones this library does not know
      * @deprecated use {@link #replaceStream(String, SsfStreamRequest)}; kept for code
      * written for 0.9.0 and removed in a release after 0.10.0
      */
     @Deprecated(since = "0.10.0", forRemoval = true)
     public SsfStreamConfiguration replaceStream(String streamId, SsfStreamConfiguration stream) {
-        return replaceStream(streamId, stream.request());
+        return checkIssuer(SsfStreamConfiguration
+            .from(parse(exchange("PUT", configurationEndpoint(), withStreamId(stream.claims(), streamId)))));
     }
 
     /**

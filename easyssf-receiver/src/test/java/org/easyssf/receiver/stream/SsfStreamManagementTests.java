@@ -3,6 +3,7 @@ package org.easyssf.receiver.stream;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -153,6 +154,8 @@ class SsfStreamManagementTests {
         SsfStreamConfiguration created = this.streamClient.createStream(desired);
         assertThat(created.deliveryEndpointUrl()).isEqualTo(PUSH_ENDPOINT);
         assertThat(created.description()).isEqualTo("test");
+        // a record as it was, for code that was compiled against 0.9.0
+        assertThat(SsfStreamConfiguration.class.isRecord()).isTrue();
 
         SsfStreamConfiguration updated = this.streamClient.updateStream(created.streamId(),
                 Map.of("description", "changed"));
@@ -164,6 +167,16 @@ class SsfStreamManagementTests {
         assertThat(replaced.deliveryMethod()).isEqualTo(SsfDeliveryMethod.POLL.uri());
         assertThat(replaced.eventsRequested()).containsExactly(SsfEventTypes.CAEP_CREDENTIAL_CHANGE);
         this.streamClient.deleteStream(created.streamId());
+
+        // a member this library does not know is sent as it is, as it was until 0.9.0
+        Map<String, Object> withVendorMember = new LinkedHashMap<>(desired.claims());
+        withVendorMember.put("https://vendor.example/priority", "high");
+        SsfStreamConfiguration vendor = this.streamClient.createStream(new SsfStreamConfiguration(withVendorMember));
+        assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "high");
+        withVendorMember.put("https://vendor.example/priority", "low");
+        this.streamClient.replaceStream(vendor.streamId(), new SsfStreamConfiguration(withVendorMember));
+        assertThat(transmitter.streams().getLast()).containsEntry("https://vendor.example/priority", "low");
+        this.streamClient.deleteStream(vendor.streamId());
 
         SsfStreamConfiguration registered = SsfStreamRegistrar
             .forManagedStream(this.streamClient, this.receiverStream,

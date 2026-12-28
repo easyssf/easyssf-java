@@ -181,7 +181,9 @@ public class SsfStreamRegistrar {
      * @param desiredStream the stream the receiver wants to have, with its delivery
      * @deprecated use
      * {@link #forManagedStream(SsfStreamClient, SsfReceiverStream, SsfStreamRequest)};
-     * kept for code written for 0.9.0 and removed in a release after 0.10.0
+     * kept for code written for 0.9.0 and removed in a release after 0.10.0. Of the given
+     * configuration the delivery, the events and the description are what the registrar
+     * asks for; a member this library does not know is not sent, as it was until 0.9.0
      */
     @Deprecated(since = "0.10.0", forRemoval = true)
     public static SsfStreamRegistrar forManagedStream(SsfStreamClient streamClient, SsfReceiverStream receiverStream,
