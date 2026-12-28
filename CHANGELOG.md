@@ -97,6 +97,10 @@ The notable changes of every release. The section of a version is the text of it
   doing the work. `JdbcSsfSchema.migrate(jdbc, tablePrefix)` applies the ones of the receiver,
   `JdbcSsfSchema.mismatch` says whether the tables are behind, and `JdbcSsfSchema.migrations` lists
   them; the Quarkus extension calls `migrate` where it creates the tables today.
+- `easyssf-receiver-jdbc` tells a GraalVM native image of its SQL scripts
+  (`META-INF/native-image/org.easyssf/easyssf-receiver-jdbc/resource-config.json`): `JdbcSsfSchema`
+  reads the migrations as resources, which a native image has only if it is told. The Quarkus
+  extension and Spring AOT need no resource hint of their own for them.
 - `SsfJdbcScripts` in `easyssf-core` reads such migrations from scripts that are named as Flyway
   names them (`V2__what_it_does.sql`, `V2__what_it_does.mysql.sql` for one database), which is
   where the receiver has its own from, and `SsfJdbcKeys` makes the key of a row from what it is
