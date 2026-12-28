@@ -178,6 +178,18 @@ class SsfTransmitterEndpointsTests {
         assertThat(call("POST", "/streams", null, null, "x".repeat(64)).status()).isNotEqualTo(413);
         assertThat(call("GET", "/streams", null, BEARER, null).status()).isEqualTo(200);
         assertThatIllegalArgumentException().isThrownBy(() -> this.endpoints.setMaxRequestSize(0));
+
+        // the limit of a configuration does not take the place of one that was set,
+        // also where that is the default
+        this.endpoints.setDefaultMaxRequestSize(1024);
+        assertThat(this.endpoints.getMaxRequestSize()).isEqualTo(64);
+        this.endpoints.setMaxRequestSize(SsfTransmitterEndpoints.DEFAULT_MAX_REQUEST_SIZE);
+        this.endpoints.setDefaultMaxRequestSize(1024);
+        assertThat(this.endpoints.getMaxRequestSize()).isEqualTo(SsfTransmitterEndpoints.DEFAULT_MAX_REQUEST_SIZE);
+        SsfTransmitterEndpoints untouched = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        untouched.setDefaultMaxRequestSize(1024);
+        assertThat(untouched.getMaxRequestSize()).isEqualTo(1024);
     }
 
     @Test

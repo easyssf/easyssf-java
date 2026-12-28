@@ -68,6 +68,9 @@ public class SsfTransmitterEndpoints {
 
     private volatile int maxRequestSize = DEFAULT_MAX_REQUEST_SIZE;
 
+    /** whether {@link #setMaxRequestSize(int)} was called */
+    private volatile boolean maxRequestSizeSet;
+
     /**
      * The endpoints of one transmitter.
      */
@@ -102,6 +105,20 @@ public class SsfTransmitterEndpoints {
     public void setMaxRequestSize(int maxRequestSize) {
         SsfAssert.isTrue(maxRequestSize > 0, "maxRequestSize must be positive");
         this.maxRequestSize = maxRequestSize;
+        this.maxRequestSizeSet = true;
+    }
+
+    /**
+     * Sets the largest request body the endpoints take unless
+     * {@link #setMaxRequestSize(int)} said it: for an integration that has the limit in
+     * its configuration and finds endpoints an application declared itself, which may
+     * have a limit of their own, also one that happens to be the default.
+     */
+    public void setDefaultMaxRequestSize(int maxRequestSize) {
+        SsfAssert.isTrue(maxRequestSize > 0, "maxRequestSize must be positive");
+        if (!this.maxRequestSizeSet) {
+            this.maxRequestSize = maxRequestSize;
+        }
     }
 
     /**

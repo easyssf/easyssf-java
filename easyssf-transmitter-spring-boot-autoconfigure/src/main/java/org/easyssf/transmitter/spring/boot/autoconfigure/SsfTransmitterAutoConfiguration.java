@@ -565,7 +565,7 @@ public final class SsfTransmitterAutoConfiguration {
     SsfTransmitterEndpoints ssfTransmitterEndpoints(SsfTransmitterResolver transmitters,
             SsfReceiverAuthenticator authenticator, SsfTransmitterProperties properties) {
         SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitters, authenticator);
-        endpoints.setMaxRequestSize(Math.toIntExact(properties.getEndpoints().getMaxRequestSize().toBytes()));
+        endpoints.setDefaultMaxRequestSize(Math.toIntExact(properties.getEndpoints().getMaxRequestSize().toBytes()));
         return endpoints;
     }
 

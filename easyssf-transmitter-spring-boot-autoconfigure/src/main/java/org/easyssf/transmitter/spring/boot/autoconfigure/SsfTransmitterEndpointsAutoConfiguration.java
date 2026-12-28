@@ -37,9 +37,7 @@ public final class SsfTransmitterEndpointsAutoConfiguration {
             SsfTransmitterProperties properties) {
         // also for the endpoints an application declares itself, unless it gave them a
         // limit of their own
-        if (endpoints.getMaxRequestSize() == SsfTransmitterEndpoints.DEFAULT_MAX_REQUEST_SIZE) {
-            endpoints.setMaxRequestSize(Math.toIntExact(properties.getEndpoints().getMaxRequestSize().toBytes()));
-        }
+        endpoints.setDefaultMaxRequestSize(Math.toIntExact(properties.getEndpoints().getMaxRequestSize().toBytes()));
         return new SsfTransmitterMvcEndpoints(endpoints);
     }
 
