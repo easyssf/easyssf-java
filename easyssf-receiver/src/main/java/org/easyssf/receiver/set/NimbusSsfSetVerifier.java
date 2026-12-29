@@ -2,6 +2,7 @@ package org.easyssf.receiver.set;
 
 import java.net.URI;
 import java.security.Key;
+import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
 import java.time.Clock;
@@ -439,6 +440,7 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         processor.setJWSKeySelector((header, context) -> keySelector.selectJWSKeys(header, context)
             .stream()
             .filter(this::hasAcceptableSize)
+            .filter((key) -> isOfTheCurveOf(header.getAlgorithm(), key))
             .toList());
         // typ header and claims are validated by this class
         processor.setJWSTypeVerifier((type, context) -> {
@@ -454,6 +456,27 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
             throw new java.io.IOException("The JWK Set endpoint answered with status " + response.status());
         }
         return new Resource(response.body(), response.header("Content-Type"));
+    }
+
+    /**
+     * RFC 7518, section 3.4: an ECDSA algorithm goes with one curve, ES384 with P-384 and
+     * ES512 with P-521. A key of another curve is no key for the SET, which is what its
+     * transmitter is told ({@code invalid_key}, RFC 8935, section 2.4), where Nimbus
+     * would fail on it as on a SET that cannot be read.
+     */
+    private static boolean isOfTheCurveOf(JWSAlgorithm algorithm, Key key) {
+        if (!(key instanceof ECPublicKey ecKey) || !JWSAlgorithm.Family.EC.contains(algorithm)) {
+            return true;
+        }
+        int fieldSize = ecKey.getParams().getCurve().getField().getFieldSize();
+        if (JWSAlgorithm.ES384.equals(algorithm)) {
+            return fieldSize == 384;
+        }
+        if (JWSAlgorithm.ES512.equals(algorithm)) {
+            return fieldSize == 521;
+        }
+        // ES256 and ES256K
+        return fieldSize == 256;
     }
 
     private boolean hasAcceptableSize(Key key) {

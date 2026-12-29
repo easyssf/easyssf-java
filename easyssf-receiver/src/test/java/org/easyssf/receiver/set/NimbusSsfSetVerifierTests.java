@@ -172,8 +172,8 @@ class NimbusSsfSetVerifierTests {
         signature.update(set.getSigningInput());
         String labelledEs512 = new String(set.getSigningInput(), StandardCharsets.US_ASCII) + "."
                 + Base64URL.encode(signature.sign());
-        // Nimbus verifies with a key of the curve P-384 for ES384 only
-        assertRejected(labelledEs512, SsfSetVerificationException.INVALID_REQUEST);
+        // a key of the curve P-384 is one for ES384 only: there is no key for this SET
+        assertRejected(labelledEs512, SsfSetVerificationException.INVALID_KEY);
         assertThat(this.verifier.verify(sign(p384, JWSAlgorithm.ES384))).isNotNull();
     }
 
