@@ -125,6 +125,30 @@ class NimbusSsfAccessTokenVerifierTests {
         assertThatIllegalStateException().isThrownBy(() -> verifier.verify(token));
     }
 
+    /**
+     * A token that names a key nobody knows has the keys read again, which Nimbus does
+     * once in a while only. Such tokens are what anybody can send: they are bad tokens,
+     * and the receivers of the issuer are known all the same.
+     */
+    @Test
+    void tokensWithKeysNobodyKnowsDoNotKeepTheReceiversOfTheirIssuerOut() throws Exception {
+        NimbusSsfAccessTokenVerifier verifier = verifier();
+        IssuerSsfReceiverAuthenticator authenticator = new IssuerSsfReceiverAuthenticator(
+                Map.of(new IssuerSsfReceiverAuthenticator.Client(ISSUER, "ssf-client"), "acme"), (issuer) -> verifier);
+        for (int tokens = 0; tokens < 3; tokens++) {
+            RSAKey unknown = new RSAKeyGenerator(2048).keyID("unknown-" + tokens).generate();
+            String token = token(unknown, (claims) -> {
+            });
+            assertThat(verifier.verify(token)).as("token " + tokens).isNull();
+            assertThat(authenticator.authenticate("https://transmitter.example", "Bearer " + token).isAuthenticated())
+                .isFalse();
+        }
+        assertThat(authenticator.authenticate("https://transmitter.example", "Bearer " + token(key, (claims) -> {
+        })).receiver()).isEqualTo("acme");
+        // and the keys were not read for every one of them
+        assertThat(this.asked).hasSizeLessThan(4);
+    }
+
     @Test
     void keysAreReadFromHttpsOrFromThisMachineOnly() {
         assertThatIllegalArgumentException().isThrownBy(() -> new NimbusSsfAccessTokenVerifier(ISSUER,

@@ -248,6 +248,17 @@ class IssuerSsfReceiverAuthenticatorTests {
         }
         assertThat(asked).hasValue(1);
 
+        // a verifier that throws for a token refuses that token, and no other
+        IssuerSsfReceiverAuthenticator throwing = new IssuerSsfReceiverAuthenticator(
+                Map.of(new Client(ACME, "ssf-client"), "acme"), (issuer) -> (bad) -> {
+                    if (bad.endsWith("x")) {
+                        throw new IllegalStateException("cannot tell");
+                    }
+                    return verifier(issuer).verify(bad);
+                });
+        assertThat(throwing.authenticate(TRANSMITTER, "Bearer " + token + "x").isAuthenticated()).isFalse();
+        assertThat(throwing.authenticate(TRANSMITTER, "Bearer " + token).isAuthenticated()).isTrue();
+
         // and once it is back, after the pause
         away.set(false);
         assertThat(authenticator.authenticate(TRANSMITTER, "Bearer " + token).isAuthenticated()).isFalse();

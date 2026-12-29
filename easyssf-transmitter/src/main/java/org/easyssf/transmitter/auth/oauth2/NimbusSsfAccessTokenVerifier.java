@@ -21,6 +21,7 @@ import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.jwk.source.RateLimitReachedException;
 import com.nimbusds.jose.proc.BadJOSEException;
 import com.nimbusds.jose.proc.DefaultJOSEObjectTypeVerifier;
 import com.nimbusds.jose.proc.JWSVerificationKeySelector;
@@ -199,6 +200,12 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
             return this.processor.process(token, null).toJSONObject();
         }
         catch (ParseException | BadJOSEException ex) {
+            return null;
+        }
+        catch (RateLimitReachedException ex) {
+            // the token names a key that is not among the keys, which were read again a
+            // moment ago for a token like it: a bad token, and no authorization server
+            // that is away
             return null;
         }
         catch (JOSEException ex) {

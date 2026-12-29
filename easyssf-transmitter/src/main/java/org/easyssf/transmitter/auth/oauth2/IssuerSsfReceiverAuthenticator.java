@@ -130,11 +130,12 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
     }
 
     /**
-     * Sets for how long the tokens of an issuer are refused without asking, after its
-     * metadata or its keys could not be read; {@link #DEFAULT_FAILURE_PAUSE} by default,
-     * zero to ask every time. The issuer of a token is read before anything is verified,
-     * so without this pause everybody who sends a token that names an authorization
-     * server that is away has the transmitter call it, with every request.
+     * Sets for how long the tokens of an issuer are refused without asking, after what
+     * verifies them could not be made, as its metadata could not be read;
+     * {@link #DEFAULT_FAILURE_PAUSE} by default, zero to ask every time. The issuer of a
+     * token is read before anything is verified, so without this pause everybody who
+     * sends a token that names an authorization server that is away has the transmitter
+     * call it, with every request.
      */
     public void setFailurePause(Duration failurePause) {
         SsfAssert.isTrue(failurePause != null && !failurePause.isNegative(), "failurePause must not be negative");
@@ -152,15 +153,25 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         if (failed != null && System.nanoTime() - failed < this.failurePauseNanos) {
             return null;
         }
-        Map<String, Object> claims;
+        SsfAccessTokenVerifier verifier;
         try {
-            claims = this.verifiersByIssuer.computeIfAbsent(issuer, this.verifiers).verify(token);
+            verifier = this.verifiersByIssuer.computeIfAbsent(issuer, this.verifiers);
             this.failedAt.remove(issuer);
         }
         catch (RuntimeException ex) {
-            // its metadata or its keys could not be read: nobody of it is let in, and it
-            // is not asked again for a moment
+            // its metadata could not be read: nobody of it is let in, and it is not
+            // asked again for a moment
             this.failedAt.put(issuer, System.nanoTime());
+            logger.warn("Could not make what verifies the access tokens of " + issuer + ": " + ex.getMessage());
+            return null;
+        }
+        Map<String, Object> claims;
+        try {
+            claims = verifier.verify(token);
+        }
+        catch (RuntimeException ex) {
+            // this token is refused and no other: a token is what anybody can send, and
+            // what one of them brings about must not keep the receivers of its issuer out
             logger.warn("Could not verify an access token of " + issuer + ": " + ex.getMessage());
             return null;
         }
