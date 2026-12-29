@@ -245,4 +245,17 @@ class SsfOAuth2ReceiversTests {
         assertThat(this.introspected).containsExactly(GLOBEX + "/introspect");
     }
 
+    @Test
+    void metadataDiscoveryRequiresAnIssuerWithAHost() {
+        assertRefused("acme", Setting.METADATA_URI, client("acme", "https:/login.acme.example/realm").build());
+    }
+
+    @Test
+    void metadataDiscoveryRequiresAnIssuerWithoutQueryAndFragment() {
+        // RFC 8414, section 2
+        assertRefused("acme", Setting.METADATA_URI,
+                client("acme", "https://login.acme.example/realm?tenant=1").build());
+        assertRefused("acme", Setting.METADATA_URI, client("acme", "https://login.acme.example/realm#top").build());
+    }
+
 }

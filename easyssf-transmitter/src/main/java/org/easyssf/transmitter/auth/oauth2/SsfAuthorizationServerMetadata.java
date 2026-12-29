@@ -114,6 +114,14 @@ public final class SsfAuthorizationServerMetadata {
 
     private static List<URI> locations(String issuer) {
         URI uri = URI.create(issuer);
+        // RFC 8414, section 2: the issuer is a URL with a host and without a query or
+        // a fragment. "https:/login.example/realm" has none, and the locations made of
+        // it would be ones of a host that is not there
+        if (uri.getHost() == null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
+            throw new IllegalArgumentException("The issuer " + issuer
+                    + " is no URL of an authorization server: it needs a host and has no query and no fragment");
+        }
         String base = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
         String origin = uri.getScheme() + "://" + uri.getRawAuthority();
         String path = (uri.getRawPath() != null && !uri.getRawPath().equals("/")) ? uri.getRawPath() : "";
