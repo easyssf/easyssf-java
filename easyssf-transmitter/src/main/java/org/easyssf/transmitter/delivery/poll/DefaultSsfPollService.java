@@ -169,9 +169,12 @@ public class DefaultSsfPollService implements SsfPollService {
             // generation, and what was read may be of the one before as well as of this
             // one
             now = this.streams.refresh(stream);
+            // the answer is of this read alone: the stream may have been disabled and
+            // enabled again since the read before, and what that one found is then of
+            // an earlier generation too. It is still waiting and read again if it is not
+            sets.clear();
             if (now.isPush()) {
                 // pushed to by now: what waited went that way with the change
-                sets.clear();
                 break;
             }
             List<String> earlier = handOut(now, pending, sets);

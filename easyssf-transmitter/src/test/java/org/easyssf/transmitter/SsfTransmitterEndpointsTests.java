@@ -1378,4 +1378,57 @@ class SsfTransmitterEndpointsTests {
         assertThat(poll(stream, Map.of("maxEvents", 1))).containsOnlyKeys(fresh);
     }
 
+    @Test
+    void setOfAStreamThatWasDisabledWhileThePollReadAgainIsNotHandedOut() {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        AtomicReference<Runnable> afterDropped = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+
+            @Override
+            public int delete(String kind, Collection<String> ids) {
+                int deleted = super.delete(kind, ids);
+                Runnable change = afterDropped.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return deleted;
+            }
+        };
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+        Runnable disabledAndEnabled = () -> {
+            var management = this.transmitter.streamManagementService();
+            management.updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+            management.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        };
+        // one SET of the stream as it was before, which the poll drops, and one of it as
+        // it is when the poll begins
+        beforeQueued.set(disabledAndEnabled);
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        List<String> ofTheStreamAsItWas = this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        List<String> fresh = new ArrayList<>();
+        // between the two reads of the poll the stream is disabled and enabled again
+        afterDropped.set(() -> {
+            disabledAndEnabled.run();
+            fresh.addAll(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER));
+            fresh.addAll(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER));
+        });
+        Map<String, String> polled = poll(stream, Map.of("maxEvents", 2));
+        assertThat(polled).doesNotContainKeys(ofTheStreamAsItWas.toArray(String[]::new));
+        assertThat(polled.keySet()).isSubsetOf(fresh).hasSizeLessThanOrEqualTo(2).isNotEmpty();
+    }
+
 }
