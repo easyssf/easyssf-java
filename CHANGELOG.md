@@ -374,6 +374,8 @@ The notable changes of every release. The section of a version is the text of it
   only for an exact one: its probe in upper case had its accented letter in upper case as well,
   which such a collation tells apart. The probe is compared with two more texts. None of the
   databases the stores are tested on has such a collation by default.
+- `SsfJdbcKeys.ofText` gave two texts that differ only in a surrogate without its pair the same
+  key, as each of them was written as `?`. Keys of text that is Unicode are what they were.
 - A polled SET whose `jti` is longer than 255 characters was delivered again for good with the
   database stores: the SET is rejected, but the report of the rejection could not be kept in the
   acknowledgement table, whose column for the `jti` has that length, so the transmitter was never
