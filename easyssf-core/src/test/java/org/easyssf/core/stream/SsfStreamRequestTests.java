@@ -330,4 +330,16 @@ class SsfStreamRequestTests {
         assertThat(SsfStreamConfiguration.from(null).request().claims()).isEmpty();
     }
 
+    @Test
+    void aMissingDeliveryMemberDiffersFromAnExplicitJsonNull() {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("option", null);
+        String method = SsfDeliveryMethod.POLL.uri();
+        var delivery = new SsfStreamDelivery(method, null, null, properties);
+        var request = SsfStreamRequest.builder().delivery(delivery).build();
+        var current = SsfStreamConfiguration.from(Map.of("delivery", Map.of("method", method)));
+        assertThat(SsfStreamConfiguration.from(request.claims()).satisfies(request)).isTrue();
+        assertThat(current.satisfies(request)).isFalse();
+    }
+
 }
