@@ -316,7 +316,8 @@ class SsfPushDeliveryTests {
             transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
             // not before the commit: the SET is not there for the drainer yet
             assertThat(pusher.pushes).isEmpty();
-            assertThat(afterCommit).hasSize(1);
+            // the push, and the look at what became of the stream meanwhile
+            assertThat(afterCommit).hasSize(2);
             afterCommit.forEach(Runnable::run);
             assertThat(pusher.pushes).hasSize(1);
         }

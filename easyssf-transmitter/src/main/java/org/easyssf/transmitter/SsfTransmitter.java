@@ -689,7 +689,9 @@ public class SsfTransmitter implements AutoCloseable {
          * committed, and at once if there is none; nothing if it is rolled back. Give it
          * with an outbox that queues in the transaction of the application: a SET
          * published in a transaction is then pushed right after the commit, not with the
-         * next look through the outbox
+         * next look through the outbox, and its stream is looked at again then: a stream
+         * whose status changes while such a transaction is open would otherwise keep the
+         * SET waiting as the stream was
          */
         public Builder afterCommit(Executor afterCommit) {
             SsfAssert.notNull(afterCommit, "afterCommit must not be null");

@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 import org.easyssf.core.SsfProfile;
@@ -115,14 +116,22 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     /** how long what puts streams right waits before it asks for the lock again */
     private static final Duration RECONCILE_PAUSE = Duration.ofMillis(200);
 
+    /** how long a start that could not read the streams waits before it asks again */
+    private static final Duration STREAMS_READ_PAUSE = Duration.ofSeconds(1);
+
     /** the lock the stream service changes the streams under */
     private final SsfTransmitterLock streamLock;
 
     /**
-     * The streams whose SETs may not be queued as the stream is now, by their
-     * identifiers: put right in the background, see {@link #settle(SsfEventStream)}.
+     * The streams whose SETs may not be queued as the stream is now: put right in the
+     * background, see {@link #settle(SsfEventStream)}.
      */
-    private final Map<String, SsfEventStream> unsettled = new ConcurrentHashMap<>();
+    private final Map<Unsettled, Queued> unsettled = new ConcurrentHashMap<>();
+
+    private final AtomicLong queuedCount = new AtomicLong();
+
+    /** runs a task when the transaction of the calling thread has committed */
+    private final Executor afterCommit;
 
     private final AtomicBoolean reconciling = new AtomicBoolean();
 
@@ -151,6 +160,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         this.eventMapper = builder.eventMapper;
         this.streamLock = (builder.lock != null) ? builder.lock : SsfTransmitterLock.local();
         this.reconcileThreads = builder.threads.streamReconciler(builder.issuer);
+        this.afterCommit = (builder.afterCommit != null) ? builder.afterCommit : Runnable::run;
         this.ownsDelivery = builder.delivery == null;
         this.delivery = (builder.delivery != null) ? builder.delivery : builder.outboxDelivery();
     }
@@ -406,17 +416,56 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      *
      * <p>
      * A SET the outbox has taken is published, whatever comes after: a publisher that
-     * cannot have the lock within a moment, or is interrupted, does not fail and takes
-     * nothing back. Its stream is put right behind it, by a thread that asks for the lock
-     * until it has it, see {@link #reconcileStreams()} for what a node that stops in
-     * between leaves.
+     * cannot have the lock within a moment, is interrupted, or cannot read the stream
+     * does not fail and takes nothing back. Its stream is put right behind it, by a
+     * thread that tries until it has done it, see {@link #reconcileStreams()} for what a
+     * node that stops in between leaves.
+     *
+     * <p>
+     * A SET that is published in a transaction is there for others when the transaction
+     * has committed, and so is the look at its stream: before, a change of the stream
+     * does not see the SET, and what puts the stream right in the background does not
+     * either. The look is then left to the background, which reads with a connection of
+     * its own what is committed.
      */
     private void settle(SsfEventStream queuedFor) {
-        if (!changedSince(queuedFor, this.streamStore.find(this.issuer, queuedFor.streamId()))) {
-            return;
+        // whether the task runs here and now, or later when a transaction has committed
+        AtomicBoolean now = new AtomicBoolean(true);
+        try {
+            this.afterCommit.execute(() -> {
+                if (now.get()) {
+                    settleNow(queuedFor);
+                }
+                else {
+                    reconcileLater(queuedFor, false);
+                }
+            });
         }
-        if (!reconcile(queuedFor, STREAM_LOCK_WAIT)) {
-            reconcileLater(queuedFor);
+        catch (RuntimeException ex) {
+            logger.warn("Could not see what became of the stream " + queuedFor.streamId() + " after a SET was queued "
+                    + "for it, which is tried again: " + ex.getMessage());
+            reconcileLater(queuedFor, true);
+        }
+        finally {
+            now.set(false);
+        }
+    }
+
+    private void settleNow(SsfEventStream queuedFor) {
+        try {
+            if (!changedSince(queuedFor, this.streamStore.find(this.issuer, queuedFor.streamId()))) {
+                return;
+            }
+            if (!reconcile(queuedFor, STREAM_LOCK_WAIT)) {
+                reconcileLater(queuedFor, true);
+            }
+        }
+        catch (RuntimeException ex) {
+            // the SET is published: the publisher is not told of a store that is away
+            // for a moment, as publishing again would find the SET and look no further
+            logger.warn("Could not see what became of the stream " + queuedFor.streamId() + " after a SET was queued "
+                    + "for it, which is tried again: " + ex.getMessage());
+            reconcileLater(queuedFor, true);
         }
     }
 
@@ -429,7 +478,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      * <p>
      * For when a transmitter starts: a node that stopped between queueing a SET and
      * looking at its stream again may have left a SET that is queued for what the stream
-     * was. The transmitter calls this when it is built.
+     * was. The transmitter calls this when it is built. If the streams cannot be read
+     * then, they are asked for again until they can.
      */
     public void reconcileStreams() {
         // read here and not in the background: the streams there are now, and none that
@@ -440,18 +490,47 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             streams = this.streamStore.findAll(this.issuer);
         }
         catch (RuntimeException ex) {
-            logger.warn(
-                    "Could not read the streams of " + this.issuer + " to see what waits for them: " + ex.getMessage());
+            logger.warn("Could not read the streams of " + this.issuer + " to see what waits for them, which is "
+                    + "tried again: " + ex.getMessage());
+            this.reconcileThreads.newThread(this::reconcileStreamsLater).start();
             return;
         }
-        streams.forEach(this::reconcileLater);
+        streams.forEach((stream) -> reconcileLater(stream, true));
     }
 
-    private void reconcileLater(SsfEventStream stream) {
+    /**
+     * The store was away when the transmitter started: asked until it answers.
+     */
+    private void reconcileStreamsLater() {
+        try {
+            while (!this.closed) {
+                Thread.sleep(STREAMS_READ_PAUSE.toMillis());
+                try {
+                    this.streamStore.findAll(this.issuer).forEach((stream) -> reconcileLater(stream, true));
+                    return;
+                }
+                catch (RuntimeException ex) {
+                    logger.debug("Could not read the streams of " + this.issuer + ": " + ex.getMessage());
+                }
+            }
+        }
+        catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * @param whatever whether the delivery is told of the stream whatever it is now, and
+     * not only if it is another than the SET was queued for
+     */
+    private void reconcileLater(SsfEventStream stream, boolean whatever) {
         if (this.closed) {
             return;
         }
-        this.unsettled.put(stream.streamId(), stream);
+        // one entry for all that was queued for the stream as it was then; with a number,
+        // so that one that comes while the entry is looked at is not removed with it
+        this.unsettled.put(new Unsettled(stream.streamId(), stream.status().status(), stream.isPush(), whatever),
+                new Queued(stream, this.queuedCount.incrementAndGet()));
         if (this.reconciling.compareAndSet(false, true)) {
             this.reconcileThreads.newThread(this::reconcileUnsettled).start();
         }
@@ -460,16 +539,19 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     private void reconcileUnsettled() {
         try {
             while (!this.closed && !this.unsettled.isEmpty()) {
-                for (Map.Entry<String, SsfEventStream> stream : this.unsettled.entrySet()) {
+                for (Map.Entry<Unsettled, Queued> entry : this.unsettled.entrySet()) {
+                    SsfEventStream stream = entry.getValue().stream();
                     try {
-                        if (reconcile(stream.getValue(), Duration.ZERO)) {
-                            this.unsettled.remove(stream.getKey(), stream.getValue());
+                        boolean asItIs = !entry.getKey().whatever()
+                                && !changedSince(stream, this.streamStore.find(this.issuer, stream.streamId()));
+                        if (asItIs || reconcile(stream, Duration.ZERO)) {
+                            this.unsettled.remove(entry.getKey(), entry.getValue());
                         }
                     }
                     catch (RuntimeException ex) {
                         // the store is away: tried again
-                        logger.warn(
-                                "Could not see what waits for the stream " + stream.getKey() + ": " + ex.getMessage());
+                        logger.warn("Could not see what waits for the stream " + stream.streamId() + ": "
+                                + ex.getMessage());
                     }
                 }
                 if (!this.unsettled.isEmpty()) {
@@ -518,6 +600,23 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         finally {
             this.streamLock.release(name, holder);
         }
+    }
+
+    /**
+     * What a SET was queued for: a stream as it was then.
+     */
+    private record Unsettled(
+            String streamId,
+            String status,
+            boolean push,
+            boolean whatever
+    ) {
+    }
+
+    private record Queued(
+            SsfEventStream stream,
+            long number
+    ) {
     }
 
     private static boolean changedSince(SsfEventStream queuedFor, Optional<SsfEventStream> current) {
@@ -776,7 +875,10 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         /**
          * @param afterCommit runs a task when the transaction of the calling thread has
          * committed, and at once if there is none: with it a SET that was queued in a
-         * transaction is pushed right after the commit
+         * transaction is pushed right after the commit, and its stream looked at again
+         * then, see {@link SsfEventDispatcher}. An application that publishes in
+         * transactions has to set it: without, a stream whose status changes while such a
+         * transaction is open may keep its SET waiting as the stream was
          */
         public Builder afterCommit(Executor afterCommit) {
             SsfAssert.notNull(afterCommit, "afterCommit must not be null");

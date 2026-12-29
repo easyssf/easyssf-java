@@ -4,6 +4,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
@@ -779,6 +780,116 @@ class SsfTransmitterEndpointsTests {
     }
 
     /**
+     * An event is published in a transaction, and the status of its stream changes before
+     * the transaction commits. The change does not see the SET, and nobody else does
+     * before the commit: the stream is looked at again when the transaction has
+     * committed, not before, which would find nothing to put right.
+     */
+    @Test
+    void setQueuedInATransactionFollowsItsStreamWhenTheTransactionHasCommitted() throws Exception {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        List<SsfOutboxEntry> uncommitted = new ArrayList<>();
+        List<Runnable> afterCommit = new ArrayList<>();
+        AtomicBoolean inTransaction = new AtomicBoolean();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                if (inTransaction.get()) {
+                    // there for others when the transaction has committed
+                    uncommitted.add(entry);
+                    return Optional.of(entry);
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+        };
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .afterCommit((task) -> {
+                if (inTransaction.get()) {
+                    afterCommit.add(task);
+                }
+                else {
+                    task.run();
+                }
+            })
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, ISSUER, stream.streamId());
+
+        // paused when the event is published, enabled before the transaction commits
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        beforeQueued.set(() -> {
+            inTransaction.set(false);
+            this.transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+            inTransaction.set(true);
+        });
+        inTransaction.set(true);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        assertThat(outbox.count(owner, SsfOutboxStatus.HELD)).isZero();
+        // the commit
+        inTransaction.set(false);
+        uncommitted.forEach(outbox::enqueueIfAbsent);
+        assertThat(outbox.count(owner, SsfOutboxStatus.HELD)).isEqualTo(1);
+        afterCommit.forEach(Runnable::run);
+
+        await(() -> outbox.count(owner, SsfOutboxStatus.HELD) == 0);
+        assertThat(poll(stream, Map.of())).hasSize(1);
+    }
+
+    /**
+     * The stream cannot be read when it is looked at again, after its SET is queued. The
+     * SET is published: the publisher does not fail, as publishing again under the same
+     * key would find the SET and look no further, and the stream is put right behind it.
+     */
+    @Test
+    void publisherThatCannotReadItsStreamAgainLeavesItToBePutRight() throws Exception {
+        AtomicBoolean away = new AtomicBoolean();
+        InMemorySsfStreamStore streams = new InMemorySsfStreamStore() {
+            @Override
+            public Optional<SsfEventStream> find(String issuer, String streamId) {
+                if (away.getAndSet(false)) {
+                    throw new IllegalStateException("The database is away");
+                }
+                return super.find(issuer, streamId);
+            }
+        };
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = createPollStreamOutbox(beforeQueued);
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .streamStore(streams)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, ISSUER, stream.streamId());
+
+        // paused when the event is published, enabled before its SET is queued
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        beforeQueued.set(() -> {
+            this.transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+            away.set(true);
+        });
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER, "revoked-1")).hasSize(1);
+        assertThat(away).isFalse();
+
+        await(() -> outbox.count(owner, SsfOutboxStatus.HELD) == 0);
+        assertThat(poll(stream, Map.of())).hasSize(1);
+    }
+
+    /**
      * A node that stopped between queueing a SET and looking at its stream again may have
      * left a SET that waits as the stream was. A transmitter that starts puts its streams
      * right.
@@ -813,6 +924,49 @@ class SsfTransmitterEndpointsTests {
                 new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
         await(() -> outbox.count(owner, SsfOutboxStatus.HELD) == 0);
         assertThat(poll(stream, Map.of())).hasSize(1);
+    }
+
+    /**
+     * The same, with a store that is away at the moment the transmitter starts: the
+     * streams are asked for again.
+     */
+    @Test
+    void transmitterThatCannotReadItsStreamsWhenItStartsAsksAgain() throws Exception {
+        AtomicBoolean away = new AtomicBoolean();
+        InMemorySsfStreamStore streams = new InMemorySsfStreamStore() {
+            @Override
+            public List<SsfEventStream> findAll(String issuer) {
+                if (away.getAndSet(false)) {
+                    throw new IllegalStateException("The database is away");
+                }
+                return super.findAll(issuer);
+            }
+        };
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore();
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .streamStore(streams)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, ISSUER, stream.streamId());
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.PAUSED, null);
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        SsfEventStream paused = streams.find(ISSUER, stream.streamId()).orElseThrow();
+        streams.save(paused.toBuilder().status(SsfStreamStatus.ENABLED, null).build());
+        close();
+
+        away.set(true);
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .streamStore(streams)
+            .outboxStore(outbox)
+            .build();
+        assertThat(away).isFalse();
+        assertThat(outbox.count(owner, SsfOutboxStatus.HELD)).isEqualTo(1);
+        await(() -> outbox.count(owner, SsfOutboxStatus.HELD) == 0);
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {

@@ -632,12 +632,18 @@ and passes over the ones that have it.
 A SET is queued by what its stream was when the event was published: held for a paused stream, due
 for an enabled one. If the status of the stream changes in that moment, the publisher looks at the
 stream again under the lock the streams are changed under and has the delivery put right what
-waits. If it cannot have that lock within two seconds, or is interrupted, it returns all the same
-and a thread of the dispatcher (`SsfTransmitterThreads.streamReconciler`) asks for the lock until
-it has it. A transmitter that starts does the same for all its streams
+waits. If it cannot have that lock within two seconds, cannot read the stream, or is interrupted,
+it returns all the same and a thread of the dispatcher (`SsfTransmitterThreads.streamReconciler`)
+tries until it has done it. A transmitter that starts does the same for all its streams
 (`SsfEventDispatcher.reconcileStreams`), for what a node that stopped in between left. Until then
 a SET may wait as the stream was: held though the stream is enabled, or queued though it is
-disabled.
+disabled. An event that is published in a transaction is there for others when the transaction has
+committed, and its stream is looked at again then, by that thread: give the transmitter
+`afterCommit(...)`, an `Executor` that runs a task after the commit of the calling thread's
+transaction and at once where there is none. The Spring Boot starter does. Without it the look
+happens inside the transaction, where a change of the stream that another transaction made may
+not be seen, and a SET may stay held until the status of its stream changes again or the
+transmitter starts.
 
 ## Administering streams
 

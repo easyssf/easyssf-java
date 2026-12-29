@@ -239,7 +239,14 @@ class JdbcSsfTransmitterTests {
                 if (change != null) {
                     change.run();
                 }
-                return super.enqueueIfAbsent(entry);
+                Optional<SsfOutboxEntry> queued = super.enqueueIfAbsent(entry);
+                if (change != null) {
+                    // so that the publisher does not wait for the lock; after the SET is
+                    // queued, as the driver of Oracle Database does not write for a
+                    // thread that is interrupted
+                    Thread.currentThread().interrupt();
+                }
+                return queued;
             }
         };
         try (SsfTransmitter transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
@@ -258,8 +265,6 @@ class JdbcSsfTransmitterTests {
                 transmitter.streamManagementService()
                     .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
                 locked.set(true);
-                // so that the publisher does not wait for the lock
-                Thread.currentThread().interrupt();
             });
             try {
                 assertThat(transmitter.publish(event, USER)).hasSize(1);
@@ -281,7 +286,6 @@ class JdbcSsfTransmitterTests {
                 transmitter.streamManagementService()
                     .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
                 locked.set(true);
-                Thread.currentThread().interrupt();
             });
             try {
                 assertThat(transmitter.publish(event, USER)).hasSize(1);
