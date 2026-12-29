@@ -1226,6 +1226,29 @@ abstract class AbstractJdbcSsfStoresTests {
             .get(0);
     }
 
+    @Test
+    void issuerThatTheColumnCannotKeepIsRefusedWithAMessageThatSaysSo() {
+        String longIssuer = "https://idp.example/" + "t".repeat(240);
+        assertThat(longIssuer.length()).isGreaterThan(255);
+        assertThatIllegalArgumentException().isThrownBy(() -> dedupStore().claim(set(longIssuer, "jti-1")))
+            .withMessageContaining("255")
+            .withMessageContaining(JdbcSsfSchema.processedSetTable(PREFIX));
+        JdbcSsfPollAckStore acks = ackStore();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> acks.record(longIssuer, new SsfPendingAck("jti-1", null, null)))
+            .withMessageContaining("255")
+            .withMessageContaining(JdbcSsfSchema.pollAckTable(PREFIX));
+        assertThatIllegalArgumentException().isThrownBy(() -> acks.pending(longIssuer, 10));
+        assertThatIllegalArgumentException().isThrownBy(() -> acks.size(longIssuer));
+        assertThatIllegalArgumentException().isThrownBy(() -> acks.remove(longIssuer, List.of("jti-1")));
+        // one of 255 characters is kept
+        String longest = "https://idp.example/" + "t".repeat(235);
+        assertThat(longest).hasSize(255);
+        assertThat(dedupStore().claim(set(longest, "jti-1")).isNew()).isTrue();
+        acks.record(longest, new SsfPendingAck("jti-1", null, null));
+        assertThat(acks.size(longest)).isEqualTo(1);
+    }
+
     private static SsfEventToken set(String jti) {
         return set("https://idp.example", jti);
     }

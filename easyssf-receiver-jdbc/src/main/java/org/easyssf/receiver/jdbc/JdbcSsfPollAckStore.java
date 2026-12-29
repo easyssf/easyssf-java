@@ -42,6 +42,8 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
 
     private final SsfReceiverJdbcStatements sql;
 
+    private final String table;
+
     private Duration retention = Duration.ofDays(7);
 
     private int deleteBatchSize = DEFAULT_DELETE_BATCH_SIZE;
@@ -72,6 +74,7 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         String table = statements.pollAckTable();
         this.jdbc = jdbc;
         this.sql = statements;
+        this.table = table;
         if (jdbc.tableExists(table)) {
             // otherwise the first access reports the missing table
             JdbcSsfSchema.requireExactIdentifiers(jdbc, table);
@@ -103,6 +106,7 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
 
     @Override
     public void record(String issuer, SsfPendingAck ack) {
+        JdbcSsfSchema.requireStorableIssuer(issuer, this.table);
         Instant now = this.clock.instant();
         removeExpired(now);
         String description = ack.errorDescription();
@@ -125,12 +129,14 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
 
     @Override
     public List<SsfPendingAck> pending(String issuer, int limit) {
+        JdbcSsfSchema.requireStorableIssuer(issuer, this.table);
         return this.jdbc.query(this.sql.pollAckSelect(), limit,
                 (row) -> new SsfPendingAck(row.getString(1), row.getString(2), row.getString(3)), issuer);
     }
 
     @Override
     public void remove(String issuer, Collection<String> jtis) {
+        JdbcSsfSchema.requireStorableIssuer(issuer, this.table);
         List<String> remaining = List.copyOf(jtis);
         for (int from = 0; from < remaining.size(); from += this.deleteBatchSize) {
             List<String> chunk = remaining.subList(from, Math.min(from + this.deleteBatchSize, remaining.size()));
@@ -145,6 +151,7 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
 
     @Override
     public int size(String issuer) {
+        JdbcSsfSchema.requireStorableIssuer(issuer, this.table);
         return this.jdbc.query(this.sql.pollAckCount(), (row) -> row.getInt(1), issuer).get(0);
     }
 

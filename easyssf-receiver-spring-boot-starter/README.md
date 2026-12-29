@@ -574,6 +574,11 @@ the state is kept in its database instead, without further configuration:
 | `EASYSSF_REVOCATION` | `JdbcSsfTokenRevocationStore` | revoked sessions and subjects, per issuer, removed after `easyssf.receiver.resource-server.revocation-ttl` |
 | `EASYSSF_POLL_ACK` | `JdbcSsfPollAckStore` | acknowledgements and error reports a polling receiver owes its transmitter until a poll request carried them, forgotten after `easyssf.receiver.jdbc.ack-retention` (7 days) |
 
+- **Issuers of up to 255 characters**: that is what the tables keep. The stores for processed
+  SETs and for acknowledgements refuse a longer issuer, and a longer poll endpoint of a poller
+  that is known by it, with a message that says so; the SETs of such a transmitter are not
+  processed with these stores. Ids of sessions and subjects may be longer, they are kept as their
+  SHA-256 then.
 - **Tables**: the schema of the stores has versions. In an embedded database (H2, HSQLDB, Derby)
   the tables are created on startup and brought to the schema of the release, and with
   `easyssf.receiver.jdbc.initialize-schema=always` in any other database as well: the receiver applies

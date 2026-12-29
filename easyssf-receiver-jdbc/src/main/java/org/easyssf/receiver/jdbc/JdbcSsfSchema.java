@@ -473,6 +473,32 @@ public final class JdbcSsfSchema {
     }
 
     /**
+     * The most characters the columns ISSUER, JTI and ID keep.
+     */
+    static final int MAX_IDENTIFIER_LENGTH = 255;
+
+    /**
+     * Refuses an issuer, or what a poller is known by in its place, that the column
+     * ISSUER cannot keep, and says so: the database would refuse the row with an error
+     * that names neither the limit nor the issuer, or keep the start of it only, as MySQL
+     * does outside of its strict mode, which would be the issuer of another row.
+     * @param issuer the issuer of a transmitter, or the name or poll endpoint a poller
+     * keeps its acknowledgements under
+     * @param table the table it is to be kept in
+     * @throws IllegalArgumentException if it has more than
+     * {@value #MAX_IDENTIFIER_LENGTH} characters
+     */
+    static String requireStorableIssuer(String issuer, String table) {
+        if (issuer != null && issuer.length() > MAX_IDENTIFIER_LENGTH) {
+            throw new IllegalArgumentException("The issuer " + issuer.substring(0, 64) + "... has " + issuer.length()
+                    + " characters, and the table " + table + " keeps " + MAX_IDENTIFIER_LENGTH
+                    + ": a transmitter with such an issuer, or a poller that is known by such a poll endpoint, "
+                    + "cannot use the JDBC stores of the receiver");
+        }
+        return issuer;
+    }
+
+    /**
      * What a database that compares exactly tells from the probe
      * {@code easyssf-prob\u00e9} with the given tail: the probe in upper case; in upper
      * case but for the accented letter, as a collation that folds the case of ASCII
