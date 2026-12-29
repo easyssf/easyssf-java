@@ -13,10 +13,21 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
 
     private final Setting setting;
 
+    private final String value;
+
     public SsfReceiverSettingsException(String receiver, Setting setting, String message) {
+        this(receiver, setting, null, message);
+    }
+
+    /**
+     * @param value the value the setting has and that is wrong, {@code null} if it has
+     * none or it is not to be shown; see {@link #value()}
+     */
+    public SsfReceiverSettingsException(String receiver, Setting setting, String value, String message) {
         super(message);
         this.receiver = receiver;
         this.setting = setting;
+        this.value = value;
     }
 
     /**
@@ -32,6 +43,18 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
      */
     public Setting setting() {
         return this.setting;
+    }
+
+    /**
+     * The value that is wrong, where the setting has one: an integration reads a setting
+     * from more than one place, the issuer of a receiver from the receiver or from the
+     * client registration it names, and cannot tell from its own configuration alone
+     * whether a setting is missing or which value was refused.
+     * @return the value, {@code null} for a setting that is missing and where the value
+     * is not said
+     */
+    public String value() {
+        return this.value;
     }
 
     /**

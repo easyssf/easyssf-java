@@ -249,11 +249,18 @@ public final class SsfTransmitterAutoConfiguration {
             case PROFILE -> new InvalidConfigurationPropertyValueException(property + ".profile", receiver.getProfile(),
                     ex.getMessage() + ", see easyssf.transmitter.profiles");
             case ISSUER ->
-                // not named, or named and no URL of an authorization server: the hint is
-                // for the first only
-                new InvalidConfigurationPropertyValueException(property + ".issuer-uri", receiver.getIssuerUri(),
-                        ex.getMessage() + ((receiver.getIssuerUri() == null || receiver.getIssuerUri().isBlank())
-                                ? ": set it, or the issuer-uri of the provider of its client registration" : ""));
+                // not named, or named and no URL of an authorization server, which the
+                // exception has the value of: it may be the one of the client
+                // registration of the receiver and not of this property
+                (ex.value() == null)
+                        ? new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
+                                receiver.getIssuerUri(),
+                                ex.getMessage()
+                                        + ": set it, or the issuer-uri of the provider of its client registration")
+                        : new InvalidConfigurationPropertyValueException(property + ".issuer-uri", ex.value(),
+                                ex.getMessage() + (ex.value().equals(receiver.getIssuerUri()) ? ""
+                                        : ". It is the issuer-uri of the provider of the client registration "
+                                                + receiver.getClientRegistration()));
             case METADATA_URI -> new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
                     receiver.getIssuerUri(), ex.getMessage() + " (easyssf.transmitter.oauth2.insecure-urls)");
             case JWK_SET_URI -> new InvalidConfigurationPropertyValueException(property + ".jwk-set-uri",

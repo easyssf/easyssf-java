@@ -454,6 +454,27 @@ class SsfTransmitterAutoConfigurationTests {
             });
     }
 
+    /**
+     * The same where the issuer is the one of the client registration of the receiver:
+     * the receiver has no issuer-uri of its own then, and is not told to set one.
+     */
+    @Test
+    void refusesAnIssuerOfAClientRegistrationThatIsNoUrlOfAnAuthorizationServer() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.client-registration=initech")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("https:/login.initech.example/realm")
+                    .hasMessageContaining("needs a host")
+                    .hasMessageContaining("client registration initech")
+                    .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("insecure-urls")
+                        .doesNotContain("set it, or"));
+            });
+    }
+
     @Test
     void introspectionEndpointIsCalledAsAClientRegistrationOfTheApplication() {
         List<SsfHttpRequest> requests = new ArrayList<>();
@@ -1026,6 +1047,14 @@ class SsfTransmitterAutoConfigurationTests {
                         .tokenUri("https://login.globex.example/token")
                         .issuerUri("https://login.globex.example")
                         .jwkSetUri("https://login.globex.example/keys")
+                        .build(),
+                    // a provider whose issuer is no URL of an authorization server
+                    ClientRegistration.withRegistrationId("initech")
+                        .clientId("initech-ssf")
+                        .clientSecret("secret")
+                        .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                        .tokenUri("https://login.initech.example/token")
+                        .issuerUri("https:/login.initech.example/realm")
                         .build(),
                     // what the transmitter is at that authorization server
                     transmitterAt("globex-introspection", ClientAuthenticationMethod.CLIENT_SECRET_POST,

@@ -150,7 +150,7 @@ public final class SsfOAuth2Receivers {
                 SsfAuthorizationServerMetadata.checkIssuer(client.issuer());
             }
             catch (IllegalArgumentException ex) {
-                throw new SsfReceiverSettingsException(name, Setting.ISSUER, ex.getMessage());
+                throw new SsfReceiverSettingsException(name, Setting.ISSUER, client.issuer(), ex.getMessage());
             }
             if (!SsfAuthorizationServerMetadata.mayBeRead(client.issuer(), settings)) {
                 throw new SsfReceiverSettingsException(name, Setting.METADATA_URI,

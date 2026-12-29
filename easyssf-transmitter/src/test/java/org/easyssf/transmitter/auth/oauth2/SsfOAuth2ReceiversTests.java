@@ -251,7 +251,11 @@ class SsfOAuth2ReceiversTests {
         // for development puts it right
         assertThatExceptionOfType(SsfReceiverSettingsException.class)
             .isThrownBy(() -> authenticators(client("acme", "https:/login.acme.example/realm").build()))
-            .satisfies((ex) -> assertThat(ex.setting()).isEqualTo(Setting.ISSUER))
+            .satisfies((ex) -> {
+                assertThat(ex.setting()).isEqualTo(Setting.ISSUER);
+                // the value that was refused: an integration may have it from elsewhere
+                assertThat(ex.value()).isEqualTo("https:/login.acme.example/realm");
+            })
             .withMessageContaining("needs a host");
     }
 
