@@ -240,6 +240,41 @@ class SsfStreamRequestTests {
     }
 
     @Test
+    void streamDoesNotSatisfyARequestWithOtherAdditionalProperties() {
+        Map<String, Object> delivery = new LinkedHashMap<>(PUSH);
+        delivery.put("https://vendor.example/batch", 10);
+        SsfStreamConfiguration stream = SsfStreamConfiguration
+            .from(Map.of("delivery", delivery, "events_requested", List.of(), "https://vendor.example/priority", "high",
+                    "https://vendor.example/options", Map.of("retries", 3L, "regions", List.of("eu", "us"))));
+        SsfStreamRequest request = SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of(), null);
+
+        assertThat(stream.satisfies(request.withProperty("https://vendor.example/priority", "low"))).isFalse();
+        // one the transmitter does not return may be another than the one it has
+        assertThat(stream.satisfies(request.withProperty("https://vendor.example/unknown", "x"))).isFalse();
+        assertThat(stream.satisfies(request.withProperty("https://vendor.example/options",
+                Map.of("retries", 4, "regions", List.of("eu", "us")))))
+            .isFalse();
+        assertThat(stream.satisfies(request.withProperty("https://vendor.example/options",
+                Map.of("retries", 3, "regions", List.of("us", "eu")))))
+            .isFalse();
+        SsfStreamDelivery push = SsfStreamDelivery.push(PUSH_ENDPOINT);
+        assertThat(stream.satisfies(
+                SsfStreamRequest.builder().delivery(push.withProperty("https://vendor.example/batch", 20)).build()))
+            .isFalse();
+        assertThat(stream.satisfies(
+                SsfStreamRequest.builder().delivery(push.withProperty("https://vendor.example/unknown", true)).build()))
+            .isFalse();
+
+        // as they are, whatever type a number was read as
+        assertThat(stream.satisfies(request.withProperty("https://vendor.example/priority", "high")
+            .withProperty("https://vendor.example/options", Map.of("retries", 3, "regions", List.of("eu", "us")))))
+            .isTrue();
+        assertThat(stream.satisfies(
+                SsfStreamRequest.builder().delivery(push.withProperty("https://vendor.example/batch", 10.0)).build()))
+            .isTrue();
+    }
+
+    @Test
     void streamSatisfiesARequestForWhatItIs() {
         Map<String, Object> delivery = new LinkedHashMap<>(PUSH);
         delivery.put("authorization_header", "Bearer secret");

@@ -1,9 +1,11 @@
 package org.easyssf.core.stream;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -168,8 +170,11 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
      * {@code Authorization} header the receiver expects. A transmitter that does not
      * return the header, as it is a secret, leaves that open, and the stream does not
      * satisfy a request that names one: a header that was changed since the stream was
-     * created would otherwise never reach the transmitter. The description is not
-     * compared.
+     * created would otherwise never reach the transmitter. The same holds for the
+     * {@link SsfStreamRequest#additionalProperties() additional properties} of the
+     * request and of its delivery: each has to be there with the value that is asked for,
+     * and a transmitter that does not return one leaves the stream unsatisfied. The
+     * description is not compared.
      * @param request what the receiver wants; what it does not name is not compared
      */
     public boolean satisfies(SsfStreamRequest request) {
@@ -184,6 +189,12 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
             if (header != null && !header.equals(delivery.authorizationHeader())) {
                 return false;
             }
+            if (!holds(SsfTypeUtil.asMap(this.claims.get("delivery")), requested.additionalProperties())) {
+                return false;
+            }
+        }
+        if (!holds(this.claims, request.additionalProperties())) {
+            return false;
         }
         return request.eventsRequested()
             .map((events) -> eventTypes(events).equals(eventTypes(eventsRequested())))
@@ -214,6 +225,55 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
             return "events_delivered";
         }
         return null;
+    }
+
+    private static boolean holds(Map<String, Object> members, Map<String, Object> expected) {
+        for (Map.Entry<String, Object> member : expected.entrySet()) {
+            if (!sameJson(member.getValue(), members.get(member.getKey()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether two values are the same in JSON: a number that was sent as 10 may have been
+     * read as an {@code Integer}, a {@code Long} or a {@code Double}.
+     */
+    private static boolean sameJson(Object expected, Object actual) {
+        if (expected instanceof Number first && actual instanceof Number second) {
+            try {
+                return new BigDecimal(first.toString()).compareTo(new BigDecimal(second.toString())) == 0;
+            }
+            catch (NumberFormatException ex) {
+                // not a finite number
+                return first.equals(second);
+            }
+        }
+        if (expected instanceof Map<?, ?> first && actual instanceof Map<?, ?> second) {
+            if (first.size() != second.size()) {
+                return false;
+            }
+            for (Map.Entry<?, ?> member : first.entrySet()) {
+                if (!second.containsKey(member.getKey()) || !sameJson(member.getValue(), second.get(member.getKey()))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (expected instanceof Collection<?> first && actual instanceof Collection<?> second) {
+            if (first.size() != second.size()) {
+                return false;
+            }
+            Iterator<?> others = second.iterator();
+            for (Object element : first) {
+                if (!sameJson(element, others.next())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return Objects.equals(expected, actual);
     }
 
     private Duration seconds(String name) {

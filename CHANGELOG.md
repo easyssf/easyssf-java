@@ -83,6 +83,8 @@ The notable changes of every release. The section of a version is the text of it
   or `request.withProperty(name, value)`, and an option of the delivery with
   `SsfStreamDelivery.withProperty(name, value)`. They are sent as they are with a create, an update
   and a replace; `additionalProperties()` returns them. What a peer sent is read without them.
+  `SsfStreamConfiguration.satisfies` compares them, so the registrar updates a stream whose
+  transmitter has another value, or returns none, for one that is asked for.
 
   The Quarkus extension is affected in its `SsfTransmitterFactory`.
 - **The receiver plans of the conformance harness are in `easyssf-test-conformance-receiver`.**

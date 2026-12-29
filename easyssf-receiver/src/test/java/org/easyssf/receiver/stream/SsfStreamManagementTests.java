@@ -826,6 +826,20 @@ class SsfStreamManagementTests {
     }
 
     @Test
+    void registrarSendsAChangedAdditionalPropertyToTheExistingStream() {
+        SsfStreamRequest desired = SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked"), null);
+        String streamId = registrar(desired.withProperty("https://vendor.example/priority", "low")).register()
+            .streamId();
+
+        SsfStreamConfiguration stream = registrar(desired.withProperty("https://vendor.example/priority", "high"))
+            .register();
+
+        assertThat(stream.streamId()).isEqualTo(streamId);
+        assertThat(transmitter.streams()).hasSize(1);
+        assertThat(transmitter.streams().getFirst()).containsEntry("https://vendor.example/priority", "high");
+    }
+
+    @Test
     void registrarChangesDeliveryOfTheOnlyStreamTheTransmitterAllows() {
         String streamId = registrar(SsfStreamRequest.push(PUSH_ENDPOINT, null, List.of("CaepSessionRevoked"), null))
             .register()
