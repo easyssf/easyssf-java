@@ -351,15 +351,23 @@ public final class SsfReceiverAutoConfiguration {
             }
             SsfTransmitter transmitter = builder.build();
             // said now and not with the first SET or poll: the stores in a database
-            // keep an issuer of 255 characters, and the poller is known by the issuer
+            // keep an issuer of 255 characters, and the poller is known by the issuer.
+            // Only of a store that is used: one for acknowledgements is there without a
+            // poller as well, and one for processed SETs with de-duplication switched off
             try {
-                dedupStore.ifAvailable((store) -> store.requireStorableIssuer(transmitter.getIssuer()));
-                ackStore.ifAvailable((store) -> store.requireStorableIssuer(transmitter.getIssuer()));
+                if (properties.getDedup().isEnabled()) {
+                    dedupStore.ifAvailable((store) -> store.requireStorableIssuer(transmitter.getIssuer()));
+                }
+                if (transmitter.getPoller() != null) {
+                    ackStore.ifAvailable((store) -> store.requireStorableIssuer(transmitter.getIssuer()));
+                }
             }
             catch (IllegalArgumentException ex) {
-                throw new InvalidConfigurationPropertyValueException(
-                        SsfTransmitterFactory.prefix(name) + "transmitter-issuer", transmitter.getIssuer(),
-                        ex.getMessage());
+                // the default transmitter may be configured under transmitters.default
+                String property = (transmitterProperties == properties) ? SsfTransmitterFactory.prefix(name)
+                        : "easyssf.receiver.transmitters." + name + ".";
+                throw new InvalidConfigurationPropertyValueException(property + "transmitter-issuer",
+                        transmitter.getIssuer(), ex.getMessage());
             }
             transmitters.add(transmitter);
         });

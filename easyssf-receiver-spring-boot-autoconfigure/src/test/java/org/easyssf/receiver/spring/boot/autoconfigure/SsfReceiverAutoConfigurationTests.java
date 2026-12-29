@@ -796,6 +796,43 @@ class SsfReceiverAutoConfigurationTests {
             .run((context) -> assertThat(context).hasNotFailed());
     }
 
+    /**
+     * A store that is not used refuses nothing: the one for acknowledgements is there
+     * without a poller as well, and the one for processed SETs with de-duplication
+     * switched off.
+     */
+    @Test
+    void issuerTheTablesCannotKeepIsNotRefusedForAStoreThatIsNotUsed() {
+        String issuer = "https://idp.example/" + "t".repeat(240);
+        this.webContextRunner.withConfiguration(JDBC)
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=" + issuer, "easyssf.receiver.dedup.enabled=false")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBean(SsfTransmitters.class).all().get(0).getPoller()).isNull();
+            });
+    }
+
+    @Test
+    void issuerTheTablesCannotKeepIsRefusedUnderThePropertyThatNamesIt() {
+        String issuer = "https://idp.example/" + "t".repeat(240);
+        // without the transmitter of easyssf.receiver.*, which the other tests have
+        WebApplicationContextRunner named = new WebApplicationContextRunner().withConfiguration(SSF_RECEIVER)
+            .withConfiguration(
+                    AutoConfigurations.of(DispatcherServletAutoConfiguration.class, WebMvcAutoConfiguration.class,
+                            SecurityAutoConfiguration.class, ServletWebSecurityAutoConfiguration.class))
+            .withConfiguration(JDBC);
+        for (String name : List.of("default", "acme")) {
+            String property = "easyssf.receiver.transmitters." + name + ".transmitter-issuer";
+            named
+                .withPropertyValues(property + "=" + issuer,
+                        "easyssf.receiver.transmitters." + name + ".expected-audience=https://receiver.example")
+                .run((context) -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause().hasMessageContaining(property);
+                });
+        }
+    }
+
     @Test
     void jdbcStoresArePurgedPeriodicallyUnlessSwitchedOff() {
         this.webContextRunner.withConfiguration(JDBC).run((context) -> {
