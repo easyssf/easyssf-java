@@ -1,5 +1,6 @@
 # Link checker configuration for the Markdown files, run by the docs job of ci.yml:
 #   lychee --config .lychee.toml '**/*.md'
+# and locally by etc/check-links.sh.
 
 no_progress = true
 # GitHub anchors such as README.md#build are checked as well

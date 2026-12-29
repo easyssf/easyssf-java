@@ -91,7 +91,9 @@ GitHub Actions, see [`.github/workflows`](.github/workflows):
   1. `changes` classifies the files the change touches; `sign-off` checks the DCO trailers of a pull
      request; `docs` checks the links ([lychee](https://github.com/lycheeverse/lychee),
      [`.lychee.toml`](.lychee.toml)) and the spelling ([typos](https://github.com/crate-ci/typos),
-     [`_typos.toml`](_typos.toml)) of the Markdown files when any changed.
+     [`_typos.toml`](_typos.toml)) of the Markdown files when any changed. Both run locally with
+     [`etc/check-links.sh`](etc/check-links.sh) and [`etc/check-spelling.sh`](etc/check-spelling.sh),
+     for all Markdown files or the ones named.
   2. `build`, only when something but documentation changed: the formatting check, then the
      framework-free modules with their tests on Java 21. Its jars go to the jobs behind as an
      artifact, so they do not build them again.

@@ -615,7 +615,7 @@ before it is unregistered and closed.
 
 No path and no security rule is added per tenant: a request is one for a transmitter when its URL
 is below the issuer of one that is known at that moment.
-[`example-multi-tenant-transmitter`](../easyssf-transmitter-spring-boot-examples#several-tenants)
+[`example-multi-tenant-transmitter`](../easyssf-transmitter-spring-boot-examples/README.md#several-tenants)
 shows tenants that are added and removed while the application runs.
 
 ## In an application that is a receiver as well

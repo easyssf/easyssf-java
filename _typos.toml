@@ -1,6 +1,7 @@
 # Spell checker configuration (https://github.com/crate-ci/typos), run by the docs job of ci.yml on
 # the Markdown files. typos only flags known misspellings, so this file mostly lists the
 # identifiers of the protocol it would otherwise read as words.
+# Locally: etc/check-spelling.sh.
 
 [files]
 extend-exclude = ["target/", "scratch/", "*.json"]
