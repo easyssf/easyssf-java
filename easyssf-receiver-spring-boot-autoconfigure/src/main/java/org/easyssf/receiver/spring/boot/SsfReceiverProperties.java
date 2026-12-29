@@ -70,6 +70,18 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
 
     private final OidcClient oidcClient = new OidcClient();
 
+    /**
+     * What an event does, by event type (alias, or URI in brackets). To the local
+     * sessions of an application that logs users in ('oidc-client'): 'terminate-session'
+     * ends the session the event names, or all sessions of the user if it names none;
+     * 'logout-user' ends all sessions of the user; 'require-authentication' makes the
+     * user log in again and keeps the session; 'log' logs the event and its subject and
+     * changes nothing. In any application: 'ignore' does nothing, which also takes a
+     * default away, and any other name is that of a SsfEventAction bean of the
+     * application. Entries add to the defaults.
+     */
+    private Map<String, String> eventActions = new LinkedHashMap<>(defaultEventActions());
+
     public boolean isEnabled() {
         return this.enabled;
     }
@@ -147,6 +159,59 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
 
     public OidcClient getOidcClient() {
         return this.oidcClient;
+    }
+
+    public Map<String, String> getEventActions() {
+        return this.eventActions;
+    }
+
+    public void setEventActions(Map<String, String> eventActions) {
+        this.eventActions = eventActions;
+    }
+
+    /**
+     * What every event type does, by its URI: the entries of 'event-actions' with the
+     * names of their actions in lower case, and in place of the events of
+     * 'terminate-session' and 'logout-user' those of the lists of 'oidc-client' that were
+     * there before, where one of them is set.
+     * @return the name of the action of each event type URI; no entry for 'ignore'
+     */
+    public Map<String, String> resolvedEventActions() {
+        // by URI: an alias and its URI are one event type, and the entry that was
+        // bound last says what it does
+        Map<String, String> resolved = new LinkedHashMap<>();
+        this.eventActions.forEach((eventType, action) -> {
+            if (action != null && !action.isBlank()) {
+                resolved.put(SsfEventTypes.resolve(eventType),
+                        action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
+            }
+        });
+        List<String> userEventTypes = this.oidcClient.userEventTypes;
+        if (userEventTypes != null) {
+            resolved.values().removeIf(OidcClient.SessionAction.LOGOUT_USER.actionName()::equals);
+            userEventTypes.forEach((eventType) -> resolved.put(SsfEventTypes.resolve(eventType),
+                    OidcClient.SessionAction.LOGOUT_USER.actionName()));
+        }
+        List<String> sessionEventTypes = this.oidcClient.sessionEventTypes;
+        if (sessionEventTypes != null) {
+            resolved.values().removeIf(OidcClient.SessionAction.TERMINATE_SESSION.actionName()::equals);
+            // an event type of both lists did both until 0.9.0, which ended all
+            // sessions of the user: the list of sessions does not take that away
+            // from an event that logs the user out, by a list or by its default
+            sessionEventTypes.forEach((eventType) -> resolved.merge(SsfEventTypes.resolve(eventType),
+                    OidcClient.SessionAction.TERMINATE_SESSION.actionName(),
+                    (mapped, session) -> OidcClient.SessionAction.LOGOUT_USER.actionName().equals(mapped) ? mapped
+                            : session));
+        }
+        resolved.values().removeIf(OidcClient.SessionAction.IGNORE.actionName()::equals);
+        return resolved;
+    }
+
+    private static Map<String, String> defaultEventActions() {
+        Map<String, String> actions = new LinkedHashMap<>();
+        actions.put("CaepSessionRevoked", OidcClient.SessionAction.TERMINATE_SESSION.actionName());
+        actions.put("CaepCredentialChange", OidcClient.SessionAction.LOGOUT_USER.actionName());
+        return actions;
     }
 
     /**
@@ -609,17 +674,6 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
         private boolean enabled = true;
 
         /**
-         * What an event does to the local sessions, by event type (alias, or URI in
-         * brackets): 'terminate-session' ends the session the event names, or all
-         * sessions of the user if it names none; 'logout-user' ends all sessions of the
-         * user; 'require-authentication' makes the user log in again and keeps the
-         * session; 'log' logs the event and its subject and changes nothing; 'ignore'
-         * does nothing, which also takes a default away; any other name is that of a
-         * SsfEventAction bean of the application. Entries add to the defaults.
-         */
-        private Map<String, String> eventActions = new LinkedHashMap<>(defaultEventActions());
-
-        /**
          * Event types (alias or URI) that terminate the sessions identified by the
          * event's subject (session id and / or user). If set, the events that
          * 'event-actions' gives 'terminate-session' are not looked at. An event type that
@@ -652,58 +706,8 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
             this.enabled = enabled;
         }
 
-        public Map<String, String> getEventActions() {
-            return this.eventActions;
-        }
-
-        public void setEventActions(Map<String, String> eventActions) {
-            this.eventActions = eventActions;
-        }
-
-        /**
-         * What every event type does, by its URI: the entries of 'event-actions' with the
-         * names of their actions in lower case, and in place of the events of
-         * 'terminate-session' and 'logout-user' those of the lists that were there
-         * before, where one of them is set.
-         * @return the name of the action of each event type URI; no entry for 'ignore'
-         */
-        public Map<String, String> resolvedEventActions() {
-            // by URI: an alias and its URI are one event type, and the entry that was
-            // bound last says what it does
-            Map<String, String> resolved = new LinkedHashMap<>();
-            this.eventActions.forEach((eventType, action) -> {
-                if (action != null && !action.isBlank()) {
-                    resolved.put(SsfEventTypes.resolve(eventType),
-                            action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
-                }
-            });
-            if (this.userEventTypes != null) {
-                resolved.values().removeIf(SessionAction.LOGOUT_USER.actionName()::equals);
-                this.userEventTypes.forEach((eventType) -> resolved.put(SsfEventTypes.resolve(eventType),
-                        SessionAction.LOGOUT_USER.actionName()));
-            }
-            if (this.sessionEventTypes != null) {
-                resolved.values().removeIf(SessionAction.TERMINATE_SESSION.actionName()::equals);
-                // an event type of both lists did both until 0.9.0, which ended all
-                // sessions of the user: the list of sessions does not take that away
-                // from an event that logs the user out, by a list or by its default
-                this.sessionEventTypes.forEach((eventType) -> resolved.merge(SsfEventTypes.resolve(eventType),
-                        SessionAction.TERMINATE_SESSION.actionName(),
-                        (mapped, session) -> SessionAction.LOGOUT_USER.actionName().equals(mapped) ? mapped : session));
-            }
-            resolved.values().removeIf(SessionAction.IGNORE.actionName()::equals);
-            return resolved;
-        }
-
-        private static Map<String, String> defaultEventActions() {
-            Map<String, String> actions = new LinkedHashMap<>();
-            actions.put("CaepSessionRevoked", SessionAction.TERMINATE_SESSION.actionName());
-            actions.put("CaepCredentialChange", SessionAction.LOGOUT_USER.actionName());
-            return actions;
-        }
-
-        @Deprecated(since = "0.10.0")
-        @DeprecatedConfigurationProperty(replacement = "easyssf.receiver.oidc-client.event-actions", since = "0.10.0")
+        @Deprecated(since = "0.10.0", forRemoval = true)
+        @DeprecatedConfigurationProperty(replacement = "easyssf.receiver.event-actions", since = "0.10.0")
         public List<String> getSessionEventTypes() {
             return this.sessionEventTypes;
         }
@@ -713,7 +717,7 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
         }
 
         @Deprecated(since = "0.10.0", forRemoval = true)
-        @DeprecatedConfigurationProperty(replacement = "easyssf.receiver.oidc-client.event-actions", since = "0.10.0")
+        @DeprecatedConfigurationProperty(replacement = "easyssf.receiver.event-actions", since = "0.10.0")
         public List<String> getUserEventTypes() {
             return this.userEventTypes;
         }

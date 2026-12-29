@@ -333,12 +333,11 @@ class SsfReceiverAutoConfigurationTests {
 
     @Test
     void eventMappedToAnActionNobodyHasIsRefused() {
-        this.webContextRunner
-            .withPropertyValues("easyssf.receiver.oidc-client.event-actions.CaepCredentialChange=lock-account")
+        this.webContextRunner.withPropertyValues("easyssf.receiver.event-actions.CaepCredentialChange=lock-account")
             .run((context) -> {
                 assertThat(context).hasFailed();
                 assertThat(context.getStartupFailure()).rootCause()
-                    .hasMessageContaining("easyssf.receiver.oidc-client.event-actions.CaepCredentialChange")
+                    .hasMessageContaining("easyssf.receiver.event-actions.CaepCredentialChange")
                     .hasMessageContaining("lock-account")
                     .hasMessageContaining("logout-user");
             });
@@ -347,8 +346,8 @@ class SsfReceiverAutoConfigurationTests {
     @Test
     void applicationAddsActionsOfItsOwnAndReplacesThoseOfTheStarter() {
         this.webContextRunner.withUserConfiguration(EventActionsConfiguration.class)
-            .withPropertyValues("easyssf.receiver.oidc-client.event-actions.CaepCredentialChange=lock-account",
-                    "easyssf.receiver.oidc-client.event-actions.CaepSessionRevoked=logout-user")
+            .withPropertyValues("easyssf.receiver.event-actions.CaepCredentialChange=lock-account",
+                    "easyssf.receiver.event-actions.CaepSessionRevoked=logout-user")
             .run((context) -> {
                 assertThat(context).hasNotFailed();
                 List<String> applied = context.getBean("appliedActions", List.class);
@@ -364,6 +363,31 @@ class SsfReceiverAutoConfigurationTests {
                 // the starter leaves an event alone whose action the application replaced
                 context.getBean(SsfSessionTerminationEventHandler.class).handle(set);
                 assertThat(context.getBean("terminatedSubjects", List.class)).isEmpty();
+            });
+    }
+
+    /**
+     * An action of the application is applied in an application that logs no users in as
+     * well: what an event does is said for the receiver, not for its OIDC client.
+     */
+    @Test
+    void actionOfTheApplicationIsAppliedWithoutTheOidcClient() {
+        this.webContextRunner.withUserConfiguration(EventActionsConfiguration.class)
+            .withPropertyValues("easyssf.receiver.oidc-client.enabled=false",
+                    "easyssf.receiver.event-actions.CaepCredentialChange=lock-account")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).doesNotHaveBean(SsfSessionTerminationEventHandler.class);
+                SsfEventContext set = new SsfEventContext(new SsfEventToken("jti-1", "https://idp.example/realms/test",
+                        Instant.now(), List.of(),
+                        Map.of(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, Map.of(), SsfEventTypes.CAEP_SESSION_REVOKED,
+                                Map.of()),
+                        SsfSubjectIdentifiers.issSub("https://idp.example/realms/test", "alice"), null, Map.of()));
+                context.getBean(SsfEventActionHandler.class).handle(set);
+                // the action of the starter for the other event is one for sessions,
+                // of which there are none here
+                assertThat(context.getBean("appliedActions", List.class))
+                    .containsExactly("lock-account CaepCredentialChange");
             });
     }
 

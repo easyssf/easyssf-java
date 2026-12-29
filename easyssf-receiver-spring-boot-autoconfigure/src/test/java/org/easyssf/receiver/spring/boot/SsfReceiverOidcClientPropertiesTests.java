@@ -12,7 +12,7 @@ import org.springframework.boot.context.properties.source.MapConfigurationProper
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Which events end local sessions, as the properties of an OIDC client say it.
+ * What an event does, as 'event-actions' and the lists of an OIDC client say it.
  */
 class SsfReceiverOidcClientPropertiesTests {
 
@@ -20,14 +20,17 @@ class SsfReceiverOidcClientPropertiesTests {
 
     private static final String CREDENTIAL_CHANGE = SsfEventTypes.resolve("CaepCredentialChange");
 
-    private static SsfReceiverProperties.OidcClient bind(String... pairs) {
+    private static SsfReceiverProperties bind(String... pairs) {
         Map<String, String> properties = new LinkedHashMap<>();
         for (int i = 0; i < pairs.length; i += 2) {
-            properties.put("easyssf.receiver.oidc-client." + pairs[i], pairs[i + 1]);
+            // what an event does is said for the receiver; the lists that were there
+            // before are those of the OIDC client
+            String prefix = pairs[i].startsWith("event-actions") ? "easyssf.receiver."
+                    : "easyssf.receiver.oidc-client.";
+            properties.put(prefix + pairs[i], pairs[i + 1]);
         }
-        return new Binder(new MapConfigurationPropertySource(properties))
-            .bindOrCreate("easyssf.receiver", SsfReceiverProperties.class)
-            .getOidcClient();
+        return new Binder(new MapConfigurationPropertySource(properties)).bindOrCreate("easyssf.receiver",
+                SsfReceiverProperties.class);
     }
 
     @Test
@@ -39,7 +42,7 @@ class SsfReceiverOidcClientPropertiesTests {
 
     @Test
     void eventsAreMappedToActionsNextToTheDefaults() {
-        SsfReceiverProperties.OidcClient oidcClient = bind("event-actions.ScimProvDeactivate", "logout-user",
+        SsfReceiverProperties oidcClient = bind("event-actions.ScimProvDeactivate", "logout-user",
                 "event-actions.[https://events.example/account-locked]", "lock-account",
                 "event-actions.CaepTokenClaimsChange", "LOG");
         assertThat(oidcClient.resolvedEventActions()).containsOnly(Map.entry(SESSION_REVOKED, "terminate-session"),
@@ -52,7 +55,7 @@ class SsfReceiverOidcClientPropertiesTests {
 
     @Test
     void defaultIsTakenAwayOrGivenAnotherAction() {
-        SsfReceiverProperties.OidcClient oidcClient = bind("event-actions.CaepCredentialChange", "ignore",
+        SsfReceiverProperties oidcClient = bind("event-actions.CaepCredentialChange", "ignore",
                 "event-actions.CaepSessionRevoked", "logout-user");
         assertThat(oidcClient.resolvedEventActions()).containsExactly(Map.entry(SESSION_REVOKED, "logout-user"));
         // by its URI as well as by its alias
@@ -87,7 +90,7 @@ class SsfReceiverOidcClientPropertiesTests {
 
     @Test
     void listsThatWereThereBeforeStillSayWhichEventsHaveTheirAction() {
-        SsfReceiverProperties.OidcClient oidcClient = bind("user-event-types", "CaepCredentialChange,ScimProvDelete");
+        SsfReceiverProperties oidcClient = bind("user-event-types", "CaepCredentialChange,ScimProvDelete");
         // the other action goes by the mapping
         assertThat(oidcClient.resolvedEventActions()).containsOnly(Map.entry(SESSION_REVOKED, "terminate-session"),
                 Map.entry(CREDENTIAL_CHANGE, "logout-user"),

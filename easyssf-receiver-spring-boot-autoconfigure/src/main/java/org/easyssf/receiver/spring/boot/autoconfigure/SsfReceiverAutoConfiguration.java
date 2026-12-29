@@ -1,9 +1,11 @@
 package org.easyssf.receiver.spring.boot.autoconfigure;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -11,6 +13,8 @@ import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.receiver.event.SsfEventAction;
+import org.easyssf.receiver.event.SsfEventActionHandler;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.poll.SsfPollAckStore;
@@ -130,6 +134,40 @@ public final class SsfReceiverAutoConfiguration {
     @ConditionalOnProperty(DEFAULT_ISSUER_PROPERTY)
     SsfReceiverStream ssfReceiverStream() {
         return new SsfReceiverStream();
+    }
+
+    /**
+     * Applies the actions of the application to the events that 'event-actions' maps to
+     * them, in any application: one that logs users in or not. An action of the
+     * application with the name of one of the starter takes its place. The actions of the
+     * starter, which are for the sessions of an application that logs users in, are
+     * applied by the OIDC client integration.
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    SsfEventActionHandler ssfEventActionHandler(SsfReceiverProperties properties,
+            ObjectProvider<SsfEventAction> actions) {
+        Map<String, SsfEventAction> byName = new LinkedHashMap<>();
+        actions.orderedStream().forEach((action) -> byName.putIfAbsent(action.name(), action));
+        Set<String> known = new TreeSet<>(byName.keySet());
+        for (SessionAction action : SessionAction.values()) {
+            known.add(action.actionName());
+        }
+        Map<String, SsfEventAction> mapped = new LinkedHashMap<>();
+        properties.resolvedEventActions().forEach((eventType, name) -> {
+            SsfEventAction action = byName.get(name);
+            if (action != null) {
+                mapped.put(eventType, action);
+            }
+            else if (!known.contains(name)) {
+                String alias = SsfEventTypes.aliasOf(eventType);
+                throw new InvalidConfigurationPropertyValueException(
+                        "easyssf.receiver.event-actions." + ((alias != null) ? alias : "[" + eventType + "]"), name,
+                        "There is no such action. Known are " + known
+                                + "; an application adds one as a SsfEventAction bean with that name");
+            }
+        });
+        return new SsfEventActionHandler(mapped);
     }
 
     @Bean

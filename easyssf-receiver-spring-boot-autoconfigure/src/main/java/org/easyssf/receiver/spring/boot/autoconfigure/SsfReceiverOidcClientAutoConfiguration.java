@@ -1,18 +1,14 @@
 package org.easyssf.receiver.spring.boot.autoconfigure;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.stream.Collectors;
 import jakarta.servlet.http.HttpSessionListener;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.receiver.event.SsfEventAction;
-import org.easyssf.receiver.event.SsfEventActionHandler;
 import org.easyssf.receiver.session.SsfSessionTerminationEventHandler;
 import org.easyssf.receiver.session.SsfSessionTerminator;
 import org.easyssf.receiver.set.SsfSetProcessor;
@@ -35,7 +31,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
-import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -101,7 +96,7 @@ public final class SsfReceiverOidcClientAutoConfiguration {
     SsfSessionTerminationEventHandler ssfSessionTerminationEventHandler(SsfSessionTerminator sessionTerminator,
             SsfReceiverProperties properties, ObjectProvider<SsfEventAction> actions) {
         Set<String> custom = actions.orderedStream().map(SsfEventAction::name).collect(Collectors.toSet());
-        Map<String, String> eventActions = properties.getOidcClient().resolvedEventActions();
+        Map<String, String> eventActions = properties.resolvedEventActions();
         return SsfSessionTerminationEventHandler.builder(sessionTerminator)
             .sessionEventTypes(eventTypesOf(eventActions, SessionAction.TERMINATE_SESSION, custom))
             .userEventTypes(eventTypesOf(eventActions, SessionAction.LOGOUT_USER, custom))
@@ -118,39 +113,6 @@ public final class SsfReceiverOidcClientAutoConfiguration {
     @ConditionalOnMissingBean
     SsfRequiredAuthenticationListener ssfRequiredAuthenticationListener() {
         return new SsfRequiredAuthenticationListener();
-    }
-
-    /**
-     * Applies the actions of the application to the events that 'event-actions' maps to
-     * them. An action of the application with the name of one of the starter takes its
-     * place.
-     */
-    @Bean
-    @ConditionalOnMissingBean
-    SsfEventActionHandler ssfEventActionHandler(SsfReceiverProperties properties,
-            ObjectProvider<SsfEventAction> actions) {
-        Map<String, SsfEventAction> byName = new LinkedHashMap<>();
-        actions.orderedStream().forEach((action) -> byName.putIfAbsent(action.name(), action));
-        Set<String> known = new TreeSet<>(byName.keySet());
-        for (SessionAction action : SessionAction.values()) {
-            known.add(action.actionName());
-        }
-        Map<String, SsfEventAction> mapped = new LinkedHashMap<>();
-        properties.getOidcClient().resolvedEventActions().forEach((eventType, name) -> {
-            SsfEventAction action = byName.get(name);
-            if (action != null) {
-                mapped.put(eventType, action);
-            }
-            else if (!known.contains(name)) {
-                String alias = SsfEventTypes.aliasOf(eventType);
-                throw new InvalidConfigurationPropertyValueException(
-                        "easyssf.receiver.oidc-client.event-actions."
-                                + ((alias != null) ? alias : "[" + eventType + "]"),
-                        name, "There is no such action. Known are " + known
-                                + "; an application adds one as a SsfEventAction bean with that name");
-            }
-        });
-        return new SsfEventActionHandler(mapped);
     }
 
     private static List<String> eventTypesOf(Map<String, String> eventActions, SessionAction action,

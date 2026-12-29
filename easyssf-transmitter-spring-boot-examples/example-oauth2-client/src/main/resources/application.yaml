@@ -50,12 +50,11 @@ easyssf:
     oauth2:
       client-registration: example
       scopes: ssf.manage
-    oidc-client:
-      event-actions:
-        # ends the session named by the event, or all sessions of the user if it names none
-        CaepSessionRevoked: terminate-session
-        # ends all sessions of the user
-        CaepCredentialChange: logout-user
+    event-actions:
+      # ends the session named by the event, or all sessions of the user if it names none
+      CaepSessionRevoked: terminate-session
+      # ends all sessions of the user
+      CaepCredentialChange: logout-user
 
 logging:
   level:

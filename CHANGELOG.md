@@ -236,9 +236,10 @@ The notable changes of every release. The section of a version is the text of it
   secret from it: an application that logs users in as the client that manages its stream no longer
   repeats the three. Properties that are set besides win, and the scopes stay the receiver's own.
   Also per transmitter, `easyssf.receiver.transmitters.<name>.oauth2.client-registration`.
-- `easyssf.receiver.oidc-client.event-actions` maps an event type to what it does to the local
-  sessions of an OIDC client: `terminate-session`, `logout-user`, `require-authentication`, `log` or
-  `ignore`, or the name of an action of the application, a `SsfEventAction` bean.
+- `easyssf.receiver.event-actions` maps an event type to what it does. To the local sessions of an
+  application that logs users in (`oidc-client`): `terminate-session`, `logout-user`,
+  `require-authentication` or `log`. In any application, one that is a resource server only as
+  well: `ignore`, or the name of an action of the application, a `SsfEventAction` bean.
   `require-authentication` takes the login out of a session and keeps the session
   (`SsfSessionTerminator.requireAuthentication`, which ends the session for a terminator that does
   not override it). A session whose user had to log in again goes on for that user only: for
@@ -246,7 +247,8 @@ The notable changes of every release. The section of a version is the text of it
   the same issuer through the same client registration, as the ID token has them; the name of the
   login is not compared, and after a login without an ID token nothing is kept. The action does not yet make the
   identity provider ask the user again. It replaces the two lists
-  `session-event-types` and `user-event-types`, which are deprecated and still work: a list that is
+  `session-event-types` and `user-event-types`, which are deprecated, still work, and are removed in
+  0.11.0: a list that is
   set replaces the events mapped to its action. An event type of `session-event-types` that logs
   the user out, by `user-event-types` or by its default, keeps doing that, as an event of both
   lists ended all sessions of the user until now; `event-actions` is what makes it end one session.
