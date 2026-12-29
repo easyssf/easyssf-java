@@ -413,7 +413,7 @@ class SsfReceiverAutoConfigurationTests {
                 context.getBean(SsfEventActionHandler.class).handle(set);
                 assertThat(output).contains("CaepCredentialChange event of SET jti-logged about user alice: logged");
                 // nothing to warn of: the action applies here
-                assertThat(output).doesNotContain("so the event does nothing");
+                assertThat(output).doesNotContain("so the action is not applied");
             });
     }
 
@@ -430,9 +430,54 @@ class SsfReceiverAutoConfigurationTests {
             .run((context) -> {
                 assertThat(context).hasNotFailed();
                 assertThat(output).contains("maps RiscAccountDisabled to 'logout-user'")
-                    .contains("so the event does nothing")
+                    .contains("so the action is not applied")
                     .doesNotContain("maps CaepSessionRevoked")
                     .doesNotContain("maps CaepCredentialChange");
+            });
+    }
+
+    /**
+     * The action says what the mapping does and nothing of the other handlers: a resource
+     * server revokes the tokens of the user on a session revoked event that is mapped to
+     * 'log' as well.
+     */
+    @Test
+    void loggingAnEventDoesNotDisableResourceServerRevocation(CapturedOutput output) {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.oidc-client.enabled=false",
+                    "easyssf.receiver.event-actions.CaepSessionRevoked=log")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                String issuer = "https://idp.example/realms/test";
+                SsfEventContext set = new SsfEventContext(new SsfEventToken("jti-revoked", issuer, Instant.now(),
+                        List.of(), Map.of(SsfEventTypes.CAEP_SESSION_REVOKED, Map.of()),
+                        SsfSubjectIdentifiers.issSub(issuer, "alice"), null, Map.of()));
+                context.getBean(SsfEventActionHandler.class).handle(set);
+                context.getBean(SsfTokenRevocationEventHandler.class).handle(set);
+                assertThat(context.getBean(SsfTokenRevocationStore.class).getSubjectRevokedAt(issuer, "alice"))
+                    .isNotNull();
+                assertThat(output).contains("CaepSessionRevoked event of SET jti-revoked about user alice: logged")
+                    .doesNotContain("nothing else was done");
+            });
+    }
+
+    /**
+     * An application may have more than one handler for sessions: whether there is one is
+     * asked, not which.
+     */
+    @Test
+    void severalSessionHandlersOfTheApplicationDoNotKeepItFromStarting(CapturedOutput output) {
+        SsfSessionTerminator terminator = (subject) -> 0;
+        this.webContextRunner
+            .withBean("firstSessions", SsfSessionTerminationEventHandler.class,
+                    () -> SsfSessionTerminationEventHandler.builder(terminator).build())
+            .withBean("secondSessions", SsfSessionTerminationEventHandler.class,
+                    () -> SsfSessionTerminationEventHandler.builder(terminator).build())
+            .withPropertyValues("easyssf.receiver.oidc-client.enabled=false",
+                    "easyssf.receiver.event-actions.RiscAccountDisabled=logout-user")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(output).doesNotContain("so the action is not applied");
             });
     }
 
@@ -440,7 +485,7 @@ class SsfReceiverAutoConfigurationTests {
     void defaultsOfTheSessionActionsAreNotWarnedOfWithoutTheOidcClient(CapturedOutput output) {
         this.webContextRunner.withPropertyValues("easyssf.receiver.oidc-client.enabled=false").run((context) -> {
             assertThat(context).hasNotFailed();
-            assertThat(output).doesNotContain("so the event does nothing");
+            assertThat(output).doesNotContain("so the action is not applied");
         });
     }
 

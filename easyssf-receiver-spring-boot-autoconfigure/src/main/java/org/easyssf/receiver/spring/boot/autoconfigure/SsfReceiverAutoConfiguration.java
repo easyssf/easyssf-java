@@ -145,8 +145,8 @@ public final class SsfReceiverAutoConfiguration {
      * application with the name of one of the starter takes its place. 'log' is applied
      * here as well, as it needs no sessions. The other actions of the starter are for the
      * sessions of an application that logs users in and are applied by the OIDC client
-     * integration; where that is not there, an event the configuration maps to one of
-     * them does nothing, which is said when the application starts.
+     * integration; where that is not there, the action of an event the configuration maps
+     * to one of them is not applied, which is said when the application starts.
      */
     @Bean
     @ConditionalOnMissingBean
@@ -173,15 +173,17 @@ public final class SsfReceiverAutoConfiguration {
                                 + "; an application adds one as a SsfEventAction bean with that name");
             }
         });
-        if (sessions.getIfAvailable() == null) {
+        // whether there is one, not which: an application may have several
+        if (sessions.stream().findAny().isEmpty()) {
             // not for the defaults, which every application has: for what the
             // configuration says itself
             properties.configuredEventActions().forEach((eventType, name) -> {
                 if (!byName.containsKey(name)) {
                     logger.warn("easyssf.receiver.event-actions maps " + SsfEventTypes.aliasOf(eventType) + " to '"
                             + name + "', which is an action for the sessions of an application that logs users in "
-                            + "(easyssf.receiver.oidc-client): there are none here, so the event does nothing. "
-                            + "Map it to 'log' or to an action of the application, or to 'ignore'");
+                            + "(easyssf.receiver.oidc-client): there are none here, so the action is not applied. "
+                            + "What other handlers do with the event is not changed by this. Map it to 'log' or "
+                            + "to an action of the application, or to 'ignore'");
                 }
             });
         }

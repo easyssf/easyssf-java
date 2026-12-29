@@ -265,9 +265,9 @@ The notable changes of every release. The section of a version is the text of it
   application that logs users in (`oidc-client`): `terminate-session`, `logout-user` or
   `require-authentication`. In any application, one that is a resource server only as
   well: `log` (`SsfLoggingEventAction` in `easyssf-receiver`), `ignore`, or the name of an action
-  of the application, a `SsfEventAction` bean. An event that is mapped to an action for sessions
-  where there are none does nothing; the starter warns of such an entry at the start, unless it is
-  one of the two defaults.
+  of the application, a `SsfEventAction` bean. An action for sessions is not applied where there
+  are none; the starter warns of such an entry at the start, unless it is one of the two
+  defaults. Other handlers see the event whatever it is mapped to.
   `require-authentication` takes the login out of a session and keeps the session
   (`SsfSessionTerminator.requireAuthentication`, which ends the session for a terminator that does
   not override it). A session whose user had to log in again goes on for that user only: for

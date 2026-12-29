@@ -8,11 +8,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Logs an event with its subject and changes nothing: the action {@code log}, to see what
- * a transmitter sends before acting on it. It applies in any application, one that has no
- * sessions as well, a resource server for instance. A subclass says what is logged of a
- * subject with {@link #describe(SsfSubject)}, to leave out an identifier that is not to
- * reach a log for instance.
+ * Logs an event with its subject and does nothing else itself: the action {@code log}, to
+ * see what a transmitter sends before acting on it. It applies in any application, one
+ * that has no sessions as well, a resource server for instance. Other handlers still see
+ * the event: a resource server revokes tokens on a session revoked event whatever this
+ * action is mapped to. A subclass says what is logged of a subject with
+ * {@link #describe(SsfSubject)}, to leave out an identifier that is not to reach a log
+ * for instance.
  */
 public class SsfLoggingEventAction implements SsfEventAction {
 
@@ -31,7 +33,8 @@ public class SsfLoggingEventAction implements SsfEventAction {
     @Override
     public void apply(SsfEvent event, SsfEventContext eventContext) {
         logger.info(SsfEventTypes.aliasOf(event.eventType()) + " event of SET " + eventContext.eventToken().jti()
-                + " about " + describe(eventContext.subjectFor(event.eventType())) + ": logged, nothing else was done");
+                + " about " + describe(eventContext.subjectFor(event.eventType())) + ": logged by the action '" + NAME
+                + "'");
     }
 
     /**
