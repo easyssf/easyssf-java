@@ -27,7 +27,16 @@ public enum SsfEventFamily {
     /**
      * SCIM Events (RFC 9967).
      */
-    SCIM("urn:ietf:params:scim:event:");
+    SCIM("urn:ietf:params:scim:event:"),
+
+    /**
+     * The events of the Workload Identity Shared Events profile (OpenID WISE 1.0, section
+     * "Event Types"), which is a draft: workload credentials, workloads, trust anchors
+     * and federations, policies and posture. easyssf has no constants and no aliases for
+     * them yet, as their names may change; an application registers the ones it uses with
+     * {@link SsfEventTypes#registerAlias}.
+     */
+    WISE("https://schemas.openid.net/secevent/wise/event-type/");
 
     private final String namespace;
 

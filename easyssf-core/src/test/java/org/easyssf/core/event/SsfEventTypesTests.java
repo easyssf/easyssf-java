@@ -79,6 +79,13 @@ class SsfEventTypesTests {
             .isEqualTo(SsfEventFamily.CAEP);
         assertThat(SsfEventTypes.isCaepEvent(SsfEventFamily.CAEP.namespace() + "something-new")).isTrue();
         // and what is of no specification
+        // a profile that is a draft: its family is known, its event types are the
+        // application's to name
+        String wise = "https://schemas.openid.net/secevent/wise/event-type/credential-revoked";
+        assertThat(SsfEventTypes.familyOf(wise)).isEqualTo(SsfEventFamily.WISE);
+        assertThat(SsfEventTypes.eventTypes(SsfEventFamily.WISE)).isEmpty();
+        assertThat(SsfEventTypes.eventTypes())
+            .noneMatch((eventType) -> SsfEventFamily.of(eventType) == SsfEventFamily.WISE);
         assertThat(SsfEventTypes.familyOf("https://vendor.example/events/thing")).isNull();
         assertThat(SsfEventTypes.familyOf("NoSuchAlias")).isNull();
         assertThat(SsfEventTypes.familyOf(null)).isNull();

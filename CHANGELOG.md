@@ -99,6 +99,11 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfEventFamily.WISE` is the family of the event types of the Workload Identity Shared Events
+  profile, `https://schemas.openid.net/secevent/wise/event-type/`, so that they can be told from
+  others and named together (`set-validation.event-max-age.wise`). The profile is a draft: there
+  are no constants and no aliases for its event types yet, an application registers the ones it
+  uses with `SsfEventTypes.registerAlias`. Code that switches over the families has a case more.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
   through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
   `transmitter`, `common`): each once, in order, with one of several nodes that start together

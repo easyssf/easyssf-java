@@ -13,7 +13,9 @@ import org.easyssf.core.support.SsfAssert;
 /**
  * Event type URIs defined by OpenID SSF, CAEP and RISC, and by SCIM Events (RFC 9967),
  * together with short aliases (for example {@code CaepSessionRevoked}) that can be used
- * wherever an event type is expected.
+ * wherever an event type is expected. The event types of OpenID WISE, which is a draft,
+ * have their {@link SsfEventFamily#WISE family} and no constants or aliases here yet: an
+ * application {@link #registerAlias registers} the ones it uses.
  */
 public final class SsfEventTypes {
 
