@@ -89,6 +89,8 @@ public final class JdbcSsfSchema {
 
     private static final String MARIADB = "MariaDB";
 
+    private static final String POSTGRESQL = "PostgreSQL";
+
     /**
      * A column a current table has and the statement that adds it to a table of an older
      * release.
@@ -483,31 +485,46 @@ public final class JdbcSsfSchema {
      * that names neither the limit nor the table, or keep the start of it only, as MySQL
      * does outside of its strict mode, which would be the issuer of another row.
      * <p>
-     * Characters are counted as PostgreSQL, MySQL and MariaDB count them for a
-     * {@code VARCHAR}, a character outside of the Basic Multilingual Plane as one: what
-     * is refused here is kept by no database. A database that counts such a character as
-     * two, H2 for instance, refuses an issuer between the two counts itself.
+     * PostgreSQL, MySQL and MariaDB count a character outside of the Basic Multilingual
+     * Plane as one for a {@code VARCHAR}, which Java has as two: an issuer of
+     * {@value #MAX_IDENTIFIER_LENGTH} characters with such a character is kept by them
+     * and not refused. Any other database, H2 for instance, counts as Java does as far as
+     * this class knows, and is asked which it is only for an issuer between the two
+     * counts.
      * <p>
      * The message does not quote the issuer: for a poller it may be its poll endpoint, a
      * URL that may hold a secret in its query, and the message is logged and kept as the
-     * last error of the poller.
+     * last error of the poller. That is why an issuer is not left to a database to refuse
+     * either: H2 quotes the value in its error.
+     * @param jdbc says which database it is
      * @param issuer the issuer of a transmitter, or the name or poll endpoint a poller
      * keeps its acknowledgements under
      * @param table the table it is to be kept in
      * @throws IllegalArgumentException if it has more than
-     * {@value #MAX_IDENTIFIER_LENGTH} characters
+     * {@value #MAX_IDENTIFIER_LENGTH} characters as the database counts them
      */
-    static String requireStorableIssuer(String issuer, String table) {
-        if (issuer != null && issuer.length() > MAX_IDENTIFIER_LENGTH) {
-            int characters = issuer.codePointCount(0, issuer.length());
-            if (characters > MAX_IDENTIFIER_LENGTH) {
-                throw new IllegalArgumentException("An issuer of " + characters + " characters cannot be kept in the "
-                        + "table " + table + ", which keeps " + MAX_IDENTIFIER_LENGTH
-                        + ": a transmitter with such an issuer, or a poller that is known by such a poll endpoint, "
-                        + "cannot use the JDBC stores of the receiver");
-            }
+    static String requireStorableIssuer(SsfJdbcOperations jdbc, String issuer, String table) {
+        if (issuer == null || issuer.length() <= MAX_IDENTIFIER_LENGTH) {
+            return issuer;
         }
-        return issuer;
+        int characters = issuer.codePointCount(0, issuer.length());
+        if (characters <= MAX_IDENTIFIER_LENGTH && countsCharacters(jdbc.databaseProductName())) {
+            return issuer;
+        }
+        throw new IllegalArgumentException("An issuer of " + characters + " characters"
+                + ((characters != issuer.length()) ? ", " + issuer.length() + " as Java counts them," : "")
+                + " cannot be kept in the table " + table + ", which keeps " + MAX_IDENTIFIER_LENGTH
+                + ": a transmitter with such an issuer, or a poller that is known by such a poll endpoint, "
+                + "cannot use the JDBC stores of the receiver");
+    }
+
+    /**
+     * Whether a database counts the length of a {@code VARCHAR} in characters, and not in
+     * the units of UTF-16 Java has them in.
+     */
+    private static boolean countsCharacters(String databaseProductName) {
+        return POSTGRESQL.equalsIgnoreCase(databaseProductName) || MYSQL.equalsIgnoreCase(databaseProductName)
+                || MARIADB.equalsIgnoreCase(databaseProductName);
     }
 
     /**

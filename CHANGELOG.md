@@ -381,8 +381,8 @@ The notable changes of every release. The section of a version is the text of it
   endpoint a poller is known by, of more than 255 characters with a message that says so and does
   not quote it. The column keeps 255: the database refused the row with an error of its own, or
   kept the start of it only where it is not strict about that. Such a transmitter cannot use these
-  stores. A character outside of the Basic Multilingual Plane counts as one, as the databases
-  count it.
+  stores. A character outside of the Basic Multilingual Plane counts as one on PostgreSQL, MySQL
+  and MariaDB, as they count it, and as two on any other database.
 - A polled SET whose `jti` is longer than 255 characters was delivered again for good with the
   database stores: the SET is rejected, but the report of the rejection could not be kept in the
   acknowledgement table, whose column for the `jti` has that length, so the transmitter was never

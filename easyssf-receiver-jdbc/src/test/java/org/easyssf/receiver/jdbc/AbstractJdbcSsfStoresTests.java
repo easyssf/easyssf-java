@@ -1255,21 +1255,30 @@ abstract class AbstractJdbcSsfStoresTests {
     @Test
     void issuerOfAsManyCharactersAsTheColumnKeepsIsNotRefusedForACharacterThatIsTwoInJava() {
         // 255 characters as PostgreSQL, MySQL and MariaDB count them, and 256 for
-        // String.length: a key outside of the Basic Multilingual Plane
-        String issuer = "https://idp.example/\uD83D\uDD11" + "t".repeat(234);
+        // String.length: a key outside of the Basic Multilingual Plane; as a poll
+        // endpoint with a secret in its query
+        String issuer = "https://idp.example/\uD83D\uDD11?token=s3cret&pad=" + "t".repeat(216);
         assertThat(issuer.codePointCount(0, issuer.length())).isEqualTo(255);
         assertThat(issuer).hasSize(256);
         JdbcSsfPollAckStore acks = ackStore();
-        try {
+        if (List.of("PostgreSQL", "MySQL", "MariaDB").contains(this.jdbc.databaseProductName())) {
             assertThat(dedupStore().claim(set(issuer, "jti-1")).isNew()).isTrue();
             acks.record(issuer, new SsfPendingAck("jti-1", null, null));
             assertThat(acks.pending(issuer, 10)).hasSize(1);
+            return;
         }
-        catch (SsfJdbcException ex) {
-            // a database that counts such a character as two says so itself, which
-            // the ones that count it as one are not to
-            assertThat(this.jdbc.databaseProductName()).isNotIn("PostgreSQL", "MySQL", "MariaDB");
-        }
+        // a database that counts such a character as two is not left to refuse it:
+        // H2 quotes the value in its error, and with it the secret
+        assertThatIllegalArgumentException().isThrownBy(() -> dedupStore().claim(set(issuer, "jti-1")))
+            .withMessageContaining("255")
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cret"));
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> acks.record(issuer, new SsfPendingAck("jti-1", null, null)))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cret"));
+        assertThatIllegalArgumentException().isThrownBy(() -> acks.pending(issuer, 10));
+        // one unit less is kept
+        String shorter = issuer.substring(0, issuer.length() - 1);
+        assertThat(dedupStore().claim(set(shorter, "jti-1")).isNew()).isTrue();
     }
 
     private static SsfEventToken set(String jti) {
