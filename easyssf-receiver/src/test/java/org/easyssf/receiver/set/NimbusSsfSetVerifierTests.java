@@ -377,6 +377,17 @@ class NimbusSsfSetVerifierTests {
         assertThat(byName.maxAgeOf("urn:example:events:thing")).isEqualTo(Duration.ofMinutes(15));
         assertThat(byName.maxAgeOf("CaepSessionRevoked")).isEqualTo(Duration.ofMinutes(5));
         assertThat(byName.maxAgeOf("RiscAccountDisabled")).isNull();
+        // a configuration does not always keep the case of an alias
+        assertThat(SsfSetMaxAgePolicy.builder()
+            .maxAgeOf("caepsessionrevoked", Duration.ofMinutes(5))
+            .build()
+            .maxAgeOf(SsfEventTypes.CAEP_SESSION_REVOKED)).isEqualTo(Duration.ofMinutes(5));
+        // and a name that is no event type would be a limit for nothing
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfSetMaxAgePolicy.builder().maxAgeOf("CaepSesionRevoked", Duration.ofMinutes(5)))
+            .withMessageContaining("CaepSesionRevoked");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfSetMaxAgePolicy.builder().maxAge("NoSuchAlias", Duration.ofMinutes(5)));
         assertThat(SsfSetVerificationException.ACCESS_DENIED).isEqualTo("access_denied");
         assertThat(SsfSetVerificationException.AUTHENTICATION_FAILED).isEqualTo("authentication_failed");
         assertThat(SsfSetMaxAgePolicy.builder().build().isEmpty()).isTrue();

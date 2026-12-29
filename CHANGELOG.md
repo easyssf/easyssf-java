@@ -113,7 +113,9 @@ The notable changes of every release. The section of a version is the text of it
   now has `ACCESS_DENIED` and `AUTHENTICATION_FAILED` as well. `SsfSetMaxAgePolicy` is the one for the age of a SET (`iat`), for all events, by family,
   by what the URIs of the event types of an application start with, and by event type. Its
   builder reads the names a configuration has for them with `maxAgeOf(name, maxAge)`, which the
-  Quarkus extension can use in place of its own parsing. The
+  Quarkus extension can use in place of its own parsing: an alias is found whatever its case is,
+  and a name that is no event type, family or start of URIs is refused, so that a limit is never
+  one for nothing. The
   starter makes it of `easyssf.receiver.set-validation.max-age` and
   `set-validation.event-max-age.<event or family>`, and gives it and the `SsfSetPolicy` beans of
   the application to the verifier each transmitter has in the end, also one the application
