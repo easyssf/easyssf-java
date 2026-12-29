@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.Map;
 
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
@@ -50,4 +51,33 @@ class SsfSetMaxAgeEnvironmentTests {
                 });
         }
     }
+
+    @Test
+    void eventActionFromTheEnvironmentOverridesTheDefaultForTheSameAlias() {
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=https://tx.example",
+                    "easyssf.receiver.expected-audience=receiver")
+            .withInitializer(context -> context.getEnvironment()
+                .getPropertySources()
+                .addFirst(new SystemEnvironmentPropertySource("systemEnvironment",
+                        Map.of("EASYSSF_RECEIVER_EVENTACTIONS_CAEPSESSIONREVOKED", "ignore"))))
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBean(SsfReceiverProperties.class).resolvedEventActions())
+                    .doesNotContainKey(SsfEventTypes.CAEP_SESSION_REVOKED);
+            });
+    }
+
+    @Test
+    void eventActionForANameThatIsNoEventTypeFailsTheStart() {
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=https://tx.example",
+                    "easyssf.receiver.expected-audience=receiver",
+                    "easyssf.receiver.event-actions.CaepSessionRevokd=ignore")
+            .run(context -> assertThat(context).hasFailed()
+                .getFailure()
+                .rootCause()
+                .hasMessageContaining("easyssf.receiver.event-actions.CaepSessionRevokd"));
+    }
+
 }

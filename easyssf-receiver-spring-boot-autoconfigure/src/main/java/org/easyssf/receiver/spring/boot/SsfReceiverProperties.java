@@ -15,6 +15,7 @@ import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
+import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -173,19 +174,34 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
      * What every event type does, by its URI: the entries of 'event-actions' with the
      * names of their actions in lower case, and in place of the events of
      * 'terminate-session' and 'logout-user' those of the lists of 'oidc-client' that were
-     * there before, where one of them is set.
+     * there before, where one of them is set. An alias is found whatever its case is, as
+     * an environment variable does not keep it
+     * ({@code EASYSSF_RECEIVER_EVENTACTIONS_CAEPSESSIONREVOKED}); such an entry goes
+     * before one that writes the alias as it is, a default for instance.
      * @return the name of the action of each event type URI; no entry for 'ignore'
+     * @throws InvalidConfigurationPropertyValueException if a key of 'event-actions' is
+     * no event type, neither a URI nor an alias
      */
     public Map<String, String> resolvedEventActions() {
         // by URI: an alias and its URI are one event type, and the entry that was
         // bound last says what it does
         Map<String, String> resolved = new LinkedHashMap<>();
+        // what is written in another case came from where the case is not kept, the
+        // environment, which is to win over a file and over the defaults
+        Map<String, String> inAnotherCase = new LinkedHashMap<>();
         this.eventActions.forEach((eventType, action) -> {
+            String uri = SsfEventTypes.resolveName(eventType);
+            if (uri == null) {
+                throw new InvalidConfigurationPropertyValueException("easyssf.receiver.event-actions." + eventType,
+                        action, "'" + eventType + "' is no event type: neither the URI of one nor an alias");
+            }
             if (action != null && !action.isBlank()) {
-                resolved.put(SsfEventTypes.resolve(eventType),
+                boolean asWritten = uri.equals(SsfEventTypes.resolve(eventType));
+                (asWritten ? resolved : inAnotherCase).put(uri,
                         action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
             }
         });
+        resolved.putAll(inAnotherCase);
         List<String> userEventTypes = this.oidcClient.userEventTypes;
         if (userEventTypes != null) {
             resolved.values().removeIf(OidcClient.SessionAction.LOGOUT_USER.actionName()::equals);

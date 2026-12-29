@@ -1,7 +1,5 @@
 package org.easyssf.receiver.set;
 
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -9,7 +7,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -169,7 +166,8 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
             SsfAssert.notNull(maxAge, "maxAge must not be null");
             String resolved = SsfEventTypes.resolve(eventType);
             // an alias nobody registered would be a limit for nothing
-            SsfAssert.isTrue(isUri(resolved), "eventType must be an event type URI or an alias of one: " + eventType);
+            SsfAssert.isTrue(resolved.equals(SsfEventTypes.resolveName(resolved)),
+                    "eventType must be an event type URI or an alias of one: " + eventType);
             this.byEventType.put(resolved, positive(maxAge));
             return this;
         }
@@ -219,29 +217,12 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
          * only one alias is written that way.
          */
         private static String eventType(String name) {
-            String resolved = SsfEventTypes.resolve(name);
-            if (isUri(resolved)) {
+            String resolved = SsfEventTypes.resolveName(name);
+            if (resolved != null) {
                 return resolved;
-            }
-            List<String> aliases = SsfEventTypes.aliases()
-                .keySet()
-                .stream()
-                .filter((alias) -> alias.equalsIgnoreCase(name))
-                .toList();
-            if (aliases.size() == 1) {
-                return SsfEventTypes.resolve(aliases.get(0));
             }
             throw new IllegalArgumentException("'" + name + "' is no event type: not the URI of one, no alias, "
                     + "no family (caep, risc, scim, wise, ssf) and not what URIs start with, which ends in / or :");
-        }
-
-        private static boolean isUri(String eventType) {
-            try {
-                return new URI(eventType).isAbsolute();
-            }
-            catch (URISyntaxException ex) {
-                return false;
-            }
         }
 
         /**

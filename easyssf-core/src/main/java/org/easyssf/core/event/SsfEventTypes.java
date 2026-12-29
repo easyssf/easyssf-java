@@ -1,5 +1,7 @@
 package org.easyssf.core.event;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -320,6 +322,46 @@ public final class SsfEventTypes {
      */
     public static String resolve(String aliasOrUri) {
         return URI_BY_ALIAS.getOrDefault(aliasOrUri, aliasOrUri);
+    }
+
+    /**
+     * The event type a configuration names: its URI, its alias, or its alias in another
+     * case than it is written in, if only one alias is written that way. A configuration
+     * does not always keep the case of a name: the environment variable
+     * {@code ..._CAEPSESSIONREVOKED} is the key {@code caepsessionrevoked}. Unlike
+     * {@link #resolve(String)} this tells when a name is no event type, so that a setting
+     * for nothing is noticed.
+     * @param name an event type as a configuration has it
+     * @return the event type URI; {@code null} for a name that is neither an absolute URI
+     * (RFC 8417, section 2.2 has event types as URIs) nor an alias
+     */
+    public static String resolveName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String resolved = resolve(name);
+        if (isAbsoluteUri(resolved)) {
+            return resolved;
+        }
+        String found = null;
+        for (Map.Entry<String, String> alias : URI_BY_ALIAS.entrySet()) {
+            if (alias.getKey().equalsIgnoreCase(name)) {
+                if (found != null && !found.equals(alias.getValue())) {
+                    return null;
+                }
+                found = alias.getValue();
+            }
+        }
+        return found;
+    }
+
+    private static boolean isAbsoluteUri(String eventType) {
+        try {
+            return new URI(eventType).isAbsolute();
+        }
+        catch (URISyntaxException ex) {
+            return false;
+        }
     }
 
     /**

@@ -127,6 +127,12 @@ The notable changes of every release. The section of a version is the text of it
   `NimbusSsfSetVerifier` itself and around any other verifier, and `SsfSetPolicies.configured`
   marks the policy an integration made of its configuration so that it is told from one of the
   application. The Quarkus extension can call it in place of its copy of the starter's code.
+- `SsfEventTypes.resolveName` finds the event type a configuration names: a URI, an alias, or an
+  alias in another case, as an environment variable has it, and `null` for a name that is no
+  event type. The keys of `easyssf.receiver.event-actions` and of `set-validation.event-max-age`
+  are read with it, so `EASYSSF_RECEIVER_EVENTACTIONS_CAEPSESSIONREVOKED=ignore` takes the
+  default away, and a key of `event-actions` that is no event type fails the start. The Quarkus
+  extension can read its keys the same way.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
   through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
   `transmitter`, `common`): each once, in order, with one of several nodes that start together

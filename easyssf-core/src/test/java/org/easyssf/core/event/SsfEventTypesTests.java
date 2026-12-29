@@ -121,4 +121,25 @@ class SsfEventTypesTests {
             .isEqualTo("https://vendor.example/events/thing-happened");
     }
 
+    @Test
+    void nameOfAConfigurationThatIsNoEventTypeIsToldFromOne() {
+        assertThat(SsfEventTypes.resolveName("CaepSessionRevokd")).isNull();
+        assertThat(SsfEventTypes.resolveName("not a uri")).isNull();
+        assertThat(SsfEventTypes.resolveName(null)).isNull();
+    }
+
+    @Test
+    void nameOfAConfigurationIsFoundWhateverItsCaseIs() {
+        assertThat(SsfEventTypes.resolveName("CaepSessionRevoked")).isEqualTo(SsfEventTypes.CAEP_SESSION_REVOKED);
+        // as an environment variable has it
+        assertThat(SsfEventTypes.resolveName("caepsessionrevoked")).isEqualTo(SsfEventTypes.CAEP_SESSION_REVOKED);
+        assertThat(SsfEventTypes.resolveName("https://vendor.example/events/other"))
+            .isEqualTo("https://vendor.example/events/other");
+        // two aliases that differ by their case only name two event types: neither
+        SsfEventTypes.registerAlias("VendorCaseOne", "https://vendor.example/events/case-one");
+        SsfEventTypes.registerAlias("vendorcaseone", "https://vendor.example/events/case-two");
+        assertThat(SsfEventTypes.resolveName("VENDORCASEONE")).isNull();
+        assertThat(SsfEventTypes.resolveName("VendorCaseOne")).isEqualTo("https://vendor.example/events/case-one");
+    }
+
 }
