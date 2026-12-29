@@ -229,9 +229,10 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
 
     private static boolean holds(Map<String, Object> members, Map<String, Object> expected) {
         for (Map.Entry<String, Object> member : expected.entrySet()) {
-            // a member that is not there is not one that is null: JSON tells the two
-            // apart
-            if (!members.containsKey(member.getKey()) || !sameJson(member.getValue(), members.get(member.getKey()))) {
+            // what is asked for is never null, see SsfStreamDelivery and
+            // SsfStreamRequest,
+            // so a member the transmitter leaves out or returns as null is another value
+            if (!sameJson(member.getValue(), members.get(member.getKey()))) {
                 return false;
             }
         }

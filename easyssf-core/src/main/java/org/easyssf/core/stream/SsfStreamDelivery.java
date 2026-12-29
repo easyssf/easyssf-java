@@ -24,7 +24,7 @@ import org.easyssf.core.support.SsfCollections;
  * none or the transmitter does not return it
  * @param additionalProperties members of the delivery this library does not know, which a
  * transmitter defines for itself, by their names; sent as they are, see
- * {@link #withProperty(String, Object)}
+ * {@link #withProperty(String, Object)}. A member whose value is {@code null} is left out
  */
 public record SsfStreamDelivery(
         String method,
@@ -37,7 +37,13 @@ public record SsfStreamDelivery(
 
     public SsfStreamDelivery {
         SsfAssert.hasText(method, "method must not be empty");
-        additionalProperties = SsfCollections.copyOf((additionalProperties != null) ? additionalProperties : Map.of());
+        // a member that is null is one that is not there, as for a stream request: the
+        // specification gives JSON null no meaning, and withProperty takes a member
+        // out with it
+        Map<String, Object> members = new LinkedHashMap<>(
+                (additionalProperties != null) ? additionalProperties : Map.of());
+        members.values().removeIf(Objects::isNull);
+        additionalProperties = SsfCollections.copyOf(members);
         for (String name : additionalProperties.keySet()) {
             SsfAssert.isTrue(name != null && !name.isBlank() && !KNOWN_PROPERTIES.contains(name),
                     "'" + name + "' is no additional property of a delivery");

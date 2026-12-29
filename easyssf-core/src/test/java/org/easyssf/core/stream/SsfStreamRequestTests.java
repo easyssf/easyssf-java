@@ -331,15 +331,34 @@ class SsfStreamRequestTests {
     }
 
     @Test
-    void aMissingDeliveryMemberDiffersFromAnExplicitJsonNull() {
+    void propertyThatIsNullIsOneThatIsNotAskedFor() {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("option", null);
+        properties.put("other", "value");
         String method = SsfDeliveryMethod.POLL.uri();
+        // of a delivery, however it is made
         var delivery = new SsfStreamDelivery(method, null, null, properties);
-        var request = SsfStreamRequest.builder().delivery(delivery).build();
-        var current = SsfStreamConfiguration.from(Map.of("delivery", Map.of("method", method)));
-        assertThat(SsfStreamConfiguration.from(request.claims()).satisfies(request)).isTrue();
-        assertThat(current.satisfies(request)).isFalse();
+        assertThat(delivery.additionalProperties()).containsOnlyKeys("other");
+        assertThat(delivery.withProperty("other", null).additionalProperties()).isEmpty();
+        // and of a stream
+        Map<String, Object> claims = new LinkedHashMap<>();
+        claims.put("delivery", Map.of("method", method));
+        claims.put("https://vendor.example/option", null);
+        assertThat(SsfStreamRequest.parse(claims).additionalProperties()).isEmpty();
+        assertThat(SsfStreamRequest.builder()
+            .property("https://vendor.example/option", null)
+            .build()
+            .additionalProperties()).isEmpty();
+        // so a transmitter that leaves it out has what was asked for
+        var request = SsfStreamRequest.builder().delivery(delivery.withProperty("other", null)).build();
+        assertThat(SsfStreamConfiguration.from(Map.of("delivery", Map.of("method", method))).satisfies(request))
+            .isTrue();
+        // and one that returns null for a value that was asked for has not
+        Map<String, Object> returned = new LinkedHashMap<>();
+        returned.put("method", method);
+        returned.put("other", null);
+        assertThat(SsfStreamConfiguration.from(Map.of("delivery", returned))
+            .satisfies(SsfStreamRequest.builder().delivery(delivery).build())).isFalse();
     }
 
 }
