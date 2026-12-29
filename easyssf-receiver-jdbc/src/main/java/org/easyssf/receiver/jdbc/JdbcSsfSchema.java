@@ -446,8 +446,7 @@ public final class JdbcSsfSchema {
         // Basic Multilingual Plane, which utf8mb3 of MySQL and MariaDB does not keep
         String tail = "-\uD83D\uDD11-" + unique;
         String probe = "easyssf-prob\u00e9" + tail;
-        List<String> others = List.of(probe.toUpperCase(Locale.ROOT), "easyssf-probe" + tail,
-                "easyssf-probe\u0301" + tail, probe + " ", "easyssf-\u200Bprob\u00e9" + tail);
+        List<String> others = probeVariants(tail);
         insertProbe(jdbc, table, probe);
         try {
             String count = "SELECT COUNT(*) FROM " + table + " WHERE ";
@@ -471,6 +470,21 @@ public final class JdbcSsfSchema {
         finally {
             jdbc.update("DELETE FROM " + table + " WHERE ISSUER = ? AND " + id + " = ?", probe, probe);
         }
+    }
+
+    /**
+     * What a database that compares exactly tells from the probe
+     * {@code easyssf-prob\u00e9} with the given tail: the probe in upper case; in upper
+     * case but for the accented letter, as a collation that folds the case of ASCII
+     * letters only takes it, NOCASE of SQLite for instance, which the first variant alone
+     * does not find; with only that letter in upper case; without the accent; with the
+     * accent as a character of its own; with a trailing space; and with a zero-width
+     * space.
+     */
+    static List<String> probeVariants(String tail) {
+        String probe = "easyssf-prob\u00e9" + tail;
+        return List.of(probe.toUpperCase(Locale.ROOT), "EASYSSF-PROB\u00e9" + tail, "easyssf-prob\u00c9" + tail,
+                "easyssf-probe" + tail, "easyssf-probe\u0301" + tail, probe + " ", "easyssf-\u200Bprob\u00e9" + tail);
     }
 
     private static void insertProbe(SsfJdbcOperations jdbc, String table, String probe) {
