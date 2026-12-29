@@ -1235,6 +1235,11 @@ class SsfTransmitterEndpointsTests {
         SsfSubject other = SsfSubject.from(SsfSubjectIdentifiers.email("other@example.com"));
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), other)).isEmpty();
 
+        // a colon that is sent percent-encoded, as some HTTP clients do, is the same path
+        assertThat(SsfTransmitterEndpoints.mayHandle("/subjects%3Aadd")).isTrue();
+        assertThat(call("POST", "/subjects%3Aadd", null, subject).status()).isEqualTo(200);
+        assertThat(call("POST", "/subjects%3aremove", null, subject).status()).isEqualTo(204);
+        assertThat(call("POST", "/subjects:add", null, subject).status()).isEqualTo(200);
         assertThat(call("POST", "/subjects:remove", null, subject).status()).isEqualTo(204);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
         assertThat(call("POST", "/subjects:add", null, Map.of("stream_id", stream.streamId(), "subject", Map.of()))

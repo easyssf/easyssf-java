@@ -168,6 +168,7 @@ public class SsfTransmitterEndpoints {
         if (path == null) {
             return false;
         }
+        path = withColonInLastSegment(path);
         for (String wellKnown : List.of(WELL_KNOWN_PATH, SseTransmitterMetadataProvider.WELL_KNOWN_PATH)) {
             if (path.startsWith(wellKnown)) {
                 return path.length() == wellKnown.length() || path.charAt(wellKnown.length()) == '/';
@@ -180,6 +181,22 @@ public class SsfTransmitterEndpoints {
         }
         int stream = path.lastIndexOf('/');
         return stream > 0 && path.substring(0, stream).endsWith(SsfTransmitterEndpointPaths.POLL_PATH);
+    }
+
+    /**
+     * The endpoints for the subjects of a stream have a colon in their name
+     * ({@code /subjects:add}, SSF 1.0, section 8.1.3), which some HTTP clients send
+     * percent-encoded ({@code /subjects%3Aadd}): the same path (RFC 3986, section 3.3
+     * allows the colon there as it is), so it is read as one. In the last segment only,
+     * which is where an endpoint is named: the path of the issuer before it is compared
+     * as it was sent.
+     */
+    private static String withColonInLastSegment(String path) {
+        int segment = path.lastIndexOf('/') + 1;
+        if (path.indexOf('%', segment) < 0) {
+            return path;
+        }
+        return path.substring(0, segment) + path.substring(segment).replace("%3A", ":").replace("%3a", ":");
     }
 
     private boolean isTooLarge(String body) {
@@ -210,7 +227,7 @@ public class SsfTransmitterEndpoints {
      * however many there are.
      */
     private Target resolve(URI uri) {
-        String path = uri.getRawPath();
+        String path = withColonInLastSegment(uri.getRawPath());
         for (String wellKnown : List.of(WELL_KNOWN_PATH, SseTransmitterMetadataProvider.WELL_KNOWN_PATH)) {
             if (!path.startsWith(wellKnown)) {
                 continue;
