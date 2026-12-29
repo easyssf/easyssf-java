@@ -30,14 +30,18 @@ public final class SsfStreamMetadata {
 
     private final Map<String, String> attributes;
 
+    private final long generation;
+
     private SsfStreamMetadata(Instant createdAt, Instant updatedAt, Instant lastActivityAt,
-            Map<String, String> attributes) {
+            Map<String, String> attributes, long generation) {
         SsfAssert.notNull(createdAt, "createdAt must not be null");
         this.createdAt = createdAt.truncatedTo(ChronoUnit.SECONDS);
         this.updatedAt = (updatedAt != null) ? updatedAt.truncatedTo(ChronoUnit.SECONDS) : this.createdAt;
         this.lastActivityAt = (lastActivityAt != null) ? lastActivityAt.truncatedTo(ChronoUnit.SECONDS)
                 : this.createdAt;
         this.attributes = SsfCollections.copyOf((attributes != null) ? attributes : Map.of());
+        SsfAssert.isTrue(generation >= 0, "generation must not be negative");
+        this.generation = generation;
     }
 
     /**
@@ -45,7 +49,7 @@ public final class SsfStreamMetadata {
      * @param createdAt when the stream was created; kept to the second
      */
     public static SsfStreamMetadata createdAt(Instant createdAt) {
-        return new SsfStreamMetadata(createdAt, null, null, null);
+        return new SsfStreamMetadata(createdAt, null, null, null, 0);
     }
 
     /**
@@ -55,7 +59,7 @@ public final class SsfStreamMetadata {
      * @param attributes the attributes of the application, may be {@code null}
      */
     public static SsfStreamMetadata of(Instant createdAt, Instant updatedAt, Map<String, String> attributes) {
-        return new SsfStreamMetadata(createdAt, updatedAt, null, attributes);
+        return new SsfStreamMetadata(createdAt, updatedAt, null, attributes, 0);
     }
 
     /**
@@ -68,7 +72,7 @@ public final class SsfStreamMetadata {
      */
     public static SsfStreamMetadata of(Instant createdAt, Instant updatedAt, Instant lastActivityAt,
             Map<String, String> attributes) {
-        return new SsfStreamMetadata(createdAt, updatedAt, lastActivityAt, attributes);
+        return new SsfStreamMetadata(createdAt, updatedAt, lastActivityAt, attributes, 0);
     }
 
     /**
@@ -119,7 +123,7 @@ public final class SsfStreamMetadata {
      */
     public SsfStreamMetadata withLastActivityAt(Instant lastActivityAt) {
         SsfAssert.notNull(lastActivityAt, "lastActivityAt must not be null");
-        return new SsfStreamMetadata(this.createdAt, this.updatedAt, lastActivityAt, this.attributes);
+        return new SsfStreamMetadata(this.createdAt, this.updatedAt, lastActivityAt, this.attributes, this.generation);
     }
 
     /**
@@ -128,7 +132,7 @@ public final class SsfStreamMetadata {
      */
     public SsfStreamMetadata withUpdatedAt(Instant updatedAt) {
         SsfAssert.notNull(updatedAt, "updatedAt must not be null");
-        return new SsfStreamMetadata(this.createdAt, updatedAt, this.lastActivityAt, this.attributes);
+        return new SsfStreamMetadata(this.createdAt, updatedAt, this.lastActivityAt, this.attributes, this.generation);
     }
 
     /**
@@ -145,7 +149,7 @@ public final class SsfStreamMetadata {
         else {
             attributes.remove(name);
         }
-        return new SsfStreamMetadata(this.createdAt, this.updatedAt, this.lastActivityAt, attributes);
+        return new SsfStreamMetadata(this.createdAt, this.updatedAt, this.lastActivityAt, attributes, this.generation);
     }
 
     /**
@@ -153,14 +157,32 @@ public final class SsfStreamMetadata {
      * @return this metadata with those attributes
      */
     public SsfStreamMetadata withAttributes(Map<String, String> attributes) {
-        return new SsfStreamMetadata(this.createdAt, this.updatedAt, this.lastActivityAt, attributes);
+        return new SsfStreamMetadata(this.createdAt, this.updatedAt, this.lastActivityAt, attributes, this.generation);
+    }
+
+    /**
+     * How often the stream was disabled. A disabled stream keeps nothing for later (SSF
+     * 1.0, section 8.1.2): a SET is queued with the generation of the stream its
+     * publisher read, and one of an earlier generation than the stream has is of before
+     * the stream was last disabled and not delivered, whenever it turns up.
+     */
+    public long generation() {
+        return this.generation;
+    }
+
+    /**
+     * @param generation how often the stream was disabled
+     * @return this metadata with that generation
+     */
+    public SsfStreamMetadata withGeneration(long generation) {
+        return new SsfStreamMetadata(this.createdAt, this.updatedAt, this.lastActivityAt, this.attributes, generation);
     }
 
     @Override
     public boolean equals(Object other) {
         return other instanceof SsfStreamMetadata metadata && this.createdAt.equals(metadata.createdAt)
                 && this.updatedAt.equals(metadata.updatedAt) && this.lastActivityAt.equals(metadata.lastActivityAt)
-                && this.attributes.equals(metadata.attributes);
+                && this.attributes.equals(metadata.attributes) && this.generation == metadata.generation;
     }
 
     @Override

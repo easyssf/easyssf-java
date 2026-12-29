@@ -70,14 +70,15 @@ public interface SsfTransmitterJdbcStatements {
      * The columns of the stream table, in the order {@link #streamInsert()} sets them.
      */
     List<String> STREAM_COLUMNS = List.of("ISSUER_KEY", "STREAM_ID", "ISSUER", "RECEIVER_KEY", "RECEIVER", "STATUS",
-            "STATUS_REASON", "CONFIGURATION", "REQUEST", "ATTRIBUTES", "CREATED_AT", "UPDATED_AT", "LAST_ACTIVITY_AT");
+            "STATUS_REASON", "CONFIGURATION", "REQUEST", "ATTRIBUTES", "CREATED_AT", "UPDATED_AT", "LAST_ACTIVITY_AT",
+            "GENERATION");
 
     /**
      * The start of every query for streams, up to the name of the table: the columns a
      * stream is read from.
      */
     String STREAM_SELECT = "SELECT STREAM_ID, RECEIVER, STATUS, STATUS_REASON, CONFIGURATION, REQUEST,"
-            + " ATTRIBUTES, CREATED_AT, UPDATED_AT, LAST_ACTIVITY_AT FROM ";
+            + " ATTRIBUTES, CREATED_AT, UPDATED_AT, LAST_ACTIVITY_AT, GENERATION FROM ";
 
     /**
      * The columns of the table of the subjects, in the order {@link #subjectInsert()}
@@ -610,11 +611,11 @@ public interface SsfTransmitterJdbcStatements {
      *
      * <p>
      * Parameters: RECEIVER_KEY, RECEIVER, STATUS, STATUS_REASON, CONFIGURATION, REQUEST,
-     * ATTRIBUTES, CREATED_AT, UPDATED_AT, ISSUER_KEY, STREAM_ID.
+     * ATTRIBUTES, CREATED_AT, UPDATED_AT, GENERATION, ISSUER_KEY, STREAM_ID.
      */
     default String streamUpdate() {
         return "UPDATE " + streamTable() + " SET RECEIVER_KEY = ?, RECEIVER = ?, STATUS = ?, STATUS_REASON = ?,"
-                + " CONFIGURATION = ?, REQUEST = ?, ATTRIBUTES = ?, CREATED_AT = ?, UPDATED_AT = ?"
+                + " CONFIGURATION = ?, REQUEST = ?, ATTRIBUTES = ?, CREATED_AT = ?, UPDATED_AT = ?, GENERATION = ?"
                 + " WHERE ISSUER_KEY = ? AND STREAM_ID = ?";
     }
 

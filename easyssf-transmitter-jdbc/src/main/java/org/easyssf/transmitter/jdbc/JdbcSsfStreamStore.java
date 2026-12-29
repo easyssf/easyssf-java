@@ -105,7 +105,7 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
                     reason(stream), JSONObjectUtils.toJSONString(stream.configuration().claims()),
                     JSONObjectUtils.toJSONString(stream.request().claims()), attributes(stream),
                     seconds(stream.metadata().createdAt()), seconds(stream.metadata().updatedAt()),
-                    seconds(stream.metadata().lastActivityAt()));
+                    seconds(stream.metadata().lastActivityAt()), stream.metadata().generation());
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             inserted = 0;
@@ -121,7 +121,7 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
                 status(stream), reason(stream), JSONObjectUtils.toJSONString(stream.configuration().claims()),
                 JSONObjectUtils.toJSONString(stream.request().claims()), attributes(stream),
                 seconds(stream.metadata().createdAt()), seconds(stream.metadata().updatedAt()),
-                SsfJdbcKeys.of(stream.issuer()), stream.streamId());
+                stream.metadata().generation(), SsfJdbcKeys.of(stream.issuer()), stream.streamId());
     }
 
     /**
@@ -183,8 +183,11 @@ public class JdbcSsfStreamStore implements SsfStreamStore {
             SsfEventStream.Builder stream = SsfEventStream.builder(row.getString("RECEIVER"))
                 .configuration(SsfStreamConfiguration.from(JSONObjectUtils.parse(row.getString("CONFIGURATION"))))
                 .request(SsfStreamRequest.from(JSONObjectUtils.parse(row.getString("REQUEST"))))
-                .metadata(SsfStreamMetadata.of(instant(row, "CREATED_AT"), instant(row, "UPDATED_AT"),
-                        instant(row, "LAST_ACTIVITY_AT"), attributes));
+                // a stream of before the column was there has none: the first
+                .metadata(SsfStreamMetadata
+                    .of(instant(row, "CREATED_AT"), instant(row, "UPDATED_AT"), instant(row, "LAST_ACTIVITY_AT"),
+                            attributes)
+                    .withGeneration(row.getLong("GENERATION")));
             String status = row.getString("STATUS");
             if (status != null) {
                 stream.status(new SsfStreamStatus(streamId, status, row.getString("STATUS_REASON")));

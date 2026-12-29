@@ -207,7 +207,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         var set = new SsfTransmitterObservations.QueuedSet(stream.issuer(), stream.receiver(), stream.streamId(), jti,
                 eventType);
         boolean queued = this.observations.queued(set, carried -> {
-            var deliveryEntry = entry.metadata(SsfPushDeliveryHandler.metadata(carried)).build();
+            var deliveryEntry = entry.metadata(SsfPushDeliveryHandler.metadata(carried, stream.metadata().generation()))
+                .build();
             return this.store.enqueueIfAbsent(deliveryEntry).isPresent();
         });
 

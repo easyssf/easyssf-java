@@ -70,7 +70,10 @@ once, one applies a migration and the others wait for it.
   the versions.
   `JdbcSsfTransmitterSchema.mismatch(jdbc, prefix)` says whether tables the library versioned are
   where the release needs them, without changing anything.
-- **Tables without a version table** are taken to be at version 1.
+- **Tables without a version table** are taken to be at version 1, the schema of
+  `V1__baseline.sql`, and get what came after it. Tables that were made with a `schema*.sql` of a
+  later release are further than that, which `migrate` cannot tell: stay with the tool that made
+  them.
 
 To change the schema: add `V<n>__what_it_does.sql` (and variants where needed), add its name to
 `MIGRATIONS` in `JdbcSsfTransmitterSchema`, and make the same change in the three `schema*.sql`. A

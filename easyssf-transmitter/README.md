@@ -637,7 +637,17 @@ it returns all the same and a thread of the dispatcher (`SsfTransmitterThreads.s
 tries until it has done it. A transmitter that starts does the same for all its streams
 (`SsfEventDispatcher.reconcileStreams`), for what a node that stopped in between left. Until then
 a SET may wait as the stream was: held though the stream is enabled, or queued though it is
-disabled. An event that is published in a transaction is there for others when the transaction has
+disabled.
+
+A disabled stream keeps nothing for later (SSF 1.0, section 8.1.2), also not what a publisher
+queues that read the stream before it was disabled. A stream counts how often it was disabled
+(`SsfStreamMetadata.generation()`), and a SET is queued with the generation of the stream its
+publisher read. A stream that leaves the status disabled drops what waits for it, and a SET of an
+earlier generation that turns up after that is not pushed and not handed out to a poll, but
+dropped. The events that go out whatever the status is, see below, are not held to that. A
+`SsfSetDelivery` of the application is not told the generation.
+
+An event that is published in a transaction is there for others when the transaction has
 committed, and its stream is looked at again then, by that thread: give the transmitter
 `afterCommit(...)`, an `Executor` that runs a task after the commit of the calling thread's
 transaction and at once where there is none. The Spring Boot starter does. Without it the look

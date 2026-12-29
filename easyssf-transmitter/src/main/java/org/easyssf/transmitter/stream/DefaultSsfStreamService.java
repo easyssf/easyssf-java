@@ -418,10 +418,24 @@ public class DefaultSsfStreamService
             if (byTransmitter && status.equals(stream.status().status())) {
                 return stream;
             }
-            changed = stream.toBuilder()
-                .status(status, reason)
-                .metadata(stream.metadata().withUpdatedAt(this.clock.instant()))
-                .build();
+            SsfStreamMetadata metadata = stream.metadata().withUpdatedAt(this.clock.instant());
+            if (SsfStreamStatus.DISABLED.equals(status) && !stream.isDisabled()) {
+                // what is queued from here on for the stream as it was is told from what
+                // is queued for the stream once it is enabled again, see
+                // SsfStreamMetadata#generation
+                metadata = metadata.withGeneration(metadata.generation() + 1);
+            }
+            changed = stream.toBuilder().status(status, reason).metadata(metadata).build();
+            if (stream.isDisabled() && !changed.isDisabled()) {
+                // a disabled stream keeps nothing for later (SSF 1.0, section 8.1.2):
+                // what
+                // a publisher queued since, which had read the stream before it was
+                // disabled and has not looked again yet, is dropped as the stream leaves
+                // that status, and not delivered by it. Before the stream is stored as it
+                // is now: whoever reads it from then on publishes to a stream that is not
+                // disabled, and what it queues is not to be dropped
+                this.dispatcher.streamChanged(stream);
+            }
             this.streamStore.save(changed);
             // first what waits is held or dropped, then the event about it is sent: it is
             // the one event a paused or disabled stream still gets. And while the streams

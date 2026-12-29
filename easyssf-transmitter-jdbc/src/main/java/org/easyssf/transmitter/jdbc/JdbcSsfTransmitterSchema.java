@@ -64,7 +64,7 @@ public final class JdbcSsfTransmitterSchema {
      * The migrations in their order, by the name of their script without the suffix. A
      * new one is added at the end and never changed after its release.
      */
-    private static final List<String> MIGRATIONS = List.of("V1__baseline");
+    private static final List<String> MIGRATIONS = List.of("V1__baseline", "V2__stream_generation");
 
     /**
      * What the rows of the transmitter are marked with in the version table.

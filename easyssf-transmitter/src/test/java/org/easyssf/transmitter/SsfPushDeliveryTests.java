@@ -300,6 +300,50 @@ class SsfPushDeliveryTests {
         assertThat(this.pusher.pushes).hasSize(1);
     }
 
+    /**
+     * A publisher reads its stream, and before its SET is queued the stream is disabled
+     * and enabled again: the SET is of before the stream was disabled, which its
+     * generation tells, and is not pushed.
+     */
+    @Test
+    void setOfAPublisherThatReadItsStreamBeforeItWasDisabledIsNotPushedLater() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Runnable> beforeQueued = new java.util.concurrent.atomic.AtomicReference<>();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public java.util.Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+        };
+        RecordingSetPusher pusher = new RecordingSetPusher();
+        try (SsfTransmitter transmitter = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder("https://other.example").build(), signer)
+            .outboxStore(outbox)
+            .pusher(pusher)
+            .pushExecutor(Runnable::run)
+            .build()) {
+            String streamId = transmitter.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null))
+                .streamId();
+            beforeQueued.set(() -> {
+                transmitter.streamManagementService()
+                    .updateStatus("receiver", streamId, SsfStreamStatus.DISABLED, null);
+                transmitter.streamManagementService().updateStatus("receiver", streamId, SsfStreamStatus.ENABLED, null);
+            });
+            transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            assertThat(pusher.pushes).isEmpty();
+            assertThat(outbox.countByStatus(SsfOutboxKinds.PUSH, transmitter.getIssuer()))
+                .doesNotContainKeys(SsfOutboxStatus.PENDING, SsfOutboxStatus.DELIVERED);
+
+            String now = transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).get(0);
+            assertThat(pusher.pushes).hasSize(1);
+            assertThat(jti(pusher.pushes.get(0))).isEqualTo(now);
+        }
+    }
+
     @Test
     void setQueuedInATransactionIsPushedWhenTheTransactionHasCommitted() {
         List<Runnable> afterCommit = new java.util.ArrayList<>();

@@ -890,6 +890,91 @@ class SsfTransmitterEndpointsTests {
     }
 
     /**
+     * A SET is queued for a stream that was disabled a moment before, by a publisher that
+     * has not looked at the stream again yet when the stream is enabled. A disabled
+     * stream keeps nothing for later (SSF 1.0, section 8.1.2): the stream that is enabled
+     * does not deliver it.
+     */
+    @Test
+    void streamThatIsEnabledAgainDoesNotDeliverWhatWasQueuedWhileItWasDisabled() {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = createPollStreamOutbox(beforeQueued);
+        List<Runnable> afterCommit = new ArrayList<>();
+        AtomicBoolean inTransaction = new AtomicBoolean();
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .afterCommit((task) -> {
+                if (inTransaction.get()) {
+                    afterCommit.add(task);
+                }
+                else {
+                    task.run();
+                }
+            })
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, ISSUER, stream.streamId());
+
+        beforeQueued.set(() -> {
+            inTransaction.set(false);
+            this.transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+            inTransaction.set(true);
+        });
+        inTransaction.set(true);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        inTransaction.set(false);
+        assertThat(outbox.count(owner, SsfOutboxStatus.PENDING)).isEqualTo(1);
+
+        // enabled before the publisher has looked at its stream again
+        this.transmitter.streamManagementService()
+            .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        assertThat(poll(stream, Map.of())).isEmpty();
+        afterCommit.forEach(Runnable::run);
+        assertThat(poll(stream, Map.of())).isEmpty();
+    }
+
+    /**
+     * A publisher reads its stream, and before its SET is queued the stream is disabled
+     * and enabled again. Nothing tells the SET from one that was published now, but for
+     * the generation of the stream it was queued for: it is of before the stream was
+     * disabled and is not handed out, and what is published now is.
+     */
+    @Test
+    void setOfAPublisherThatReadItsStreamBeforeItWasDisabledIsNotDeliveredLater() {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = createPollStreamOutbox(beforeQueued);
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.POLL, ISSUER, stream.streamId());
+
+        beforeQueued.set(() -> {
+            this.transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+            this.transmitter.streamManagementService()
+                .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        });
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+        assertThat(outbox.count(owner, SsfOutboxStatus.PENDING)).isEqualTo(1);
+        List<String> now = this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+
+        assertThat(poll(stream, Map.of())).containsOnlyKeys(now);
+        // and it is gone, not kept behind what is handed out
+        assertThat(outbox.count(owner, SsfOutboxStatus.PENDING)).isEqualTo(1);
+        // a verification event is sent whatever the status is, and whatever it was
+        assertThat(call("POST", "/verify", null, Map.of("stream_id", stream.streamId())).status()).isEqualTo(204);
+        assertThat(poll(stream, Map.of())).hasSize(2);
+    }
+
+    /**
      * A node that stopped between queueing a SET and looking at its stream again may have
      * left a SET that waits as the stream was. A transmitter that starts puts its streams
      * right.

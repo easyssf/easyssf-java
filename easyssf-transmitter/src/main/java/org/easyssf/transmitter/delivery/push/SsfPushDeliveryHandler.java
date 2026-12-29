@@ -52,6 +52,9 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      */
     private static final String TRACE = "trace";
 
+    /** the member of the metadata of an entry that holds the generation of its stream */
+    private static final String GENERATION = "generation";
+
     private final SsfStreamStore streamStore;
 
     private final SsfSetPusher pusher;
@@ -253,6 +256,10 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         if (stream.isDisabled() && !aboutStatus) {
             return orphaned(entry, "the stream is disabled");
         }
+        if (isOfAnEarlierGeneration(entry, stream)
+                && !this.statusIndependentEventTypes.apply(stream).contains(entry.type())) {
+            return orphaned(entry, "queued before the stream was disabled");
+        }
         if (!stream.isPush()) {
             return orphaned(entry, "the stream is not pushed to");
         }
@@ -278,10 +285,55 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      * @return {@code null} if there is nothing to keep
      */
     public static String metadata(Map<String, String> carried) {
-        if (carried == null || carried.isEmpty()) {
-            return null;
+        return metadata(carried, 0);
+    }
+
+    /**
+     * What is kept with a SET in the outbox: what the tracer wants kept, under
+     * {@code trace}, and the generation of the stream the SET was queued for, under
+     * {@code generation}, if it is not the first.
+     * @param generation
+     * {@link org.easyssf.transmitter.stream.SsfStreamMetadata#generation()} of the stream
+     * as the publisher read it
+     * @return {@code null} if there is nothing to keep
+     */
+    public static String metadata(Map<String, String> carried, long generation) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (generation > 0) {
+            metadata.put(GENERATION, generation);
         }
-        return JSONObjectUtils.toJSONString(Map.of(TRACE, new LinkedHashMap<String, Object>(carried)));
+        if (carried != null && !carried.isEmpty()) {
+            metadata.put(TRACE, new LinkedHashMap<String, Object>(carried));
+        }
+        return metadata.isEmpty() ? null : JSONObjectUtils.toJSONString(metadata);
+    }
+
+    /**
+     * The generation of the stream a SET was queued for, as {@link #metadata(Map, long)}
+     * wrote it; the first, zero, for an entry that says nothing of it.
+     */
+    public static long generation(String metadata) {
+        if (metadata == null || metadata.isBlank()) {
+            return 0;
+        }
+        try {
+            return (JSONObjectUtils.parse(metadata).get(GENERATION) instanceof Number generation)
+                    ? generation.longValue() : 0;
+        }
+        catch (ParseException ex) {
+            return 0;
+        }
+    }
+
+    /**
+     * Whether a SET was queued for its stream as it was before it was last disabled: by a
+     * publisher that had read the stream before and queued the SET after. A disabled
+     * stream keeps nothing for later (SSF 1.0, section 8.1.2), so such a SET is not
+     * delivered, also not once the stream is enabled again. The events that are sent
+     * whatever the status is are not asked about.
+     */
+    public static boolean isOfAnEarlierGeneration(SsfOutboxEntry entry, SsfEventStream stream) {
+        return stream.metadata().generation() > 0 && generation(entry.metadata()) < stream.metadata().generation();
     }
 
     /**

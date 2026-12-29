@@ -1,5 +1,6 @@
 package org.easyssf.transmitter.delivery.poll;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.function.Function;
 
 import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
@@ -152,10 +154,22 @@ public class DefaultSsfPollService implements SsfPollService {
         // 1.0, section 8.1.5), a verification event unless the transmitter holds it
         // back, and nothing else; what else waits for it is held
         Set<String> whateverStatus = stream.isEnabled() ? Set.of() : this.statusIndependentEventTypes.apply(stream);
-        this.outboxStore.findPending(owner, maxEvents)
-            .stream()
-            .filter((entry) -> stream.isEnabled() || whateverStatus.contains(entry.type()))
-            .forEach((entry) -> sets.put(entry.correlationId(), entry.payload()));
+        // and never what was queued for the stream as it was before it was last
+        // disabled, by a publisher that had read it before: that is dropped here
+        Set<String> whateverGeneration = this.statusIndependentEventTypes.apply(stream);
+        List<String> earlier = new ArrayList<>();
+        for (SsfOutboxEntry entry : this.outboxStore.findPending(owner, maxEvents)) {
+            if (SsfPushDeliveryHandler.isOfAnEarlierGeneration(entry, stream)
+                    && !whateverGeneration.contains(entry.type())) {
+                earlier.add(entry.id());
+            }
+            else if (stream.isEnabled() || whateverStatus.contains(entry.type())) {
+                sets.put(entry.correlationId(), entry.payload());
+            }
+        }
+        if (!earlier.isEmpty()) {
+            this.outboxStore.delete(SsfOutboxKinds.POLL, earlier);
+        }
         this.metrics.polled(this.settings.issuer(), stream.receiver(), sets.size(), settled, rejected);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put(SsfDeliveryProtocol.SETS, sets);

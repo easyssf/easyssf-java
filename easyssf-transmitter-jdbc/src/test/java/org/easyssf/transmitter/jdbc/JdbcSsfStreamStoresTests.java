@@ -127,6 +127,21 @@ class JdbcSsfStreamStoresTests {
     }
 
     @Test
+    void generationOfAStreamIsKept() {
+        SsfEventStream stream = stream(ISSUER, "s1", "alice");
+        this.streams.save(stream);
+        assertThat(this.streams.find(ISSUER, "s1").orElseThrow().metadata().generation()).isZero();
+
+        this.streams.save(stream.toBuilder()
+            .status(SsfStreamStatus.DISABLED, null)
+            .metadata(stream.metadata().withGeneration(3))
+            .build());
+        assertThat(this.streams.find(ISSUER, "s1").orElseThrow().metadata().generation()).isEqualTo(3);
+        assertThat(this.streams.findAll(ISSUER)).singleElement()
+            .satisfies((read) -> assertThat(read.metadata().generation()).isEqualTo(3));
+    }
+
+    @Test
     void receiverBeingSeenIsNotedApartFromWhatElseChangesAStream() {
         SsfEventStream stream = stream(ISSUER, "s1", "alice");
         this.streams.save(stream);
@@ -466,12 +481,12 @@ class JdbcSsfStreamStoresTests {
         // the transmitter is where it was, and neither held up nor moved by that
         SsfJdbcMigrator transmitter = new SsfJdbcMigrator(this.jdbc, "EASYSSF_SCHEMA_VERSION",
                 JdbcSsfTransmitterSchema.COMPONENT);
-        assertThat(transmitter.version()).hasValue(1);
+        assertThat(transmitter.version()).hasValue(2);
         assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "EASYSSF_")).isEmpty();
         assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "EASYSSF_")).isNull();
         assertThat(this.jdbc.query("SELECT COMPONENT, VERSION FROM EASYSSF_SCHEMA_VERSION ORDER BY COMPONENT, VERSION",
                 (row) -> row.getString(1) + " " + row.getInt(2)))
-            .containsExactly("receiver 1", "receiver 2", "receiver 3", "transmitter 1");
+            .containsExactly("receiver 1", "receiver 2", "receiver 3", "transmitter 1", "transmitter 2");
         // a name that is no component is refused
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new SsfJdbcMigrator(this.jdbc, "EASYSSF_SCHEMA_VERSION", "Receiver; DROP"));
@@ -479,12 +494,18 @@ class JdbcSsfStreamStoresTests {
 
     @Test
     void tablesThatAreThereWithoutAVersionTableAreTakenForTheFirstVersion() {
-        JdbcSsfTransmitterSchema.statements("APP_", this.jdbc.databaseProductName()).forEach(this.jdbc::execute);
+        // the tables as they were when the schema got its versions
+        JdbcSsfTransmitterSchema.migrations("APP_", this.jdbc.databaseProductName())
+            .get(0)
+            .statements()
+            .forEach(this.jdbc::execute);
         assertThat(this.jdbc.tableExists("APP_SCHEMA_VERSION")).isFalse();
-        // nothing is run against them: creating them again would fail
-        assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "APP_")).isEmpty();
+        // the first version is not run against them, as creating them again would
+        // fail; what came after it is
+        assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "APP_")).extracting(SsfJdbcMigrator.Migration::version)
+            .containsExactly(2);
         assertThat(new SsfJdbcMigrator(this.jdbc, "APP_SCHEMA_VERSION", JdbcSsfTransmitterSchema.COMPONENT).version())
-            .hasValue(1);
+            .hasValue(2);
         assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "APP_")).isNull();
     }
 
@@ -507,7 +528,7 @@ class JdbcSsfStreamStoresTests {
         // the default ones are there already
         assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "EASYSSF_")).isEmpty();
         assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "APP_")).extracting(SsfJdbcMigrator.Migration::version)
-            .containsExactly(1);
+            .containsExactly(1, 2);
         for (String table : List.of("APP_OUTBOX", "APP_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER",
                 "APP_SCHEMA_VERSION")) {
             assertThat(this.jdbc.tableExists(table)).as(table).isTrue();
