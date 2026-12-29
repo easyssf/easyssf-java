@@ -92,6 +92,15 @@ class SsfOAuth2ReceiversTests {
                     .build());
     }
 
+    /**
+     * The issuer is known, and where its metadata is may not be called: another setting
+     * than an issuer nobody names, so that an integration can say what to do about it.
+     */
+    @Test
+    void clientOfAnAuthorizationServerWhoseMetadataMayNotBeCalledIsRefused() {
+        assertRefused("acme", Setting.METADATA_URI, client("acme", "http://login.acme.example/realm").build());
+    }
+
     @Test
     void sameClientOfAnAuthorizationServerTwiceIsRefused() {
         assertRefused("second", Setting.CLIENT_ID, client("first", ACME).build(), client("second", ACME).build());

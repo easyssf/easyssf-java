@@ -143,7 +143,7 @@ public final class SsfOAuth2Receivers {
             // is said now, as it is of a JWK Set URI
             if (!jwkSetUris.containsKey(client.issuer())
                     && !SsfAuthorizationServerMetadata.mayBeRead(client.issuer(), settings)) {
-                throw new SsfReceiverSettingsException(name, Setting.ISSUER,
+                throw new SsfReceiverSettingsException(name, Setting.METADATA_URI,
                         "The metadata of the issuer has to be at an https URL, or an http one of this machine or "
                                 + "one that is allowed for development");
             }

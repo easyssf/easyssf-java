@@ -57,6 +57,13 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
         /** the issuer of the authorization server whose client it is */
         ISSUER,
 
+        /**
+         * where the metadata of that authorization server is, which follows from its
+         * issuer: named when the issuer is known and its metadata is at no URL that may
+         * be called
+         */
+        METADATA_URI,
+
         /** where the keys of that authorization server are */
         JWK_SET_URI,
 
