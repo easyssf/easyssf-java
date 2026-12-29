@@ -149,20 +149,30 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         if (issuer == null || this.receivers.keySet().stream().noneMatch((client) -> client.issuer().equals(issuer))) {
             return null;
         }
-        Long failed = this.failedAt.get(issuer);
-        if (failed != null && System.nanoTime() - failed < this.failurePauseNanos) {
+        if (isPaused(issuer)) {
             return null;
         }
-        SsfAccessTokenVerifier verifier;
-        try {
-            verifier = this.verifiersByIssuer.computeIfAbsent(issuer, this.verifiers);
-            this.failedAt.remove(issuer);
-        }
-        catch (RuntimeException ex) {
-            // its metadata could not be read: nobody of it is let in, and it is not
-            // asked again for a moment
-            this.failedAt.put(issuer, System.nanoTime());
-            logger.warn("Could not make what verifies the access tokens of " + issuer + ": " + ex.getMessage());
+        // made once for an issuer, also when its first tokens come at the same moment:
+        // the others wait here, and find the verifier, or the pause if it could not be
+        // made, when it is their turn
+        SsfAccessTokenVerifier verifier = this.verifiersByIssuer.computeIfAbsent(issuer, (name) -> {
+            if (isPaused(name)) {
+                return null;
+            }
+            try {
+                SsfAccessTokenVerifier made = this.verifiers.apply(name);
+                this.failedAt.remove(name);
+                return made;
+            }
+            catch (RuntimeException ex) {
+                // its metadata could not be read: nobody of it is let in, and it is not
+                // asked again for a moment
+                this.failedAt.put(name, System.nanoTime());
+                logger.warn("Could not make what verifies the access tokens of " + name + ": " + ex.getMessage());
+                return null;
+            }
+        });
+        if (verifier == null) {
             return null;
         }
         Map<String, Object> claims;
@@ -186,6 +196,11 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         }
         return new AccessToken(token, clientId, scopes(extractScopes(claims)), isOfTheClient(claims, clientId),
                 claims.get("cnf"));
+    }
+
+    private boolean isPaused(String issuer) {
+        Long failed = this.failedAt.get(issuer);
+        return failed != null && System.nanoTime() - failed < this.failurePauseNanos;
     }
 
     /**

@@ -3,10 +3,16 @@ package org.easyssf.transmitter.auth.oauth2;
 import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -265,6 +271,49 @@ class IssuerSsfReceiverAuthenticatorTests {
         authenticator.setFailurePause(Duration.ZERO);
         assertThat(authenticator.authenticate(TRANSMITTER, "Bearer " + token).isAuthenticated()).isTrue();
         assertThat(asked).hasValue(2);
+    }
+
+    /**
+     * The first tokens of an issuer come at the same moment, and what verifies them
+     * cannot be made: it is tried once, and the requests that waited for it find the
+     * pause, not their turn to try.
+     */
+    @Test
+    void issuerThatCannotBeAskedIsAskedOnceByRequestsThatComeTogether() throws Exception {
+        AtomicInteger asked = new AtomicInteger();
+        CountDownLatch allWait = new CountDownLatch(1);
+        IssuerSsfReceiverAuthenticator authenticator = new IssuerSsfReceiverAuthenticator(
+                Map.of(new Client(ACME, "ssf-client"), "acme"), (issuer) -> {
+                    asked.incrementAndGet();
+                    try {
+                        allWait.await(10, TimeUnit.SECONDS);
+                    }
+                    catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new IllegalStateException("The metadata of " + issuer + " could not be read");
+                });
+        String token = token(acmeKey, ACME, (claims) -> {
+        });
+        int requests = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(requests);
+        try {
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int request = 0; request < requests; request++) {
+                results.add(executor
+                    .submit(() -> authenticator.authenticate(TRANSMITTER, "Bearer " + token).isAuthenticated()));
+            }
+            // until all of them are past the look at the pause
+            Thread.sleep(500);
+            allWait.countDown();
+            for (Future<Boolean> result : results) {
+                assertThat(result.get(10, TimeUnit.SECONDS)).isFalse();
+            }
+        }
+        finally {
+            executor.shutdownNow();
+        }
+        assertThat(asked).hasValue(1);
     }
 
     private void assertRefused(String token) {
