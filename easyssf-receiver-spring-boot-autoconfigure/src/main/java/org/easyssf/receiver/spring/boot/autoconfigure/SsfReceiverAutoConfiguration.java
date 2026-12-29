@@ -294,7 +294,7 @@ public final class SsfReceiverAutoConfiguration {
             ObjectProvider<SsfStreamRegistrar> streamRegistrar, ObjectProvider<SsfPoller> poller,
             ObjectProvider<SsfTransmitterCustomizer> customizers, ObjectProvider<SsfPollAckStore> ackStore,
             ObjectProvider<SslBundles> sslBundles, ObjectProvider<SsfReceiverThreads> threads,
-            ObjectProvider<SsfSetPolicy> setPolicies) {
+            ObjectProvider<SsfSetPolicy> setPolicies, ObjectProvider<SsfJtiDedupStore> dedupStore) {
         SslBundle sslBundle = SsfTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable());
         Map<String, SsfTransmitterProperties> configured;
         try {
@@ -349,7 +349,19 @@ public final class SsfReceiverAutoConfiguration {
                 setPolicies.orderedStream().forEach(policies::add);
                 builder.verifier(SsfSetPolicies.apply(builder.verifier(), policies));
             }
-            transmitters.add(builder.build());
+            SsfTransmitter transmitter = builder.build();
+            // said now and not with the first SET or poll: the stores in a database
+            // keep an issuer of 255 characters, and the poller is known by the issuer
+            try {
+                dedupStore.ifAvailable((store) -> store.requireStorableIssuer(transmitter.getIssuer()));
+                ackStore.ifAvailable((store) -> store.requireStorableIssuer(transmitter.getIssuer()));
+            }
+            catch (IllegalArgumentException ex) {
+                throw new InvalidConfigurationPropertyValueException(
+                        SsfTransmitterFactory.prefix(name) + "transmitter-issuer", transmitter.getIssuer(),
+                        ex.getMessage());
+            }
+            transmitters.add(transmitter);
         });
         try {
             SsfTransmitters all = new SsfTransmitters(transmitters);

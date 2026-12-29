@@ -383,6 +383,11 @@ The notable changes of every release. The section of a version is the text of it
   kept the start of it only where it is not strict about that. Such a transmitter cannot use these
   stores. A character outside of the Basic Multilingual Plane counts as one on PostgreSQL, MySQL
   and MariaDB, as they count it, and as two on any other database.
+  `SsfJtiDedupStore.requireStorableIssuer` and `SsfPollAckStore.requireStorableIssuer`, which do
+  nothing unless a store overrides them, let an integration ask when it starts: the Spring Boot
+  starter does for the issuer of every transmitter and fails the start, and the Quarkus extension
+  can do the same without knowing which stores it has. `JdbcSsfSchema.requireStorableIssuer` is
+  the check itself.
 - A polled SET whose `jti` is longer than 255 characters was delivered again for good with the
   database stores: the SET is rejected, but the report of the rejection could not be kept in the
   acknowledgement table, whose column for the `jti` has that length, so the transmitter was never

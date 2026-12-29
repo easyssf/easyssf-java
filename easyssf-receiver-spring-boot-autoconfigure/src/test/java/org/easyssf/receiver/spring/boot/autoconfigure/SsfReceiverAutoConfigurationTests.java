@@ -775,6 +775,27 @@ class SsfReceiverAutoConfigurationTests {
         });
     }
 
+    /**
+     * The tables keep an issuer of 255 characters. A longer one is refused when the
+     * application starts, and not with the first SET or poll; the stores in memory keep
+     * any.
+     */
+    @Test
+    void issuerTheTablesCannotKeepIsRefusedAtTheStartWithTheStoresInADatabase() {
+        String issuer = "https://idp.example/" + "t".repeat(240);
+        this.webContextRunner.withConfiguration(JDBC)
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=" + issuer)
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.receiver.transmitter-issuer")
+                    .hasMessageContaining("255");
+            });
+        this.webContextRunner.withPropertyValues("easyssf.receiver.transmitter-issuer=" + issuer)
+            .run((context) -> assertThat(context).hasNotFailed());
+    }
+
     @Test
     void jdbcStoresArePurgedPeriodicallyUnlessSwitchedOff() {
         this.webContextRunner.withConfiguration(JDBC).run((context) -> {

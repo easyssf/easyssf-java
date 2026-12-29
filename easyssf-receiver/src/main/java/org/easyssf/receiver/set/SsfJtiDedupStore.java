@@ -153,6 +153,19 @@ public interface SsfJtiDedupStore {
     }
 
     /**
+     * Refuses an issuer this store cannot keep the SETs of, a store in a database for
+     * instance whose column is shorter than the issuer. An integration asks this for the
+     * issuer of every transmitter when it starts, so that what cannot work is said then
+     * and not with the first SET.
+     * @param issuer the issuer of a transmitter
+     * @throws IllegalArgumentException if SETs of that issuer cannot be kept; the message
+     * does not quote the issuer
+     */
+    default void requireStorableIssuer(String issuer) {
+        // any issuer by default, as for a store in memory
+    }
+
+    /**
      * The key identifying a SET, the same one handlers use for their side effects. A
      * store for several transmitters keeps the issuer and the {@code jti} apart instead,
      * as the stores of the library do: the key joins them and is not unique for every

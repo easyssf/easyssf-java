@@ -122,9 +122,14 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
     }
 
     @Override
+    public void requireStorableIssuer(String issuer) {
+        JdbcSsfSchema.requireStorableIssuer(this.jdbc, issuer, this.table);
+    }
+
+    @Override
     public Claim claim(SsfEventToken eventToken) {
         // where every SET begins: said here, and not by the database
-        JdbcSsfSchema.requireStorableIssuer(this.jdbc, eventToken.iss(), this.table);
+        requireStorableIssuer(eventToken.iss());
         Instant now = this.clock.instant();
         removeExpired(now);
         long token = now.toEpochMilli();

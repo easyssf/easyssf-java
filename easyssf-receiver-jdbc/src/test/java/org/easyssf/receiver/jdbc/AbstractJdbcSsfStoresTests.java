@@ -1244,6 +1244,10 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThatIllegalArgumentException().isThrownBy(() -> acks.pending(longIssuer, 10));
         assertThatIllegalArgumentException().isThrownBy(() -> acks.size(longIssuer));
         assertThatIllegalArgumentException().isThrownBy(() -> acks.remove(longIssuer, List.of("jti-1")));
+        // which an integration asks when it starts
+        assertThatIllegalArgumentException().isThrownBy(() -> dedupStore().requireStorableIssuer(longIssuer));
+        assertThatIllegalArgumentException().isThrownBy(() -> acks.requireStorableIssuer(longIssuer));
+        acks.requireStorableIssuer("https://idp.example");
         // one of 255 characters is kept
         String longest = "https://idp.example/" + "t".repeat(235);
         assertThat(longest).hasSize(255);

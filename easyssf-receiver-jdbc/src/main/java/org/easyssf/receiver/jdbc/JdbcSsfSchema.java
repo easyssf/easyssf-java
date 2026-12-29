@@ -496,14 +496,18 @@ public final class JdbcSsfSchema {
      * URL that may hold a secret in its query, and the message is logged and kept as the
      * last error of the poller. That is why an issuer is not left to a database to refuse
      * either: H2 quotes the value in its error.
+     * <p>
+     * The stores ask this with every access and offer it as
+     * {@code requireStorableIssuer(issuer)}, which an integration calls when it starts.
      * @param jdbc says which database it is
      * @param issuer the issuer of a transmitter, or the name or poll endpoint a poller
      * keeps its acknowledgements under
      * @param table the table it is to be kept in
+     * @return the issuer
      * @throws IllegalArgumentException if it has more than
      * {@value #MAX_IDENTIFIER_LENGTH} characters as the database counts them
      */
-    static String requireStorableIssuer(SsfJdbcOperations jdbc, String issuer, String table) {
+    public static String requireStorableIssuer(SsfJdbcOperations jdbc, String issuer, String table) {
         if (issuer == null || issuer.length() <= MAX_IDENTIFIER_LENGTH) {
             return issuer;
         }

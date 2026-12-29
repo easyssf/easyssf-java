@@ -45,4 +45,18 @@ public interface SsfPollAckStore {
      */
     int size(String issuer);
 
+    /**
+     * Refuses an issuer this store cannot keep acknowledgements under, a store in a
+     * database for instance whose column is shorter than the issuer. An integration asks
+     * this when it starts for what each of its pollers is known by, the issuer of its
+     * transmitter ({@link SsfPoller#setTransmitter}) or else its poll endpoint, so that
+     * what cannot work is said then and not with the first poll.
+     * @param issuer what {@link #record} is called with
+     * @throws IllegalArgumentException if nothing can be kept under it; the message does
+     * not quote it, as a poll endpoint may hold a secret
+     */
+    default void requireStorableIssuer(String issuer) {
+        // anything by default, as for a store in memory
+    }
+
 }
