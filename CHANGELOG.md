@@ -324,6 +324,8 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Fixed
 
+- A poller that stops does not send its pending acknowledgements while the transmitter asked it
+  to wait with `Retry-After`; they stay pending, as after any flush that does not get through.
 - A polled SET whose `jti` is longer than 255 characters was delivered again for good with the
   database stores: the SET is rejected, but the report of the rejection could not be kept in the
   acknowledgement table, whose column for the `jti` has that length, so the transmitter was never

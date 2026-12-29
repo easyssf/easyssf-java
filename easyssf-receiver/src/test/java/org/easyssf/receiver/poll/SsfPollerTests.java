@@ -437,6 +437,36 @@ class SsfPollerTests {
     }
 
     /**
+     * A transmitter that answered 429 or 503 with Retry-After is not called before that
+     * time, also not by a poller that stops and has acknowledgements left: they stay
+     * pending.
+     */
+    @Test
+    void stopDoesNotFlushWhileTheTransmitterAskedToWait() {
+        var claims = transmitter.setClaims("CaepSessionRevoked", opaque("session-1")).build();
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient()
+            .respond(200,
+                    JSONObjectUtils
+                        .toJSONString(Map.of("sets", Map.of(claims.getJWTID(), transmitter.signSet(claims)))))
+            .respond(429, Map.of("Retry-After", List.of("60")), "")
+            .respond(200, "{\"sets\": {}}");
+        SsfPoller poller = poller(() -> URI.create(transmitter.pollUri()), () -> "token", scripted,
+                new JdkSsfHttpClient());
+        poller.setInitialDelay(Duration.ofHours(1));
+        // the SET is handled, and the request that acknowledges it is answered with 429
+        assertThatIllegalStateException().isThrownBy(poller::pollNow).withMessageContaining("429");
+        assertThat(this.handled).containsExactly(claims.getJWTID());
+        assertThat(scripted.requests()).hasSize(2);
+        assertThat(poller.getPendingAckCount()).isEqualTo(1);
+
+        poller.start();
+        poller.stop();
+
+        assertThat(scripted.requests()).hasSize(2);
+        assertThat(poller.getPendingAckCount()).isEqualTo(1);
+    }
+
+    /**
      * The flush on stop is best effort: a store that cannot be asked, a database that is
      * gone during shutdown, must not keep the poller, and what is stopped after it, from
      * stopping.

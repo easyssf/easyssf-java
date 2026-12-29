@@ -1033,10 +1033,10 @@ public class SsfPoller {
     /**
      * Sends the pending acknowledgements with requests that ask for no SETs, best effort:
      * a request carries {@link #setMaxAckBatch(int) a batch}, so there are as many as it
-     * takes, until one fails, one leaves as many pending as there were or
-     * {@link #FLUSH_TIME} is over, which is also the most a request waits for its
-     * response. What is left is sent with the next poll, by a store that outlives the
-     * process, or delivered again by the transmitter.
+     * takes, until one fails, one leaves as many pending as there were, the transmitter
+     * asks to wait ({@code Retry-After}) or {@link #FLUSH_TIME} is over, which is also
+     * the most a request waits for its response. What is left is sent with the next poll,
+     * by a store that outlives the process, or delivered again by the transmitter.
      */
     private void flushAcks() {
         boolean locked = false;
@@ -1053,6 +1053,13 @@ public class SsfPoller {
             long deadline = System.nanoTime() + FLUSH_TIME.toNanos();
             int pending = pendingAckCount(key);
             while (pending > 0 && System.nanoTime() - deadline < 0) {
+                // also a poller that stops keeps to what the transmitter asked for with
+                // Retry-After (RFC 9110, section 10.2.3): the acknowledgements stay
+                // pending
+                if (Instant.now().isBefore(this.pausedUntil)) {
+                    logger.debug("Not acknowledging, the SSF transmitter asked to wait until " + this.pausedUntil);
+                    break;
+                }
                 poll(endpoint, key, 0, true, deadline);
                 int left = pendingAckCount(key);
                 if (left >= pending) {
