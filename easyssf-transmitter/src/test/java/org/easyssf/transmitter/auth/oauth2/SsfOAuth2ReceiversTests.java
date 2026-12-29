@@ -98,7 +98,12 @@ class SsfOAuth2ReceiversTests {
      */
     @Test
     void clientOfAnAuthorizationServerWhoseMetadataMayNotBeCalledIsRefused() {
-        assertRefused("acme", Setting.METADATA_URI, client("acme", "http://login.acme.example/realm").build());
+        assertThatExceptionOfType(SsfReceiverSettingsException.class)
+            .isThrownBy(() -> authenticators(client("acme", "http://login.acme.example/realm").build()))
+            .satisfies((ex) -> {
+                assertThat(ex.setting()).isEqualTo(Setting.METADATA_URI);
+                assertThat(ex.value()).isEqualTo("http://login.acme.example/realm");
+            });
     }
 
     @Test
@@ -268,7 +273,12 @@ class SsfOAuth2ReceiversTests {
 
     @Test
     void issuerWhoseMetadataMayNotBeCalledIsStillSaidOfTheMetadata() {
-        assertRefused("acme", Setting.METADATA_URI, client("acme", "http://login.acme.example/realm").build());
+        assertThatExceptionOfType(SsfReceiverSettingsException.class)
+            .isThrownBy(() -> authenticators(client("acme", "http://login.acme.example/realm").build()))
+            .satisfies((ex) -> {
+                assertThat(ex.setting()).isEqualTo(Setting.METADATA_URI);
+                assertThat(ex.value()).isEqualTo("http://login.acme.example/realm");
+            });
     }
 
 }

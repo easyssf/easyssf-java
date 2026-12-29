@@ -228,6 +228,19 @@ public final class SsfTransmitterAutoConfiguration {
     }
 
     /**
+     * The issuer that was refused is the one the exception has. A receiver that names a
+     * client registration and no issuer has it from the provider of that registration,
+     * which is said then: the property of the receiver that is named is not set.
+     */
+    private static String whereTheIssuerIsFrom(SsfTransmitterProperties.Receiver receiver,
+            SsfReceiverSettingsException ex) {
+        if (ex.value() == null || ex.value().equals(receiver.getIssuerUri())) {
+            return "";
+        }
+        return ". It is the issuer-uri of the provider of the client registration " + receiver.getClientRegistration();
+    }
+
+    /**
      * What the library refuses of a receiver, said with the name of its property.
      */
     static InvalidConfigurationPropertyValueException invalid(SsfTransmitterProperties properties,
@@ -249,20 +262,17 @@ public final class SsfTransmitterAutoConfiguration {
             case PROFILE -> new InvalidConfigurationPropertyValueException(property + ".profile", receiver.getProfile(),
                     ex.getMessage() + ", see easyssf.transmitter.profiles");
             case ISSUER ->
-                // not named, or named and no URL of an authorization server, which the
-                // exception has the value of: it may be the one of the client
-                // registration of the receiver and not of this property
+                // not named, or named and no URL of an authorization server
                 (ex.value() == null)
                         ? new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
                                 receiver.getIssuerUri(),
                                 ex.getMessage()
                                         + ": set it, or the issuer-uri of the provider of its client registration")
                         : new InvalidConfigurationPropertyValueException(property + ".issuer-uri", ex.value(),
-                                ex.getMessage() + (ex.value().equals(receiver.getIssuerUri()) ? ""
-                                        : ". It is the issuer-uri of the provider of the client registration "
-                                                + receiver.getClientRegistration()));
+                                ex.getMessage() + whereTheIssuerIsFrom(receiver, ex));
             case METADATA_URI -> new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
-                    receiver.getIssuerUri(), ex.getMessage() + " (easyssf.transmitter.oauth2.insecure-urls)");
+                    (ex.value() != null) ? ex.value() : receiver.getIssuerUri(), ex.getMessage()
+                            + " (easyssf.transmitter.oauth2.insecure-urls)" + whereTheIssuerIsFrom(receiver, ex));
             case JWK_SET_URI -> new InvalidConfigurationPropertyValueException(property + ".jwk-set-uri",
                     receiver.getJwkSetUri(), ex.getMessage() + " (easyssf.transmitter.oauth2.insecure-urls)");
             case INTROSPECTION, INTROSPECTION_URI -> new InvalidConfigurationPropertyValueException(

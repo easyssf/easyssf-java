@@ -475,6 +475,27 @@ class SsfTransmitterAutoConfigurationTests {
             });
     }
 
+    /**
+     * And where the metadata of the issuer of a client registration may not be called:
+     * the issuer that was refused is named, and where it is from.
+     */
+    @Test
+    void refusesAnIssuerOfAClientRegistrationWhoseMetadataIsNotAtHttpsAndNamesIt() {
+        ApplicationContextRunner runner = this.clientOfOtherIssuers.withPropertyValues(
+                "easyssf.transmitter.issuer=" + ISSUER,
+                "easyssf.transmitter.receivers.acme.client-registration=umbrella");
+        runner.run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                .hasMessageContaining("http://login.umbrella.example/realm")
+                .hasMessageContaining("easyssf.transmitter.oauth2.insecure-urls")
+                .hasMessageContaining("client registration umbrella");
+        });
+        runner.withPropertyValues("easyssf.transmitter.oauth2.insecure-urls=http://login.umbrella.example/*")
+            .run((context) -> assertThat(context).hasNotFailed());
+    }
+
     @Test
     void introspectionEndpointIsCalledAsAClientRegistrationOfTheApplication() {
         List<SsfHttpRequest> requests = new ArrayList<>();
@@ -1055,6 +1076,14 @@ class SsfTransmitterAutoConfigurationTests {
                         .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
                         .tokenUri("https://login.initech.example/token")
                         .issuerUri("https:/login.initech.example/realm")
+                        .build(),
+                    // a provider whose metadata is not at https
+                    ClientRegistration.withRegistrationId("umbrella")
+                        .clientId("umbrella-ssf")
+                        .clientSecret("secret")
+                        .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                        .tokenUri("http://login.umbrella.example/token")
+                        .issuerUri("http://login.umbrella.example/realm")
                         .build(),
                     // what the transmitter is at that authorization server
                     transmitterAt("globex-introspection", ClientAuthenticationMethod.CLIENT_SECRET_POST,
