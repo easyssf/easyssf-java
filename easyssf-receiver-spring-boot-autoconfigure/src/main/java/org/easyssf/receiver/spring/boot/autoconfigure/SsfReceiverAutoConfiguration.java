@@ -22,6 +22,7 @@ import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
+import org.easyssf.receiver.set.SsfSetPolicies;
 import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerifier;
@@ -168,51 +169,6 @@ public final class SsfReceiverAutoConfiguration {
             }
         });
         return new SsfEventActionHandler(mapped);
-    }
-
-    /**
-     * What the receiver demands of the SETs of a transmitter holds for the verifier the
-     * transmitter has in the end, whoever made it: the age the properties say, and the
-     * policies of the application after it, each once. A verifier of the library takes
-     * them itself; any other, one of the application that wraps it for instance, is given
-     * them around it.
-     * @param made the verifier the transmitter had before the customizers
-     */
-    private static void applyPolicies(String name, SsfTransmitterProperties properties, SsfTransmitter.Builder builder,
-            SsfSetVerifier made, List<SsfSetPolicy> ofTheApplication) {
-        SsfSetVerifier verifier = builder.verifier();
-        if (verifier == null) {
-            return;
-        }
-        // the age the properties say is a policy the starter makes, and told from an
-        // age policy the application has for itself, which is left where it is
-        SsfSetPolicy configured = SsfTransmitterFactory.configuredMaxAge(name, properties.getSetValidation())
-            .orElse(null);
-        if (verifier instanceof NimbusSsfSetVerifier nimbus) {
-            List<SsfSetPolicy> there = nimbus.getPolicies();
-            // the verifier the factory made has it already
-            if (configured != null && there.stream().noneMatch(SsfTransmitterFactory::isConfiguredMaxAge)) {
-                nimbus.addPolicy(configured);
-            }
-            ofTheApplication.stream().filter((policy) -> !there.contains(policy)).forEach(nimbus::addPolicy);
-            return;
-        }
-        if (made != verifier && made instanceof NimbusSsfSetVerifier replaced) {
-            // a customizer put another verifier in the place of the one the factory
-            // made, which it may pass on to or not: the age of the properties is asked
-            // about around the new one, so the one the factory made does not ask a
-            // second time
-            replaced.getPolicies()
-                .stream()
-                .filter(SsfTransmitterFactory::isConfiguredMaxAge)
-                .forEach(replaced::removePolicy);
-        }
-        List<SsfSetPolicy> policies = new ArrayList<>();
-        if (configured != null) {
-            policies.add(configured);
-        }
-        policies.addAll(ofTheApplication);
-        builder.verifier(verifier.withPolicies(policies));
     }
 
     @Bean
@@ -386,7 +342,15 @@ public final class SsfReceiverAutoConfiguration {
             SsfSetVerifier made = builder.verifier();
             customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
             // after the customizers: whatever verifier the transmitter ends up with
-            applyPolicies(name, transmitterProperties, builder, made, setPolicies.orderedStream().toList());
+            // and each once: the age the properties say, then the policies of the
+            // application
+            if (builder.verifier() != null) {
+                SsfSetPolicy configuredAge = SsfTransmitterFactory
+                    .configuredMaxAge(name, transmitterProperties.getSetValidation())
+                    .orElse(null);
+                builder.verifier(SsfSetPolicies.apply(builder.verifier(), made, configuredAge,
+                        setPolicies.orderedStream().toList()));
+            }
             transmitters.add(builder.build());
         });
         try {

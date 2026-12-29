@@ -122,6 +122,11 @@ The notable changes of every release. The section of a version is the text of it
   supplies or a customizer puts in. Nothing is refused by default: RFC 8417 does not limit the
   age of a SET, and a transmitter delivers one again with the `iat` it had. Properties and a hook
   the Quarkus extension can mirror.
+- `SsfSetPolicies.apply` does that for any integration: it gives the verifier a transmitter ends
+  up with the policy of the configuration and the policies of the application, each once, on a
+  `NimbusSsfSetVerifier` itself and around any other verifier, and `SsfSetPolicies.configured`
+  marks the policy an integration made of its configuration so that it is told from one of the
+  application. The Quarkus extension can call it in place of its copy of the starter's code.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
   through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
   `transmitter`, `common`): each once, in order, with one of several nodes that start together

@@ -14,7 +14,6 @@ import java.util.stream.Stream;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.SsfDeliveryMethod;
-import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -24,6 +23,7 @@ import org.easyssf.receiver.poll.SsfPollAckStore;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetMaxAgePolicy;
+import org.easyssf.receiver.set.SsfSetPolicies;
 import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
@@ -164,8 +164,9 @@ public final class SsfTransmitterFactory {
      * {@code set-validation.max-age} for all, and {@code set-validation.event-max-age} by
      * event type or family. The verifier {@link #verifier} makes has this policy; the
      * auto-configuration gives it to a verifier of the application, and moves it where a
-     * customizer puts another verifier around the one that has it. It is told from an age
-     * policy of the application by {@link #isConfiguredMaxAge(SsfSetPolicy)}.
+     * customizer puts another verifier around the one that has it, with
+     * {@link SsfSetPolicies#apply}. It is told from an age policy of the application by
+     * {@link SsfSetPolicies#isConfigured(SsfSetPolicy)}.
      * @return the policy, empty if the properties say nothing of the age
      * @throws InvalidConfigurationPropertyValueException if an age is not positive or an
      * event is not known
@@ -173,28 +174,7 @@ public final class SsfTransmitterFactory {
     public static Optional<SsfSetPolicy> configuredMaxAge(String name,
             SsfTransmitterProperties.SetValidation validation) {
         SsfSetMaxAgePolicy policy = maxAgePolicy(name, validation);
-        return policy.isEmpty() ? Optional.empty() : Optional.of(new ConfiguredMaxAge(policy));
-    }
-
-    /**
-     * Whether a policy is the one {@link #configuredMaxAge} made of the properties, and
-     * not an age policy the application has for itself.
-     */
-    public static boolean isConfiguredMaxAge(SsfSetPolicy policy) {
-        return policy instanceof ConfiguredMaxAge;
-    }
-
-    /**
-     * The age policy of the properties, as a type of its own: the starter moves and
-     * counts the policy it made, and leaves the ones of the application alone.
-     */
-    private record ConfiguredMaxAge(SsfSetMaxAgePolicy policy) implements SsfSetPolicy {
-
-        @Override
-        public void check(SsfEventToken eventToken) {
-            this.policy.check(eventToken);
-        }
-
+        return policy.isEmpty() ? Optional.empty() : Optional.of(SsfSetPolicies.configured(policy));
     }
 
     private static SsfSetMaxAgePolicy maxAgePolicy(String name, SsfTransmitterProperties.SetValidation validation) {
