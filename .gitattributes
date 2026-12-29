@@ -1,2 +1,4 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+# as the Maven wrapper writes it: Dependabot commits it without git, so it is kept byte for byte
+/mvnw.cmd -text
