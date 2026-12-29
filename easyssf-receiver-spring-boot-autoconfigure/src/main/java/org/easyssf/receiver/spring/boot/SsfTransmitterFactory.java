@@ -7,12 +7,14 @@ import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -22,6 +24,7 @@ import org.easyssf.receiver.poll.SsfPollAckStore;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetMaxAgePolicy;
+import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
 import org.easyssf.receiver.stream.SsfReceiverStream;
@@ -152,23 +155,49 @@ public final class SsfTransmitterFactory {
         verifier.setRequireTypeHeader(validation.isRequireTypeHeader());
         verifier.setSubjectCompatibilityMode(validation.getSubjectCompatibility());
         verifier.setClockSkew(validation.getClockSkew());
-        SsfSetMaxAgePolicy maxAge = maxAgePolicy(name, validation);
-        if (!maxAge.isEmpty()) {
-            verifier.addPolicy(maxAge);
-        }
+        configuredMaxAge(name, validation).ifPresent(verifier::addPolicy);
         return verifier;
     }
 
     /**
-     * How old the SETs of the transmitter may be: {@code set-validation.max-age} for all,
-     * and {@code set-validation.event-max-age} by event type or family. The verifier
-     * {@link #verifier} makes has it; the auto-configuration gives it to a verifier of
-     * the application.
-     * @return the policy, which {@link SsfSetMaxAgePolicy#isEmpty() says nothing} if the
-     * properties do not
-     * @throws InvalidConfigurationPropertyValueException if an age is not positive
+     * How old the SETs of the transmitter may be, as the properties say it:
+     * {@code set-validation.max-age} for all, and {@code set-validation.event-max-age} by
+     * event type or family. The verifier {@link #verifier} makes has this policy; the
+     * auto-configuration gives it to a verifier of the application, and moves it where a
+     * customizer puts another verifier around the one that has it. It is told from an age
+     * policy of the application by {@link #isConfiguredMaxAge(SsfSetPolicy)}.
+     * @return the policy, empty if the properties say nothing of the age
+     * @throws InvalidConfigurationPropertyValueException if an age is not positive or an
+     * event is not known
      */
-    public static SsfSetMaxAgePolicy maxAgePolicy(String name, SsfTransmitterProperties.SetValidation validation) {
+    public static Optional<SsfSetPolicy> configuredMaxAge(String name,
+            SsfTransmitterProperties.SetValidation validation) {
+        SsfSetMaxAgePolicy policy = maxAgePolicy(name, validation);
+        return policy.isEmpty() ? Optional.empty() : Optional.of(new ConfiguredMaxAge(policy));
+    }
+
+    /**
+     * Whether a policy is the one {@link #configuredMaxAge} made of the properties, and
+     * not an age policy the application has for itself.
+     */
+    public static boolean isConfiguredMaxAge(SsfSetPolicy policy) {
+        return policy instanceof ConfiguredMaxAge;
+    }
+
+    /**
+     * The age policy of the properties, as a type of its own: the starter moves and
+     * counts the policy it made, and leaves the ones of the application alone.
+     */
+    private record ConfiguredMaxAge(SsfSetMaxAgePolicy policy) implements SsfSetPolicy {
+
+        @Override
+        public void check(SsfEventToken eventToken) {
+            this.policy.check(eventToken);
+        }
+
+    }
+
+    private static SsfSetMaxAgePolicy maxAgePolicy(String name, SsfTransmitterProperties.SetValidation validation) {
         SsfSetMaxAgePolicy.Builder policy = SsfSetMaxAgePolicy.builder();
         try {
             policy.maxAge(validation.getMaxAge());

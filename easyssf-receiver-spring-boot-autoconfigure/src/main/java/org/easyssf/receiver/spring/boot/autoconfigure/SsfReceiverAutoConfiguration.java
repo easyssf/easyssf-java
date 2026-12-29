@@ -22,7 +22,6 @@ import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
-import org.easyssf.receiver.set.SsfSetMaxAgePolicy;
 import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerifier;
@@ -185,33 +184,34 @@ public final class SsfReceiverAutoConfiguration {
         if (verifier == null) {
             return;
         }
-        List<SsfSetPolicy> policies = new ArrayList<>();
-        SsfSetMaxAgePolicy maxAge = SsfTransmitterFactory.maxAgePolicy(name, properties.getSetValidation());
-        if (!maxAge.isEmpty()) {
-            policies.add(maxAge);
-        }
-        policies.addAll(ofTheApplication);
+        // the age the properties say is a policy the starter makes, and told from an
+        // age policy the application has for itself, which is left where it is
+        SsfSetPolicy configured = SsfTransmitterFactory.configuredMaxAge(name, properties.getSetValidation())
+            .orElse(null);
         if (verifier instanceof NimbusSsfSetVerifier nimbus) {
             List<SsfSetPolicy> there = nimbus.getPolicies();
-            // the one the factory made has the age already
-            boolean hasMaxAge = there.stream().anyMatch(SsfSetMaxAgePolicy.class::isInstance);
-            for (SsfSetPolicy policy : policies) {
-                boolean isThere = (policy == maxAge) ? hasMaxAge : there.contains(policy);
-                if (!isThere) {
-                    nimbus.addPolicy(policy);
-                }
+            // the verifier the factory made has it already
+            if (configured != null && there.stream().noneMatch(SsfTransmitterFactory::isConfiguredMaxAge)) {
+                nimbus.addPolicy(configured);
             }
+            ofTheApplication.stream().filter((policy) -> !there.contains(policy)).forEach(nimbus::addPolicy);
             return;
         }
         if (made != verifier && made instanceof NimbusSsfSetVerifier replaced) {
             // a customizer put another verifier in the place of the one the factory
-            // made, which it may pass on to or not: the age is asked about around the
-            // new one, so the one the factory made does not ask a second time
+            // made, which it may pass on to or not: the age of the properties is asked
+            // about around the new one, so the one the factory made does not ask a
+            // second time
             replaced.getPolicies()
                 .stream()
-                .filter(SsfSetMaxAgePolicy.class::isInstance)
+                .filter(SsfTransmitterFactory::isConfiguredMaxAge)
                 .forEach(replaced::removePolicy);
         }
+        List<SsfSetPolicy> policies = new ArrayList<>();
+        if (configured != null) {
+            policies.add(configured);
+        }
+        policies.addAll(ofTheApplication);
         builder.verifier(verifier.withPolicies(policies));
     }
 
