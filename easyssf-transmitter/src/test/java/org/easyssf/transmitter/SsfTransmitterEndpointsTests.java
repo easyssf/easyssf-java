@@ -1356,4 +1356,26 @@ class SsfTransmitterEndpointsTests {
         assertThat(this.transmitter.publish(event, USER)).hasSize(1);
     }
 
+    @Test
+    void aDiscardedSetDoesNotConsumeTheOnlySlotInAPoll() {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        InMemorySsfOutboxStore outbox = createPollStreamOutbox(beforeQueued);
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+        beforeQueued.set(() -> {
+            var management = this.transmitter.streamManagementService();
+            management.updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+            management.updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+        });
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        List<String> fresh = this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+        assertThat(fresh).hasSize(1);
+        assertThat(poll(stream, Map.of("maxEvents", 1))).containsOnlyKeys(fresh);
+    }
+
 }

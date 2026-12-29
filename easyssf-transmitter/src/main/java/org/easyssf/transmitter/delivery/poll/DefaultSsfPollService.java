@@ -43,6 +43,12 @@ public class DefaultSsfPollService implements SsfPollService {
 
     private static final Logger logger = LoggerFactory.getLogger(DefaultSsfPollService.class);
 
+    /**
+     * How often one poll reads what waits for a stream, where it drops SETs of an earlier
+     * generation of it and reads again for the places they took.
+     */
+    private static final int MAX_READS = 4;
+
     private final SsfTransmitterSettings settings;
 
     private final SsfStreamReaderService streams;
@@ -151,21 +157,49 @@ public class DefaultSsfPollService implements SsfPollService {
             refused.forEach((dead) -> givenUp(stream, dead, reasons.get(dead.correlationId())));
         }
         Map<String, String> sets = new LinkedHashMap<>();
-        List<SsfOutboxEntry> pending = this.outboxStore.findPending(owner, maxEvents);
-        // the stream as it is now that what waits for it is read, not as it was when the
-        // poll began: disabled and enabled again meanwhile, it has another generation,
-        // and what was read may be of the one before as well as of this one
-        SsfEventStream now = this.streams.refresh(stream);
-        if (now.isPush()) {
-            // pushed to by now: what waited went that way with the change
-            pending = List.of();
+        SsfEventStream now = stream;
+        // read again where SETs of an earlier generation were dropped: they took places
+        // of the answer that the SETs behind them are to have, or a receiver that asks
+        // for one SET at a time waits an interval for each that was dropped. No more
+        // often than this, so that one poll does not clear an outbox of any size
+        for (int read = 0; read < MAX_READS; read++) {
+            List<SsfOutboxEntry> pending = this.outboxStore.findPending(owner, maxEvents);
+            // the stream as it is now that what waits for it is read, not as it was when
+            // the poll began: disabled and enabled again meanwhile, it has another
+            // generation, and what was read may be of the one before as well as of this
+            // one
+            now = this.streams.refresh(stream);
+            if (now.isPush()) {
+                // pushed to by now: what waited went that way with the change
+                sets.clear();
+                break;
+            }
+            List<String> earlier = handOut(now, pending, sets);
+            if (earlier.isEmpty()) {
+                break;
+            }
+            this.outboxStore.delete(SsfOutboxKinds.POLL, earlier);
         }
+        this.metrics.polled(this.settings.issuer(), stream.receiver(), sets.size(), settled, rejected);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put(SsfDeliveryProtocol.SETS, sets);
+        response.put(SsfDeliveryProtocol.MORE_AVAILABLE,
+                now.isEnabled() && this.outboxStore.count(owner, SsfOutboxStatus.PENDING) > sets.size());
+        return response;
+    }
+
+    /**
+     * Puts what the stream hands out of what waits for it into the answer.
+     * @param sets the answer, by {@code jti}; what is in it already stays
+     * @return the ids of the entries of an earlier generation, which are to be dropped
+     */
+    private List<String> handOut(SsfEventStream now, List<SsfOutboxEntry> pending, Map<String, String> sets) {
         // a stream that is paused or disabled hands out the event that says so (SSF
         // 1.0, section 8.1.5), a verification event unless the transmitter holds it
         // back, and nothing else; what else waits for it is held
         Set<String> whateverStatus = now.isEnabled() ? Set.of() : this.statusIndependentEventTypes.apply(now);
         // and never what was queued for the stream as it was before it was last
-        // disabled, by a publisher that had read it before: that is dropped here
+        // disabled, by a publisher that had read it before: that is dropped
         Set<String> whateverGeneration = null;
         List<String> earlier = new ArrayList<>();
         for (SsfOutboxEntry entry : pending) {
@@ -184,15 +218,7 @@ public class DefaultSsfPollService implements SsfPollService {
                 sets.put(entry.correlationId(), entry.payload());
             }
         }
-        if (!earlier.isEmpty()) {
-            this.outboxStore.delete(SsfOutboxKinds.POLL, earlier);
-        }
-        this.metrics.polled(this.settings.issuer(), stream.receiver(), sets.size(), settled, rejected);
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put(SsfDeliveryProtocol.SETS, sets);
-        response.put(SsfDeliveryProtocol.MORE_AVAILABLE,
-                now.isEnabled() && this.outboxStore.count(owner, SsfOutboxStatus.PENDING) > sets.size());
-        return response;
+        return earlier;
     }
 
     /**
