@@ -52,6 +52,7 @@ import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfSubjectMapper;
+import org.easyssf.transmitter.stream.SsfSubjectMatcher;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -75,6 +76,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     private final String issuer;
 
     private final boolean registeredSubjectsOnly;
+
+    private final SsfSubjectMatcher subjectMatcher;
 
     private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
@@ -146,6 +149,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     protected SsfEventDispatcher(Builder builder) {
         this.issuer = builder.issuer;
         this.registeredSubjectsOnly = builder.registeredSubjectsOnly;
+        this.subjectMatcher = builder.subjectMatcher;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         this.observations = builder.observations;
         this.signer = builder.signer;
@@ -360,9 +364,14 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     protected List<SsfEventStream> streamsFor(String eventType, SsfSubject subject) {
         // SSF 1.0, section 7.1: a stream gets the events of the subjects it follows, or
         // of all but the ones its receiver removed; either is found from the subject
-        Set<String> registered = this.subjectStore.findStreams(this.issuer, matching(subject),
-                this.registeredSubjectsOnly ? SsfStreamSubjectStore.Kind.FOLLOWED
-                        : SsfStreamSubjectStore.Kind.EXCLUDED);
+        List<Map<String, Object>> matching = matching(subject);
+        // and what the application says stands for the subject
+        List<Map<String, Object>> standingFor = this.subjectMatcher.standingFor(subject);
+        if (standingFor != null) {
+            matching.addAll(standingFor);
+        }
+        Set<String> registered = this.subjectStore.findStreams(this.issuer, matching, this.registeredSubjectsOnly
+                ? SsfStreamSubjectStore.Kind.FOLLOWED : SsfStreamSubjectStore.Kind.EXCLUDED);
         List<SsfEventStream> streams = new ArrayList<>();
         for (SsfEventStream stream : this.streamStore.findAll(this.issuer)) {
             SsfTransmitterMetrics.SuppressReason suppressed = null;
@@ -713,6 +722,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private boolean registeredSubjectsOnly;
 
+        private SsfSubjectMatcher subjectMatcher = SsfSubjectMatcher.EXACT;
+
         private Function<SsfEventStream, Set<String>> statusIndependentEventTypes = (stream) -> SsfTransmitterSettings
             .statusIndependentEventTypes(false);
 
@@ -774,6 +785,17 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
          */
         public Builder registeredSubjectsOnly(boolean registeredSubjectsOnly) {
             this.registeredSubjectsOnly = registeredSubjectsOnly;
+            return this;
+        }
+
+        /**
+         * @param subjectMatcher says which subjects a receiver may have registered that
+         * stand for the subject of an event besides itself; none by default, which is the
+         * subject matching of SSF 1.0, section 8.1.3.1
+         */
+        public Builder subjectMatcher(SsfSubjectMatcher subjectMatcher) {
+            SsfAssert.notNull(subjectMatcher, "subjectMatcher must not be null");
+            this.subjectMatcher = subjectMatcher;
             return this;
         }
 

@@ -53,6 +53,7 @@ import org.easyssf.transmitter.stream.SsfStreamEventFilter;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfSubjectMapper;
+import org.easyssf.transmitter.stream.SsfSubjectMatcher;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -423,6 +424,7 @@ public final class SsfTransmitterAutoConfiguration {
         return settings.deliveryMethods(properties.getDeliveryMethods())
             .profiles(properties.getProfiles())
             .defaultSubjects(properties.getDefaultSubjects().value())
+
             .authorizationSchemes(properties.getAuthorizationSchemes())
             .maxPollEvents(properties.getMaxPollEvents())
             .maxSetSize(Math.toIntExact(properties.getMaxSetSize().toBytes()))
@@ -505,9 +507,9 @@ public final class SsfTransmitterAutoConfiguration {
             ObjectProvider<SsfStreamEventFilter> eventFilter, ObjectProvider<SsfSetDelivery> delivery,
             ObjectProvider<SsfOutboxListener> outboxListeners, ObjectProvider<SsfTransmitterLock> lock,
             ObjectProvider<SsfTransmitterMetrics> metrics, ObjectProvider<SsfSubjectMapper> subjectMapper,
-            ObjectProvider<SsfEventMapper> eventMapper, ObjectProvider<SsfTransmitterThreads> threads,
-            ObjectProvider<SsfPushEndpointPolicy> pushEndpointPolicy, ObjectProvider<SsfSecretStore> secretStore,
-            ObjectProvider<SsfTransmitterObservations> observations,
+            ObjectProvider<SsfSubjectMatcher> subjectMatchers, ObjectProvider<SsfEventMapper> eventMapper,
+            ObjectProvider<SsfTransmitterThreads> threads, ObjectProvider<SsfPushEndpointPolicy> pushEndpointPolicy,
+            ObjectProvider<SsfSecretStore> secretStore, ObjectProvider<SsfTransmitterObservations> observations,
             ObjectProvider<SsfTransmitterAuthorizer> authorizer, SsfTransmitterProperties properties,
             ObjectProvider<SsfTransmitterCustomizer> customizers) {
         SsfTransmitter.Builder builder = SsfTransmitter.builder(settings, signer)
@@ -525,6 +527,14 @@ public final class SsfTransmitterAutoConfiguration {
         lock.ifAvailable(builder::lock);
         metrics.ifAvailable(builder::metrics);
         subjectMapper.ifAvailable(builder::subjectMapper);
+        // the matchers of the application, and the one the property asks for
+        List<SsfSubjectMatcher> matchers = new ArrayList<>(subjectMatchers.orderedStream().toList());
+        if (properties.isMatchSubjectsByOrigin()) {
+            matchers.add(SsfSubjectMatcher.uriOrigin());
+        }
+        if (!matchers.isEmpty()) {
+            builder.subjectMatcher(SsfSubjectMatcher.anyOf(matchers));
+        }
         eventMapper.ifAvailable(builder::eventMapper);
         // the policy of the application, or the rules of the library; the property
         // adds to either

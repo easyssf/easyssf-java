@@ -49,6 +49,7 @@ import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
 import org.easyssf.transmitter.stream.SsfEventStream;
+import org.easyssf.transmitter.stream.SsfSubjectMatcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,8 +88,12 @@ class SsfTransmitterEndpointsTests {
      * not change its settings while it runs.
      */
     private void use(SsfTransmitterSettings settings) {
+        use(settings, SsfSubjectMatcher.EXACT);
+    }
+
+    private void use(SsfTransmitterSettings settings, SsfSubjectMatcher subjectMatcher) {
         close();
-        this.transmitter = SsfTransmitter.builder(settings, signer).build();
+        this.transmitter = SsfTransmitter.builder(settings, signer).subjectMatcher(subjectMatcher).build();
         this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
                 new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
     }
@@ -1158,6 +1163,102 @@ class SsfTransmitterEndpointsTests {
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
         assertThat(call("POST", "/subjects:add", null, Map.of("stream_id", stream.streamId(), "subject", Map.of()))
             .status()).isEqualTo(400);
+    }
+
+    /**
+     * A receiver follows a trust domain, a {@code uri} subject without a path: where the
+     * transmitter is told so, its stream gets the events of the workloads of that domain,
+     * and of no other.
+     */
+    @Test
+    void streamThatFollowsAnOriginGetsTheEventsOfWhatIsUnderItWhereThatIsAskedFor() {
+        SsfSubject workload = SsfSubject
+            .from(SsfSubjectIdentifiers.uri("wimse://trust.example.com/workload/payment-service"));
+        SsfSubject elsewhere = SsfSubject.from(SsfSubjectIdentifiers.uri("wimse://other.example.com/workload/payment"));
+        SsfSubject lookalike = SsfSubject
+            .from(SsfSubjectIdentifiers.uri("wimse://trust.example.com.evil.example/workload/payment"));
+        Map<String, Object> domain = SsfSubjectIdentifiers.uri("wimse://trust.example.com");
+
+        // not unless the transmitter is told: SSF 1.0 matches a subject with itself
+        use(SsfTransmitterSettings.builder(ISSUER)
+            .defaultSubjects(SsfTransmitterSettings.DEFAULT_SUBJECTS_NONE)
+            .build());
+        SsfStreamConfiguration exact = createPollStream();
+        assertThat(
+                call("POST", "/subjects:add", null, Map.of("stream_id", exact.streamId(), "subject", domain)).status())
+            .isEqualTo(200);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).isEmpty();
+
+        use(SsfTransmitterSettings.builder(ISSUER)
+            .defaultSubjects(SsfTransmitterSettings.DEFAULT_SUBJECTS_NONE)
+            .build(), SsfSubjectMatcher.uriOrigin());
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).isEmpty();
+        assertThat(
+                call("POST", "/subjects:add", null, Map.of("stream_id", stream.streamId(), "subject", domain)).status())
+            .isEqualTo(200);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).hasSize(1);
+        // the domain itself, as an event about its trust anchors names it
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), SsfSubject.from(domain)))
+            .hasSize(1);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), elsewhere)).isEmpty();
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), lookalike)).isEmpty();
+        // a subject of another format that happens to hold such a URI is not one
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null),
+                SsfSubject.from(SsfSubjectIdentifiers.opaque("wimse://trust.example.com/workload/payment-service"))))
+            .isEmpty();
+    }
+
+    /**
+     * And the other way: a receiver that gets all subjects and removed a trust domain
+     * gets nothing of its workloads.
+     */
+    @Test
+    void streamThatRemovedAnOriginGetsNoEventsOfWhatIsUnderItWhereThatIsAskedFor() {
+        use(SsfTransmitterSettings.builder(ISSUER).build(), SsfSubjectMatcher.uriOrigin());
+        SsfStreamConfiguration stream = createPollStream();
+        SsfSubject workload = SsfSubject
+            .from(SsfSubjectIdentifiers.uri("spiffe://trust.example.com/ns/production/sa/payment-service"));
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).hasSize(1);
+
+        assertThat(call("POST", "/subjects:remove", null, Map.of("stream_id", stream.streamId(), "subject",
+                SsfSubjectIdentifiers.uri("spiffe://trust.example.com/")))
+            .status()).isEqualTo(204);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).isEmpty();
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+    }
+
+    /**
+     * What stands for a subject is the application's to say: here every path above a
+     * {@code uri} subject does, next to its origin.
+     */
+    @Test
+    void applicationSaysWhichSubjectsStandForAnother() {
+        SsfSubjectMatcher parents = (subject) -> {
+            List<Map<String, Object>> standingFor = new ArrayList<>();
+            if (subject.raw().get("uri") instanceof String uri) {
+                for (int slash = uri.lastIndexOf('/'); slash > uri.indexOf("://") + 2; slash = uri.lastIndexOf('/',
+                        slash - 1)) {
+                    standingFor.add(SsfSubjectIdentifiers.uri(uri.substring(0, slash)));
+                }
+            }
+            return standingFor;
+        };
+        use(SsfTransmitterSettings.builder(ISSUER)
+            .defaultSubjects(SsfTransmitterSettings.DEFAULT_SUBJECTS_NONE)
+            .build(), SsfSubjectMatcher.anyOf(List.of(SsfSubjectMatcher.uriOrigin(), parents)));
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(call("POST", "/subjects:add", null,
+                Map.of("stream_id", stream.streamId(), "subject",
+                        SsfSubjectIdentifiers.uri("spiffe://trust.example.com/ns/production")))
+            .status()).isEqualTo(200);
+
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null),
+                SsfSubject.from(SsfSubjectIdentifiers.uri("spiffe://trust.example.com/ns/production/sa/payment"))))
+            .hasSize(1);
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null),
+                SsfSubject.from(SsfSubjectIdentifiers.uri("spiffe://trust.example.com/ns/staging/sa/payment"))))
+            .isEmpty();
     }
 
     @Test

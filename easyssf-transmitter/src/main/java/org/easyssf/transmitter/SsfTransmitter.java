@@ -57,6 +57,7 @@ import org.easyssf.transmitter.stream.SsfStreamReaderService;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfStreamSubjectStore;
 import org.easyssf.transmitter.stream.SsfSubjectMapper;
+import org.easyssf.transmitter.stream.SsfSubjectMatcher;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -521,6 +522,8 @@ public class SsfTransmitter implements AutoCloseable {
 
         private SsfSubjectMapper subjectMapper = SsfSubjectMapper.IDENTITY;
 
+        private SsfSubjectMatcher subjectMatcher = SsfSubjectMatcher.EXACT;
+
         private SsfEventMapper eventMapper = SsfEventMapper.IDENTITY;
 
         private SsfSetPusher pusher;
@@ -657,6 +660,18 @@ public class SsfTransmitter implements AutoCloseable {
         public Builder outboxListener(SsfOutboxListener outboxListener) {
             SsfAssert.notNull(outboxListener, "outboxListener must not be null");
             this.outboxListener = outboxListener;
+            return this;
+        }
+
+        /**
+         * @param subjectMatcher says which subjects a receiver may have added to or
+         * removed from its stream that stand for the subject of an event besides itself,
+         * {@link SsfSubjectMatcher#uriOrigin()} for a trust domain and its workloads;
+         * none by default, which is the subject matching of SSF 1.0, section 8.1.3.1
+         */
+        public Builder subjectMatcher(SsfSubjectMatcher subjectMatcher) {
+            SsfAssert.notNull(subjectMatcher, "subjectMatcher must not be null");
+            this.subjectMatcher = subjectMatcher;
             return this;
         }
 
@@ -886,6 +901,7 @@ public class SsfTransmitter implements AutoCloseable {
             }
             SsfEventDispatcher.Builder dispatcher = SsfEventDispatcher.builder(this.settings.issuer(), this.signer)
                 .registeredSubjectsOnly(this.settings.deliversRegisteredSubjectsOnly())
+                .subjectMatcher(this.subjectMatcher)
                 .statusIndependentEventTypes(statusIndependentEventTypes(this.settings, this.receiverRegistrationStore))
                 .secretStore(this.secretStore)
                 .observations(this.observations)

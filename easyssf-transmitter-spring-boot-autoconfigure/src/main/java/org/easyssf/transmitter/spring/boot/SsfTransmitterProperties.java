@@ -66,6 +66,12 @@ public class SsfTransmitterProperties {
     private DefaultSubjects defaultSubjects = DefaultSubjects.ALL;
 
     /**
+     * Whether a 'uri' subject without a path that a receiver added or removed, such as
+     * 'wimse://trust.example.com', stands for every 'uri' subject under it.
+     */
+    private boolean matchSubjectsByOrigin;
+
+    /**
      * The 'spec_urn' values of the authorization schemes the transmitter publishes in its
      * metadata (SSF 1.0, section 7.1.1). Defaults to bearer tokens, RFC 6750.
      */
@@ -215,6 +221,14 @@ public class SsfTransmitterProperties {
 
     public void setDefaultSubjects(DefaultSubjects defaultSubjects) {
         this.defaultSubjects = defaultSubjects;
+    }
+
+    public boolean isMatchSubjectsByOrigin() {
+        return this.matchSubjectsByOrigin;
+    }
+
+    public void setMatchSubjectsByOrigin(boolean matchSubjectsByOrigin) {
+        this.matchSubjectsByOrigin = matchSubjectsByOrigin;
     }
 
     public List<String> getAuthorizationSchemes() {

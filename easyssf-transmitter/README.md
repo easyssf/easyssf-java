@@ -119,6 +119,7 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 | `SsfStreamEventFilter`, accepts all | Whether an event about a subject is one for a stream at all | say which receiver may learn of which subject |
 | `SsfSubjectMapper`, the subject as it is (`stream`) | The subject a receiver is told for a subject of the application, and back for the subjects it adds and removes | give every receiver identifiers of its own, see [Subjects as a receiver knows them](#subjects-as-a-receiver-knows-them) |
 | `SsfEventMapper`, the payload as it is (`stream`) | The payload of an event for a receiver; both mappers get an `SsfEventMappingContext` | map subjects inside the payload, leave members out for a receiver |
+| `SsfSubjectMatcher`, none (`stream`) | Which subjects a receiver registered stand for the subject of an event besides itself | have a trust domain stand for its workloads (`uriOrigin()`), a group for its members |
 | `SsfOutboxStore`, in memory (`outbox`) | The SETs that wait for delivery and what became of them: attempts, next attempt, last error, by issuer and stream | keep them in a database, as a transactional outbox |
 | `SsfOutboxDrainer`, `SsfOutboxSettings`, `SsfOutboxBackoff` | Claims what is due, has it delivered, records the result; gives up and tidies | change attempts, backoff, retention, batch size |
 | `SsfTransmitterLock`, for one process (`lock`) | Keeps the drainers of several nodes from claiming at the same instant, and two nodes from changing the streams of a transmitter at the same instant | a lock of the database or the cluster |
@@ -825,6 +826,16 @@ in which several instances get the same keys, and change them together.
   its receiver added; with `ALL` it gets all but the ones its receiver removed (SSF 1.0, section
   7.1). The transmitter asks the subject store for exactly those subjects, so the store compares
   whole subjects and never matches.
+  What else stands for a subject is said by a `SsfSubjectMatcher`: it names the subjects a
+  receiver may have registered that count for the subject of an event, and the transmitter asks
+  the store for those as well, so a rule costs a look-up key and no comparison.
+  `SsfSubjectMatcher.uriOrigin()` is the one for trust domains: a `uri` subject without a path
+  stands for every `uri` subject under it, so a receiver that added `wimse://trust.example.com`
+  gets the events about `wimse://trust.example.com/workload/payment`, and one that removed it gets
+  none of them. The origin is the scheme and the authority, compared as they are written; a path
+  prefix stands for nothing there, and a `uri` member of a complex subject is not looked at. An
+  application writes its own for groups, tenants or path prefixes. None by default, as SSF 1.0
+  does not know it.
 - Whether a receiver may learn of a subject at all is not decided by the library: with `ALL`
   every stream gets the events of every subject unless an `SsfStreamEventFilter` says otherwise.
 - The event is not checked against its subject: the application has to publish a subject that
