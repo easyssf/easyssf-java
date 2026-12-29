@@ -34,9 +34,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.util.StringUtils;
 
@@ -193,9 +196,16 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
                 : SsfAuthorizationServerMetadata.jwkSetUri(issuer, httpClient, settings).toString();
         // an RSA or EC signature, as the verifier of the library takes
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(keys)
+            .validateType(false)
             .jwsAlgorithms((algorithms) -> algorithms.addAll(List.of(SignatureAlgorithm.values())))
             .build();
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
+        // RFC 9068, section 2.1 names at+jwt; authorization servers that are older say
+        // JWT or nothing. The validators Spring Security has by default take JWT only,
+        // so they are named here: the time, the issuer and the type
+        JwtTypeValidator type = new JwtTypeValidator("at+jwt", "JWT");
+        type.setAllowEmpty(true);
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(new JwtTimestampValidator(),
+                new JwtIssuerValidator(issuer), type));
         return new JwtDecoderSsfAccessTokenVerifier(decoder);
     }
 
