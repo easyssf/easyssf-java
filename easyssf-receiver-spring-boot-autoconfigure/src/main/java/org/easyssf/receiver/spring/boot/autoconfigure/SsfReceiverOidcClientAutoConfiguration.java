@@ -89,7 +89,8 @@ public final class SsfReceiverOidcClientAutoConfiguration {
 
     /**
      * Ends sessions on the events that 'event-actions' maps to an action of the starter,
-     * unless the application has an action of that name itself.
+     * unless the application has an action of that name itself. 'log' is no action for
+     * sessions and is applied by the handler of the actions, in any application.
      */
     @Bean
     @ConditionalOnMissingBean
@@ -101,7 +102,6 @@ public final class SsfReceiverOidcClientAutoConfiguration {
             .sessionEventTypes(eventTypesOf(eventActions, SessionAction.TERMINATE_SESSION, custom))
             .userEventTypes(eventTypesOf(eventActions, SessionAction.LOGOUT_USER, custom))
             .reauthenticationEventTypes(eventTypesOf(eventActions, SessionAction.REQUIRE_AUTHENTICATION, custom))
-            .loggedEventTypes(eventTypesOf(eventActions, SessionAction.LOG, custom))
             .build();
     }
 

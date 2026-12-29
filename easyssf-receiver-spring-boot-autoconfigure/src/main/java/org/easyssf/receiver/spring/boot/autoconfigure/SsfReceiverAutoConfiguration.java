@@ -16,9 +16,11 @@ import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.receiver.event.SsfEventAction;
 import org.easyssf.receiver.event.SsfEventActionHandler;
 import org.easyssf.receiver.event.SsfEventHandler;
+import org.easyssf.receiver.event.SsfLoggingEventAction;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.poll.SsfPollAckStore;
 import org.easyssf.receiver.poll.SsfPoller;
+import org.easyssf.receiver.session.SsfSessionTerminationEventHandler;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
@@ -140,20 +142,23 @@ public final class SsfReceiverAutoConfiguration {
     /**
      * Applies the actions of the application to the events that 'event-actions' maps to
      * them, in any application: one that logs users in or not. An action of the
-     * application with the name of one of the starter takes its place. The actions of the
-     * starter, which are for the sessions of an application that logs users in, are
-     * applied by the OIDC client integration.
+     * application with the name of one of the starter takes its place. 'log' is applied
+     * here as well, as it needs no sessions. The other actions of the starter are for the
+     * sessions of an application that logs users in and are applied by the OIDC client
+     * integration; where that is not there, an event the configuration maps to one of
+     * them does nothing, which is said when the application starts.
      */
     @Bean
     @ConditionalOnMissingBean
     SsfEventActionHandler ssfEventActionHandler(SsfReceiverProperties properties,
-            ObjectProvider<SsfEventAction> actions) {
+            ObjectProvider<SsfEventAction> actions, ObjectProvider<SsfSessionTerminationEventHandler> sessions) {
         Map<String, SsfEventAction> byName = new LinkedHashMap<>();
         actions.orderedStream().forEach((action) -> byName.putIfAbsent(action.name(), action));
         Set<String> known = new TreeSet<>(byName.keySet());
         for (SessionAction action : SessionAction.values()) {
             known.add(action.actionName());
         }
+        byName.putIfAbsent(SsfLoggingEventAction.NAME, new SsfLoggingEventAction());
         Map<String, SsfEventAction> mapped = new LinkedHashMap<>();
         properties.resolvedEventActions().forEach((eventType, name) -> {
             SsfEventAction action = byName.get(name);
@@ -168,6 +173,18 @@ public final class SsfReceiverAutoConfiguration {
                                 + "; an application adds one as a SsfEventAction bean with that name");
             }
         });
+        if (sessions.getIfAvailable() == null) {
+            // not for the defaults, which every application has: for what the
+            // configuration says itself
+            properties.configuredEventActions().forEach((eventType, name) -> {
+                if (!byName.containsKey(name)) {
+                    logger.warn("easyssf.receiver.event-actions maps " + SsfEventTypes.aliasOf(eventType) + " to '"
+                            + name + "', which is an action for the sessions of an application that logs users in "
+                            + "(easyssf.receiver.oidc-client): there are none here, so the event does nothing. "
+                            + "Map it to 'log' or to an action of the application, or to 'ignore'");
+                }
+            });
+        }
         return new SsfEventActionHandler(mapped);
     }
 

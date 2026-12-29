@@ -394,6 +394,56 @@ class SsfReceiverAutoConfigurationTests {
             });
     }
 
+    /**
+     * 'log' needs no sessions: it logs the event in an application that logs no users in
+     * as well, a resource server for instance.
+     */
+    @Test
+    void eventIsLoggedWithoutTheOidcClient(CapturedOutput output) {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.oidc-client.enabled=false",
+                    "easyssf.receiver.event-actions.CaepCredentialChange=log")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).doesNotHaveBean(SsfSessionTerminationEventHandler.class);
+                SsfEventContext set = new SsfEventContext(new SsfEventToken("jti-logged",
+                        "https://idp.example/realms/test", Instant.now(), List.of(),
+                        Map.of(SsfEventTypes.CAEP_CREDENTIAL_CHANGE, Map.of()),
+                        SsfSubjectIdentifiers.issSub("https://idp.example/realms/test", "alice"), null, Map.of()));
+                context.getBean(SsfEventActionHandler.class).handle(set);
+                assertThat(output).contains("CaepCredentialChange event of SET jti-logged about user alice: logged");
+                // nothing to warn of: the action applies here
+                assertThat(output).doesNotContain("so the event does nothing");
+            });
+    }
+
+    /**
+     * An action for sessions the configuration maps an event to does nothing where there
+     * are no sessions, which is said at the start: for what the configuration names, not
+     * for the two defaults every application has.
+     */
+    @Test
+    void sessionActionOfTheConfigurationThatCannotApplyIsWarnedOf(CapturedOutput output) {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.oidc-client.enabled=false",
+                    "easyssf.receiver.event-actions.RiscAccountDisabled=logout-user")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(output).contains("maps RiscAccountDisabled to 'logout-user'")
+                    .contains("so the event does nothing")
+                    .doesNotContain("maps CaepSessionRevoked")
+                    .doesNotContain("maps CaepCredentialChange");
+            });
+    }
+
+    @Test
+    void defaultsOfTheSessionActionsAreNotWarnedOfWithoutTheOidcClient(CapturedOutput output) {
+        this.webContextRunner.withPropertyValues("easyssf.receiver.oidc-client.enabled=false").run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(output).doesNotContain("so the event does nothing");
+        });
+    }
+
     @Test
     void pushFilterChainDoesNotReplaceDefaultSecurity() {
         this.webContextRunner.run((context) -> {

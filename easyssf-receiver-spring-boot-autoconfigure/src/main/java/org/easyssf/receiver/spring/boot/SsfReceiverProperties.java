@@ -223,6 +223,19 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
         return resolved;
     }
 
+    /**
+     * The entries of {@link #resolvedEventActions()} that are not what the defaults say:
+     * what the configuration names for itself. An entry that says what a default says is
+     * not told from the default.
+     * @return the name of the action of each such event type URI
+     */
+    public Map<String, String> configuredEventActions() {
+        Map<String, String> configured = new LinkedHashMap<>(resolvedEventActions());
+        defaultEventActions()
+            .forEach((eventType, action) -> configured.remove(SsfEventTypes.resolve(eventType), action));
+        return configured;
+    }
+
     private static Map<String, String> defaultEventActions() {
         Map<String, String> actions = new LinkedHashMap<>();
         actions.put("CaepSessionRevoked", OidcClient.SessionAction.TERMINATE_SESSION.actionName());
