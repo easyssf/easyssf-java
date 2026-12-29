@@ -1,10 +1,8 @@
 package org.easyssf.transmitter.delivery.push;
 
 import java.net.URI;
-import java.text.ParseException;
 import java.time.Duration;
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -19,6 +17,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxDeliveryHandler;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxResult;
+import org.easyssf.transmitter.outbox.SsfOutboxSetMetadata;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -26,8 +25,6 @@ import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.SsfEventStream;
 import org.easyssf.transmitter.stream.SsfSecretStore;
 import org.easyssf.transmitter.stream.SsfStreamStore;
-
-import com.nimbusds.jose.util.JSONObjectUtils;
 
 /**
  * Pushes the SETs of the outbox to their receivers (RFC 8935): the handler of the kind
@@ -46,14 +43,6 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      * holds what waits, so that is a SET queued while the stream was being paused
      */
     private static final Duration PAUSED_DELAY = Duration.ofSeconds(30);
-
-    /**
-     * the member of the metadata of an entry that holds what the tracer wants kept
-     */
-    private static final String TRACE = "trace";
-
-    /** the member of the metadata of an entry that holds the generation of its stream */
-    private static final String GENERATION = "generation";
 
     private final SsfStreamStore streamStore;
 
@@ -101,7 +90,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
     /**
      * @param statusIndependentEventTypes the event types that are pushed to a stream also
      * while it is paused or disabled, which the registration of its receiver may say; it
-     * is asked for a stream that is not enabled only
+     * is asked for a stream that is not enabled, and for a SET that was queued before its
+     * stream was last disabled
      */
     public SsfPushDeliveryHandler(SsfStreamStore streamStore, SsfSetPusher pusher, SsfTransmitterMetrics metrics,
             Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
@@ -177,7 +167,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         /**
          * @param statusIndependentEventTypes the event types that are pushed to a stream
          * also while it is paused or disabled, which the registration of its receiver may
-         * say; it is asked for a stream that is not enabled only
+         * say; it is asked for a stream that is not enabled, and for a SET that was
+         * queued before its stream was last disabled
          */
         public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
@@ -250,14 +241,18 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
             return orphaned(entry, "the stream is gone");
         }
         // the event that tells of a status goes to a paused and a disabled stream too,
-        // and so does a verification event unless the transmitter holds it back
-        boolean aboutStatus = !stream.isEnabled()
+        // and so does a verification event unless the transmitter holds it back. Which
+        // events those are is asked when it matters only, and once, as it may take a
+        // look at the registration of the receiver: for a stream that is not enabled,
+        // and for a SET that was queued before its stream was last disabled
+        boolean earlier = SsfOutboxSetMetadata.isOfAnEarlierGeneration(entry, stream.metadata().generation());
+        boolean whatever = (!stream.isEnabled() || earlier)
                 && this.statusIndependentEventTypes.apply(stream).contains(entry.type());
+        boolean aboutStatus = !stream.isEnabled() && whatever;
         if (stream.isDisabled() && !aboutStatus) {
             return orphaned(entry, "the stream is disabled");
         }
-        if (isOfAnEarlierGeneration(entry, stream)
-                && !this.statusIndependentEventTypes.apply(stream).contains(entry.type())) {
+        if (earlier && !whatever) {
             return orphaned(entry, "queued before the stream was disabled");
         }
         if (!stream.isPush()) {
@@ -274,90 +269,9 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         String authorizationReference = stream.pushAuthorizationHeader();
         SsfTransmitterObservations.QueuedSet set = new SsfTransmitterObservations.QueuedSet(entry.issuer(),
                 stream.receiver(), stream.streamId(), entry.correlationId(), entry.type());
-        Map<String, String> carried = carried(entry.metadata());
+        Map<String, String> carried = SsfOutboxSetMetadata.carried(entry.metadata());
         return () -> this.observations.push(set, carried, () -> push(entry, stream, endpoint, authorizationReference),
                 (result) -> result.outcome().name().toLowerCase(Locale.ROOT));
-    }
-
-    /**
-     * What is kept with a SET in the outbox for the tracer: a JSON object with what
-     * {@link SsfTransmitterObservations#queued} returned under {@code trace}.
-     * @return {@code null} if there is nothing to keep
-     */
-    public static String metadata(Map<String, String> carried) {
-        return metadata(carried, 0);
-    }
-
-    /**
-     * What is kept with a SET in the outbox: what the tracer wants kept, under
-     * {@code trace}, and the generation of the stream the SET was queued for, under
-     * {@code generation}, if it is not the first.
-     * @param generation
-     * {@link org.easyssf.transmitter.stream.SsfStreamMetadata#generation()} of the stream
-     * as the publisher read it
-     * @return {@code null} if there is nothing to keep
-     */
-    public static String metadata(Map<String, String> carried, long generation) {
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        if (generation > 0) {
-            metadata.put(GENERATION, generation);
-        }
-        if (carried != null && !carried.isEmpty()) {
-            metadata.put(TRACE, new LinkedHashMap<String, Object>(carried));
-        }
-        return metadata.isEmpty() ? null : JSONObjectUtils.toJSONString(metadata);
-    }
-
-    /**
-     * The generation of the stream a SET was queued for, as {@link #metadata(Map, long)}
-     * wrote it; the first, zero, for an entry that says nothing of it.
-     */
-    public static long generation(String metadata) {
-        if (metadata == null || metadata.isBlank()) {
-            return 0;
-        }
-        try {
-            return (JSONObjectUtils.parse(metadata).get(GENERATION) instanceof Number generation)
-                    ? generation.longValue() : 0;
-        }
-        catch (ParseException ex) {
-            return 0;
-        }
-    }
-
-    /**
-     * Whether a SET was queued for its stream as it was before it was last disabled: by a
-     * publisher that had read the stream before and queued the SET after. A disabled
-     * stream keeps nothing for later (SSF 1.0, section 8.1.2), so such a SET is not
-     * delivered, also not once the stream is enabled again. The events that are sent
-     * whatever the status is are not asked about.
-     */
-    public static boolean isOfAnEarlierGeneration(SsfOutboxEntry entry, SsfEventStream stream) {
-        return stream.metadata().generation() > 0 && generation(entry.metadata()) < stream.metadata().generation();
-    }
-
-    /**
-     * Reads back what {@link #metadata(Map)} wrote; empty for anything else, as an entry
-     * may have been queued by something that notes other things with it.
-     */
-    static Map<String, String> carried(String metadata) {
-        if (metadata == null || metadata.isBlank()) {
-            return Map.of();
-        }
-        try {
-            Map<String, String> carried = new LinkedHashMap<>();
-            if (JSONObjectUtils.parse(metadata).get(TRACE) instanceof Map<?, ?> trace) {
-                trace.forEach((name, value) -> {
-                    if (name instanceof String && value instanceof String) {
-                        carried.put((String) name, (String) value);
-                    }
-                });
-            }
-            return carried;
-        }
-        catch (ParseException ex) {
-            return Map.of();
-        }
     }
 
     private SsfOutboxResult push(SsfOutboxEntry entry, SsfEventStream stream, URI endpoint,

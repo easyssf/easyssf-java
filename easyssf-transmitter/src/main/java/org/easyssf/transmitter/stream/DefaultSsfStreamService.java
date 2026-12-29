@@ -702,6 +702,14 @@ public class DefaultSsfStreamService
             .orElseThrow(() -> new SsfTransmitterException(Reason.NOT_FOUND, "There is no such stream")));
     }
 
+    @Override
+    public SsfEventStream refresh(SsfEventStream stream) {
+        SsfAssert.notNull(stream, "stream must not be null");
+        return this.streamStore.find(this.settings.issuer(), stream.streamId())
+            .filter((current) -> current.receiver().equals(stream.receiver()))
+            .orElseThrow(() -> new SsfTransmitterException(Reason.NOT_FOUND, "There is no such stream"));
+    }
+
     /**
      * Notes that the receiver of a stream was seen: it polled, or it called the stream
      * management API for the stream, both of which come by here. That is what an

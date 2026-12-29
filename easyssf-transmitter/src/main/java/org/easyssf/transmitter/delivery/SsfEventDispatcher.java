@@ -1008,7 +1008,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         /**
          * @param statusIndependentEventTypes the event types a stream gets also while it
          * is paused or disabled, which the registration of its receiver may say. It is
-         * asked for a stream that is not enabled only
+         * asked for a stream that is not enabled, and for a SET that was queued before
+         * its stream was last disabled
          */
         public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");

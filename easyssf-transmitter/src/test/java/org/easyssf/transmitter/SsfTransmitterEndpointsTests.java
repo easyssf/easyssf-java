@@ -16,6 +16,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -45,6 +46,8 @@ import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
+import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
+import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
@@ -977,6 +980,79 @@ class SsfTransmitterEndpointsTests {
         // a verification event is sent whatever the status is, and whatever it was
         assertThat(call("POST", "/verify", null, Map.of("stream_id", stream.streamId())).status()).isEqualTo(204);
         assertThat(poll(stream, Map.of())).hasSize(2);
+    }
+
+    /**
+     * A stream is disabled and enabled again while a poll is under way, after the poll
+     * read the stream: what the poll hands out is told by the stream as it is when the
+     * SETs are read, so a SET of the generation before is not handed out with one of this
+     * generation.
+     */
+    @Test
+    void pollThatSpansADisablingHandsOutNothingOfTheGenerationBefore() {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        AtomicReference<Runnable> beforeRead = new AtomicReference<>();
+        AtomicInteger registrationsRead = new AtomicInteger();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+
+            @Override
+            public List<SsfOutboxEntry> findPending(SsfOutboxOwner owner, int limit) {
+                Runnable meanwhile = beforeRead.getAndSet(null);
+                if (meanwhile != null) {
+                    meanwhile.run();
+                }
+                return super.findPending(owner, limit);
+            }
+        };
+        close();
+        this.transmitter = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+            .outboxStore(outbox)
+            .receiverRegistrationStore(new InMemorySsfReceiverRegistrationStore() {
+                @Override
+                public Optional<SsfReceiverRegistration> findByName(String issuer, String name) {
+                    registrationsRead.incrementAndGet();
+                    return super.findByName(issuer, name);
+                }
+            })
+            .build();
+        this.endpoints = new SsfTransmitterEndpoints(this.transmitter,
+                new FixedTokenSsfReceiverAuthenticator("receiver", "token"));
+        SsfStreamConfiguration stream = createPollStream();
+
+        // a poll of a stream that is enabled asks about its receiver once, for how long
+        // it may stay away, and not again to tell which events go out whatever the
+        // status and the generation are
+        registrationsRead.set(0);
+        assertThat(this.transmitter.pollService().poll("receiver", stream.streamId(), Map.of()).get("sets"))
+            .isEqualTo(Map.of());
+        assertThat(registrationsRead).hasValue(1);
+
+        AtomicReference<List<String>> now = new AtomicReference<>();
+        beforeRead.set(() -> {
+            // published by one that read the stream before it was disabled
+            beforeQueued.set(() -> {
+                this.transmitter.streamManagementService()
+                    .updateStatus("receiver", stream.streamId(), SsfStreamStatus.DISABLED, null);
+                this.transmitter.streamManagementService()
+                    .updateStatus("receiver", stream.streamId(), SsfStreamStatus.ENABLED, null);
+            });
+            this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+            // and by one that read it as it is now
+            now.set(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER));
+        });
+        @SuppressWarnings("unchecked")
+        Map<String, String> sets = (Map<String, String>) this.transmitter.pollService()
+            .poll("receiver", stream.streamId(), Map.of())
+            .get("sets");
+        assertThat(sets).containsOnlyKeys(now.get());
     }
 
     /**

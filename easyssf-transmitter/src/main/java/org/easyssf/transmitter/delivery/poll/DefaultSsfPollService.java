@@ -11,13 +11,13 @@ import java.util.function.Function;
 
 import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
 import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxSetMetadata;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
@@ -78,7 +78,8 @@ public class DefaultSsfPollService implements SsfPollService {
     /**
      * @param statusIndependentEventTypes the event types a stream hands out also while it
      * is paused or disabled, which the registration of its receiver may say; it is asked
-     * for a stream that is not enabled only
+     * for a stream that is not enabled, and for a SET that was queued before its stream
+     * was last disabled
      */
     public DefaultSsfPollService(SsfTransmitterSettings settings, SsfStreamReaderService streams,
             SsfOutboxStore outboxStore, SsfTransmitterMetrics metrics,
@@ -150,20 +151,36 @@ public class DefaultSsfPollService implements SsfPollService {
             refused.forEach((dead) -> givenUp(stream, dead, reasons.get(dead.correlationId())));
         }
         Map<String, String> sets = new LinkedHashMap<>();
+        List<SsfOutboxEntry> pending = this.outboxStore.findPending(owner, maxEvents);
+        // the stream as it is now that what waits for it is read, not as it was when the
+        // poll began: disabled and enabled again meanwhile, it has another generation,
+        // and what was read may be of the one before as well as of this one
+        SsfEventStream now = this.streams.refresh(stream);
+        if (now.isPush()) {
+            // pushed to by now: what waited went that way with the change
+            pending = List.of();
+        }
         // a stream that is paused or disabled hands out the event that says so (SSF
         // 1.0, section 8.1.5), a verification event unless the transmitter holds it
         // back, and nothing else; what else waits for it is held
-        Set<String> whateverStatus = stream.isEnabled() ? Set.of() : this.statusIndependentEventTypes.apply(stream);
+        Set<String> whateverStatus = now.isEnabled() ? Set.of() : this.statusIndependentEventTypes.apply(now);
         // and never what was queued for the stream as it was before it was last
         // disabled, by a publisher that had read it before: that is dropped here
-        Set<String> whateverGeneration = this.statusIndependentEventTypes.apply(stream);
+        Set<String> whateverGeneration = null;
         List<String> earlier = new ArrayList<>();
-        for (SsfOutboxEntry entry : this.outboxStore.findPending(owner, maxEvents)) {
-            if (SsfPushDeliveryHandler.isOfAnEarlierGeneration(entry, stream)
-                    && !whateverGeneration.contains(entry.type())) {
-                earlier.add(entry.id());
+        for (SsfOutboxEntry entry : pending) {
+            if (SsfOutboxSetMetadata.isOfAnEarlierGeneration(entry, now.metadata().generation())) {
+                // asked for when there is such an entry only, which is seldom: it may
+                // take a look at the registration of the receiver
+                if (whateverGeneration == null) {
+                    whateverGeneration = now.isEnabled() ? this.statusIndependentEventTypes.apply(now) : whateverStatus;
+                }
+                if (!whateverGeneration.contains(entry.type())) {
+                    earlier.add(entry.id());
+                    continue;
+                }
             }
-            else if (stream.isEnabled() || whateverStatus.contains(entry.type())) {
+            if (now.isEnabled() || whateverStatus.contains(entry.type())) {
                 sets.put(entry.correlationId(), entry.payload());
             }
         }
@@ -174,7 +191,7 @@ public class DefaultSsfPollService implements SsfPollService {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put(SsfDeliveryProtocol.SETS, sets);
         response.put(SsfDeliveryProtocol.MORE_AVAILABLE,
-                stream.isEnabled() && this.outboxStore.count(owner, SsfOutboxStatus.PENDING) > sets.size());
+                now.isEnabled() && this.outboxStore.count(owner, SsfOutboxStatus.PENDING) > sets.size());
         return response;
     }
 

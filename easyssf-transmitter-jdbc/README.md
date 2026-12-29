@@ -50,6 +50,11 @@ The schema has versions, and what changed from one to the next is a numbered scr
 database the script has a variant for it, `V2__....oracle.sql` (`h2`, `postgresql`, `mysql`,
 `mariadb`, `oracle`, `sqlserver`).
 
+| Version | Script | What it changes |
+|---|---|---|
+| 1 | `V1__baseline` | The tables as they were when the schema got its versions. |
+| 2 | `V2__stream_generation` | `GENERATION` in the stream table: how often a stream was disabled, see [what a publication guarantees](../easyssf-transmitter/README.md#what-a-publication-guarantees). An installation with SQL of its own adds the column, a number that may be null; a stream without a value is of the first generation. |
+
 `JdbcSsfTransmitterSchema.migrate(jdbc, prefix)` brings a database to the schema of the release:
 it creates the tables in a database that is new and applies the scripts a database has not seen,
 in their order. It notes each in the table `EASYSSF_SCHEMA_VERSION` (component, version, description,

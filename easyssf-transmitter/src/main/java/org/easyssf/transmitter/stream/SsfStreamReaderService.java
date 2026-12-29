@@ -38,4 +38,16 @@ public interface SsfStreamReaderService {
      */
     SsfEventStream getEventStream(String receiver, String streamId);
 
+    /**
+     * Reads a stream again that was read with {@link #getEventStream(String, String)} a
+     * moment ago, to see what became of it meanwhile: its status and its generation. Its
+     * receiver was seen with the first look and is not counted as seen again.
+     * @param stream the stream as it was read
+     * @return the stream as it is now
+     * @throws org.easyssf.transmitter.SsfTransmitterException if it is gone
+     */
+    default SsfEventStream refresh(SsfEventStream stream) {
+        return getEventStream(stream.receiver(), stream.streamId());
+    }
+
 }

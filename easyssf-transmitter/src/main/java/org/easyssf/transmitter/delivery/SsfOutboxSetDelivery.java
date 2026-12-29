@@ -25,6 +25,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxListener;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxSetMetadata;
 import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
@@ -207,7 +208,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         var set = new SsfTransmitterObservations.QueuedSet(stream.issuer(), stream.receiver(), stream.streamId(), jti,
                 eventType);
         boolean queued = this.observations.queued(set, carried -> {
-            var deliveryEntry = entry.metadata(SsfPushDeliveryHandler.metadata(carried, stream.metadata().generation()))
+            var deliveryEntry = entry.metadata(SsfOutboxSetMetadata.of(carried, stream.metadata().generation()))
                 .build();
             return this.store.enqueueIfAbsent(deliveryEntry).isPresent();
         });
@@ -371,7 +372,8 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         /**
          * @param statusIndependentEventTypes the event types a stream gets also while it
          * is paused or disabled, which the registration of its receiver may say. It is
-         * asked for a stream that is not enabled only
+         * asked for a stream that is not enabled, and for a SET that was queued before
+         * its stream was last disabled
          */
         public Builder statusIndependentEventTypes(Function<SsfEventStream, Set<String>> statusIndependentEventTypes) {
             SsfAssert.notNull(statusIndependentEventTypes, "statusIndependentEventTypes must not be null");
