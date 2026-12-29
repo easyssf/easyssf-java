@@ -47,6 +47,9 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
     /** RFC 9068, section 2.1 */
     private static final JOSEObjectType ACCESS_TOKEN_TYPE = new JOSEObjectType("at+jwt");
 
+    /** RFC 9068, section 4: the type with its media type written out */
+    private static final JOSEObjectType ACCESS_TOKEN_MEDIA_TYPE = new JOSEObjectType("application/at+jwt");
+
     private final DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
 
     /**
@@ -86,8 +89,8 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
                 JWKSourceBuilder.<SecurityContext>create(keys, (url) -> read(httpClient, url)).build()));
         // RFC 9068, section 2.1 names at+jwt; authorization servers that are older say
         // JWT or nothing
-        this.processor
-            .setJWSTypeVerifier(new DefaultJOSEObjectTypeVerifier<>(ACCESS_TOKEN_TYPE, JOSEObjectType.JWT, null));
+        this.processor.setJWSTypeVerifier(new DefaultJOSEObjectTypeVerifier<>(ACCESS_TOKEN_TYPE,
+                ACCESS_TOKEN_MEDIA_TYPE, JOSEObjectType.JWT, null));
         this.processor.setJWTClaimsSetVerifier(
                 new DefaultJWTClaimsVerifier<>(new JWTClaimsSet.Builder().issuer(issuer).build(), Set.of("exp")));
     }

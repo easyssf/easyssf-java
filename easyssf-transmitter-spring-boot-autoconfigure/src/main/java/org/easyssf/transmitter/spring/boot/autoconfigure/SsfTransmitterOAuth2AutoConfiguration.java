@@ -199,13 +199,17 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
             .validateType(false)
             .jwsAlgorithms((algorithms) -> algorithms.addAll(List.of(SignatureAlgorithm.values())))
             .build();
-        // RFC 9068, section 2.1 names at+jwt; authorization servers that are older say
-        // JWT or nothing. The validators Spring Security has by default take JWT only,
-        // so they are named here: the time, the issuer and the type
-        JwtTypeValidator type = new JwtTypeValidator("at+jwt", "JWT");
+        // RFC 9068, section 2.1 names at+jwt, which section 4 also has as
+        // application/at+jwt; authorization servers that are older say JWT or nothing.
+        // The validators Spring Security has by default take JWT only, so they are
+        // named here: the time, the issuer and the type
+        JwtTypeValidator type = new JwtTypeValidator("at+jwt", "application/at+jwt", "JWT");
         type.setAllowEmpty(true);
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(new JwtTimestampValidator(),
-                new JwtIssuerValidator(issuer), type));
+        // RFC 9068, section 2.2: an access token says when it expires. Spring Security
+        // takes one that does not, and nothing after it looks at the time
+        JwtTimestampValidator time = new JwtTimestampValidator();
+        time.setAllowEmptyExpiryClaim(false);
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(time, new JwtIssuerValidator(issuer), type));
         return new JwtDecoderSsfAccessTokenVerifier(decoder);
     }
 

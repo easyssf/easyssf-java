@@ -226,6 +226,9 @@ class NimbusSsfAccessTokenVerifierTests {
         }))).isNotNull();
         assertThat(verifier.verify(token(key, null, (changed) -> {
         }))).isNotNull();
+        // RFC 9068, section 4 has the type with its media type written out as well
+        assertThat(verifier.verify(token(key, new JOSEObjectType("application/at+jwt"), (changed) -> {
+        }))).isNotNull();
         // the keys are kept
         assertThat(this.asked).containsExactly(JWKS.toString());
     }

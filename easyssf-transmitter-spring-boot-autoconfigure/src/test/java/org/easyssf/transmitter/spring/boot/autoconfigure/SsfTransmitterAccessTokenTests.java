@@ -93,6 +93,10 @@ class SsfTransmitterAccessTokenTests {
             .containsEntry("client_id", "ssf-client");
         assertThat(verifier.verify(token(JWSAlgorithm.RS256, rsa, "rsa", JOSEObjectType.JWT, issuer))).isNotNull();
         assertThat(verifier.verify(token(JWSAlgorithm.RS256, rsa, "rsa", null, issuer))).isNotNull();
+        // RFC 9068, section 4 has the type with its media type written out as well
+        assertThat(verifier
+            .verify(token(JWSAlgorithm.RS256, rsa, "rsa", new JOSEObjectType("application/at+jwt"), issuer)))
+            .isNotNull();
         // an EC signature as well
         assertThat(verifier
             .verify(token(JWSAlgorithm.ES256, new ECDSASigner(ecKey), "ec", new JOSEObjectType("at+jwt"), issuer)))
@@ -109,6 +113,12 @@ class SsfTransmitterAccessTokenTests {
                     .build());
         expired.sign(rsa);
         assertThat(verifier.verify(expired.serialize())).isNull();
+        // one that does not say when it expires (RFC 9068, section 2.2)
+        SignedJWT forever = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).type(new JOSEObjectType("at+jwt")).keyID("rsa").build(),
+                new JWTClaimsSet.Builder().issuer(issuer).issueTime(new Date()).build());
+        forever.sign(rsa);
+        assertThat(verifier.verify(forever.serialize())).isNull();
         // and of another issuer
         assertThat(verifier
             .verify(token(JWSAlgorithm.RS256, rsa, "rsa", new JOSEObjectType("at+jwt"), "https://other.example")))

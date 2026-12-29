@@ -211,7 +211,7 @@ authenticator.setReceiverRegistrations(receiverRegistrations);
 `NimbusSsfAccessTokenVerifier` is such a verifier for an application or an integration that has
 none: it verifies the signature with the keys of the issuer, read from its `jwk-set-uri` or found
 through its metadata (OpenID Connect Discovery, then RFC 8414) with the `SsfHttpClient`, accepts
-RSA and EC algorithms and the types `at+jwt` and `JWT`, and requires `iss` and an `exp` that has
+RSA and EC algorithms and the types `at+jwt`, `application/at+jwt` and `JWT`, and requires `iss` and an `exp` that has
 not passed.
 
 An integration that verifies JWTs with what its framework has, and is given no `jwk-set-uri`,
