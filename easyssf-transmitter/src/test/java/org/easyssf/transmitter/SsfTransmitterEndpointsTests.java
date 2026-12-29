@@ -1428,7 +1428,10 @@ class SsfTransmitterEndpointsTests {
         });
         Map<String, String> polled = poll(stream, Map.of("maxEvents", 2));
         assertThat(polled).doesNotContainKeys(ofTheStreamAsItWas.toArray(String[]::new));
-        assertThat(polled.keySet()).isSubsetOf(fresh).hasSizeLessThanOrEqualTo(2).isNotEmpty();
+        // and what is of the stream as it is now is all there: the poll read once more
+        // for the place the dropped SET took
+        assertThat(fresh).hasSize(2);
+        assertThat(polled.keySet()).containsExactlyInAnyOrderElementsOf(fresh);
     }
 
 }
