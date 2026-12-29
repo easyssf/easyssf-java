@@ -1,6 +1,10 @@
 package org.easyssf.receiver.set;
 
+import java.util.Collection;
+import java.util.List;
+
 import org.easyssf.core.event.SsfEventToken;
+import org.easyssf.core.support.SsfAssert;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 
 /**
@@ -29,6 +33,40 @@ public interface SsfSetVerifier {
      */
     default boolean knowsIssuer(String issuer) {
         return false;
+    }
+
+    /**
+     * This verifier with policies that are asked about every SET it has verified, in
+     * their order: a SET one of them refuses is not returned. For a verifier that has no
+     * way of its own to take policies, which {@link NimbusSsfSetVerifier#addPolicy} is.
+     * @param policies what the receiver demands of a SET beyond what makes it valid
+     * @return a verifier that verifies as this one and then asks the policies; this
+     * verifier if there are none
+     */
+    default SsfSetVerifier withPolicies(Collection<? extends SsfSetPolicy> policies) {
+        SsfAssert.notNull(policies, "policies must not be null");
+        List<SsfSetPolicy> all = List.copyOf(policies);
+        if (all.isEmpty()) {
+            return this;
+        }
+        SsfSetVerifier verifier = this;
+        return new SsfSetVerifier() {
+
+            @Override
+            public SsfEventToken verify(String encodedSet) {
+                SsfEventToken eventToken = verifier.verify(encodedSet);
+                for (SsfSetPolicy policy : all) {
+                    policy.check(eventToken);
+                }
+                return eventToken;
+            }
+
+            @Override
+            public boolean knowsIssuer(String issuer) {
+                return verifier.knowsIssuer(issuer);
+            }
+
+        };
     }
 
 }

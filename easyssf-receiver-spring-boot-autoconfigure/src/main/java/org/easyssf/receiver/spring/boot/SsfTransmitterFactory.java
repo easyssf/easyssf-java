@@ -162,9 +162,14 @@ public final class SsfTransmitterFactory {
 
     /**
      * How old the SETs of the transmitter may be: {@code set-validation.max-age} for all,
-     * and {@code set-validation.event-max-age} by event type or family.
+     * and {@code set-validation.event-max-age} by event type or family. The verifier
+     * {@link #verifier} makes has it; the auto-configuration gives it to a verifier of
+     * the application.
+     * @return the policy, which {@link SsfSetMaxAgePolicy#isEmpty() says nothing} if the
+     * properties do not
+     * @throws InvalidConfigurationPropertyValueException if an age is not positive
      */
-    private static SsfSetMaxAgePolicy maxAgePolicy(String name, SsfTransmitterProperties.SetValidation validation) {
+    public static SsfSetMaxAgePolicy maxAgePolicy(String name, SsfTransmitterProperties.SetValidation validation) {
         SsfSetMaxAgePolicy.Builder policy = SsfSetMaxAgePolicy.builder();
         try {
             policy.maxAge(validation.getMaxAge());

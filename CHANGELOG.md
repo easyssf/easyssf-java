@@ -107,10 +107,13 @@ The notable changes of every release. The section of a version is the text of it
 - `SsfSetPolicy` is what a receiver demands of a SET beyond what makes it a valid SET of its
   transmitter, by event type, event family or transmitter: `NimbusSsfSetVerifier.addPolicy` adds
   one, it is asked about every SET that is verified, and a SET it refuses is answered like one
-  that is not valid. `SsfSetMaxAgePolicy` is the one for the age of a SET (`iat`), for all events,
-  by family, by what the URIs of the event types of an application start with, and by event type; the starter makes it of `easyssf.receiver.set-validation.max-age`
-  and `set-validation.event-max-age.<event or family>` and adds the `SsfSetPolicy` beans of the
-  application to every transmitter. Nothing is refused by default: RFC 8417 does not limit the
+  that is not valid, `getPolicies` and `removePolicy` say and change which they are, and
+  `SsfSetVerifier.withPolicies` puts policies around a verifier of another kind. `SsfSetMaxAgePolicy` is the one for the age of a SET (`iat`), for all events, by family,
+  by what the URIs of the event types of an application start with, and by event type. The
+  starter makes it of `easyssf.receiver.set-validation.max-age` and
+  `set-validation.event-max-age.<event or family>`, and gives it and the `SsfSetPolicy` beans of
+  the application to the verifier each transmitter has in the end, also one the application
+  supplies or a customizer puts in. Nothing is refused by default: RFC 8417 does not limit the
   age of a SET, and a transmitter delivers one again with the `iat` it had. Properties and a hook
   the Quarkus extension can mirror.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations

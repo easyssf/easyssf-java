@@ -22,6 +22,7 @@ import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
+import org.easyssf.receiver.set.SsfSetMaxAgePolicy;
 import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerifier;
@@ -168,6 +169,50 @@ public final class SsfReceiverAutoConfiguration {
             }
         });
         return new SsfEventActionHandler(mapped);
+    }
+
+    /**
+     * What the receiver demands of the SETs of a transmitter holds for the verifier the
+     * transmitter has in the end, whoever made it: the age the properties say, and the
+     * policies of the application after it, each once. A verifier of the library takes
+     * them itself; any other, one of the application that wraps it for instance, is given
+     * them around it.
+     * @param made the verifier the transmitter had before the customizers
+     */
+    private static void applyPolicies(String name, SsfTransmitterProperties properties, SsfTransmitter.Builder builder,
+            SsfSetVerifier made, List<SsfSetPolicy> ofTheApplication) {
+        SsfSetVerifier verifier = builder.verifier();
+        if (verifier == null) {
+            return;
+        }
+        List<SsfSetPolicy> policies = new ArrayList<>();
+        SsfSetMaxAgePolicy maxAge = SsfTransmitterFactory.maxAgePolicy(name, properties.getSetValidation());
+        if (!maxAge.isEmpty()) {
+            policies.add(maxAge);
+        }
+        policies.addAll(ofTheApplication);
+        if (verifier instanceof NimbusSsfSetVerifier nimbus) {
+            List<SsfSetPolicy> there = nimbus.getPolicies();
+            // the one the factory made has the age already
+            boolean hasMaxAge = there.stream().anyMatch(SsfSetMaxAgePolicy.class::isInstance);
+            for (SsfSetPolicy policy : policies) {
+                boolean isThere = (policy == maxAge) ? hasMaxAge : there.contains(policy);
+                if (!isThere) {
+                    nimbus.addPolicy(policy);
+                }
+            }
+            return;
+        }
+        if (made != verifier && made instanceof NimbusSsfSetVerifier replaced) {
+            // a customizer put another verifier in the place of the one the factory
+            // made, which it may pass on to or not: the age is asked about around the
+            // new one, so the one the factory made does not ask a second time
+            replaced.getPolicies()
+                .stream()
+                .filter(SsfSetMaxAgePolicy.class::isInstance)
+                .forEach(replaced::removePolicy);
+        }
+        builder.verifier(verifier.withPolicies(policies));
     }
 
     @Bean
@@ -329,11 +374,6 @@ public final class SsfReceiverAutoConfiguration {
                 builder = SsfTransmitterFactory.builder(name, transmitterProperties, httpClient, processor,
                         metrics.getIfAvailable(), ackStore.getIfAvailable(), properties.getHttp(), sslBundle);
             }
-            // the policies of the application hold for the SETs of every transmitter,
-            // after what the properties say of their age
-            if (builder.verifier() instanceof NimbusSsfSetVerifier nimbus) {
-                setPolicies.orderedStream().forEach(nimbus::addPolicy);
-            }
             // before the customizers, which may know better for one transmitter
             threads.ifAvailable((managed) -> {
                 if (builder.poller() != null) {
@@ -343,7 +383,10 @@ public final class SsfReceiverAutoConfiguration {
                     builder.streamRegistrar().setThreadFactory(managed.streamRegistrar());
                 }
             });
+            SsfSetVerifier made = builder.verifier();
             customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
+            // after the customizers: whatever verifier the transmitter ends up with
+            applyPolicies(name, transmitterProperties, builder, made, setPolicies.orderedStream().toList());
             transmitters.add(builder.build());
         });
         try {

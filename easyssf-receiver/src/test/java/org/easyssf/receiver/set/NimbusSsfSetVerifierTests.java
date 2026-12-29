@@ -390,6 +390,51 @@ class NimbusSsfSetVerifierTests {
         assertThat(asked).hasSize(2);
     }
 
+    /**
+     * A verifier that has no way of its own to take policies gets them around it.
+     */
+    @Test
+    void policiesAreAskedAboutWhatAnotherVerifierHasVerified() {
+        SsfSetVerifier other = new SsfSetVerifier() {
+            @Override
+            public SsfEventToken verify(String encodedSet) {
+                return token(Instant.now(), encodedSet);
+            }
+
+            @Override
+            public boolean knowsIssuer(String issuer) {
+                return "https://transmitter.example".equals(issuer);
+            }
+        };
+        List<String> asked = new ArrayList<>();
+        SsfSetVerifier verifier = other.withPolicies(List.of((eventToken) -> asked.add("first"), (eventToken) -> {
+            asked.add("second");
+            if (eventToken.events().containsKey(SsfEventTypes.CAEP_CREDENTIAL_CHANGE)) {
+                throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_REQUEST, "refused");
+            }
+        }));
+        assertThat(verifier.verify("CaepSessionRevoked")).isNotNull();
+        assertThat(asked).containsExactly("first", "second");
+        assertThatExceptionOfType(SsfSetVerificationException.class)
+            .isThrownBy(() -> verifier.verify("CaepCredentialChange"))
+            .withMessage("refused");
+        assertThat(verifier.knowsIssuer("https://transmitter.example")).isTrue();
+        assertThat(verifier.knowsIssuer("https://other.example")).isFalse();
+        // nothing to ask: the verifier as it is
+        assertThat(other.withPolicies(List.of())).isSameAs(other);
+        assertThat(this.verifier.getPolicies()).isEmpty();
+        // and a policy of the verifier of the library is taken away again
+        SsfSetPolicy never = (eventToken) -> {
+            throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_REQUEST, "never");
+        };
+        this.verifier.addPolicy(never);
+        assertThat(this.verifier.getPolicies()).containsExactly(never);
+        assertRejected(transmitter.signSet(sessionRevoked().build()), SsfSetVerificationException.INVALID_REQUEST);
+        assertThat(this.verifier.removePolicy(never)).isTrue();
+        assertThat(this.verifier.removePolicy(never)).isFalse();
+        assertThat(this.verifier.verify(transmitter.signSet(sessionRevoked().build()))).isNotNull();
+    }
+
     private static SsfEventToken token(Instant issuedAt, String... eventTypes) {
         Map<String, Object> events = new LinkedHashMap<>();
         for (String eventType : eventTypes) {

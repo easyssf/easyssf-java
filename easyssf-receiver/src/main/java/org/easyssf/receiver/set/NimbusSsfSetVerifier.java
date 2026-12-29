@@ -242,6 +242,22 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         this.policies.add(policy);
     }
 
+    /**
+     * Takes a policy away again that was added: for whoever asks it elsewhere from now
+     * on, around a verifier that passes on to this one for instance.
+     * @return whether the policy was among the ones of this verifier
+     */
+    public boolean removePolicy(SsfSetPolicy policy) {
+        return this.policies.remove(policy);
+    }
+
+    /**
+     * @return the policies that are asked about a SET, in their order
+     */
+    public List<SsfSetPolicy> getPolicies() {
+        return List.copyOf(this.policies);
+    }
+
     public void setClock(Clock clock) {
         SsfAssert.notNull(clock, "clock must not be null");
         this.clock = clock;

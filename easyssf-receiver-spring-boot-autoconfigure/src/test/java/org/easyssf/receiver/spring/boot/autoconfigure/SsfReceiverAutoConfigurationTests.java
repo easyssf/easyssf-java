@@ -10,6 +10,7 @@ import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.SsfDeliveryMethod;
@@ -46,6 +48,7 @@ import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
 import org.easyssf.receiver.session.SsfSessionTerminationEventHandler;
 import org.easyssf.receiver.session.SsfSessionTerminator;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
+import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
 import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
@@ -658,6 +661,86 @@ class SsfReceiverAutoConfigurationTests {
                 assertThatExceptionOfType(SsfSetVerificationException.class)
                     .isThrownBy(() -> verifier.verify(oldCredentialChange))
                     .withMessage("No credential changes here");
+            });
+        }
+    }
+
+    /**
+     * What the receiver demands of a SET holds for the verifier a transmitter has in the
+     * end: one of the application as well, also one that only passes on to the verifier
+     * of the library, and one a customizer puts in.
+     */
+    @Test
+    void policiesHoldForAVerifierOfTheApplicationAsWell() {
+        try (TestTransmitter transmitter = new TestTransmitter()) {
+            String fresh = transmitter.set("CaepSessionRevoked", SsfSubjectIdentifiers.opaque("session-1"));
+            String tenMinutesOld = transmitter
+                .signSet(transmitter.setClaims("CaepSessionRevoked", SsfSubjectIdentifiers.opaque("session-1"))
+                    .issueTime(Date.from(Instant.now().minusSeconds(600)))
+                    .build());
+            String credentialChange = transmitter.set("CaepCredentialChange", SsfSubjectIdentifiers.opaque("user-1"));
+            NimbusSsfSetVerifier nimbus = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri,
+                    new JdkSsfHttpClient());
+            nimbus.setExpectedAudience(TestTransmitter.AUDIENCE);
+            List<String> asked = new ArrayList<>();
+            WebApplicationContextRunner runner = this.webContextRunner
+                .withPropertyValues("easyssf.receiver.transmitter-issuer=" + transmitter.issuer(),
+                        "easyssf.receiver.expected-audience=" + TestTransmitter.AUDIENCE,
+                        "easyssf.receiver.set-validation.max-age=5m")
+                .withBean(SsfSetPolicy.class, () -> (eventToken) -> {
+                    asked.add(eventToken.jti());
+                    if (eventToken.events().containsKey(SsfEventTypes.CAEP_CREDENTIAL_CHANGE)) {
+                        throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_REQUEST,
+                                "No credential changes here");
+                    }
+                });
+
+            // a verifier of the application that passes on to one of the library
+            runner.withBean(SsfSetVerifier.class, () -> nimbus::verify).run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfSetProcessor processor = context.getBean(SsfSetProcessor.class);
+                assertThatExceptionOfType(SsfSetVerificationException.class)
+                    .isThrownBy(() -> processor.process(credentialChange))
+                    .withMessage("No credential changes here");
+                // and the age the properties say
+                assertThatExceptionOfType(SsfSetVerificationException.class)
+                    .isThrownBy(() -> processor.process(tenMinutesOld))
+                    .withMessageContaining("CaepSessionRevoked");
+                asked.clear();
+                processor.process(fresh);
+                // once
+                assertThat(asked).hasSize(1);
+            });
+
+            // the verifier of the library, made by the application: asked once as well
+            runner.withBean(SsfSetVerifier.class, () -> nimbus).run((context) -> {
+                SsfSetProcessor processor = context.getBean(SsfSetProcessor.class);
+                assertThatExceptionOfType(SsfSetVerificationException.class)
+                    .isThrownBy(() -> processor.process(tenMinutesOld));
+                asked.clear();
+                assertThatExceptionOfType(SsfSetVerificationException.class)
+                    .isThrownBy(() -> processor.process(credentialChange));
+                assertThat(asked).hasSize(1);
+            });
+
+            // and a verifier a customizer puts in the place of the one the starter made
+            AtomicReference<SsfSetVerifier> ofTheStarter = new AtomicReference<>();
+            runner.withBean(SsfTransmitterCustomizer.class, () -> (builder) -> {
+                SsfSetVerifier made = builder.verifier();
+                ofTheStarter.set(made);
+                builder.verifier(made::verify);
+            }).run((context) -> {
+                // the age is asked about around the new verifier, and not a second
+                // time by the one it passes on to
+                assertThat(((NimbusSsfSetVerifier) ofTheStarter.get()).getPolicies()).isEmpty();
+                SsfSetProcessor processor = context.getBean(SsfSetProcessor.class);
+                asked.clear();
+                assertThatExceptionOfType(SsfSetVerificationException.class)
+                    .isThrownBy(() -> processor.process(credentialChange))
+                    .withMessage("No credential changes here");
+                assertThat(asked).hasSize(1);
+                assertThatExceptionOfType(SsfSetVerificationException.class)
+                    .isThrownBy(() -> processor.process(tenMinutesOld));
             });
         }
     }
