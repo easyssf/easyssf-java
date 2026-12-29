@@ -271,6 +271,11 @@ class NimbusSsfAccessTokenVerifierTests {
         // and RFC 8414, section 3, where there is no such document
         this.answers.put(oauth, this.answers.remove(oidc));
         assertThat(NimbusSsfAccessTokenVerifier.ofIssuer(ISSUER, this.httpClient).verify(token)).isNotNull();
+        // or the OpenID document where RFC 8414, section 5 has an issuer with a path
+        // put it
+        this.answers.put("https://login.acme.example/.well-known/openid-configuration/realms/main",
+                this.answers.remove(oauth));
+        assertThat(NimbusSsfAccessTokenVerifier.ofIssuer(ISSUER, this.httpClient).verify(token)).isNotNull();
     }
 
     private static JWTClaimsSet.Builder claims() {

@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.net.URI;
 import java.text.ParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
@@ -16,8 +18,9 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 
 /**
  * Reads the metadata of an authorization server: OpenID Connect Discovery 1.0, section 4,
- * or RFC 8414, section 3. Every URL that is called, and the one the metadata names for
- * the keys, has to be one the {@link SsfOAuth2Settings#allowsUrl(URI) settings allow}: an
+ * the same document at the place RFC 8414, section 5 names for an issuer with a path, or
+ * RFC 8414, section 3. Every URL that is called, and the one the metadata names for the
+ * keys, has to be one the {@link SsfOAuth2Settings#allowsUrl(URI) settings allow}: an
  * integration that has a JWT verification of its own finds the keys with this, so that it
  * calls an authorization server where the library would and nowhere else.
  */
@@ -117,8 +120,14 @@ public final class SsfAuthorizationServerMetadata {
         if (path.endsWith("/")) {
             path = path.substring(0, path.length() - 1);
         }
-        return List.of(URI.create(base + "/.well-known/openid-configuration"),
-                URI.create(origin + "/.well-known/oauth-authorization-server" + path));
+        // OpenID Connect Discovery 1.0, section 4; then the same document where RFC
+        // 8414, section 5 has an authorization server with a path put it for clients
+        // that know it by that name; then RFC 8414, section 3
+        Set<URI> locations = new LinkedHashSet<>();
+        locations.add(URI.create(base + "/.well-known/openid-configuration"));
+        locations.add(URI.create(origin + "/.well-known/openid-configuration" + path));
+        locations.add(URI.create(origin + "/.well-known/oauth-authorization-server" + path));
+        return List.copyOf(locations);
     }
 
 }
