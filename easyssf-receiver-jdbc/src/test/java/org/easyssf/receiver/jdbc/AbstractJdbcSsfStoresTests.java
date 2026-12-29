@@ -1228,16 +1228,19 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void issuerThatTheColumnCannotKeepIsRefusedWithAMessageThatSaysSo() {
-        String longIssuer = "https://idp.example/" + "t".repeat(240);
+        // as a poll endpoint with a secret in its query, which the message is not to show
+        String longIssuer = "https://idp.example/poll?token=s3cret&pad=" + "t".repeat(240);
         assertThat(longIssuer.length()).isGreaterThan(255);
         assertThatIllegalArgumentException().isThrownBy(() -> dedupStore().claim(set(longIssuer, "jti-1")))
             .withMessageContaining("255")
-            .withMessageContaining(JdbcSsfSchema.processedSetTable(PREFIX));
+            .withMessageContaining(JdbcSsfSchema.processedSetTable(PREFIX))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cret").doesNotContain("idp.example"));
         JdbcSsfPollAckStore acks = ackStore();
         assertThatIllegalArgumentException()
             .isThrownBy(() -> acks.record(longIssuer, new SsfPendingAck("jti-1", null, null)))
             .withMessageContaining("255")
-            .withMessageContaining(JdbcSsfSchema.pollAckTable(PREFIX));
+            .withMessageContaining(JdbcSsfSchema.pollAckTable(PREFIX))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cret").doesNotContain("idp.example"));
         assertThatIllegalArgumentException().isThrownBy(() -> acks.pending(longIssuer, 10));
         assertThatIllegalArgumentException().isThrownBy(() -> acks.size(longIssuer));
         assertThatIllegalArgumentException().isThrownBy(() -> acks.remove(longIssuer, List.of("jti-1")));
@@ -1247,6 +1250,26 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(dedupStore().claim(set(longest, "jti-1")).isNew()).isTrue();
         acks.record(longest, new SsfPendingAck("jti-1", null, null));
         assertThat(acks.size(longest)).isEqualTo(1);
+    }
+
+    @Test
+    void issuerOfAsManyCharactersAsTheColumnKeepsIsNotRefusedForACharacterThatIsTwoInJava() {
+        // 255 characters as PostgreSQL, MySQL and MariaDB count them, and 256 for
+        // String.length: a key outside of the Basic Multilingual Plane
+        String issuer = "https://idp.example/\uD83D\uDD11" + "t".repeat(234);
+        assertThat(issuer.codePointCount(0, issuer.length())).isEqualTo(255);
+        assertThat(issuer).hasSize(256);
+        JdbcSsfPollAckStore acks = ackStore();
+        try {
+            assertThat(dedupStore().claim(set(issuer, "jti-1")).isNew()).isTrue();
+            acks.record(issuer, new SsfPendingAck("jti-1", null, null));
+            assertThat(acks.pending(issuer, 10)).hasSize(1);
+        }
+        catch (SsfJdbcException ex) {
+            // a database that counts such a character as two says so itself, which
+            // the ones that count it as one are not to
+            assertThat(this.jdbc.databaseProductName()).isNotIn("PostgreSQL", "MySQL", "MariaDB");
+        }
     }
 
     private static SsfEventToken set(String jti) {

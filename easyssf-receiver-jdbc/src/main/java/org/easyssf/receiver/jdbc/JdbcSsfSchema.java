@@ -480,8 +480,17 @@ public final class JdbcSsfSchema {
     /**
      * Refuses an issuer, or what a poller is known by in its place, that the column
      * ISSUER cannot keep, and says so: the database would refuse the row with an error
-     * that names neither the limit nor the issuer, or keep the start of it only, as MySQL
+     * that names neither the limit nor the table, or keep the start of it only, as MySQL
      * does outside of its strict mode, which would be the issuer of another row.
+     * <p>
+     * Characters are counted as PostgreSQL, MySQL and MariaDB count them for a
+     * {@code VARCHAR}, a character outside of the Basic Multilingual Plane as one: what
+     * is refused here is kept by no database. A database that counts such a character as
+     * two, H2 for instance, refuses an issuer between the two counts itself.
+     * <p>
+     * The message does not quote the issuer: for a poller it may be its poll endpoint, a
+     * URL that may hold a secret in its query, and the message is logged and kept as the
+     * last error of the poller.
      * @param issuer the issuer of a transmitter, or the name or poll endpoint a poller
      * keeps its acknowledgements under
      * @param table the table it is to be kept in
@@ -490,10 +499,13 @@ public final class JdbcSsfSchema {
      */
     static String requireStorableIssuer(String issuer, String table) {
         if (issuer != null && issuer.length() > MAX_IDENTIFIER_LENGTH) {
-            throw new IllegalArgumentException("The issuer " + issuer.substring(0, 64) + "... has " + issuer.length()
-                    + " characters, and the table " + table + " keeps " + MAX_IDENTIFIER_LENGTH
-                    + ": a transmitter with such an issuer, or a poller that is known by such a poll endpoint, "
-                    + "cannot use the JDBC stores of the receiver");
+            int characters = issuer.codePointCount(0, issuer.length());
+            if (characters > MAX_IDENTIFIER_LENGTH) {
+                throw new IllegalArgumentException("An issuer of " + characters + " characters cannot be kept in the "
+                        + "table " + table + ", which keeps " + MAX_IDENTIFIER_LENGTH
+                        + ": a transmitter with such an issuer, or a poller that is known by such a poll endpoint, "
+                        + "cannot use the JDBC stores of the receiver");
+            }
         }
         return issuer;
     }
