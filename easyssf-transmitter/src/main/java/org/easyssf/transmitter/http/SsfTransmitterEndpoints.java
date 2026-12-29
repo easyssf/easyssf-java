@@ -168,14 +168,13 @@ public class SsfTransmitterEndpoints {
         if (path == null) {
             return false;
         }
-        path = withColonInLastSegment(path);
         for (String wellKnown : List.of(WELL_KNOWN_PATH, SseTransmitterMetadataProvider.WELL_KNOWN_PATH)) {
             if (path.startsWith(wellKnown)) {
                 return path.length() == wellKnown.length() || path.charAt(wellKnown.length()) == '/';
             }
         }
         for (String endpoint : ENDPOINTS) {
-            if (path.endsWith(endpoint)) {
+            if (endpointLength(path, endpoint) > 0) {
                 return true;
             }
         }
@@ -187,16 +186,26 @@ public class SsfTransmitterEndpoints {
      * The endpoints for the subjects of a stream have a colon in their name
      * ({@code /subjects:add}, SSF 1.0, section 8.1.3), which some HTTP clients send
      * percent-encoded ({@code /subjects%3Aadd}): the same path (RFC 3986, section 3.3
-     * allows the colon there as it is), so it is read as one. In the last segment only,
-     * which is where an endpoint is named: the path of the issuer before it is compared
-     * as it was sent.
+     * allows the colon there as it is), so it is read as one. In the name of an endpoint
+     * only: the path of an issuer and the identifier of a stream are compared as they
+     * were sent, also where one of them has a colon, so that two issuers that differ in
+     * how it is written stay two.
+     * @return how long the path ends with the endpoint, as it was sent; zero if it does
+     * not
      */
-    private static String withColonInLastSegment(String path) {
-        int segment = path.lastIndexOf('/') + 1;
-        if (path.indexOf('%', segment) < 0) {
-            return path;
+    private static int endpointLength(String path, String endpoint) {
+        if (path.endsWith(endpoint)) {
+            return endpoint.length();
         }
-        return path.substring(0, segment) + path.substring(segment).replace("%3A", ":").replace("%3a", ":");
+        if (endpoint.indexOf(':') >= 0) {
+            for (String colon : List.of("%3A", "%3a")) {
+                String encoded = endpoint.replace(":", colon);
+                if (path.endsWith(encoded)) {
+                    return encoded.length();
+                }
+            }
+        }
+        return 0;
     }
 
     private boolean isTooLarge(String body) {
@@ -227,7 +236,7 @@ public class SsfTransmitterEndpoints {
      * however many there are.
      */
     private Target resolve(URI uri) {
-        String path = withColonInLastSegment(uri.getRawPath());
+        String path = uri.getRawPath();
         for (String wellKnown : List.of(WELL_KNOWN_PATH, SseTransmitterMetadataProvider.WELL_KNOWN_PATH)) {
             if (!path.startsWith(wellKnown)) {
                 continue;
@@ -244,8 +253,9 @@ public class SsfTransmitterEndpoints {
                 .orElse(null);
         }
         for (String endpoint : ENDPOINTS) {
-            if (path.endsWith(endpoint)) {
-                String issuerPath = path.substring(0, path.length() - endpoint.length());
+            int length = endpointLength(path, endpoint);
+            if (length > 0) {
+                String issuerPath = path.substring(0, path.length() - length);
                 return transmitter(uri, issuerPath).map((transmitter) -> new Target(transmitter, endpoint, false))
                     .orElse(null);
             }
