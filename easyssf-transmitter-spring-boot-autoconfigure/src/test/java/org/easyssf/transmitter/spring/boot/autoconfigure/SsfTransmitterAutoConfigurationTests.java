@@ -433,6 +433,27 @@ class SsfTransmitterAutoConfigurationTests {
             .run((context) -> assertThat(context).hasNotFailed());
     }
 
+    /**
+     * An issuer that is no URL of an authorization server, with one slash for instance,
+     * is said to be that: the settings for development and for a missing issuer would
+     * send the reader the wrong way.
+     */
+    @Test
+    void refusesAnIssuerThatIsNoUrlOfAnAuthorizationServerAndSaysWhatItLacks() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.issuer-uri=https:/login.acme.example/realm")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.transmitter.receivers.acme.issuer-uri")
+                    .hasMessageContaining("needs a host")
+                    .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("insecure-urls")
+                        .doesNotContain("set it, or"));
+            });
+    }
+
     @Test
     void introspectionEndpointIsCalledAsAClientRegistrationOfTheApplication() {
         List<SsfHttpRequest> requests = new ArrayList<>();

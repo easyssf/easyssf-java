@@ -141,8 +141,18 @@ public final class SsfOAuth2Receivers {
         verified.forEach((client, name) -> {
             // the metadata is read with the first token: where it may not be read at all
             // is said now, as it is of a JWK Set URI
-            if (!jwkSetUris.containsKey(client.issuer())
-                    && !SsfAuthorizationServerMetadata.mayBeRead(client.issuer(), settings)) {
+            if (jwkSetUris.containsKey(client.issuer())) {
+                return;
+            }
+            try {
+                // first what is wrong with the issuer itself, which no setting for
+                // development would put right
+                SsfAuthorizationServerMetadata.checkIssuer(client.issuer());
+            }
+            catch (IllegalArgumentException ex) {
+                throw new SsfReceiverSettingsException(name, Setting.ISSUER, ex.getMessage());
+            }
+            if (!SsfAuthorizationServerMetadata.mayBeRead(client.issuer(), settings)) {
                 throw new SsfReceiverSettingsException(name, Setting.METADATA_URI,
                         "The metadata of the issuer has to be at an https URL, or an http one of this machine or "
                                 + "one that is allowed for development");

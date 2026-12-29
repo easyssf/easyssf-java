@@ -112,16 +112,43 @@ public final class SsfAuthorizationServerMetadata {
         }
     }
 
-    private static List<URI> locations(String issuer) {
-        URI uri = URI.create(issuer);
-        // RFC 8414, section 2: the issuer is a URL with a host and without a query or
-        // a fragment. "https:/login.example/realm" has none, and the locations made of
-        // it would be ones of a host that is not there
-        if (uri.getHost() == null || uri.getRawQuery() != null || uri.getRawFragment() != null
-                || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
-            throw new IllegalArgumentException("The issuer " + issuer
-                    + " is no URL of an authorization server: it needs a host and has no query and no fragment");
+    /**
+     * Checks that an issuer is one whose metadata has a place: RFC 8414, section 2 has
+     * the issuer of an authorization server as a URL with a host and without a query or a
+     * fragment. {@code https:/login.example/realm}, with one slash, has no host, and the
+     * locations made of it would be ones of a host that is not there. Whether the
+     * metadata may be called is another question, see
+     * {@link #mayBeRead(String, SsfOAuth2Settings)}, which is {@code false} for such an
+     * issuer as well: ask this first to say what is wrong with it.
+     * @param issuer the issuer of the authorization server
+     * @return the issuer as a URI
+     * @throws IllegalArgumentException if the issuer is no such URL, with what it lacks
+     */
+    public static URI checkIssuer(String issuer) {
+        SsfAssert.hasText(issuer, "issuer must not be empty");
+        URI uri;
+        try {
+            uri = URI.create(issuer);
         }
+        catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("The issuer " + issuer + " is no URL");
+        }
+        if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
+            throw new IllegalArgumentException("The issuer " + issuer + " is no https URL");
+        }
+        if (uri.getHost() == null) {
+            throw new IllegalArgumentException("The issuer " + issuer
+                    + " is no URL of an authorization server: it needs a host, as in https://host/path");
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new IllegalArgumentException("The issuer " + issuer
+                    + " is no URL of an authorization server: it may have no query and no fragment");
+        }
+        return uri;
+    }
+
+    private static List<URI> locations(String issuer) {
+        URI uri = checkIssuer(issuer);
         String base = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
         String origin = uri.getScheme() + "://" + uri.getRawAuthority();
         String path = (uri.getRawPath() != null && !uri.getRawPath().equals("/")) ? uri.getRawPath() : "";

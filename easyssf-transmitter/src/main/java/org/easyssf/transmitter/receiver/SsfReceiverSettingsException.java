@@ -54,7 +54,10 @@ public class SsfReceiverSettingsException extends IllegalArgumentException {
         /** the version of the protocol it speaks */
         PROFILE,
 
-        /** the issuer of the authorization server whose client it is */
+        /**
+         * the issuer of the authorization server whose client it is: not named, or no URL
+         * of an authorization server, which the message says
+         */
         ISSUER,
 
         /**

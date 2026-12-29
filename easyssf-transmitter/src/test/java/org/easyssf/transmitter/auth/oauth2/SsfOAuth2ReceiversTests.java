@@ -247,15 +247,24 @@ class SsfOAuth2ReceiversTests {
 
     @Test
     void metadataDiscoveryRequiresAnIssuerWithAHost() {
-        assertRefused("acme", Setting.METADATA_URI, client("acme", "https:/login.acme.example/realm").build());
+        // said of the issuer, and not as metadata that may not be called: no setting
+        // for development puts it right
+        assertThatExceptionOfType(SsfReceiverSettingsException.class)
+            .isThrownBy(() -> authenticators(client("acme", "https:/login.acme.example/realm").build()))
+            .satisfies((ex) -> assertThat(ex.setting()).isEqualTo(Setting.ISSUER))
+            .withMessageContaining("needs a host");
     }
 
     @Test
     void metadataDiscoveryRequiresAnIssuerWithoutQueryAndFragment() {
         // RFC 8414, section 2
-        assertRefused("acme", Setting.METADATA_URI,
-                client("acme", "https://login.acme.example/realm?tenant=1").build());
-        assertRefused("acme", Setting.METADATA_URI, client("acme", "https://login.acme.example/realm#top").build());
+        assertRefused("acme", Setting.ISSUER, client("acme", "https://login.acme.example/realm?tenant=1").build());
+        assertRefused("acme", Setting.ISSUER, client("acme", "https://login.acme.example/realm#top").build());
+    }
+
+    @Test
+    void issuerWhoseMetadataMayNotBeCalledIsStillSaidOfTheMetadata() {
+        assertRefused("acme", Setting.METADATA_URI, client("acme", "http://login.acme.example/realm").build());
     }
 
 }
