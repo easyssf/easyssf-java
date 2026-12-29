@@ -170,8 +170,8 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
         }
 
         /**
-         * @param family a family of event types: CAEP, RISC, SCIM, or the events about a
-         * stream itself
+         * @param family a family of event types: CAEP, RISC, SCIM, WISE, or the events
+         * about a stream itself
          * @param maxAge how old a SET with an event of that family may be
          */
         public Builder maxAge(SsfEventFamily family, Duration maxAge) {
