@@ -2,8 +2,12 @@ package org.easyssf.receiver.set;
 
 import java.nio.charset.StandardCharsets;
 import java.security.Signature;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SubjectCompatibilityMode;
@@ -295,6 +300,109 @@ class NimbusSsfSetVerifierTests {
 
         this.verifier.setSubjectCompatibilityMode(SubjectCompatibilityMode.LEGACY);
         assertThat(this.verifier.verify(legacy).subjectId()).isNull();
+    }
+
+    @Test
+    void rejectsSetThatIsOlderThanItMayBe() {
+        String hourOld = transmitter
+            .signSet(sessionRevoked().issueTime(Date.from(Instant.now().minusSeconds(3600))).build());
+        // any age unless a policy says otherwise
+        assertThat(this.verifier.verify(hourOld)).isNotNull();
+
+        this.verifier.addPolicy(SsfSetMaxAgePolicy.of(Duration.ofMinutes(30)));
+        assertRejected(hourOld, SsfSetVerificationException.INVALID_REQUEST);
+        assertThat(this.verifier.verify(transmitter.signSet(sessionRevoked().build()))).isNotNull();
+    }
+
+    @Test
+    void setIsHeldToTheAgeOfItsEventTypeThenOfItsFamilyThenOfAll() {
+        Instant now = Instant.parse("2026-06-01T12:00:00Z");
+        SsfSetMaxAgePolicy policy = SsfSetMaxAgePolicy.builder()
+            .maxAge(Duration.ofHours(6))
+            .maxAge(SsfEventFamily.CAEP, Duration.ofHours(1))
+            .maxAge("CaepSessionRevoked", Duration.ofMinutes(5))
+            .clock(Clock.fixed(now, ZoneOffset.UTC))
+            .build();
+        assertThat(policy.maxAgeOf(SsfEventTypes.CAEP_SESSION_REVOKED)).isEqualTo(Duration.ofMinutes(5));
+        assertThat(policy.maxAgeOf("CaepCredentialChange")).isEqualTo(Duration.ofHours(1));
+        assertThat(policy.maxAgeOf("RiscAccountDisabled")).isEqualTo(Duration.ofHours(6));
+        assertThat(policy.maxAgeOf("https://events.example/custom")).isEqualTo(Duration.ofHours(6));
+
+        policy.check(token(now.minusSeconds(299), "CaepSessionRevoked"));
+        assertRefused(policy, token(now.minusSeconds(301), "CaepSessionRevoked"), "CaepSessionRevoked");
+        policy.check(token(now.minusSeconds(3599), "CaepCredentialChange"));
+        assertRefused(policy, token(now.minusSeconds(3601), "CaepCredentialChange"), "CaepCredentialChange");
+        policy.check(token(now.minusSeconds(3601), "RiscAccountDisabled"));
+        assertRefused(policy, token(now.minus(Duration.ofHours(7)), "RiscAccountDisabled"), "RiscAccountDisabled");
+        // a SET with several events is held to the shortest of their ages
+        assertRefused(policy, token(now.minusSeconds(301), "RiscAccountDisabled", "CaepSessionRevoked"),
+                "CaepSessionRevoked");
+
+        // nothing said of an event: any age
+        SsfSetMaxAgePolicy caepOnly = SsfSetMaxAgePolicy.builder()
+            .maxAge(SsfEventFamily.CAEP, Duration.ofHours(1))
+            .clock(Clock.fixed(now, ZoneOffset.UTC))
+            .build();
+        assertThat(caepOnly.maxAgeOf("RiscAccountDisabled")).isNull();
+        caepOnly.check(token(now.minus(Duration.ofDays(30)), "RiscAccountDisabled"));
+        assertThat(caepOnly.isEmpty()).isFalse();
+
+        // the event types of a profile the library has no family for, by what their URIs
+        // start with: the longest start counts, and an event type comes before it
+        String wise = "https://schemas.openid.net/secevent/wise/event-type/";
+        SsfSetMaxAgePolicy byNamespace = SsfSetMaxAgePolicy.builder()
+            .maxAge(Duration.ofHours(6))
+            .maxAgeOfNamespace("https://schemas.openid.net/secevent/", Duration.ofHours(2))
+            .maxAgeOfNamespace(wise, Duration.ofMinutes(10))
+            .maxAge(wise + "credential-compromised", Duration.ofMinutes(1))
+            .clock(Clock.fixed(now, ZoneOffset.UTC))
+            .build();
+        assertThat(byNamespace.maxAgeOf(wise + "workload-disabled")).isEqualTo(Duration.ofMinutes(10));
+        assertThat(byNamespace.maxAgeOf(wise + "credential-compromised")).isEqualTo(Duration.ofMinutes(1));
+        assertThat(byNamespace.maxAgeOf("CaepSessionRevoked")).isEqualTo(Duration.ofHours(2));
+        assertThat(byNamespace.maxAgeOf("https://events.example/custom")).isEqualTo(Duration.ofHours(6));
+        assertRefused(byNamespace, token(now.minusSeconds(601), wise + "workload-disabled"), "workload-disabled");
+        assertThat(SsfSetMaxAgePolicy.builder().build().isEmpty()).isTrue();
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfSetMaxAgePolicy.of(Duration.ZERO));
+    }
+
+    /**
+     * What an application demands of a SET by its own rules is a policy too, and a SET it
+     * refuses is refused with its error.
+     */
+    @Test
+    void policyOfTheApplicationIsAskedAboutAVerifiedSet() {
+        List<String> asked = new ArrayList<>();
+        this.verifier.addPolicy((eventToken) -> {
+            asked.add(eventToken.jti());
+            if (eventToken.events().containsKey(SsfEventTypes.CAEP_CREDENTIAL_CHANGE)) {
+                throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_REQUEST,
+                        "No credential changes from this transmitter");
+            }
+        });
+        assertThat(this.verifier.verify(transmitter.signSet(sessionRevoked().build()))).isNotNull();
+        assertRejected(transmitter.signSet(transmitter.setClaims("CaepCredentialChange", opaque("user-1")).build()),
+                SsfSetVerificationException.INVALID_REQUEST);
+        assertThat(asked).hasSize(2);
+        // not about one that is no SET of the transmitter
+        assertRejected(transmitter.signSet(sessionRevoked().issuer("https://other.example").build()),
+                SsfSetVerificationException.INVALID_ISSUER);
+        assertThat(asked).hasSize(2);
+    }
+
+    private static SsfEventToken token(Instant issuedAt, String... eventTypes) {
+        Map<String, Object> events = new LinkedHashMap<>();
+        for (String eventType : eventTypes) {
+            events.put(SsfEventTypes.resolve(eventType), Map.of());
+        }
+        return SsfEventToken.parse(Map.of("iss", "https://transmitter.example", "jti", "jti-1", "iat",
+                issuedAt.getEpochSecond(), "aud", "receiver", "events", events));
+    }
+
+    private static void assertRefused(SsfSetPolicy policy, SsfEventToken eventToken, String strictest) {
+        assertThatExceptionOfType(SsfSetVerificationException.class).isThrownBy(() -> policy.check(eventToken))
+            .withMessageContaining(strictest)
+            .satisfies((ex) -> assertThat(ex.getErrorCode()).isEqualTo(SsfSetVerificationException.INVALID_REQUEST));
     }
 
     @Test

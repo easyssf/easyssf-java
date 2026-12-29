@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -107,6 +108,9 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     private SubjectCompatibilityMode subjectCompatibility = SubjectCompatibilityMode.STRICT_SSF_1_0;
 
     private Duration clockSkew = Duration.ofSeconds(60);
+
+    /** what is asked about a SET that is verified */
+    private final List<SsfSetPolicy> policies = new CopyOnWriteArrayList<>();
 
     private Clock clock = Clock.systemUTC();
 
@@ -226,6 +230,17 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         this.clockSkew = clockSkew;
     }
 
+    /**
+     * Adds a policy that is asked about every SET once its signature and claims are
+     * verified, after the ones added before: {@link SsfSetMaxAgePolicy} for the age of a
+     * SET by its events, or one of the application. A SET a policy refuses is not
+     * returned.
+     */
+    public void addPolicy(SsfSetPolicy policy) {
+        SsfAssert.notNull(policy, "policy must not be null");
+        this.policies.add(policy);
+    }
+
     public void setClock(Clock clock) {
         SsfAssert.notNull(clock, "clock must not be null");
         this.clock = clock;
@@ -284,7 +299,12 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
             throw invalid(SsfSetVerificationException.INVALID_REQUEST, "The SET was rejected: " + ex.getMessage(), ex);
         }
         validate(jwt, claims);
-        return toEventToken(claims);
+        SsfEventToken eventToken = toEventToken(claims);
+        // a SET of the transmitter, whatever comes now: what the receiver demands of it
+        for (SsfSetPolicy policy : this.policies) {
+            policy.check(eventToken);
+        }
+        return eventToken;
     }
 
     /**

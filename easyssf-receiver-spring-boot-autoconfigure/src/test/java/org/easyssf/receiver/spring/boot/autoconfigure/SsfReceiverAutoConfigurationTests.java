@@ -11,6 +11,7 @@ import java.security.MessageDigest;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,7 +47,9 @@ import org.easyssf.receiver.session.SsfSessionTerminationEventHandler;
 import org.easyssf.receiver.session.SsfSessionTerminator;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
+import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
+import org.easyssf.receiver.set.SsfSetVerificationException;
 import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
 import org.easyssf.receiver.spring.boot.SsfTransmitterCustomizer;
@@ -116,6 +119,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.mockito.Mockito.mock;
 
@@ -576,6 +580,61 @@ class SsfReceiverAutoConfigurationTests {
                     assertThat(context.getBean("requestedUris", List.class)).containsExactly(jwksUri);
                     assertThat(transmitter.lastUserAgent()).isEqualTo("my-receiver/1.0");
                 });
+        }
+    }
+
+    /**
+     * How old a SET may be is said for all events, by family and by event type, and what
+     * else an application demands of a SET is a SsfSetPolicy bean.
+     */
+    @Test
+    void setsAreHeldToTheirMaximumAgeAndToThePoliciesOfTheApplication() {
+        try (TestTransmitter transmitter = new TestTransmitter()) {
+            String fresh = transmitter.set("CaepSessionRevoked", SsfSubjectIdentifiers.opaque("session-1"));
+            String tenMinutesOld = transmitter
+                .signSet(transmitter.setClaims("CaepSessionRevoked", SsfSubjectIdentifiers.opaque("session-1"))
+                    .issueTime(Date.from(Instant.now().minusSeconds(600)))
+                    .build());
+            String oldCredentialChange = transmitter
+                .signSet(transmitter.setClaims("CaepCredentialChange", SsfSubjectIdentifiers.opaque("user-1"))
+                    .issueTime(Date.from(Instant.now().minusSeconds(600)))
+                    .build());
+            WebApplicationContextRunner runner = this.webContextRunner.withPropertyValues(
+                    "easyssf.receiver.transmitter-issuer=" + transmitter.issuer(),
+                    "easyssf.receiver.expected-audience=" + TestTransmitter.AUDIENCE);
+            // any age by default
+            runner
+                .run((context) -> assertThat(context.getBean(SsfSetVerifier.class).verify(tenMinutesOld)).isNotNull());
+
+            runner
+                .withPropertyValues("easyssf.receiver.set-validation.max-age=1h",
+                        "easyssf.receiver.set-validation.event-max-age.caep=30m",
+                        "easyssf.receiver.set-validation.event-max-age.CaepSessionRevoked=5m")
+                .run((context) -> {
+                    SsfSetVerifier verifier = context.getBean(SsfSetVerifier.class);
+                    assertThat(verifier.verify(fresh)).isNotNull();
+                    assertThatExceptionOfType(SsfSetVerificationException.class)
+                        .isThrownBy(() -> verifier.verify(tenMinutesOld))
+                        .withMessageContaining("CaepSessionRevoked");
+                    assertThat(verifier.verify(oldCredentialChange)).isNotNull();
+                });
+            runner.withPropertyValues("easyssf.receiver.set-validation.max-age=0s")
+                .run((context) -> assertThat(context.getStartupFailure()).rootCause()
+                    .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                    .hasMessageContaining("easyssf.receiver.set-validation.max-age"));
+
+            runner.withBean(SsfSetPolicy.class, () -> (eventToken) -> {
+                if (eventToken.events().containsKey(SsfEventTypes.CAEP_CREDENTIAL_CHANGE)) {
+                    throw new SsfSetVerificationException(SsfSetVerificationException.INVALID_REQUEST,
+                            "No credential changes here");
+                }
+            }).run((context) -> {
+                SsfSetVerifier verifier = context.getBean(SsfTransmitters.class).all().iterator().next().getVerifier();
+                assertThat(verifier.verify(fresh)).isNotNull();
+                assertThatExceptionOfType(SsfSetVerificationException.class)
+                    .isThrownBy(() -> verifier.verify(oldCredentialChange))
+                    .withMessage("No credential changes here");
+            });
         }
     }
 

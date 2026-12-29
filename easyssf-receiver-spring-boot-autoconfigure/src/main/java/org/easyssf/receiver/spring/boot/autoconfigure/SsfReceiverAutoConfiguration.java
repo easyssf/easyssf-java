@@ -18,10 +18,12 @@ import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.InMemorySsfJtiDedupStore;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfJtiDedupStore;
+import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.spring.boot.SsfReceiverLifecycle;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
+import org.easyssf.receiver.spring.boot.SsfReceiverProperties.OidcClient.SessionAction;
 import org.easyssf.receiver.spring.boot.SsfTransmitterCustomizer;
 import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
 import org.easyssf.receiver.spring.boot.SsfTransmitterProperties;
@@ -252,7 +254,8 @@ public final class SsfReceiverAutoConfiguration {
             ObjectProvider<SsfReceiverStream> receiverStream, ObjectProvider<SsfStreamVerification> streamVerification,
             ObjectProvider<SsfStreamRegistrar> streamRegistrar, ObjectProvider<SsfPoller> poller,
             ObjectProvider<SsfTransmitterCustomizer> customizers, ObjectProvider<SsfPollAckStore> ackStore,
-            ObjectProvider<SslBundles> sslBundles, ObjectProvider<SsfReceiverThreads> threads) {
+            ObjectProvider<SslBundles> sslBundles, ObjectProvider<SsfReceiverThreads> threads,
+            ObjectProvider<SsfSetPolicy> setPolicies) {
         SslBundle sslBundle = SsfTransmitterFactory.sslBundle(properties.getHttp(), sslBundles.getIfAvailable());
         Map<String, SsfTransmitterProperties> configured;
         try {
@@ -287,6 +290,11 @@ public final class SsfReceiverAutoConfiguration {
             else {
                 builder = SsfTransmitterFactory.builder(name, transmitterProperties, httpClient, processor,
                         metrics.getIfAvailable(), ackStore.getIfAvailable(), properties.getHttp(), sslBundle);
+            }
+            // the policies of the application hold for the SETs of every transmitter,
+            // after what the properties say of their age
+            if (builder.verifier() instanceof NimbusSsfSetVerifier nimbus) {
+                setPolicies.orderedStream().forEach(nimbus::addPolicy);
             }
             // before the customizers, which may know better for one transmitter
             threads.ifAvailable((managed) -> {

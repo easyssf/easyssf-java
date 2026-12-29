@@ -13,6 +13,7 @@ import java.util.stream.Stream;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -21,6 +22,7 @@ import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.poll.SsfPollAckStore;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
+import org.easyssf.receiver.set.SsfSetMaxAgePolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
 import org.easyssf.receiver.stream.SsfReceiverStream;
@@ -151,7 +153,55 @@ public final class SsfTransmitterFactory {
         verifier.setRequireTypeHeader(validation.isRequireTypeHeader());
         verifier.setSubjectCompatibilityMode(validation.getSubjectCompatibility());
         verifier.setClockSkew(validation.getClockSkew());
+        SsfSetMaxAgePolicy maxAge = maxAgePolicy(name, validation);
+        if (!maxAge.isEmpty()) {
+            verifier.addPolicy(maxAge);
+        }
         return verifier;
+    }
+
+    /**
+     * How old the SETs of the transmitter may be: {@code set-validation.max-age} for all,
+     * and {@code set-validation.event-max-age} by event type or family.
+     */
+    private static SsfSetMaxAgePolicy maxAgePolicy(String name, SsfTransmitterProperties.SetValidation validation) {
+        SsfSetMaxAgePolicy.Builder policy = SsfSetMaxAgePolicy.builder();
+        try {
+            policy.maxAge(validation.getMaxAge());
+        }
+        catch (IllegalArgumentException ex) {
+            throw new InvalidConfigurationPropertyValueException(prefix(name) + "set-validation.max-age",
+                    validation.getMaxAge(), ex.getMessage());
+        }
+        validation.getEventMaxAge().forEach((event, maxAge) -> {
+            try {
+                SsfEventFamily family = family(event);
+                if (family != null) {
+                    policy.maxAge(family, maxAge);
+                }
+                else if (event.endsWith("/") || event.endsWith(":")) {
+                    // what the URIs of the event types of a profile start with
+                    policy.maxAgeOfNamespace(event, maxAge);
+                }
+                else {
+                    policy.maxAge(event, maxAge);
+                }
+            }
+            catch (IllegalArgumentException ex) {
+                throw new InvalidConfigurationPropertyValueException(
+                        prefix(name) + "set-validation.event-max-age." + event, maxAge, ex.getMessage());
+            }
+        });
+        return policy.build();
+    }
+
+    private static SsfEventFamily family(String name) {
+        for (SsfEventFamily family : SsfEventFamily.values()) {
+            if (family.name().equalsIgnoreCase(name)) {
+                return family;
+            }
+        }
+        return null;
     }
 
     /**

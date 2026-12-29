@@ -727,6 +727,20 @@ public class SsfTransmitterProperties {
         private Duration clockSkew = Duration.ofSeconds(60);
 
         /**
+         * How long ago a SET may have been issued ('iat'); any age if not set. Has to be
+         * longer than the transmitter keeps trying to deliver a SET.
+         */
+        private Duration maxAge;
+
+        /**
+         * How long ago a SET with an event of a type or a family may have been issued, in
+         * place of 'max-age': by the alias or URI of an event type, by 'caep', 'risc',
+         * 'scim', 'wise' or 'ssf' for all event types of that family, or by what the URIs
+         * of the event types of an application start with, ending in '/' or ':'.
+         */
+        private Map<String, Duration> eventMaxAge = new LinkedHashMap<>();
+
+        /**
          * Accepts SETs whatever audience they carry when neither 'expected-audience' is
          * set nor a stream is registered or looked up ('stream.management', 'stream.id')
          * that tells the audience. Off by default: a receiver without a known audience
@@ -773,6 +787,22 @@ public class SsfTransmitterProperties {
 
         public void setClockSkew(Duration clockSkew) {
             this.clockSkew = clockSkew;
+        }
+
+        public Duration getMaxAge() {
+            return this.maxAge;
+        }
+
+        public void setMaxAge(Duration maxAge) {
+            this.maxAge = maxAge;
+        }
+
+        public Map<String, Duration> getEventMaxAge() {
+            return this.eventMaxAge;
+        }
+
+        public void setEventMaxAge(Map<String, Duration> eventMaxAge) {
+            this.eventMaxAge = eventMaxAge;
         }
 
         public boolean isAllowAnyAudience() {

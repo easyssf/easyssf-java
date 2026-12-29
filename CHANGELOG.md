@@ -104,6 +104,15 @@ The notable changes of every release. The section of a version is the text of it
   others and named together (`set-validation.event-max-age.wise`). The profile is a draft: there
   are no constants and no aliases for its event types yet, an application registers the ones it
   uses with `SsfEventTypes.registerAlias`. Code that switches over the families has a case more.
+- `SsfSetPolicy` is what a receiver demands of a SET beyond what makes it a valid SET of its
+  transmitter, by event type, event family or transmitter: `NimbusSsfSetVerifier.addPolicy` adds
+  one, it is asked about every SET that is verified, and a SET it refuses is answered like one
+  that is not valid. `SsfSetMaxAgePolicy` is the one for the age of a SET (`iat`), for all events,
+  by family, by what the URIs of the event types of an application start with, and by event type; the starter makes it of `easyssf.receiver.set-validation.max-age`
+  and `set-validation.event-max-age.<event or family>` and adds the `SsfSetPolicy` beans of the
+  application to every transmitter. Nothing is refused by default: RFC 8417 does not limit the
+  age of a SET, and a transmitter delivers one again with the `iat` it had. Properties and a hook
+  the Quarkus extension can mirror.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
   through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
   `transmitter`, `common`): each once, in order, with one of several nodes that start together
