@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 import org.easyssf.core.event.SsfEventFamily;
@@ -116,6 +117,29 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
                     "The SET was issued more than " + shortest + " ago, which is how old one with the event "
                             + ((alias != null) ? alias : strictest) + " may be");
         }
+    }
+
+    /**
+     * Two policies that say the same of every event, by the same clock, are equal: an
+     * integration that makes the policy of its configuration a second time can tell that
+     * a verifier has it already.
+     */
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof SsfSetMaxAgePolicy that && Objects.equals(this.maxAge, that.maxAge)
+                && this.byFamily.equals(that.byFamily) && this.byEventType.equals(that.byEventType)
+                && this.byNamespace.equals(that.byNamespace) && this.clock.equals(that.clock);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(this.maxAge, this.byFamily, this.byEventType, this.byNamespace, this.clock);
+    }
+
+    @Override
+    public String toString() {
+        return "SsfSetMaxAgePolicy[maxAge=" + this.maxAge + ", byFamily=" + this.byFamily + ", byEventType="
+                + this.byEventType + ", byNamespace=" + this.byNamespace + "]";
     }
 
     /**

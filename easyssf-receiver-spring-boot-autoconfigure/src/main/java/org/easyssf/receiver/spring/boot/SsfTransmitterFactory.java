@@ -24,7 +24,6 @@ import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.NimbusSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetMaxAgePolicy;
 import org.easyssf.receiver.set.SsfSetPolicies;
-import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerificationException;
 import org.easyssf.receiver.stream.SsfReceiverStream;
@@ -163,18 +162,17 @@ public final class SsfTransmitterFactory {
      * How old the SETs of the transmitter may be, as the properties say it:
      * {@code set-validation.max-age} for all, and {@code set-validation.event-max-age} by
      * event type or family. The verifier {@link #verifier} makes has this policy; the
-     * auto-configuration gives it to a verifier of the application, and moves it where a
-     * customizer puts another verifier around the one that has it, with
-     * {@link SsfSetPolicies#apply}. It is told from an age policy of the application by
-     * {@link SsfSetPolicies#isConfigured(SsfSetPolicy)}.
+     * auto-configuration gives it to the verifier a transmitter has in the end with
+     * {@link SsfSetPolicies#apply}, which adds it where it is not there yet: two policies
+     * of the same properties are equal.
      * @return the policy, empty if the properties say nothing of the age
      * @throws InvalidConfigurationPropertyValueException if an age is not positive or an
      * event is not known
      */
-    public static Optional<SsfSetPolicy> configuredMaxAge(String name,
+    public static Optional<SsfSetMaxAgePolicy> configuredMaxAge(String name,
             SsfTransmitterProperties.SetValidation validation) {
         SsfSetMaxAgePolicy policy = maxAgePolicy(name, validation);
-        return policy.isEmpty() ? Optional.empty() : Optional.of(SsfSetPolicies.configured(policy));
+        return policy.isEmpty() ? Optional.empty() : Optional.of(policy);
     }
 
     private static SsfSetMaxAgePolicy maxAgePolicy(String name, SsfTransmitterProperties.SetValidation validation) {

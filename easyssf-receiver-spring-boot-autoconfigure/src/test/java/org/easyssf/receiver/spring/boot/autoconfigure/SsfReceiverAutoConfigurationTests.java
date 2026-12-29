@@ -730,9 +730,9 @@ class SsfReceiverAutoConfigurationTests {
                 ofTheStarter.set(made);
                 builder.verifier(made::verify);
             }).run((context) -> {
-                // the age is asked about around the new verifier, and not a second
-                // time by the one it passes on to
-                assertThat(((NimbusSsfSetVerifier) ofTheStarter.get()).getPolicies()).isEmpty();
+                // the age is asked about around the new verifier, and the one it passes
+                // on to keeps it: that one is a bean as well and may be used on its own
+                assertThat(((NimbusSsfSetVerifier) ofTheStarter.get()).getPolicies()).hasSize(1);
                 SsfSetProcessor processor = context.getBean(SsfSetProcessor.class);
                 asked.clear();
                 assertThatExceptionOfType(SsfSetVerificationException.class)

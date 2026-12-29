@@ -339,17 +339,15 @@ public final class SsfReceiverAutoConfiguration {
                     builder.streamRegistrar().setThreadFactory(managed.streamRegistrar());
                 }
             });
-            SsfSetVerifier made = builder.verifier();
             customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
-            // after the customizers: whatever verifier the transmitter ends up with
-            // and each once: the age the properties say, then the policies of the
-            // application
+            // after the customizers: whatever verifier the transmitter ends up with is
+            // held to the age the properties say, then to the policies of the application
             if (builder.verifier() != null) {
-                SsfSetPolicy configuredAge = SsfTransmitterFactory
-                    .configuredMaxAge(name, transmitterProperties.getSetValidation())
-                    .orElse(null);
-                builder.verifier(SsfSetPolicies.apply(builder.verifier(), made, configuredAge,
-                        setPolicies.orderedStream().toList()));
+                List<SsfSetPolicy> policies = new ArrayList<>();
+                SsfTransmitterFactory.configuredMaxAge(name, transmitterProperties.getSetValidation())
+                    .ifPresent(policies::add);
+                setPolicies.orderedStream().forEach(policies::add);
+                builder.verifier(SsfSetPolicies.apply(builder.verifier(), policies));
             }
             transmitters.add(builder.build());
         });

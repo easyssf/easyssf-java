@@ -122,11 +122,14 @@ The notable changes of every release. The section of a version is the text of it
   supplies or a customizer puts in. Nothing is refused by default: RFC 8417 does not limit the
   age of a SET, and a transmitter delivers one again with the `iat` it had. Properties and a hook
   the Quarkus extension can mirror.
-- `SsfSetPolicies.apply` does that for any integration: it gives the verifier a transmitter ends
-  up with the policy of the configuration and the policies of the application, each once, on a
-  `NimbusSsfSetVerifier` itself and around any other verifier, and `SsfSetPolicies.configured`
-  marks the policy an integration made of its configuration so that it is told from one of the
-  application. The Quarkus extension can call it in place of its copy of the starter's code.
+- `SsfSetPolicies.apply(verifier, policies)` does that for any integration: it gives the verifier
+  a transmitter ends up with the policies of the configuration and of the application, a
+  `NimbusSsfSetVerifier` itself, each policy it does not have yet, and any other verifier around
+  it. No verifier loses a policy by it: one that another is put around keeps what it demands, as
+  it may be used on its own, so a SET that passes through both is asked about twice. Two
+  `SsfSetMaxAgePolicy` with the same limits are equal, which is how the policy of a configuration
+  that is made a second time is not added a second time. The Quarkus extension can call it in
+  place of its copy of the starter's code.
 - `SsfEventTypes.resolveName` finds the event type a configuration names: a URI, an alias, or an
   alias in another case, as an environment variable has it, and `null` for a name that is no
   event type. The keys of `easyssf.receiver.event-actions` and of `set-validation.event-max-age`
