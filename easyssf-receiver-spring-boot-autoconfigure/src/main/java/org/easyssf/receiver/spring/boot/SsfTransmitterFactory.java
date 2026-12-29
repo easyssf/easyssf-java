@@ -13,7 +13,6 @@ import java.util.stream.Stream;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.SsfDeliveryMethod;
-import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -180,17 +179,7 @@ public final class SsfTransmitterFactory {
         }
         validation.getEventMaxAge().forEach((event, maxAge) -> {
             try {
-                SsfEventFamily family = family(event);
-                if (family != null) {
-                    policy.maxAge(family, maxAge);
-                }
-                else if (event.endsWith("/") || event.endsWith(":")) {
-                    // what the URIs of the event types of a profile start with
-                    policy.maxAgeOfNamespace(event, maxAge);
-                }
-                else {
-                    policy.maxAge(event, maxAge);
-                }
+                policy.maxAgeOf(event, maxAge);
             }
             catch (IllegalArgumentException ex) {
                 throw new InvalidConfigurationPropertyValueException(
@@ -198,15 +187,6 @@ public final class SsfTransmitterFactory {
             }
         });
         return policy.build();
-    }
-
-    private static SsfEventFamily family(String name) {
-        for (SsfEventFamily family : SsfEventFamily.values()) {
-            if (family.name().equalsIgnoreCase(name)) {
-                return family;
-            }
-        }
-        return null;
     }
 
     /**

@@ -108,8 +108,12 @@ The notable changes of every release. The section of a version is the text of it
   transmitter, by event type, event family or transmitter: `NimbusSsfSetVerifier.addPolicy` adds
   one, it is asked about every SET that is verified, and a SET it refuses is answered like one
   that is not valid, `getPolicies` and `removePolicy` say and change which they are, and
-  `SsfSetVerifier.withPolicies` puts policies around a verifier of another kind. `SsfSetMaxAgePolicy` is the one for the age of a SET (`iat`), for all events, by family,
-  by what the URIs of the event types of an application start with, and by event type. The
+  `SsfSetVerifier.withPolicies` puts policies around a verifier of another kind. A policy refuses
+  with one of the error codes of RFC 8935, section 2.4, for which `SsfSetVerificationException`
+  now has `ACCESS_DENIED` and `AUTHENTICATION_FAILED` as well. `SsfSetMaxAgePolicy` is the one for the age of a SET (`iat`), for all events, by family,
+  by what the URIs of the event types of an application start with, and by event type. Its
+  builder reads the names a configuration has for them with `maxAgeOf(name, maxAge)`, which the
+  Quarkus extension can use in place of its own parsing. The
   starter makes it of `easyssf.receiver.set-validation.max-age` and
   `set-validation.event-max-age.<event or family>`, and gives it and the `SsfSetPolicy` beans of
   the application to the verifier each transmitter has in the end, also one the application

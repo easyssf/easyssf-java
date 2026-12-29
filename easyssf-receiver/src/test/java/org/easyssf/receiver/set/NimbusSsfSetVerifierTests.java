@@ -362,6 +362,23 @@ class NimbusSsfSetVerifierTests {
         assertThat(byNamespace.maxAgeOf("CaepSessionRevoked")).isEqualTo(Duration.ofHours(2));
         assertThat(byNamespace.maxAgeOf("https://events.example/custom")).isEqualTo(Duration.ofHours(6));
         assertRefused(byNamespace, token(now.minusSeconds(601), wise + "workload-disabled"), "workload-disabled");
+
+        // by the names a configuration has: a family, the start of URIs, an event type
+        SsfSetMaxAgePolicy byName = SsfSetMaxAgePolicy.builder()
+            .maxAgeOf("caep", Duration.ofHours(1))
+            .maxAgeOf("WISE", Duration.ofMinutes(30))
+            .maxAgeOf("https://events.example/billing/", Duration.ofMinutes(20))
+            .maxAgeOf("urn:example:events:", Duration.ofMinutes(15))
+            .maxAgeOf("CaepSessionRevoked", Duration.ofMinutes(5))
+            .build();
+        assertThat(byName.maxAgeOf("CaepCredentialChange")).isEqualTo(Duration.ofHours(1));
+        assertThat(byName.maxAgeOf(wise + "workload-disabled")).isEqualTo(Duration.ofMinutes(30));
+        assertThat(byName.maxAgeOf("https://events.example/billing/invoice-paid")).isEqualTo(Duration.ofMinutes(20));
+        assertThat(byName.maxAgeOf("urn:example:events:thing")).isEqualTo(Duration.ofMinutes(15));
+        assertThat(byName.maxAgeOf("CaepSessionRevoked")).isEqualTo(Duration.ofMinutes(5));
+        assertThat(byName.maxAgeOf("RiscAccountDisabled")).isNull();
+        assertThat(SsfSetVerificationException.ACCESS_DENIED).isEqualTo("access_denied");
+        assertThat(SsfSetVerificationException.AUTHENTICATION_FAILED).isEqualTo("authentication_failed");
         assertThat(SsfSetMaxAgePolicy.builder().build().isEmpty()).isTrue();
         assertThatIllegalArgumentException().isThrownBy(() -> SsfSetMaxAgePolicy.of(Duration.ZERO));
     }

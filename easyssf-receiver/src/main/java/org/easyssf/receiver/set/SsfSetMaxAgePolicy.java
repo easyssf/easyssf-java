@@ -182,6 +182,31 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
         }
 
         /**
+         * Says how old a SET may be by a name as a configuration has it, for an
+         * integration that reads such names from its properties: the name of a family
+         * ({@code caep}, {@code risc}, {@code scim}, {@code wise}, {@code ssf}, in upper
+         * or lower case), what the URIs of some event types start with if it ends with
+         * {@code /} or {@code :}, and an event type (alias or URI) otherwise.
+         * @param name the family, namespace or event type
+         * @param maxAge how old a SET with such an event may be
+         * @see #maxAge(SsfEventFamily, Duration)
+         * @see #maxAgeOfNamespace(String, Duration)
+         * @see #maxAge(String, Duration)
+         */
+        public Builder maxAgeOf(String name, Duration maxAge) {
+            SsfAssert.hasText(name, "name must not be empty");
+            for (SsfEventFamily family : SsfEventFamily.values()) {
+                if (family.name().equalsIgnoreCase(name)) {
+                    return maxAge(family, maxAge);
+                }
+            }
+            if (name.endsWith("/") || name.endsWith(":")) {
+                return maxAgeOfNamespace(name, maxAge);
+            }
+            return maxAge(name, maxAge);
+        }
+
+        /**
          * @param clock tells the time, for a test that lets it pass
          */
         public Builder clock(Clock clock) {
