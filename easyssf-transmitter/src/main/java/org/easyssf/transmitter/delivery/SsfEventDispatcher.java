@@ -206,17 +206,34 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
      */
     public List<String> dispatch(String eventType, SsfSubject subject, Map<String, Object> payload,
             String idempotencyKey) {
+        return dispatch(eventType, subject, payload, idempotencyKey, null);
+    }
+
+    /**
+     * Dispatches an event whose SETs carry a {@code txn} of the application: the same as
+     * the SETs of other events that came of the same occurrence (RFC 8417, section 2.2).
+     * @param idempotencyKey names the event for this transmitter, {@code null} for an
+     * event that is dispatched once, see
+     * {@link #dispatch(String, SsfSubject, Map, String)}
+     * @param transactionId the {@code txn} of the SETs, {@code null} for one the
+     * {@link SsfSetFactory#newTransactionId() factory} makes
+     * @return the {@code jti}s of the SETs of the event, empty if the event is for no
+     * stream
+     */
+    public List<String> dispatch(String eventType, SsfSubject subject, Map<String, Object> payload,
+            String idempotencyKey, String transactionId) {
         SsfAssert.hasText(eventType, "eventType must not be empty");
+        SsfAssert.isTrue(transactionId == null || !transactionId.isBlank(), "transactionId must not be empty");
         SsfAssert.isTrue(idempotencyKey == null || !idempotencyKey.isBlank(), "idempotencyKey must not be empty");
         SsfAssert.isTrue(subject != null && !subject.isEmpty(), "subject must not be empty");
         String resolved = SsfEventTypes.resolve(eventType);
         return this.observations.publish(new SsfTransmitterObservations.Publication(this.issuer, resolved),
-                () -> dispatchResolved(resolved, subject, payload, idempotencyKey));
+                () -> dispatchResolved(resolved, subject, payload, idempotencyKey, transactionId));
     }
 
     private List<String> dispatchResolved(String resolved, SsfSubject subject, Map<String, Object> payload,
-            String idempotencyKey) {
-        String txn = this.setFactory.newTransactionId();
+            String idempotencyKey, String transactionId) {
+        String txn = (transactionId != null) ? transactionId : this.setFactory.newTransactionId();
         List<String> jtis = new ArrayList<>();
         dispatchResolved(resolved, subject, payload, idempotencyKey, txn, jtis);
         String alias = SsfEventTypes.aliasOf(resolved);

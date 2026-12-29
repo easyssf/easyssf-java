@@ -378,6 +378,20 @@ public class SsfTransmitter implements AutoCloseable {
     }
 
     /**
+     * Publishes an event with what its {@link SsfPublication} says besides the event and
+     * its subject: under an idempotency key, with a {@code txn} of the application, or
+     * both.
+     * @return the {@code jti}s of the SETs of the event, one for each stream that gets it
+     * @see #publish(String, SsfSubject, Map)
+     * @see #publish(SsfEvent, SsfSubject, String)
+     */
+    public List<String> publish(SsfPublication publication) {
+        SsfAssert.notNull(publication, "publication must not be null");
+        return this.dispatcher.dispatch(publication.eventType(), publication.subject(), publication.payload(),
+                publication.idempotencyKey(), publication.transactionId());
+    }
+
+    /**
      * Stops pushing. What waits for delivery stays in the outbox.
      */
     @Override

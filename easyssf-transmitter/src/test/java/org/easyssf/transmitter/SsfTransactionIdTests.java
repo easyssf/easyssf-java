@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import com.nimbusds.jwt.SignedJWT;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * The {@code txn} of the SETs: one for the SETs an event becomes, and the application's
@@ -83,6 +84,34 @@ class SsfTransactionIdTests {
         assertThat(transactionIds("second", second)).containsExactly("request-1");
         // asked once per event, not once per stream
         assertThat(requests).hasValue(2);
+    }
+
+    /**
+     * One occurrence causes events of different types: their SETs carry the transaction
+     * the application names, also where an event is published under a key.
+     */
+    @Test
+    void eventsOfOneOccurrenceArePublishedWithOneTransaction() throws Exception {
+        SsfStreamConfiguration stream = this.transmitter.streamManagementService()
+            .createStream("receiver",
+                    SsfStreamRequest.poll(List.of("CaepSessionRevoked", "CaepCredentialChange"), null));
+        List<String> revoked = this.transmitter
+            .publish(SsfPublication.builder(SsfCaepEvent.of("CaepSessionRevoked", null), USER)
+                .transactionId("incident-7")
+                .build());
+        this.transmitter.publish(SsfPublication.builder("CaepCredentialChange", USER)
+            .payload(Map.of("credential_type", "password", "change_type", "revoke"))
+            .transactionId("incident-7")
+            .idempotencyKey("incident-7-password")
+            .build());
+        this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+
+        assertThat(revoked).hasSize(1);
+        List<String> transactionIds = transactionIds("receiver", stream);
+        assertThat(transactionIds).hasSize(3).containsOnlyOnce(transactionIds.get(2));
+        assertThat(transactionIds.subList(0, 2)).containsOnly("incident-7");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfPublication.builder("CaepSessionRevoked", USER).transactionId(" "));
     }
 
     @Test

@@ -628,6 +628,15 @@ says whether it has a SET with `hasTaken(stream, jti)`, and whether it took one 
 returns; one that does not remember is handed the SET again. A stream that is created between the two calls gets the SET with the second.
 The `jti` is the SHA-256 of the three in hexadecimal and tells nothing of the key.
 
+An occurrence that causes events of several types, a workload that is disabled and its credentials
+that are revoked with it, gives their SETs one `txn` (RFC 8417, section 2.2), so that a receiver
+sees that they belong together. `publish` makes a `txn` for each event; a `SsfPublication` says
+which one it is, and may carry the idempotency key as well:
+
+```java
+transmitter.publish(SsfPublication.builder(event, subject).transactionId(txn).idempotencyKey(key).build());
+```
+
 ### What a publication guarantees
 
 A SET the delivery has taken for a stream is published, stream by stream: `publish` does not take
