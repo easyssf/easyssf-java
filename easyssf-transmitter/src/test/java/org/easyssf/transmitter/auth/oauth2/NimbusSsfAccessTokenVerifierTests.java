@@ -173,6 +173,45 @@ class NimbusSsfAccessTokenVerifierTests {
             .isNotNull();
     }
 
+    /**
+     * RFC 8414, section 3 puts the metadata at the root of the host, which is another URL
+     * than the issuer: what allows the issuer for development does not allow it by that.
+     */
+    @Test
+    void metadataIsReadFromUrlsThatAreAllowedOnly() {
+        String issuer = "http://keycloak:8080/realms/main";
+        SsfOAuth2Settings realms = SsfOAuth2Settings.builder()
+            .insecureUrlPatterns(List.of("http://keycloak:8080/realms/*"))
+            .build();
+        assertThatIllegalStateException()
+            .isThrownBy(() -> SsfAuthorizationServerMetadata.jwkSetUri(issuer, this.httpClient, realms))
+            .withMessageContaining("could not be read");
+        assertThat(this.asked).containsExactly(issuer + "/.well-known/openid-configuration");
+
+        // nor are the keys read from wherever the metadata says
+        this.answers.put(issuer + "/.well-known/openid-configuration",
+                json(JSONObjectUtils.toJSONString(Map.of("issuer", issuer, "jwks_uri", "http://keycloak:8080/keys"))));
+        assertThatIllegalStateException()
+            .isThrownBy(() -> SsfAuthorizationServerMetadata.jwkSetUri(issuer, this.httpClient, realms))
+            .withMessageContaining("jwks_uri");
+        this.answers.put(issuer + "/.well-known/openid-configuration",
+                json(JSONObjectUtils.toJSONString(Map.of("issuer", issuer, "jwks_uri", issuer + "/keys"))));
+        assertThat(SsfAuthorizationServerMetadata.jwkSetUri(issuer, this.httpClient, realms))
+            .hasToString(issuer + "/keys");
+
+        // an issuer without a path does not fit a pattern its metadata fits: it is the
+        // metadata that is called
+        SsfOAuth2Settings host = SsfOAuth2Settings.builder()
+            .insecureUrlPatterns(List.of("http://keycloak:8080/*"))
+            .build();
+        this.answers.put("http://keycloak:8080/.well-known/openid-configuration", json(JSONObjectUtils
+            .toJSONString(Map.of("issuer", "http://keycloak:8080", "jwks_uri", "http://keycloak:8080/keys"))));
+        assertThat(NimbusSsfAccessTokenVerifier.ofIssuer("http://keycloak:8080", this.httpClient, host)).isNotNull();
+        assertThat(SsfAuthorizationServerMetadata.mayBeRead("http://keycloak:8080", host)).isTrue();
+        assertThat(SsfAuthorizationServerMetadata.mayBeRead("http://other:8080", host)).isFalse();
+        assertThat(SsfAuthorizationServerMetadata.mayBeRead("not a url", host)).isFalse();
+    }
+
     @Test
     void goodTokenIsVerifiedAndItsClaimsAreReturned() throws Exception {
         NimbusSsfAccessTokenVerifier verifier = verifier();

@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +28,7 @@ import org.easyssf.transmitter.SsfTransmitterCustomizer;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticatorContribution;
+import org.easyssf.transmitter.auth.oauth2.SsfOAuth2Settings;
 import org.easyssf.transmitter.delivery.push.JdkSsfSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfHttpSetPusher;
 import org.easyssf.transmitter.delivery.push.SsfPushAuthorizer;
@@ -79,6 +81,8 @@ import io.micrometer.observation.ObservationRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 class SsfTransmitterAutoConfigurationTests {
 
@@ -371,6 +375,62 @@ class SsfTransmitterAutoConfigurationTests {
                     .message()
                     .doesNotContain("introspection-secret");
             });
+    }
+
+    /**
+     * The keys of an issuer are found through its metadata by the library, so that plain
+     * http is called where the transmitter is told it may and nowhere else, also not
+     * where the metadata points to.
+     */
+    @Test
+    void metadataOfAnIssuerIsReadWhereTheTransmitterMayCallOnly() {
+        List<String> asked = new ArrayList<>();
+        Map<String, String> metadata = new LinkedHashMap<>();
+        SsfHttpClient authorizationServer = (request) -> {
+            asked.add(request.uri().toString());
+            String body = metadata.get(request.uri().toString());
+            return (body != null) ? new SsfHttpResponse(200, Map.of("Content-Type", List.of("application/json")), body)
+                    : new SsfHttpResponse(404, Map.of(), "");
+        };
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfTransmitterOAuth2AutoConfiguration
+            .verifier("http://login.acme.example", null, authorizationServer, SsfOAuth2Settings.DEFAULTS));
+        assertThat(asked).isEmpty();
+
+        String issuer = "https://login.acme.example";
+        metadata.put(issuer + "/.well-known/openid-configuration",
+                "{\"issuer\":\"" + issuer + "\",\"jwks_uri\":\"http://169.254.169.254/keys\"}");
+        assertThatIllegalStateException()
+            .isThrownBy(() -> SsfTransmitterOAuth2AutoConfiguration.verifier(issuer, null, authorizationServer,
+                    SsfOAuth2Settings.DEFAULTS))
+            .withMessageContaining("jwks_uri");
+
+        metadata.put(issuer + "/.well-known/openid-configuration",
+                "{\"issuer\":\"" + issuer + "\",\"jwks_uri\":\"" + issuer + "/keys\"}");
+        assertThat(SsfTransmitterOAuth2AutoConfiguration.verifier(issuer, null, authorizationServer,
+                SsfOAuth2Settings.DEFAULTS))
+            .isNotNull();
+        assertThat(asked).containsOnly(issuer + "/.well-known/openid-configuration");
+    }
+
+    /**
+     * The metadata of an issuer is read with its first token. That it may not be read at
+     * all, as it is at plain http, is said when the application starts, as it is of a
+     * jwk-set-uri.
+     */
+    @Test
+    void refusesAnIssuerWhoseMetadataIsNotAtHttpsUnlessItIsAllowed() {
+        ApplicationContextRunner runner = this.clientOfOtherIssuers.withPropertyValues(
+                "easyssf.transmitter.issuer=" + ISSUER,
+                "easyssf.transmitter.receivers.acme.issuer-uri=http://login.acme.example/realm");
+        runner.run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .isInstanceOf(InvalidConfigurationPropertyValueException.class)
+                .hasMessageContaining("easyssf.transmitter.receivers.acme.issuer-uri")
+                .hasMessageContaining("easyssf.transmitter.oauth2.insecure-urls");
+        });
+        runner.withPropertyValues("easyssf.transmitter.oauth2.insecure-urls=http://login.acme.example/*")
+            .run((context) -> assertThat(context).hasNotFailed());
     }
 
     @Test

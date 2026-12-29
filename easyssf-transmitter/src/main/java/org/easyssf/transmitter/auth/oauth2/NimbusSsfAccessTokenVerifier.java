@@ -5,9 +5,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.text.ParseException;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -26,7 +24,6 @@ import com.nimbusds.jose.proc.BadJOSEException;
 import com.nimbusds.jose.proc.DefaultJOSEObjectTypeVerifier;
 import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
-import com.nimbusds.jose.util.JSONObjectUtils;
 import com.nimbusds.jose.util.Resource;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
@@ -152,40 +149,8 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
      */
     public static NimbusSsfAccessTokenVerifier ofIssuer(String issuer, SsfHttpClient httpClient,
             SsfOAuth2Settings settings) {
-        SsfAssert.hasText(issuer, "issuer must not be empty");
-        SsfAssert.notNull(httpClient, "httpClient must not be null");
-        SsfAssert.notNull(settings, "settings must not be null");
-        SsfAssert.isTrue(settings.allowsUrl(URI.create(issuer)), "issuer must be an https URL, or an http URL of "
-                + "a loopback address or one that is allowed for development");
-        List<String> failures = new ArrayList<>();
-        for (URI location : metadataLocations(issuer)) {
-            try {
-                SsfHttpResponse response = httpClient.execute(SsfHttpRequest.get(location));
-                if (!response.isSuccessful()) {
-                    failures.add(location + ": HTTP " + response.status());
-                    continue;
-                }
-                Map<String, Object> metadata = JSONObjectUtils.parse(response.body());
-                if (!issuer.equals(metadata.get("issuer"))) {
-                    throw new IllegalStateException("The metadata at " + location + " is of the issuer "
-                            + metadata.get("issuer") + ", not of " + issuer);
-                }
-                if (!(metadata.get("jwks_uri") instanceof String jwksUri)) {
-                    throw new IllegalStateException("The metadata at " + location + " names no jwks_uri");
-                }
-                try {
-                    return new NimbusSsfAccessTokenVerifier(issuer, URI.create(jwksUri), httpClient, settings);
-                }
-                catch (IllegalArgumentException ex) {
-                    throw new IllegalStateException(
-                            "The jwks_uri of the metadata at " + location + " cannot be used: " + ex.getMessage(), ex);
-                }
-            }
-            catch (IOException | ParseException ex) {
-                failures.add(location + ": " + ex.getMessage());
-            }
-        }
-        throw new IllegalStateException("The metadata of " + issuer + " could not be read: " + failures);
+        return new NimbusSsfAccessTokenVerifier(issuer,
+                SsfAuthorizationServerMetadata.jwkSetUri(issuer, httpClient, settings), httpClient, settings);
     }
 
     /**
@@ -225,18 +190,6 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
         catch (URISyntaxException ex) {
             throw new IOException(ex);
         }
-    }
-
-    private static List<URI> metadataLocations(String issuer) {
-        URI uri = URI.create(issuer);
-        String base = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
-        String origin = uri.getScheme() + "://" + uri.getRawAuthority();
-        String path = (uri.getRawPath() != null && !uri.getRawPath().equals("/")) ? uri.getRawPath() : "";
-        if (path.endsWith("/")) {
-            path = path.substring(0, path.length() - 1);
-        }
-        return List.of(URI.create(base + "/.well-known/openid-configuration"),
-                URI.create(origin + "/.well-known/oauth-authorization-server" + path));
     }
 
 }

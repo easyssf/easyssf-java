@@ -12,6 +12,7 @@ import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticatorContribution;
 import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
 import org.easyssf.transmitter.auth.oauth2.SsfAccessTokenVerifier;
+import org.easyssf.transmitter.auth.oauth2.SsfAuthorizationServerMetadata;
 import org.easyssf.transmitter.auth.oauth2.SsfOAuth2Receivers;
 import org.easyssf.transmitter.auth.oauth2.SsfOAuth2Settings;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -33,8 +34,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtDecoders;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.util.StringUtils;
@@ -117,8 +118,9 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
             .build();
         List<SsfReceiverAuthenticator> authenticators;
         try {
+            SsfHttpClient client = httpClient.getIfAvailable(JdkSsfHttpClient::new);
             authenticators = SsfOAuth2Receivers.authenticators(receivers, settings, receiverRegistrations,
-                    SsfTransmitterOAuth2AutoConfiguration::verifier, httpClient.getIfAvailable(JdkSsfHttpClient::new),
+                    (issuer, jwkSetUri) -> verifier(issuer, jwkSetUri, client, settings), client,
                     new SpringSsfDpopProofVerifier());
         }
         catch (SsfReceiverSettingsException ex) {
@@ -177,15 +179,22 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
     }
 
     /**
-     * What verifies the access tokens of an issuer: with its keys from the place that is
-     * configured, or from its metadata, which is read when the first token of it comes,
-     * so that the application starts without it.
+     * What verifies the access tokens of an issuer, with the {@code JwtDecoder} of Spring
+     * Security: with its keys from the place that is configured, or from the one its
+     * metadata names, which is read when the first token of it comes, so that the
+     * application starts without it. The metadata is read by the library and not by
+     * Spring Security, which would call whatever the issuer and its metadata name: plain
+     * {@code http} is for this machine and for what
+     * {@code easyssf.transmitter.oauth2.insecure-urls} allows.
      */
-    private static SsfAccessTokenVerifier verifier(String issuer, String jwkSetUri) {
-        if (jwkSetUri == null) {
-            return new JwtDecoderSsfAccessTokenVerifier(JwtDecoders.fromIssuerLocation(issuer));
-        }
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+    static SsfAccessTokenVerifier verifier(String issuer, String jwkSetUri, SsfHttpClient httpClient,
+            SsfOAuth2Settings settings) {
+        String keys = StringUtils.hasText(jwkSetUri) ? jwkSetUri
+                : SsfAuthorizationServerMetadata.jwkSetUri(issuer, httpClient, settings).toString();
+        // an RSA or EC signature, as the verifier of the library takes
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(keys)
+            .jwsAlgorithms((algorithms) -> algorithms.addAll(List.of(SignatureAlgorithm.values())))
+            .build();
         decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
         return new JwtDecoderSsfAccessTokenVerifier(decoder);
     }

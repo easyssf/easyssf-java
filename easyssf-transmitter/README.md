@@ -213,6 +213,12 @@ through its metadata (OpenID Connect Discovery, then RFC 8414) with the `SsfHttp
 RSA and EC algorithms and the types `at+jwt` and `JWT`, and requires `iss` and an `exp` that has
 not passed.
 
+An integration that verifies JWTs with what its framework has, and is given no `jwk-set-uri`,
+finds the keys with `SsfAuthorizationServerMetadata.jwkSetUri(issuer, httpClient, settings)` and
+not with the discovery of the framework: every URL that is called for the metadata, and the
+`jwks_uri` it names, has to be https, of this machine, or allowed by
+`SsfOAuth2Settings.insecureUrlPatterns`. The Spring Boot starter does it that way.
+
 `NimbusSsfDpopProofVerifier` verifies the DPoP proof of a request by the rules of RFC 9449,
 section 4.3: a signed JWT of the type `dpop+jwt` with an RSA or EC algorithm, signed with the
 public key in its header, made for the method and the URL of the request within the last minute,

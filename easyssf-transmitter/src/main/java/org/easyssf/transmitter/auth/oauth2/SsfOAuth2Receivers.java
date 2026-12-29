@@ -53,8 +53,9 @@ public final class SsfOAuth2Receivers {
      * @return the authenticators, empty if no receiver is such a client
      * @throws SsfReceiverSettingsException if the issuer of a receiver is not known, two
      * receivers are the same client of an authorization server, a JWK Set URI is not
-     * https or two receivers of an authorization server name different ones, a receiver
-     * is introspected that is no client of another authorization server, an introspection
+     * https or two receivers of an authorization server name different ones, the metadata
+     * of an issuer without one is at no URL that may be called, a receiver is
+     * introspected that is no client of another authorization server, an introspection
      * endpoint is not https, its client or secret is missing or too short, two receivers
      * of an authorization server name different ones, or more than one authorization
      * server is to be asked
@@ -135,6 +136,16 @@ public final class SsfOAuth2Receivers {
         clients.forEach((client, name) -> {
             if (!introspections.containsKey(client.issuer())) {
                 verified.put(client, name);
+            }
+        });
+        verified.forEach((client, name) -> {
+            // the metadata is read with the first token: where it may not be read at all
+            // is said now, as it is of a JWK Set URI
+            if (!jwkSetUris.containsKey(client.issuer())
+                    && !SsfAuthorizationServerMetadata.mayBeRead(client.issuer(), settings)) {
+                throw new SsfReceiverSettingsException(name, Setting.ISSUER,
+                        "The metadata of the issuer has to be at an https URL, or an http one of this machine or "
+                                + "one that is allowed for development");
             }
         });
         if (!verified.isEmpty()) {
