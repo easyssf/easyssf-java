@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -250,13 +251,17 @@ class SsfTransmitterObservationsTests {
     }
 
     @Test
-    void pushIsLinkedToThePublicationAcrossTheOutbox() {
+    void pushIsLinkedToThePublicationAcrossTheOutbox() throws Exception {
         this.pusher.result = new Result(Outcome.FAILED, 503, "HTTP 503", null);
         try (SsfTransmitter transmitter = transmitter(micrometer())) {
             pushStream(transmitter);
             // the stream is new: its spans are not what this is about
             this.tracer.spans.clear();
             transmitter.publish(REVOKED, USER);
+            // looked at here: a transmitter that starts has what waits for its streams
+            // pushed by itself, and may be done before anybody looks
+            SsfOutboxEntry waiting = entries(transmitter, SsfOutboxStatus.PENDING).get(0);
+            assertThat(waiting.metadata()).isEqualTo("{\"trace\":{\"traceparent\":\"span-1\"}}");
         }
         // the SET is queued with what links it, and its first push failed
         String queued = "easyssf.transmitter.enqueue [event=CaepSessionRevoked, outcome=queued, receiver=acme]";
@@ -270,12 +275,16 @@ class SsfTransmitterObservationsTests {
         this.pusher.result = Result.accepted(202);
         this.clock.advance(SsfOutboxBackoff.DEFAULT.delayAfter(1));
         try (SsfTransmitter other = transmitter(micrometer())) {
-            SsfOutboxEntry waiting = entries(other, SsfOutboxStatus.PENDING).get(0);
-            assertThat(waiting.metadata()).isEqualTo("{\"trace\":{\"traceparent\":\"span-1\"}}");
             other.outboxAdministration().retry(SsfOutboxKinds.PUSH, List.of());
             other.streamManagementService()
                 .updateStream("acme", this.streams.findAll(ISSUER).get(0).streamId(),
                         SsfStreamRequest.builder().description("wakes the delivery").build());
+            // pushed by this thread, or by the one that puts the streams right at the
+            // start
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (entries(other, SsfOutboxStatus.DELIVERED).isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
             assertThat(this.pusher.pushes).hasSize(2);
         }
         assertThat(this.tracer.spans)
