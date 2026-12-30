@@ -9,6 +9,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SsfUrisTests {
 
     @Test
+    void quotedUrlsKeepQuerySecretsOutOfMessagesWithIpv6AndPathParameters() {
+        for (String url : new String[] { "https://[::1]:8443/poll?key=test-secret",
+                "https://idp.example/streams;v=1?key=test-secret", "https://idp.example/a,b?key=test-secret",
+                "https://idp.example/poll?scope=a,b&key=test-secret" }) {
+            assertThat(SsfUris.withoutUrlSecrets("Cannot GET " + url)).as(url).doesNotContain("test-secret");
+        }
+    }
+
+    @Test
     void urlInAMessageHasNoQueryFragmentOrUserInformation() {
         for (String secret : new String[] { "https://transmitter.example/poll?token=s3cr3t",
                 "https://transmitter.example/poll#s3cr3t", "https://user:s3cr3t@transmitter.example/poll",

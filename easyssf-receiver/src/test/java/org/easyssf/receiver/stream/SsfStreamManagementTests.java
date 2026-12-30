@@ -74,6 +74,20 @@ class SsfStreamManagementTests {
     }
 
     @Test
+    void quotedPushCredentialsAreRemovedBeforeTheMessageIsShortened() {
+        String header = "Bearer push-secret-1234567890123456789012345";
+        String message = "https://idp.example/streams?a=1 " + "x".repeat(215) + " " + header;
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(400, """
+                {"description":"%s"}
+                """.formatted(message));
+        SsfStreamClient client = new SsfStreamClient(scripted, () -> "token",
+                new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
+        SsfStreamRequest stream = SsfStreamRequest.push(PUSH_ENDPOINT, header, List.of("CaepSessionRevoked"), null);
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
+            .withMessageNotContaining("push-secret");
+    }
+
+    @Test
     void tokenProviderCachesAccessToken() {
         int requests = transmitter.tokenRequests();
         assertThat(this.tokenProvider.getAccessToken()).isEqualTo(TestTransmitter.ACCESS_TOKEN);

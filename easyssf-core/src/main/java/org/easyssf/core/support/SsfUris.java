@@ -106,8 +106,15 @@ public final class SsfUris {
         return scrubbed;
     }
 
-    /** something that looks like a URL in a text, up to what ends it there */
-    private static final Pattern URL_IN_TEXT = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://[^\\s\"'<>\\]\\[,;]+");
+    /**
+     * Something that looks like a URL in a text: up to the next blank, quote or angle
+     * bracket. Brackets, commas and semicolons are part of it, as a URL may have them: an
+     * IPv6 address, path parameters, a list in a query.
+     */
+    private static final Pattern URL_IN_TEXT = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://[^\\s\"'<>]+");
+
+    /** what ends a sentence or a clause and is no part of a URL that stands before it */
+    private static final String AFTER_A_URL = ".,;:!?)]}";
 
     /**
      * A text of somebody else, the message of an exception or what a transmitter says
@@ -121,7 +128,18 @@ public final class SsfUris {
         if (text == null || !text.contains("://")) {
             return text;
         }
-        return URL_IN_TEXT.matcher(text).replaceAll((url) -> Matcher.quoteReplacement(forMessage(url.group())));
+        return URL_IN_TEXT.matcher(text).replaceAll((found) -> {
+            String url = found.group();
+            int end = url.length();
+            // a URL with a query or user information is shown without them, and with them
+            // goes whatever follows; one without keeps the punctuation of its sentence
+            while (end > 0 && AFTER_A_URL.indexOf(url.charAt(end - 1)) >= 0) {
+                end--;
+            }
+            String shown = forMessage(url.substring(0, end));
+            boolean cut = !shown.equals(url.substring(0, end));
+            return Matcher.quoteReplacement(cut ? forMessage(url) : shown + url.substring(end));
+        });
     }
 
     /**

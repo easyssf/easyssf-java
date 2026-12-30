@@ -323,15 +323,18 @@ public class SsfStreamClient {
                 text.append(text.isEmpty() ? ": " : ", ").append(value.strip());
             }
         }
-        // a transmitter may quote the URL it was called with, or another one: before the
-        // text is cut, so that no URL is cut in two and left as it is
-        String said = SsfUris.withoutUrlSecrets(text.toString());
-        String result = (said.length() > MAX_ERROR_LENGTH) ? said.substring(0, MAX_ERROR_LENGTH) + "..." : said;
-        // a description may quote the request all the same
+        // a description may quote the request all the same: the header first and as a
+        // whole, before anything is cut, as a cut may go through the middle of it and
+        // leave a part that is no longer found
+        String said = text.toString();
         if (requestBody != null && requestBody.get("delivery") instanceof Map<?, ?> delivery
                 && delivery.get("authorization_header") instanceof String secret && !secret.isEmpty()) {
-            result = result.replace(secret, "***");
+            said = said.replace(secret, "***");
         }
+        // and the URL it was called with, or another one, without what may be a secret,
+        // also before the text is cut, so that no URL is cut in two and left as it is
+        said = SsfUris.withoutUrlSecrets(said);
+        String result = (said.length() > MAX_ERROR_LENGTH) ? said.substring(0, MAX_ERROR_LENGTH) + "..." : said;
         return result;
     }
 
