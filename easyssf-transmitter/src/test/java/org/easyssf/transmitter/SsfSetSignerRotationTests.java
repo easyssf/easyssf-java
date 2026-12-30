@@ -42,6 +42,22 @@ class SsfSetSignerRotationTests {
                 : set.verify(new RSASSAVerifier((RSAKey) key));
     }
 
+    @Test
+    void keyThatIsNeitherRsaNorEcAndAlgorithmOfAnotherKeyTypeAreRefused() throws Exception {
+        // RFC 8037, appendix A.1: an Ed25519 key. Its signer in Nimbus needs Google Tink
+        String okp = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"ed-1\","
+                + "\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\","
+                + "\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}";
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk(okp))
+            .withMessageContaining("RSA or an EC key")
+            .withMessageContaining("OKP");
+        ECKey ec = new ECKeyGenerator(Curve.P_256).keyID("ec-1").generate();
+        assertThatIllegalArgumentException().isThrownBy(() -> new NimbusSsfSetSigner(ec, JWSAlgorithm.RS256))
+            .withMessageContaining("RS256");
+        assertThatIllegalArgumentException().isThrownBy(() -> new NimbusSsfSetSigner(ec, JWSAlgorithm.ES384))
+            .withMessageContaining("ES384");
+    }
+
     /**
      * The keys as a file or a secret holds them: what is no key, or no key to sign with,
      * is refused with a reason, whatever framework reads the file.

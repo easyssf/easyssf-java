@@ -18,7 +18,8 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.Payload;
-import com.nimbusds.jose.crypto.factories.DefaultJWSSignerFactory;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
@@ -264,18 +265,42 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
         return new JWKSet(published).toJSONObject();
     }
 
+    /**
+     * The signer for a key, by the type of the key. Not from the
+     * {@code DefaultJWSSignerFactory} of Nimbus, which knows the signers of all key
+     * types: the one for an Edwards curve needs Google Tink, an optional dependency of
+     * Nimbus this module does not bring, and a native image, which is linked when it is
+     * built, does not build without it.
+     */
+    private static JWSSigner signer(JWK key, JWSAlgorithm algorithm) {
+        JWSSigner signer;
+        try {
+            if (key instanceof RSAKey rsaKey) {
+                signer = new RSASSASigner(rsaKey);
+            }
+            else if (key instanceof ECKey ecKey) {
+                signer = new ECDSASigner(ecKey);
+            }
+            else {
+                throw new IllegalArgumentException(
+                        "A SET is signed with an RSA or an EC key, not with one of the type " + key.getKeyType());
+            }
+        }
+        catch (JOSEException ex) {
+            throw new IllegalArgumentException("The key cannot sign with " + algorithm, ex);
+        }
+        if (!signer.supportedJWSAlgorithms().contains(algorithm)) {
+            throw new IllegalArgumentException("The key cannot sign with " + algorithm);
+        }
+        return signer;
+    }
+
     private static Keys keys(JWK key, JWSAlgorithm algorithm, Collection<? extends JWK> otherKeys) {
         SsfAssert.notNull(key, "key must not be null");
         SsfAssert.notNull(algorithm, "algorithm must not be null");
         SsfAssert.isTrue(key.isPrivate(), "key must be a private key");
         SsfAssert.hasText(key.getKeyID(), "key must have a key id");
-        JWSSigner signer;
-        try {
-            signer = new DefaultJWSSignerFactory().createJWSSigner(key, algorithm);
-        }
-        catch (JOSEException ex) {
-            throw new IllegalArgumentException("The key cannot sign with " + algorithm, ex);
-        }
+        JWSSigner signer = signer(key, algorithm);
         // by key id: a receiver finds the key of a SET by it, so it has to name one key
         Map<String, JWK> others = new LinkedHashMap<>();
         for (JWK other : otherKeys) {
