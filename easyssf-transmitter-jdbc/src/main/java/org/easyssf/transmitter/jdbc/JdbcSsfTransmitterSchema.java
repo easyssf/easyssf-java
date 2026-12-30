@@ -65,7 +65,7 @@ public final class JdbcSsfTransmitterSchema {
      * new one is added at the end and never changed after its release.
      */
     private static final List<String> MIGRATIONS = List.of("V1__baseline", "V2__stream_generation",
-            "V3__outbox_settled_index");
+            "V3__outbox_settled_index", "V4__outbox_issuer_index");
 
     /**
      * What the rows of the transmitter are marked with in the version table.

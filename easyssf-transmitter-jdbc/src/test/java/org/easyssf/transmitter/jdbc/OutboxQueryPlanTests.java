@@ -79,6 +79,11 @@ class OutboxQueryPlanTests {
         statements.put("purge " + sql.outboxPurge(false), args(KIND, "DELIVERED", NOW - 3_600_000L));
         statements.put("countByStatus " + sql.outboxCountByStatus(false), args(KIND));
         statements.put("byDedupKey " + sql.outboxSelectByDedupKey(), args(pad("dedup-4711")));
+        // of one transmitter among several in the database, by its issuer
+        String issuer = pad("issuer-1");
+        statements.put("countByStatusOfIssuer " + sql.outboxCountByStatus(true), args(KIND, issuer));
+        statements.put("dueOfIssuer " + sql.outboxSelectDue(true), args(KIND, NOW, NOW, issuer));
+        statements.put("headsOfIssuer " + sql.outboxSelectHeads(true, 0), args(KIND, NOW, NOW, issuer, NOW, NOW));
 
         StringBuilder report = new StringBuilder(
                 database + ", " + ENTRIES + " entries, " + OWNERS + " owners\n" + counts(database) + "\n\n");
@@ -105,6 +110,10 @@ class OutboxQueryPlanTests {
         // it asks; everything else finds its entries by an index
         assertThat(wholeTable).as("statements that read the whole outbox on " + database + ", see the report")
             .isSubsetOf("countByStatus");
+        // the count of one issuer reads the entries of that issuer, by an index that has
+        // the issuer: PostgreSQL names the index it finds them by
+        assertThat(report.toString()).as("the count of one issuer on " + database)
+            .containsPattern("(?is)== countByStatusOfIssuer.*?easyssf_outbox_issuer.*?== dueOfIssuer");
     }
 
     /**
@@ -175,7 +184,7 @@ class OutboxQueryPlanTests {
      * entries that wait or are due to be removed, a small part of the table.
      */
     private static boolean readsTooManyRows(TestDatabase database, String name, List<Map<String, String>> plan) {
-        if (database == TestDatabase.POSTGRESQL || name.equals("countByStatus")) {
+        if (database == TestDatabase.POSTGRESQL || name.startsWith("countByStatus")) {
             return false;
         }
         return plan.stream()

@@ -55,6 +55,7 @@ database the script has a variant for it, `V2__....oracle.sql` (`h2`, `postgresq
 | 1 | `V1__baseline` | The tables as they were when the schema got its versions. |
 | 2 | `V2__stream_generation` | `GENERATION` in the stream table: how often a stream was disabled, see [what a publication guarantees](../easyssf-transmitter/README.md#what-a-publication-guarantees). An installation with SQL of its own adds the column, a number that may be null; a stream without a value is of the first generation. |
 | 3 | `V3__outbox_settled_index` | An index on `(KIND, STATUS, SETTLED_AT)` of the outbox, for the entries a drainer removes with every tick once they were settled long enough ago: without it the database reads every delivered entry of the kind to find them. An installation with SQL of its own creates the index. |
+| 4 | `V4__outbox_issuer_index` | An index on `(KIND, ISSUER_KEY, STATUS, NEXT_ATTEMPT_AT)` of the outbox, for a transmitter among several in one database, one per tenant for instance: it counts and claims the entries of its own issuer, for which every entry of the kind was read. An installation with SQL of its own creates the index. |
 
 `JdbcSsfTransmitterSchema.migrate(jdbc, prefix)` brings a database to the schema of the release:
 it creates the tables in a database that is new and applies the scripts a database has not seen,

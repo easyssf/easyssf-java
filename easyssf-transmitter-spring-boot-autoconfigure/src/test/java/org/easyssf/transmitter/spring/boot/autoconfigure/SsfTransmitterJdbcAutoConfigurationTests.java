@@ -130,7 +130,7 @@ class SsfTransmitterJdbcAutoConfigurationTests {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
             // the tables were brought to the version of the release and say so
             assertThat(jdbc.queryForObject("SELECT MAX(VERSION) FROM EASYSSF_SCHEMA_VERSION", Integer.class))
-                .isEqualTo(3);
+                .isEqualTo(4);
             // as a migration leaves them that failed half way
             jdbc.update("UPDATE EASYSSF_SCHEMA_VERSION SET FINISHED_AT = NULL");
         });
