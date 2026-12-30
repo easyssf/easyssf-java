@@ -3,6 +3,7 @@ package org.easyssf.core.event;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -142,6 +143,106 @@ public final class SsfEventFamily {
         finally {
             registration.unlock();
         }
+    }
+
+    /**
+     * Names event types of this family, each by what follows the namespace in its URI:
+     * {@code workload-disabled} for
+     * {@code https://schemas.openid.net/secevent/wise/event-type/workload-disabled}. Each
+     * gets the alias the event types of the specifications have, the name of the family
+     * and the name of the event type in Pascal case, {@link #aliasOf(String)
+     * WiseWorkloadDisabled}, by which it is named wherever an event type is, and all of
+     * them together by the name of the family, see
+     * {@link SsfEventTypes#resolveAll(Collection)}.
+     * @param eventNames the names of the event types, as they end their URIs
+     * @return this family
+     * @throws IllegalArgumentException if an alias is taken by another event type, or is
+     * the name of a family
+     */
+    public SsfEventFamily registerEventTypes(Collection<String> eventNames) {
+        SsfAssert.notNull(eventNames, "eventNames must not be null");
+        for (String eventName : eventNames) {
+            SsfEventTypes.registerAlias(aliasOf(eventName), eventType(eventName));
+        }
+        return this;
+    }
+
+    /**
+     * @param eventNames the names of the event types, as they end their URIs
+     * @return this family
+     * @see #registerEventTypes(Collection)
+     */
+    public SsfEventFamily registerEventTypes(String... eventNames) {
+        return registerEventTypes(List.of(eventNames));
+    }
+
+    /**
+     * The URI of an event type of this family by its name, which is what follows the
+     * namespace: {@code credential-issued} is
+     * {@code https://schemas.openid.net/secevent/wise/event-type/credential-issued}. The
+     * name may begin with the separator the namespace ends with,
+     * {@code /credential-issued}, and may be the whole URI, if it is one of this family.
+     * @param eventName the name of an event type of this family, or its URI
+     * @return the URI of the event type: the namespace and the name
+     * @throws IllegalArgumentException for a URI of another namespace, and for a name
+     * that is empty or holds whitespace
+     */
+    public String eventType(String eventName) {
+        return this.namespace + eventName(eventName);
+    }
+
+    /**
+     * The name of an event type as it follows the namespace, from what a configuration
+     * may write for it.
+     */
+    private String eventName(String eventName) {
+        SsfAssert.hasText(eventName, "eventName must not be empty");
+        String name = eventName.strip();
+        if (name.startsWith(this.namespace)) {
+            name = name.substring(this.namespace.length());
+        }
+        else {
+            // a URL or a URN of another namespace; a name may hold a colon itself, as
+            // prov:create:full of SCIM does
+            SsfAssert.isTrue(!name.contains("://") && !name.regionMatches(true, 0, "urn:", 0, 4),
+                    "The event type " + name + " is not one of the family " + this.name
+                            + ", whose event types begin with " + this.namespace);
+            // "/credential-issued" below a namespace that ends with "/"
+            String separator = this.namespace.substring(this.namespace.length() - 1);
+            if (name.startsWith(separator)) {
+                name = name.substring(1);
+            }
+        }
+        SsfAssert.isTrue(!name.isEmpty() && name.chars().noneMatch(Character::isWhitespace),
+                "The name of an event type must not be empty and not hold whitespace: '" + eventName + "'");
+        return name;
+    }
+
+    /**
+     * The alias of an event type of this family, as the event types of the specifications
+     * have theirs: the name of the family and the name of the event type, each word with
+     * a capital, without what is between the words. {@code session-revoked} of
+     * {@code CAEP} is {@code CaepSessionRevoked}, {@code prov:create:full} of
+     * {@code SCIM} is {@code ScimProvCreateFull}.
+     * @param eventName the name of the event type, as it ends its URI, or what
+     * {@link #eventType(String)} takes for it
+     */
+    public String aliasOf(String eventName) {
+        return pascalCase(this.name) + pascalCase(eventName(eventName));
+    }
+
+    private static String pascalCase(String name) {
+        StringBuilder pascal = new StringBuilder();
+        for (String word : name.split("[^\\p{Alnum}]+")) {
+            if (word.isEmpty()) {
+                continue;
+            }
+            // a word in capitals is a word: CAEP is Caep
+            String rest = word.substring(1);
+            pascal.append(word.substring(0, 1).toUpperCase(Locale.ROOT))
+                .append(word.equals(word.toUpperCase(Locale.ROOT)) ? rest.toLowerCase(Locale.ROOT) : rest);
+        }
+        return pascal.toString();
     }
 
     /**

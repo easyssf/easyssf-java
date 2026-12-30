@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.event.SsfEventTypes;
 import org.junit.jupiter.api.Test;
 
@@ -371,6 +372,22 @@ class SsfStreamRequestTests {
         }
         // which a receiver that polls does not name
         assertThat(SsfStreamDelivery.parse(Map.of("method", SsfDeliveryMethod.POLL.legacyUri())).isPoll()).isTrue();
+    }
+
+    @Test
+    void nameOfAnEventFamilyAsksForAllItsEventTypesAndIsNoEventTypeFromAPeer() {
+        // what an application asks for
+        SsfStreamRequest request = SsfStreamRequest.builder().eventsRequested("risc", "CaepSessionRevoked").build();
+        assertThat(request.eventsRequested().orElseThrow()).containsAll(SsfEventTypes.eventTypes(SsfEventFamily.RISC))
+            .contains(SsfEventTypes.CAEP_SESSION_REVOKED)
+            .doesNotContain("risc");
+        // what a peer sent is event types: the name of a family is not expanded
+        Map<String, Object> claims = Map.of("delivery", Map.of("method", SsfDeliveryMethod.POLL.uri()),
+                "events_requested", List.of("risc", "CaepSessionRevoked"));
+        assertThat(SsfStreamRequest.parse(claims).eventsRequested().orElseThrow()).containsExactly("risc",
+                SsfEventTypes.CAEP_SESSION_REVOKED);
+        assertThat(SsfStreamRequest.from(claims).eventsRequested().orElseThrow()).containsExactly("risc",
+                SsfEventTypes.CAEP_SESSION_REVOKED);
     }
 
 }

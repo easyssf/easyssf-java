@@ -249,13 +249,22 @@ draft, as its namespace may still change; for the Workload Identity Shared Event
 WISE) that is:
 
 ```java
-SsfEventFamily.register("wise", "https://schemas.openid.net/secevent/wise/event-type/");
+SsfEventFamily.register("wise", "https://schemas.openid.net/secevent/wise/event-type/")
+    .registerEventTypes("workload-disabled", "credential-revoked");
 ```
 
 ```yaml
-easyssf.event-families:
-  wise: https://schemas.openid.net/secevent/wise/event-type/   # registered on startup as well
+easyssf.event-families:      # registered on startup as well
+  wise:
+    namespace: https://schemas.openid.net/secevent/wise/event-type/
+    event-types: workload-disabled, credential-revoked
 ```
+
+An event type of a family is named by what follows the namespace in its URI and gets an alias as
+the built-in ones have theirs, `WiseWorkloadDisabled`. The name of the family stands for all its
+event types where several are listed: `events-requested: wise, CaepSessionRevoked` asks for the
+two above and one of CAEP. An event of such a type is an `SsfGenericEvent`, which a transmitter
+builds with `SsfGenericEvent.builder("WiseWorkloadDisabled").eventTimestamp(...).member(...)`.
 
 Without Spring Boot, `SsfSettings` takes both and registers them, the families first; it is where
 what a receiver and a transmitter of one application have in common is settled:

@@ -422,7 +422,8 @@ public final class SsfTransmitterSettings {
          */
         public Builder eventsSupported(Collection<String> eventsSupported) {
             SsfAssert.notEmpty(eventsSupported, "eventsSupported must not be empty");
-            this.eventsSupported = eventsSupported.stream().map(SsfEventTypes::resolve).distinct().toList();
+            // an alias, a URI, or the name of an event family for all its event types
+            this.eventsSupported = SsfEventTypes.resolveAll(eventsSupported);
             return this;
         }
 

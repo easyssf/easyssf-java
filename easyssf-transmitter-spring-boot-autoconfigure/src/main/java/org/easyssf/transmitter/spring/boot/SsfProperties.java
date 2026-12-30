@@ -1,6 +1,8 @@
 package org.easyssf.transmitter.spring.boot;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.SsfSettings;
@@ -23,11 +25,11 @@ public class SsfProperties {
 
     /**
      * Families of event types of the application, or of a profile that is still a draft,
-     * by the name they are referred to with: what the URIs of their event types start
-     * with, ending in '/' or ':'. A family that is named here can be named where 'caep'
-     * or 'risc' can, in 'easyssf.receiver.set-validation.event-max-age' for instance.
+     * by the name they are referred to with. A family that is named here can be named
+     * where 'caep' or 'risc' can: for the age of its SETs, and for all its event types
+     * where event types are listed.
      */
-    private final Map<String, String> eventFamilies = new LinkedHashMap<>();
+    private final Map<String, EventFamily> eventFamilies = new LinkedHashMap<>();
 
     /**
      * Aliases for event type URIs, e.g. 'AcmeLogin: https://events.acme.example/login',
@@ -37,7 +39,7 @@ public class SsfProperties {
      */
     private final Map<String, String> eventAliases = new LinkedHashMap<>();
 
-    public Map<String, String> getEventFamilies() {
+    public Map<String, EventFamily> getEventFamilies() {
         return this.eventFamilies;
     }
 
@@ -49,7 +51,10 @@ public class SsfProperties {
      * @return these properties as the settings of the library
      */
     public SsfSettings toSettings() {
-        return SsfSettings.builder().eventFamilies(this.eventFamilies).eventAliases(this.eventAliases).build();
+        SsfSettings.Builder settings = SsfSettings.builder().eventAliases(this.eventAliases);
+        this.eventFamilies
+            .forEach((name, family) -> settings.eventFamily(name, family.getNamespace(), family.getEventTypes()));
+        return settings.build();
     }
 
     /**
@@ -70,6 +75,55 @@ public class SsfProperties {
             };
             throw new InvalidConfigurationPropertyValueException(property, ex.value(), ex.getMessage());
         }
+    }
+
+    /**
+     * A family of event types: 'namespace' and 'event-types', or the namespace alone as
+     * the value of the family.
+     */
+    public static class EventFamily {
+
+        /**
+         * What the URIs of the event types of the family start with, ending in '/' or
+         * ':'.
+         */
+        private String namespace;
+
+        /**
+         * The event types of the family, each by what follows the namespace in its URI,
+         * 'workload-disabled' for instance. Each gets an alias, the name of the family
+         * and its own in Pascal case ('WiseWorkloadDisabled'), and all of them are named
+         * together by the name of the family where event types are listed.
+         */
+        private List<String> eventTypes = new ArrayList<>();
+
+        public EventFamily() {
+        }
+
+        /**
+         * A family that is given by its namespace alone:
+         * 'easyssf.event-families.wise=https://...'.
+         */
+        public EventFamily(String namespace) {
+            this.namespace = namespace;
+        }
+
+        public String getNamespace() {
+            return this.namespace;
+        }
+
+        public void setNamespace(String namespace) {
+            this.namespace = namespace;
+        }
+
+        public List<String> getEventTypes() {
+            return this.eventTypes;
+        }
+
+        public void setEventTypes(List<String> eventTypes) {
+            this.eventTypes = eventTypes;
+        }
+
     }
 
 }

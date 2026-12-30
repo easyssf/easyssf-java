@@ -3,9 +3,12 @@ package org.easyssf.core.event;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -351,6 +354,36 @@ public final class SsfEventTypes {
      */
     public static String resolve(String aliasOrUri) {
         return URI_BY_ALIAS.getOrDefault(aliasOrUri, aliasOrUri);
+    }
+
+    /**
+     * Resolves what names event types where several are listed, the event types a stream
+     * asks for or a transmitter supports: an alias or a URI is the event type it is, as
+     * with {@link #resolve(String)}, and the name of an {@link SsfEventFamily event
+     * family}, in any case, is all event types of that family that are known by name, see
+     * {@link #eventTypes(SsfEventFamily)}. So {@code caep} is every CAEP event type
+     * easyssf has a constant for, and the name of a family an application registered is
+     * the event types it registered for it.
+     * @param names aliases, URIs and names of families
+     * @return the event type URIs, each once, in the order they were named
+     * @throws IllegalArgumentException if a family is named that has no event types known
+     * by name, which would be a list of nothing
+     */
+    public static List<String> resolveAll(Collection<String> names) {
+        SsfAssert.notNull(names, "names must not be null");
+        Set<String> resolved = new LinkedHashSet<>();
+        for (String name : names) {
+            SsfEventFamily family = SsfEventFamily.named(name);
+            if (family == null) {
+                resolved.add(resolve(name));
+                continue;
+            }
+            List<String> ofTheFamily = eventTypes(family);
+            SsfAssert.isTrue(!ofTheFamily.isEmpty(), "The event family " + family.name()
+                    + " has no event types that are known by name: register them with the family");
+            resolved.addAll(ofTheFamily);
+        }
+        return List.copyOf(resolved);
     }
 
     /**

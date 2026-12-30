@@ -77,4 +77,17 @@ class SsfSettingsTests {
         assertThat(settings.eventAliases()).isEmpty();
     }
 
+    @Test
+    void familyIsRegisteredWithItsEventTypesAndTheirAliases() {
+        SsfSettings settings = SsfSettings.builder()
+            .eventFamily("settings-fleet", "urn:settings:fleet:", java.util.List.of("parked", "moved"))
+            .build();
+        assertThat(settings.eventFamilies().get("settings-fleet").eventTypes()).containsExactly("parked", "moved");
+        settings.apply();
+        assertThat(org.easyssf.core.event.SsfEventTypes.resolve("SettingsFleetParked"))
+            .isEqualTo("urn:settings:fleet:parked");
+        assertThat(org.easyssf.core.event.SsfEventTypes.resolveAll(java.util.List.of("settings-fleet")))
+            .containsExactly("urn:settings:fleet:moved", "urn:settings:fleet:parked");
+    }
+
 }

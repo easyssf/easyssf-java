@@ -1,5 +1,7 @@
 package org.easyssf.core.event;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -242,6 +244,56 @@ class SsfEventTypesTests {
         assertThat(SsfEventFamily.names()).contains("caep", "ssf", "D\u0130SK")
             .allSatisfy((name) -> assertThat(SsfEventFamily.named(name)).as(name).isNotNull());
         assertThat(SsfEventFamily.named("D\u0130SK")).isSameAs(dotted);
+    }
+
+    @Test
+    void eventTypesOfAFamilyGetTheAliasesTheOnesOfTheSpecificationsHave() {
+        // as the built-in ones are named
+        assertThat(SsfEventFamily.CAEP.aliasOf("session-revoked")).isEqualTo("CaepSessionRevoked");
+        assertThat(SsfEventFamily.SCIM.aliasOf("prov:create:full")).isEqualTo("ScimProvCreateFull");
+        assertThat(SsfEventTypes.resolve(SsfEventFamily.RISC.aliasOf("account-disabled")))
+            .isEqualTo(SsfEventTypes.RISC_ACCOUNT_DISABLED);
+
+        SsfEventFamily family = SsfEventFamily.register("fleet-ops", "https://events.fleet.example/v1/")
+            .registerEventTypes("vehicle-parked", "vehicle:moved");
+        assertThat(family.eventType("vehicle-parked")).isEqualTo("https://events.fleet.example/v1/vehicle-parked");
+        assertThat(family.aliasOf("vehicle-parked")).isEqualTo("FleetOpsVehicleParked");
+        assertThat(SsfEventTypes.resolve("FleetOpsVehicleParked"))
+            .isEqualTo("https://events.fleet.example/v1/vehicle-parked");
+        assertThat(SsfEventTypes.resolve("FleetOpsVehicleMoved"))
+            .isEqualTo("https://events.fleet.example/v1/vehicle:moved");
+        assertThat(SsfEventTypes.eventTypes(family)).containsExactly("https://events.fleet.example/v1/vehicle-parked",
+                "https://events.fleet.example/v1/vehicle:moved");
+        // once more is the same, also with the separator in front and as the whole URI
+        family.registerEventTypes("vehicle-parked", "/vehicle-parked",
+                "https://events.fleet.example/v1/vehicle-parked");
+        assertThat(family.eventType("/vehicle-parked")).isEqualTo("https://events.fleet.example/v1/vehicle-parked");
+        assertThat(family.aliasOf("https://events.fleet.example/v1/vehicle-parked")).isEqualTo("FleetOpsVehicleParked");
+        assertThat(SsfEventTypes.eventTypes(family)).hasSize(2);
+        // an event type of another namespace is none of this family
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> family.registerEventTypes("https://events.other.example/v1/vehicle-parked"))
+            .withMessageContaining("fleet-ops");
+        assertThatIllegalArgumentException().isThrownBy(() -> family.registerEventTypes("/"));
+        assertThatIllegalArgumentException().isThrownBy(() -> family.registerEventTypes("with space"));
+        assertThatIllegalArgumentException().isThrownBy(() -> family.registerEventTypes(" "));
+    }
+
+    @Test
+    void nameOfAFamilyStandsForItsEventTypesWhereSeveralAreListed() {
+        SsfEventFamily family = SsfEventFamily.register("listed", "urn:example:listed:")
+            .registerEventTypes("one", "two");
+        assertThat(SsfEventTypes.resolveAll(List.of("CaepSessionRevoked", "LISTED", "urn:other:thing", "ListedOne")))
+            .containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED, "urn:example:listed:one", "urn:example:listed:two",
+                    "urn:other:thing");
+        // a family of a specification is the event types easyssf has a constant for
+        assertThat(SsfEventTypes.resolveAll(List.of("caep")))
+            .containsExactlyElementsOf(SsfEventTypes.eventTypes(SsfEventFamily.CAEP));
+        // a family nobody named event types of would be a list of nothing
+        SsfEventFamily.register("listed-empty", "urn:example:listed-empty:");
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfEventTypes.resolveAll(List.of("listed-empty")))
+            .withMessageContaining("listed-empty");
+        assertThat(family.name()).isEqualTo("listed");
     }
 
     @Test

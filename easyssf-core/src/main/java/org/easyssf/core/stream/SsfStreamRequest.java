@@ -100,7 +100,7 @@ public final class SsfStreamRequest {
             if (!(events instanceof Collection<?> values) || !values.stream().allMatch(String.class::isInstance)) {
                 throw new SsfStreamRequestException("events_requested", "must be an array of strings");
             }
-            builder.eventsRequested(values.stream().map(String.class::cast).toList());
+            builder.eventsRequested = asSent(values.stream().map(String.class::cast).toList());
         }
         Object description = claims.get("description");
         if (description != null) {
@@ -123,7 +123,8 @@ public final class SsfStreamRequest {
         }
         Builder builder = builder().delivery(SsfStreamDelivery.from(claims.get("delivery")));
         if (claims.get("events_requested") instanceof Collection<?> values) {
-            builder.eventsRequested(values.stream().filter(String.class::isInstance).map(String.class::cast).toList());
+            builder.eventsRequested = asSent(
+                    values.stream().filter(String.class::isInstance).map(String.class::cast).toList());
         }
         if (claims.get("description") instanceof String value) {
             builder.description(value);
@@ -137,6 +138,15 @@ public final class SsfStreamRequest {
      */
     public Optional<SsfStreamDelivery> delivery() {
         return Optional.ofNullable(this.delivery);
+    }
+
+    /**
+     * The event types a peer named, as it sent them: an alias is the event type it stands
+     * for, as it always was, and the name of an event family is no event type. Families
+     * are for what an application says, see {@link Builder#eventsRequested(Collection)}.
+     */
+    private static List<String> asSent(List<String> eventsRequested) {
+        return eventsRequested.stream().map(SsfEventTypes::resolve).distinct().toList();
     }
 
     /**
@@ -256,8 +266,8 @@ public final class SsfStreamRequest {
          * to leave it open
          */
         public Builder eventsRequested(Collection<String> eventsRequested) {
-            this.eventsRequested = (eventsRequested != null)
-                    ? eventsRequested.stream().map(SsfEventTypes::resolve).distinct().toList() : null;
+            // an alias, a URI, or the name of an event family for all its event types
+            this.eventsRequested = (eventsRequested != null) ? SsfEventTypes.resolveAll(eventsRequested) : null;
             return this;
         }
 

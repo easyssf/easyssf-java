@@ -376,7 +376,7 @@ public final class SsfReceiverRegistration {
          * {@code null} for all the transmitter supports, which is the default
          */
         public Builder events(Collection<String> events) {
-            this.events = (events != null) ? events.stream().map(SsfEventTypes::resolve).distinct().toList() : null;
+            this.events = (events != null) ? SsfEventTypes.resolveAll(events) : null;
             return this;
         }
 

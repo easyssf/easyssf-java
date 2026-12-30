@@ -114,11 +114,19 @@ The notable changes of every release. The section of a version is the text of it
   the event types an application uses. A name or a namespace that another family has is refused,
   and a name is a family or an alias of an event type and never both, whatever its case: a family
   called `caepsessionrevoked` would otherwise take the age limit of `CaepSessionRevoked`.
-  `SsfEventFamily` is a class and no enum, so it cannot be switched over. In the Spring Boot
-  starter: `easyssf.event-families.<name>=<namespace>`, a property the Quarkus extension can mirror
-  by calling `register` before it reads a property that names a family. It is not at
-  `easyssf.receiver.*`, as the families are kept once for an application and are the same for its
-  receiver and its transmitter.
+  `SsfEventFamily` is a class and no enum, so it cannot be switched over.
+  A family names its event types with `registerEventTypes("workload-disabled", ...)`, each by what
+  follows the namespace in its URI. Each gets the alias the event types of the specifications
+  have, the name of the family and its own in Pascal case (`WiseWorkloadDisabled`, see
+  `aliasOf`), so no URI is written twice. And the name of a family stands for all its event types
+  where several are listed: the event types a stream asks for (`SsfStreamRequest.builder()
+  .eventsRequested("wise")`, `easyssf.receiver.stream.events-requested`) and, on the transmitter,
+  the ones it supports and a receiver may get. `SsfEventTypes.resolveAll` does that; `caep` is
+  every CAEP event type easyssf has a constant for. What a peer sends is not read that way.
+  In the Spring Boot starter: `easyssf.event-families.<name>.namespace` and `.event-types`, or the
+  namespace alone as `easyssf.event-families.<name>`, properties the Quarkus extension can mirror
+  with `SsfSettings`. They are not at `easyssf.receiver.*`, as the families are kept once for an
+  application and are the same for its receiver and its transmitter.
 - `SsfGenericEvent.builder(eventType)` builds an event of a type easyssf has no model of, member
   by member, with a method for each of the members CAEP 1.0, section 2 has for all its events
   and other profiles take over: `eventTimestamp(Instant)`, which is written in seconds,

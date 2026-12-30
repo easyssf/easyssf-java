@@ -2,6 +2,7 @@ package org.easyssf.core;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.event.SsfEventFamily;
@@ -23,7 +24,7 @@ import org.easyssf.core.support.SsfAssert;
  */
 public final class SsfSettings {
 
-    private final Map<String, String> eventFamilies;
+    private final Map<String, EventFamily> eventFamilies;
 
     private final Map<String, String> eventAliases;
 
@@ -37,10 +38,27 @@ public final class SsfSettings {
     }
 
     /**
-     * @return the families of event types of the application by their name: what the URIs
-     * of their event types begin with
+     * A family of event types of the application.
+     *
+     * @param namespace what the URIs of its event types begin with
+     * @param eventTypes the names of its event types, as they end their URIs; each gets
+     * the alias {@link SsfEventFamily#aliasOf(String)} makes of it
      */
-    public Map<String, String> eventFamilies() {
+    public record EventFamily(
+            String namespace,
+            List<String> eventTypes
+    ) {
+
+        public EventFamily {
+            eventTypes = (eventTypes != null) ? List.copyOf(eventTypes) : List.of();
+        }
+
+    }
+
+    /**
+     * @return the families of event types of the application by their name
+     */
+    public Map<String, EventFamily> eventFamilies() {
         return this.eventFamilies;
     }
 
@@ -60,13 +78,24 @@ public final class SsfSettings {
      * came before it stays registered
      */
     public void apply() {
-        this.eventFamilies.forEach((name, namespace) -> {
+        this.eventFamilies.forEach((name, family) -> {
+            SsfEventFamily registered;
             try {
-                SsfEventFamily.register(name, namespace);
+                registered = SsfEventFamily.register(name, family.namespace());
             }
             catch (IllegalArgumentException ex) {
-                throw new SsfSettingsException(SsfSettingsException.Setting.EVENT_FAMILY, name, namespace,
+                throw new SsfSettingsException(SsfSettingsException.Setting.EVENT_FAMILY, name, family.namespace(),
                         ex.getMessage());
+            }
+            for (String eventType : family.eventTypes()) {
+                try {
+                    registered.registerEventTypes(eventType);
+                }
+                catch (IllegalArgumentException ex) {
+                    // the entry is the family, what was refused is one of its event types
+                    throw new SsfSettingsException(SsfSettingsException.Setting.EVENT_FAMILY, name, eventType,
+                            ex.getMessage());
+                }
             }
         });
         this.eventAliases.forEach((alias, uri) -> {
@@ -90,7 +119,7 @@ public final class SsfSettings {
      */
     public static final class Builder {
 
-        private final Map<String, String> eventFamilies = new LinkedHashMap<>();
+        private final Map<String, EventFamily> eventFamilies = new LinkedHashMap<>();
 
         private final Map<String, String> eventAliases = new LinkedHashMap<>();
 
@@ -103,8 +132,18 @@ public final class SsfSettings {
          * @see SsfEventFamily#register(String, String)
          */
         public Builder eventFamily(String name, String namespace) {
+            return eventFamily(name, namespace, List.of());
+        }
+
+        /**
+         * @param name the name a configuration refers to the family by
+         * @param namespace what the event type URIs of the family begin with
+         * @param eventTypes the names of its event types, as they end their URIs
+         * @see SsfEventFamily#registerEventTypes(java.util.Collection)
+         */
+        public Builder eventFamily(String name, String namespace, List<String> eventTypes) {
             SsfAssert.notNull(name, "name must not be null");
-            this.eventFamilies.put(name, namespace);
+            this.eventFamilies.put(name, new EventFamily(namespace, eventTypes));
             return this;
         }
 
@@ -114,7 +153,7 @@ public final class SsfSettings {
          */
         public Builder eventFamilies(Map<String, String> eventFamilies) {
             if (eventFamilies != null) {
-                eventFamilies.forEach(this::eventFamily);
+                eventFamilies.forEach((name, namespace) -> eventFamily(name, namespace));
             }
             return this;
         }

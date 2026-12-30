@@ -672,6 +672,45 @@ class SsfTransmitterAutoConfigurationTests {
             });
     }
 
+    /**
+     * A family with its event types: each gets an alias, and the name of the family
+     * stands for all of them where event types are listed.
+     */
+    @Test
+    void eventTypesOfAFamilyAreSupportedByTheNameOfTheFamily() {
+        String namespace = "https://events.acme.example/transmitter-fleet/";
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.event-families.acme-fleet.namespace=" + namespace,
+                    "easyssf.event-families.acme-fleet.event-types=vehicle-parked,vehicle-moved",
+                    "easyssf.transmitter.events-supported=acme-fleet,CaepSessionRevoked",
+                    "easyssf.transmitter.receivers.acme.access-token=secret",
+                    "easyssf.transmitter.receivers.acme.events=acme-fleet")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(SsfEventTypes.resolve("AcmeFleetVehicleParked")).isEqualTo(namespace + "vehicle-parked");
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                assertThat(transmitter.getSettings().eventsSupported()).containsExactly(namespace + "vehicle-moved",
+                        namespace + "vehicle-parked", SsfEventTypes.CAEP_SESSION_REVOKED);
+                assertThat(transmitter.receiverRegistration("acme").orElseThrow().events())
+                    .hasValue(List.of(namespace + "vehicle-moved", namespace + "vehicle-parked"));
+            });
+    }
+
+    @Test
+    void refusesAnEventTypeOfAFamilyWhoseAliasIsTaken() {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                // its event type "revoked" would be CaepSessionRevoked, which CAEP has
+                "easyssf.event-families.caep-session.namespace=urn:acme:caep-session:",
+                "easyssf.event-families.caep-session.event-types=revoked")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.event-families.caep-session")
+                    .hasMessageContaining("CaepSessionRevoked");
+            });
+    }
+
     @Test
     void refusesAnEventFamilyWithTheNamespaceOfASpecification() {
         this.runner
