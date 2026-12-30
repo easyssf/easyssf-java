@@ -39,7 +39,12 @@ public final class SsfEventFamily {
 
     private static final List<SsfEventFamily> ALL = new CopyOnWriteArrayList<>();
 
-    private static final ReentrantLock registration = new ReentrantLock();
+    /**
+     * A family or an alias is registered by one thread at a time: {@link SsfEventTypes}
+     * registers its aliases under this lock as well, so that a name cannot become a
+     * family and an alias at once.
+     */
+    static final ReentrantLock registration = new ReentrantLock();
 
     /**
      * The events about a stream itself (SSF 1.0, section 8.1.4 and 8.1.5): verification
@@ -86,19 +91,25 @@ public final class SsfEventFamily {
      * Registers a family of event types under a name, or returns the one that is
      * registered under that name with that namespace already.
      * @param name the name a configuration refers to the family by, {@code wise} for
-     * instance; found whatever its case is, see {@link #named(String)}
+     * instance; found whatever its case is, see {@link #named(String)}. A name without
+     * {@code :} or {@code /}, so that it cannot be mistaken for a URI, and none that is
+     * an alias of an event type in any case: where a configuration names a family or an
+     * event type, in the age a SET may have for instance, the name has to tell which
      * @param namespace what the event type URIs of the family begin with: an absolute URI
      * that ends with {@code /} or {@code :}, so that it is the start of whole event types
      * and of no others
      * @return the family
-     * @throws IllegalArgumentException if the name is the one of another family, or the
-     * namespace the one of another family, one of a specification among them
+     * @throws IllegalArgumentException if the name is the one of another family or an
+     * alias of an event type, or the namespace the one of another family, one of a
+     * specification among them
      */
     public static SsfEventFamily register(String name, String namespace) {
         SsfAssert.hasText(name, "name must not be empty");
         SsfAssert.hasText(namespace, "namespace must not be empty");
         SsfAssert.isTrue(name.equals(name.strip()) && name.chars().noneMatch(Character::isWhitespace),
                 "name must not hold whitespace: " + name);
+        SsfAssert.isTrue(!name.contains(":") && !name.contains("/"),
+                "name must be a name without ':' or '/' and no URI: " + name);
         SsfAssert.isTrue(isAbsoluteUri(namespace) && (namespace.endsWith("/") || namespace.endsWith(":")),
                 "namespace must be an absolute URI that ends with / or : and was " + namespace);
         registration.lock();
@@ -109,6 +120,8 @@ public final class SsfEventFamily {
                         + " has the namespace " + named.namespace + " and cannot have " + namespace + " as well");
                 return named;
             }
+            SsfAssert.isTrue(!SsfEventTypes.isAliasInAnyCase(name), "The name " + name
+                    + " is an alias of an event type and cannot be the name of an event family as well");
             for (SsfEventFamily family : ALL) {
                 SsfAssert.isTrue(!family.namespace.equals(namespace), "The namespace " + namespace
                         + " is the one of the event family " + family.name + " and cannot be the one of " + name);

@@ -191,4 +191,32 @@ class SsfEventTypesTests {
         assertThat(SsfEventFamily.of("https://nested.example/events/other")).isSameAs(outer);
     }
 
+    @Test
+    void aNameIsAFamilyOrAnAliasAndNeverBoth() {
+        // where a configuration names a family or an event type, a family of the name
+        // of an event type would take what is said of the event type
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventFamily.register("caepsessionrevoked", "urn:example:unrelated:"))
+            .withMessageContaining("alias of an event type");
+        assertThat(SsfEventFamily.named("CaepSessionRevoked")).isNull();
+        SsfEventTypes.registerAlias("AcmeTaken", "https://taken.example/events/taken");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventFamily.register("ACMETAKEN", "https://taken.example/other/"));
+
+        SsfEventFamily.register("acme-first", "https://first.example/events/");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventTypes.registerAlias("Acme-First", "https://first.example/events/one"))
+            .withMessageContaining("event family");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventTypes.registerAlias("caep", "https://first.example/events/two"));
+        assertThat(SsfEventTypes.isAlias("Acme-First")).isFalse();
+    }
+
+    @Test
+    void aFamilyIsNotNamedLikeAUri() {
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfEventFamily
+            .register("https://schemas.openid.net/secevent/caep/event-type/session-revoked", "urn:example:other:"));
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfEventFamily.register("urn:x", "urn:example:x:"));
+    }
+
 }

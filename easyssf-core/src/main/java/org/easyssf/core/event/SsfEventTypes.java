@@ -162,8 +162,11 @@ public final class SsfEventTypes {
      */
     private static final List<String> BUILT_IN = new ArrayList<>();
 
-    /** an alias is registered by one thread at a time */
-    private static final ReentrantLock registration = new ReentrantLock();
+    /**
+     * An alias is registered by one thread at a time, and not while a family is: the lock
+     * is the one of {@link SsfEventFamily}.
+     */
+    private static final ReentrantLock registration = SsfEventFamily.registration;
 
     static {
         register("SsfStreamVerification", SSF_STREAM_VERIFICATION);
@@ -227,8 +230,9 @@ public final class SsfEventTypes {
      * @param alias the alias, a name without {@code :} or {@code /} so that it cannot be
      * mistaken for a URI
      * @param uri the absolute event type URI
-     * @throws IllegalArgumentException if the alias or the URI is not well-formed, or the
-     * alias is already mapped to another URI
+     * @throws IllegalArgumentException if the alias or the URI is not well-formed, the
+     * alias is already mapped to another URI, or it is the name of an
+     * {@link SsfEventFamily event family} in any case
      */
     public static void registerAlias(String alias, String uri) {
         if (alias == null || alias.isBlank() || alias.contains(":") || alias.contains("/")
@@ -242,6 +246,10 @@ public final class SsfEventTypes {
         }
         registration.lock();
         try {
+            if (SsfEventFamily.named(alias) != null) {
+                throw new IllegalArgumentException("The name '" + alias
+                        + "' is the one of an event family and cannot be an alias of an event type as well");
+            }
             String existing = URI_BY_ALIAS.get(alias);
             if (existing != null && !existing.equals(uri)) {
                 throw new IllegalArgumentException(
@@ -253,6 +261,14 @@ public final class SsfEventTypes {
         finally {
             registration.unlock();
         }
+    }
+
+    /**
+     * @return whether the name is an alias when the case of its letters is left aside, as
+     * {@link #resolveName(String)} finds one
+     */
+    static boolean isAliasInAnyCase(String name) {
+        return URI_BY_ALIAS.keySet().stream().anyMatch((alias) -> alias.equalsIgnoreCase(name));
     }
 
     /**
