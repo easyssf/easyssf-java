@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>
  * Tagged {@code database-performance}: no build runs it, the profile
  * {@code database-performance-tests} does (Docker required). The number of entries is
- * {@code easyssf.test.outbox.entries}, 200000 by default.
+ * {@code easyssf.test.outbox.entries}, 200000 by default and a million at most.
  */
 @Tag("database-performance")
 class OutboxQueryPlanTests {
@@ -44,6 +44,9 @@ class OutboxQueryPlanTests {
     private static final String TABLE = JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX + "OUTBOX";
 
     private static final int ENTRIES = Integer.getInteger("easyssf.test.outbox.entries", 200_000);
+
+    /** what {@link #load} can make */
+    private static final int MAX_ENTRIES = 1_000_000;
 
     /** the streams the entries are for, of both kinds */
     private static final int OWNERS = 400;
@@ -87,11 +90,19 @@ class OutboxQueryPlanTests {
 
         StringBuilder report = new StringBuilder(
                 database + ", " + ENTRIES + " entries, " + OWNERS + " owners\n" + counts(database) + "\n\n");
+        boolean usesIssuerIndex = false;
         List<String> wholeTable = new ArrayList<>();
         for (Map.Entry<String, Object[]> statement : statements.entrySet()) {
             String name = statement.getKey().substring(0, statement.getKey().indexOf(' '));
             String text = statement.getKey().substring(name.length() + 1);
             List<Map<String, String>> plan = rows(database, "EXPLAIN " + text, statement.getValue());
+            if (name.equals("countByStatusOfIssuer")) {
+                // MySQL and MariaDB also list the indexes they did not choose in
+                // possible_keys.
+                usesIssuerIndex = (database == TestDatabase.POSTGRESQL) ? plan.stream()
+                    .anyMatch((row) -> row.toString().toLowerCase(Locale.ROOT).contains("easyssf_outbox_issuer"))
+                        : plan.stream().anyMatch((row) -> "EASYSSF_OUTBOX_ISSUER".equalsIgnoreCase(row.get("key")));
+            }
             boolean scan = readsTheWholeTable(database, plan);
             report.append("== ").append(name).append(scan ? "   <-- reads the whole table" : "").append('\n');
             report.append(text).append('\n');
@@ -110,10 +121,7 @@ class OutboxQueryPlanTests {
         // it asks; everything else finds its entries by an index
         assertThat(wholeTable).as("statements that read the whole outbox on " + database + ", see the report")
             .isSubsetOf("countByStatus");
-        // the count of one issuer reads the entries of that issuer, by an index that has
-        // the issuer: PostgreSQL names the index it finds them by
-        assertThat(report.toString()).as("the count of one issuer on " + database)
-            .containsPattern("(?is)== countByStatusOfIssuer.*?easyssf_outbox_issuer.*?== dueOfIssuer");
+        assertThat(usesIssuerIndex).as("the count of one issuer on " + database + ", see the report").isTrue();
     }
 
     /**
@@ -121,6 +129,9 @@ class OutboxQueryPlanTests {
      * held, a few given up, and of those that wait one in fifty claimed by another tick.
      */
     private static void load(SsfJdbcOperations jdbc) {
+        // the numbers below have six digits: more entries than that would not be made,
+        // and the report would name a size the outbox does not have
+        assertThat(ENTRIES).as("easyssf.test.outbox.entries").isBetween(1, MAX_ENTRIES);
         String digits = "(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4"
                 + " UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
         String numbers = "(SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 10000 * f.d + 100000 * g.d AS n FROM "
