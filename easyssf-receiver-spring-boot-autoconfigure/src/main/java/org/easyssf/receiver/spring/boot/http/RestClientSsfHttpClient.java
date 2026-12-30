@@ -10,6 +10,7 @@ import java.util.Map;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
+import org.easyssf.core.support.SsfUris;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.util.Assert;
@@ -69,7 +70,9 @@ public class RestClientSsfHttpClient implements SsfHttpClient {
             });
         }
         catch (RestClientException ex) {
-            throw new IOException("Request to " + request.uri() + " failed: " + ex.getMessage(), ex);
+            // the message of Spring names the URL it called, with its query
+            throw new IOException("Request to " + SsfUris.forMessage(request.uri()) + " failed: "
+                    + SsfUris.withoutSecretsOf(ex.getMessage(), request.uri()), ex);
         }
     }
 

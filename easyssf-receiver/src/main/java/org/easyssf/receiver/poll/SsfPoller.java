@@ -950,8 +950,8 @@ public class SsfPoller {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
             // without the query of the endpoint, which may hold a token of the
             // transmitter
-            throw new IllegalStateException(
-                    "Poll request to " + SsfUris.forMessage(endpoint) + " failed: " + ex.getMessage(), ex);
+            throw new IllegalStateException("Poll request to " + SsfUris.forMessage(endpoint) + " failed: "
+                    + SsfUris.withoutSecretsOf(ex.getMessage(), endpoint), ex);
         }
         if (!httpResponse.isSuccessful()) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);

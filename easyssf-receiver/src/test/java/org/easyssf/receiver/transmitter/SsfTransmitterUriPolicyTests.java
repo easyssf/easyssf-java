@@ -15,6 +15,24 @@ class SsfTransmitterUriPolicyTests {
     private final SsfTransmitterUriPolicy policy = SsfTransmitterUriPolicy.DEFAULT;
 
     @Test
+    void rejectedUrlsKeepTheirSecretsOutOfMessages() {
+        for (String endpoint : List.of("/poll?token=example-secret", "https://bad_host/poll?token=example-secret")) {
+            assertThatIllegalArgumentException()
+                .isThrownBy(() -> this.policy.checkEndpoint(URI.create(endpoint), "poll"))
+                .withMessageContaining("absolute URI")
+                .withMessageNotContaining("example-secret");
+        }
+    }
+
+    @Test
+    void rejectedIssuerDoesNotDiscloseItsQuery() {
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> this.policy.checkIssuer("https://idp.example/issuer?token=example-secret"))
+            .withMessageContaining("query or fragment")
+            .withMessageNotContaining("example-secret");
+    }
+
+    @Test
     void acceptsHttpsIssuerWithPath() {
         assertThatNoException().isThrownBy(() -> this.policy.checkIssuer("https://idp.example/realms/demo"));
         assertThatNoException().isThrownBy(() -> this.policy.checkIssuer("HTTPS://idp.example:8443"));
