@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.support.SsfAssert;
@@ -127,7 +128,11 @@ public final class SsfOAuth2Receivers {
             // 4)
             throw new SsfReceiverSettingsException(null, Setting.INTROSPECTION,
                     "The access tokens of more than one authorization server are to be introspected: "
-                            + String.join(", ", introspections.keySet()) + ". An opaque token does not say which of "
+                            + introspections.keySet()
+                                .stream()
+                                .map(SsfUris::forMessage)
+                                .collect(Collectors.joining(", "))
+                            + ". An opaque token does not say which of "
                             + "them issued it and would be shown to all of them. Introspect at one, and have the "
                             + "others issue JWTs, or add an authenticator that knows which token goes where");
         }

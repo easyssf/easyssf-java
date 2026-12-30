@@ -223,11 +223,6 @@ public final class SsfTransmitterAutoConfiguration {
     }
 
     /**
-     * The issuer that was refused is the one the exception has. A receiver that names a
-     * client registration and no issuer has it from the provider of that registration,
-     * which is said then: the property of the receiver that is named is not set.
-     */
-    /**
      * A value of the configuration as a message may have it: a URL, or several, without
      * query, fragment and user information, which may hold a secret.
      */
@@ -238,6 +233,11 @@ public final class SsfTransmitterAutoConfiguration {
         return (value != null) ? SsfUris.forMessage(String.valueOf(value)) : null;
     }
 
+    /**
+     * The issuer that was refused is the one the exception has. A receiver that names a
+     * client registration and no issuer has it from the provider of that registration,
+     * which is said then: the property of the receiver that is named is not set.
+     */
     private static String whereTheIssuerIsFrom(SsfTransmitterProperties.Receiver receiver,
             SsfReceiverSettingsException ex) {
         if (ex.value() == null || ex.value().equals(receiver.getIssuerUri())) {
@@ -421,8 +421,9 @@ public final class SsfTransmitterAutoConfiguration {
             settings = SsfTransmitterSettings.builder(properties.getIssuer());
         }
         catch (IllegalArgumentException ex) {
-            throw new InvalidConfigurationPropertyValueException(ISSUER_PROPERTY, properties.getIssuer(),
-                    ex.getMessage());
+            // the message of a URL that cannot be parsed quotes it
+            throw new InvalidConfigurationPropertyValueException(ISSUER_PROPERTY, shown(properties.getIssuer()),
+                    SsfUris.withoutUrlSecrets(ex.getMessage()));
         }
         if (!properties.getEventsSupported().isEmpty()) {
             settings.eventsSupported(properties.getEventsSupported());
@@ -593,7 +594,8 @@ public final class SsfTransmitterAutoConfiguration {
             builder.outboxListener(SsfOutboxListener.composite(listeners));
         }
         customizers.orderedStream().forEach((customizer) -> customizer.customize(builder));
-        logger.info("SSF transmitter " + settings.issuer() + " delivers by " + settings.deliveryMethods());
+        logger.info("SSF transmitter " + SsfUris.forMessage(settings.issuer()) + " delivers by "
+                + settings.deliveryMethods());
         return builder.build();
     }
 

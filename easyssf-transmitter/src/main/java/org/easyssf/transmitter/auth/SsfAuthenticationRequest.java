@@ -112,9 +112,9 @@ public final class SsfAuthenticationRequest {
     @Override
     public String toString() {
         // never the credentials, nor the query of the URL, where a token may be
-        return "SsfAuthenticationRequest[issuer=" + this.issuer + ", method=" + this.method + ", uri="
-                + SsfUris.forMessage(this.uri) + ", headers=" + this.headers.keySet() + ", clientCertificate="
-                + (this.clientCertificate != null) + "]";
+        return "SsfAuthenticationRequest[issuer=" + SsfUris.forMessage(this.issuer) + ", method=" + this.method
+                + ", uri=" + SsfUris.forMessage(this.uri) + ", headers=" + this.headers.keySet()
+                + ", clientCertificate=" + (this.clientCertificate != null) + "]";
     }
 
     public static final class Builder {

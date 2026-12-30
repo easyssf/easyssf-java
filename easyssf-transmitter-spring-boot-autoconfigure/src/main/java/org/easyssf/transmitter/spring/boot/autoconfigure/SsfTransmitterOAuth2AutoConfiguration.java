@@ -80,7 +80,8 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
                     boolean byUri = StringUtils.hasText(introspection.getUri());
                     throw new InvalidConfigurationPropertyValueException(
                             property + (byUri ? ".uri" : ".client-registration"),
-                            byUri ? introspection.getUri() : introspection.getClientRegistration(),
+                            byUri ? SsfTransmitterAutoConfiguration.shown(introspection.getUri())
+                                    : introspection.getClientRegistration(),
                             "Only the access tokens of another authorization server are introspected: name it with "
                                     + "issuer-uri or client-registration");
                 }

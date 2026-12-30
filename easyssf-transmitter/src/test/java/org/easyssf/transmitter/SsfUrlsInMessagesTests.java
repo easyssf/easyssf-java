@@ -21,6 +21,12 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 class SsfUrlsInMessagesTests {
 
     @Test
+    void authenticationRequestDoesNotPrintIssuerCredentials() {
+        String issuer = "https://user:issuer-secret@transmitter.example";
+        assertThat(SsfAuthenticationRequest.of(issuer, "Bearer test").toString()).doesNotContain("issuer-secret");
+    }
+
+    @Test
     void refusedIssuerOfAnAuthorizationServerIsNamedWithoutItsQuery() {
         for (String issuer : List.of("https://login.example/realm?access_token=s3cr3t",
                 "https://login.example/realm#s3cr3t", "ftp://user:s3cr3t@login.example/realm",
