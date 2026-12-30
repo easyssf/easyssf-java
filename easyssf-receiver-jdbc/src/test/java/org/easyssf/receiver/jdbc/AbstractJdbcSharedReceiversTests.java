@@ -138,6 +138,17 @@ abstract class AbstractJdbcSharedReceiversTests {
     }
 
     @Test
+    void setListedUnderAnEmptyKeyIsReportedAndNotDeliveredAgain() {
+        Receiver receiver = receiver();
+        this.transmitter.queueSet("", "not-a-set");
+        assertThat(receiver.poller.pollNow()).isEqualTo(1);
+        assertThat(this.transmitter.reportedErrors()).containsOnlyKeys("");
+        // Oracle Database takes an empty string for NULL: the store is not asked
+        assertThat(this.ackStore.size(this.transmitter.issuer())).isZero();
+        assertThat(receiver.poller.pollNow()).isZero();
+    }
+
+    @Test
     void setWithAJtiThatHoldsNulIsReportedAndNotDeliveredAgain() {
         Receiver receiver = receiver();
         // U+0000 is Unicode and JSON writes it, but PostgreSQL keeps it in no text column

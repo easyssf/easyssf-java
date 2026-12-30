@@ -574,10 +574,11 @@ public class SsfPoller {
      * longer than {@link NimbusSsfSetVerifier#MAX_JTI_LENGTH}, the length of the column
      * of the JDBC store, not one that is not Unicode, a surrogate without its pair (RFC
      * 8259, section 8.2), which a database refuses or replaces, and not one with U+0000,
-     * which is Unicode but which PostgreSQL does not take in a text column.
+     * which is Unicode but which PostgreSQL does not take in a text column. Oracle
+     * Database takes an empty string for NULL, which the JTI column does not allow.
      */
     private static boolean storable(String jti) {
-        return jti.length() <= NimbusSsfSetVerifier.MAX_JTI_LENGTH && SsfUnicode.isWellFormed(jti)
+        return !jti.isEmpty() && jti.length() <= NimbusSsfSetVerifier.MAX_JTI_LENGTH && SsfUnicode.isWellFormed(jti)
                 && jti.indexOf('\0') < 0;
     }
 
