@@ -67,7 +67,8 @@ public final class SsfReceiverJdbcAutoConfiguration {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.processedSetTable(tablePrefix);
         SsfJdbcOperations operations = operations(jdbc, properties);
-        JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createProcessedSetTable(tablePrefix),
+        JdbcSsfSchema.prepareTable(operations, table,
+                JdbcSsfSchema.createProcessedSetTable(tablePrefix, operations.databaseProductName()),
                 JdbcSsfSchema.processedSetUpgrades(tablePrefix), prepareSchema(operations, properties, dataSource),
                 SCHEMA_HINT);
         JdbcSsfJtiDedupStore store = new JdbcSsfJtiDedupStore(operations, statements(statements, tablePrefix));
@@ -88,7 +89,8 @@ public final class SsfReceiverJdbcAutoConfiguration {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.revocationTable(tablePrefix);
         SsfJdbcOperations operations = operations(jdbc, properties);
-        JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createRevocationTable(tablePrefix),
+        JdbcSsfSchema.prepareTable(operations, table,
+                JdbcSsfSchema.createRevocationTable(tablePrefix, operations.databaseProductName()),
                 prepareSchema(operations, properties, dataSource), SCHEMA_HINT);
         logger.info("Revoked sessions and subjects are kept in the table " + table);
         return new JdbcSsfTokenRevocationStore(operations, statements(statements, tablePrefix),
@@ -107,7 +109,8 @@ public final class SsfReceiverJdbcAutoConfiguration {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.pollAckTable(tablePrefix);
         SsfJdbcOperations operations = operations(jdbc, properties);
-        JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createPollAckTable(tablePrefix),
+        JdbcSsfSchema.prepareTable(operations, table,
+                JdbcSsfSchema.createPollAckTable(tablePrefix, operations.databaseProductName()),
                 prepareSchema(operations, properties, dataSource), SCHEMA_HINT);
         JdbcSsfPollAckStore store = new JdbcSsfPollAckStore(operations, statements(statements, tablePrefix));
         store.setRetention(properties.getJdbc().getAckRetention());

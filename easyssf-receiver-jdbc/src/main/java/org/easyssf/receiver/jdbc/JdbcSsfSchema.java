@@ -223,10 +223,11 @@ public final class JdbcSsfSchema {
             if (migration.version() != 1 || tables(tablePrefix).stream().noneMatch(jdbc::tableExists)) {
                 return false;
             }
-            prepareTable(jdbc, processedSetTable(tablePrefix), createProcessedSetTable(tablePrefix),
+            String database = jdbc.databaseProductName();
+            prepareTable(jdbc, processedSetTable(tablePrefix), createProcessedSetTable(tablePrefix, database),
                     processedSetUpgrades(tablePrefix), true, null);
-            prepareTable(jdbc, revocationTable(tablePrefix), createRevocationTable(tablePrefix), true, null);
-            prepareTable(jdbc, pollAckTable(tablePrefix), createPollAckTable(tablePrefix), true, null);
+            prepareTable(jdbc, revocationTable(tablePrefix), createRevocationTable(tablePrefix, database), true, null);
+            prepareTable(jdbc, pollAckTable(tablePrefix), createPollAckTable(tablePrefix, database), true, null);
             return true;
         });
     }

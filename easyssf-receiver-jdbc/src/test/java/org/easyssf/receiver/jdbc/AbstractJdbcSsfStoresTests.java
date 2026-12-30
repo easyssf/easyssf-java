@@ -494,6 +494,14 @@ abstract class AbstractJdbcSsfStoresTests {
     }
 
     @Test
+    void missingTablesUseTheTypesOfTheDatabaseWhenAdoptingAPartialSchema() {
+        SsfJdbcOperations partial = emptyDatabase();
+        JdbcSsfSchema.createProcessedSetTable(PREFIX, partial.databaseProductName()).forEach(partial::execute);
+        JdbcSsfSchema.migrate(partial, PREFIX);
+        assertStoresWork(partial);
+    }
+
+    @Test
     void tablesOfRelease0dot9dot0AreTakenForTheBaselineAndMigratedFromThere() {
         assumeTablesOfEarlierReleases();
         SsfJdbcOperations old = emptyDatabase();
