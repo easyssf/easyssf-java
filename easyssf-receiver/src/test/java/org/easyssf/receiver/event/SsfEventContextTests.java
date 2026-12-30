@@ -10,10 +10,12 @@ import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfGenericEvent;
 import org.easyssf.core.risc.SsfRiscEvent;
+import org.easyssf.core.scim.SsfScimEvent;
 import org.easyssf.core.stream.SsfStreamEvent;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.easyssf.core.event.SsfSubjectIdentifiers.opaque;
 
 class SsfEventContextTests {
@@ -77,6 +79,30 @@ class SsfEventContextTests {
         handled.clear();
         caep.handle(context(Map.of(SsfEventTypes.RISC_ACCOUNT_DISABLED, Map.of()), null));
         assertThat(handled).isEmpty();
+    }
+
+    /**
+     * A handler for a class of the application is never called, as the receiver makes the
+     * events and makes none of that class: said when the handler is made.
+     */
+    @Test
+    void handlerForATypeTheReceiverMakesNoEventsOfIsRefused() {
+        record OwnEvent(
+                String eventType,
+                Map<String, Object> payload
+        ) implements SsfEvent {
+        }
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventHandler.forEvents(OwnEvent.class, (event, eventContext) -> {
+            }))
+            .withMessageContaining("OwnEvent")
+            .withMessageContaining("SsfGenericEvent");
+        // every type the receiver makes, and what all of them are
+        for (Class<? extends SsfEvent> type : List.of(SsfCaepEvent.class, SsfRiscEvent.class, SsfScimEvent.class,
+                SsfStreamEvent.class, SsfGenericEvent.class, SsfEvent.class)) {
+            assertThat(SsfEventHandler.forEvents(type, (event, eventContext) -> {
+            })).as(type.getSimpleName()).isNotNull();
+        }
     }
 
     @Test

@@ -118,6 +118,13 @@ public final class SsfEventContext {
     }
 
     /**
+     * The types {@link #typed} makes events of, for whatever is asked for the events of a
+     * type and has to tell a type that never comes.
+     */
+    static final List<Class<? extends SsfEvent>> EVENT_TYPES = List.of(SsfCaepEvent.class, SsfRiscEvent.class,
+            SsfScimEvent.class, SsfStreamEvent.class, SsfGenericEvent.class);
+
+    /**
      * An event of the SET as the type of its family, or as a generic event if no family
      * has its type.
      */

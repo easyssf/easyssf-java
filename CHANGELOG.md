@@ -444,6 +444,8 @@ The notable changes of every release. The section of a version is the text of it
   revocation and left it. A token issued between the two times was not rejected. The store now
   asks for a more recent row where it means one, and goes through update and insert again when
   another instance got in between, ten times at most.
+- `SsfEventHandler.forEvents` refuses a type the receiver makes no events of, a class of the
+  application that implements `SsfEvent` for instance: its handler was accepted and never called.
 - A SET whose ECDSA algorithm does not go with the curve of its key (RFC 7518, section 3.4), ES512
   with a key of the curve P-384 for instance, is refused with `invalid_key` and no longer with
   `invalid_request`: the key is no key for that SET, which is what RFC 8935, section 2.4 has the
