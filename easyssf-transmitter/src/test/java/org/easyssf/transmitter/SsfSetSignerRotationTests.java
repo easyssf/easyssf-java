@@ -82,6 +82,21 @@ class SsfSetSignerRotationTests {
     }
 
     @Test
+    void publicKeysWithNoAllowedOperationsKeepAnEmptyList() throws Exception {
+        ECKey signing = new ECKeyGenerator(Curve.P_256).keyID("signing").generate();
+        ECKey derive = new ECKeyGenerator(Curve.P_256).keyID("derive")
+            .keyOperations(Set.of(KeyOperation.DERIVE_KEY, KeyOperation.DERIVE_BITS))
+            .generate();
+        ECKey empty = new ECKeyGenerator(Curve.P_256).keyID("empty").keyOperations(Set.of()).generate();
+        NimbusSsfSetSigner signer = NimbusSsfSetSigner.of(new JWKSet(List.of(signing, derive, empty)));
+
+        JWKSet keys = JWKSet.parse(signer.jwkSet());
+        assertThat(keys.getKeyByKeyId("derive").getKeyOperations()).isEmpty();
+        assertThat(keys.getKeyByKeyId("empty").getKeyOperations()).isEmpty();
+        assertThat(keys.getKeyByKeyId("signing").getKeyOperations()).isNull();
+    }
+
+    @Test
     void refusesAKeyWhoseOperationsExcludeSigning() throws Exception {
         RSAKey decrypt = new RSAKey.Builder(NimbusSsfSetSigner.generateKey())
             .keyOperations(Set.of(KeyOperation.DECRYPT))

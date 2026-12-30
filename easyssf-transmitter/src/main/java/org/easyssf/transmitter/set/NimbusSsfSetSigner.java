@@ -271,9 +271,11 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
      * The public part of a key as it is published. A key may say what it is for with
      * {@code key_ops} (RFC 7517, section 4.3), and what a private key is for, its public
      * part is not: a key that signs is published as one that verifies, and likewise one
-     * that decrypts or unwraps as one that encrypts or wraps. Nimbus keeps the operations
-     * of the private key, and a receiver that goes by them, Web Crypto for instance,
-     * refuses to verify with a key that says {@code sign}.
+     * that decrypts or unwraps as one that encrypts or wraps. A key whose operations its
+     * public part has none of is published with an empty list, and not without one, which
+     * would say that it is for anything. Nimbus keeps the operations of the private key,
+     * and a receiver that goes by them, Web Crypto for instance, refuses to verify with a
+     * key that says {@code sign}.
      * @return the public key, {@code null} if the key has no public part
      */
     private static JWK published(JWK key) {
@@ -296,12 +298,9 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
             }
         }
         Map<String, Object> json = publicKey.toJSONObject();
-        if (operations.isEmpty()) {
-            json.remove("key_ops");
-        }
-        else {
-            json.put("key_ops", operations);
-        }
+        // also a list that is empty: a key without key_ops is one for anything, and a
+        // receiver would verify with a key that is there to derive keys with
+        json.put("key_ops", operations);
         try {
             return JWK.parse(json);
         }
