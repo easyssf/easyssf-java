@@ -5,7 +5,8 @@ An application that is an SSF transmitter and nothing else; a
 that is an SSF transmitter, and a web application that logs users in with it and ends their
 sessions when it says so; a web application that does the same and passes the events on to the
 services behind it, as a transmitter of its own; and an application with a transmitter for each
-of its tenants. No Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
+of its tenants; and a trust domain authority that tells its relying parties what happens to its
+workloads, with the events of the OpenID WISE profile. No Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
 they show.
 
 | | Port | |
@@ -15,6 +16,7 @@ they show.
 | [`example-oauth2-client/`](example-oauth2-client) | 9001 | Web application with Spring Security OAuth 2.0 Client and [`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter). Ends the local session on those events. |
 | [`example-relay/`](example-relay) | 9004 | Web application that is a receiver and a transmitter: it hears from the authorization server, or from Keycloak, and tells the services behind it. See [Receiver and transmitter in one](#receiver-and-transmitter-in-one). |
 | [`example-multi-tenant-transmitter/`](example-multi-tenant-transmitter) | 9002 | One application, a transmitter for each tenant, added and removed while it runs. Stands on its own, see [Several tenants](#several-tenants). |
+| [`example-wise-transmitter/`](example-wise-transmitter) | 9005 | A transmitter for workload identity events, as the OpenID WISE profile (a draft) has them: all its event types, workloads and trust domains as subjects. Stands on its own, see [Workload identity events](#workload-identity-events). |
 
 ```
  browser ── login (OpenID Connect) ──▶ example-oauth2-client ◀── SETs, pushed (RFC 8935) ──┐
@@ -363,6 +365,101 @@ curl -s -o /dev/null -w '%{http_code}\n' $B/.well-known/ssf-configuration/tenant
 demo. An application would keep the tenants in a database, look them up there in `resolve` (and
 cache them, it is called for every request), and authenticate the receivers of a tenant with what
 that tenant has for them, OAuth 2.0 clients for example.
+
+## Workload identity events
+
+`example-wise-transmitter` is the transmitter of a trust domain authority. It tells its relying
+parties what happens to the workloads of the trust domain `trust.example.com` with the events of
+the [Workload Identity Shared Events profile](https://github.com/openid/ssf-wise-profile)
+(OpenID WISE). The profile is a **draft**: easyssf has no constants for its event types, as their
+names and their namespace may still change, and this example shows that none are needed. What is
+of the profile is in three places, which are what changes when the draft does:
+
+- [`application.yaml`](example-wise-transmitter/src/main/resources/application.yaml) names the
+  family with its namespace and its 26 event types (`easyssf.event-families.wise`), each by what
+  follows the namespace, and the transmitter supports the family (`events-supported: wise`).
+  Every event type has an alias from that, `WiseWorkloadDisabled`.
+- [`WiseEventType`](example-wise-transmitter/src/main/java/org/easyssf/examples/wise/WiseEventType.java)
+  says of each event type whether it is about a workload or about a trust domain, and which
+  members its payload has to have.
+- [`WorkloadEvents`](example-wise-transmitter/src/main/java/org/easyssf/examples/wise/WorkloadEvents.java)
+  publishes them, built member by member with `SsfGenericEvent.builder`.
+
+How the transmitter is set up for what the profile asks of one:
+
+| The profile | In the example |
+|---|---|
+| The subject is a top-level `sub_id` in the `uri` format: a workload by its Workload Identifier, `wimse://trust.example.com/workload/payment-service` (`spiffe://...` for SPIFFE) | `SsfSubject.uri(...)` |
+| An event about a trust domain as a whole has its origin as the subject, `wimse://trust.example.com` | the same, without a path; for the events about a federation it is the trust domain of the partner |
+| Events of one occurrence share a `txn` | `SsfPublication.builder(...).transactionId(txn)`: a workload that is disabled and its credential that is revoked with it |
+| Every event has an `event_timestamp`, in seconds | `SsfGenericEvent.builder(...).eventTimestamp(Instant.now())` |
+| A transmitter verifies that a receiver may have the events of a subject | `default-subjects: none`: a stream gets the events of the subjects its receiver added, and nothing before |
+| | `match-subjects-by-origin: true`: a receiver that added the trust domain follows every workload under it |
+
+```sh
+cd easyssf && ./mvnw -q -o -pl easyssf-transmitter-spring-boot-examples/example-wise-transmitter -am install -DskipTests
+java -jar easyssf-transmitter-spring-boot-examples/example-wise-transmitter/target/example-wise-transmitter-*.jar
+```
+
+A relying party creates a stream, follows the trust domain, and fetches what happens:
+
+```sh
+T=http://localhost:9005
+AUTH='Authorization: Bearer demo-token'
+
+# without events_requested the stream asks for every event type of the profile
+STREAM=$(curl -s -X POST $T/streams -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"delivery":{"method":"urn:ietf:rfc:8936"}}')
+ID=$(echo "$STREAM" | jq -r .stream_id); POLL=$(echo "$STREAM" | jq -r .delivery.endpoint_url)
+
+# nothing yet: the relying party follows no subject
+curl -s -X POST "$T/workloads/payment-service/disable?reason=compromise" | jq .sets
+
+# it follows the trust domain, and with it every workload of the trust domain
+curl -s -X POST $T/subjects/add -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"stream_id\":\"$ID\",\"subject\":{\"format\":\"uri\",\"uri\":\"wimse://trust.example.com\"}}"
+
+# a workload is disabled and its credential revoked with it: two SETs with one txn
+curl -s -X POST "$T/workloads/payment-service/disable?reason=compromise" | jq
+
+# any other event of the profile, by its name; one about the trust domain needs no workload
+curl -s -X POST "$T/events/workload-degraded?workload=payment-service" -H 'Content-Type: application/json' \
+  -d '{"trust_level":"restricted","previous_trust_level":"full","reason":"anomaly_detected"}' | jq
+curl -s -X POST $T/events/trust-anchor-rotated -H 'Content-Type: application/json' \
+  -d '{"anchor_type":"jwks","trust_domain":"trust.example.com","new_key_id":"kid:signing-2025-q1"}' | jq
+
+# the relying party fetches the SETs and looks into them
+curl -s -X POST "$POLL" -H "$AUTH" -H 'Content-Type: application/json' -d '{}' \
+  | jq -r '.sets[]' | cut -d. -f2 | jq -R 'gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | {txn, sub_id, events}'
+```
+
+[`example-wise-transmitter.http`](example-wise-transmitter/example-wise-transmitter.http) has a
+request for each of the 26 event types, with the payloads of the examples in the profile, for the
+HTTP client of IntelliJ IDEA.
+
+A receiver with `easyssf-receiver-spring-boot-starter` names the family the same way and holds the
+SETs to an age, as the profile has a receiver refuse events that are unreasonably old:
+
+```yaml
+easyssf:
+  event-families:
+    wise:
+      namespace: https://schemas.openid.net/secevent/wise/event-type/
+      event-types: workload-disabled, credential-revoked
+  receiver:
+    stream:
+      events-requested: wise
+    set-validation:
+      event-max-age:
+        wise: 5m
+```
+
+Its handlers get the events as `SsfGenericEvent`, by their type and with their payload as a map.
+
+What the example leaves out: it has one receiver with a token and delivers any subject that
+receiver adds. An authority decides which relying party may follow which workload, with a
+receiver registration for each and an `SsfStreamEventFilter`, see
+[the transmitter](../easyssf-transmitter/README.md).
 
 ## Without TLS
 

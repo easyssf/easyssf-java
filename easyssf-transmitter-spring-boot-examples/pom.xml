@@ -18,6 +18,7 @@
         <module>example-oauth2-client</module>
         <module>example-relay</module>
         <module>example-multi-tenant-transmitter</module>
+        <module>example-wise-transmitter</module>
     </modules>
 
     <properties>

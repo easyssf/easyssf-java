@@ -48,3 +48,10 @@ them.
   exact redirect URIs, short access tokens. Readers copy it.
 - Both applications name their session cookie; without that they log each other out on
   `localhost`.
+- `example-wise-transmitter` (port 9005) shows the OpenID WISE profile, which is a draft: easyssf
+  has no constants for its event types, and the example is how an application does without. The
+  event types are in three places that have to agree, `application.yaml` (the family
+  `wise` with its event types), `WiseEventType` (subject and required members) and
+  `example-wise-transmitter.http` (a request for each): when the draft changes, change all three.
+  `ExampleWiseTransmitterApplicationTests` publishes every event type and is the walk through the
+  README section. Keep the event types out of `easyssf-core` until the profile is final.
