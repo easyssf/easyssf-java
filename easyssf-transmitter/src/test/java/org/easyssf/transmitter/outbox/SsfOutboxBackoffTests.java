@@ -30,6 +30,16 @@ class SsfOutboxBackoffTests {
     }
 
     @Test
+    void defaultBackoffWaitsEveryOneOfItsDelays() {
+        SsfOutboxBackoff backoff = SsfOutboxBackoff.DEFAULT;
+        // an attempt more than there are delays, or the last delay is never waited
+        assertThat(backoff.maxAttempts()).isEqualTo(backoff.delays().size() + 1);
+        assertThat(backoff.maxRetryDuration())
+            .isEqualTo(backoff.delays().stream().reduce(Duration.ZERO, Duration::plus))
+            .isBetween(Duration.ofHours(31), Duration.ofHours(32));
+    }
+
+    @Test
     void entriesMayWaitLongerThanTheDefaultBackoffTakes() {
         assertThat(SsfOutboxSettings.builder(SsfOutboxKinds.PUSH).build().pendingMaxAge())
             .isGreaterThan(SsfOutboxBackoff.DEFAULT.maxRetryDuration());

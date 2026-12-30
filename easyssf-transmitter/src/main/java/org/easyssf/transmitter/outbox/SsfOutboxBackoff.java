@@ -19,10 +19,11 @@ public record SsfOutboxBackoff(
 ) {
 
     /**
-     * Eight attempts within about 31 hours: an outage of a receiver over a night and a
-     * working day is waited out, a receiver that is gone is given up after that.
+     * Nine attempts within about 31 hours: an outage of a receiver over a night and a
+     * working day is waited out, a receiver that is gone is given up after that. One
+     * attempt more than there are delays, so that the last delay is waited as well.
      */
-    public static final SsfOutboxBackoff DEFAULT = new SsfOutboxBackoff(8,
+    public static final SsfOutboxBackoff DEFAULT = new SsfOutboxBackoff(9,
             List.of(Duration.ofSeconds(1), Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2),
                     Duration.ofMinutes(10), Duration.ofHours(1), Duration.ofHours(6), Duration.ofHours(24)));
 

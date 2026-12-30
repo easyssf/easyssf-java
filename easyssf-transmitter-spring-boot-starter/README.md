@@ -126,7 +126,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.jdbc.store-receivers` | `false` | Whether the receivers are kept in the database as well; the receivers of `receivers.*` are written there on startup. |
 | `easyssf.transmitter.outbox.interval` | `5s` | How often the outbox is looked through for SETs that are due again. A SET is pushed at once when it is published. |
 | `easyssf.transmitter.outbox.batch-size` | `100` | How many SETs are taken from the outbox at a time. |
-| `easyssf.transmitter.outbox.max-attempts` | `8` | How often a SET is pushed before it is given up. |
+| `easyssf.transmitter.outbox.max-attempts` | `9` | How often a SET is pushed before it is given up: once more than there are delays in `backoff`, so that the last one is waited as well, about 31 hours in all. |
 | `easyssf.transmitter.outbox.backoff` | `1s,5s,30s,2m,10m,1h,6h,24h` | How long to wait after the first failed push of a SET, after the second, and so on. |
 | `easyssf.transmitter.outbox.claim-lease` | `5m` | How long an instance may hold the SETs it took before another instance takes them. |
 | `easyssf.transmitter.outbox.per-stream-batch-size` | `0` | How many SETs of one stream are taken before those of the next; 0 for the oldest SETs whatever their stream. |
