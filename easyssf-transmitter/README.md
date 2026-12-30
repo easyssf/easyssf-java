@@ -15,8 +15,11 @@ What it does:
 - takes events of any type from the application: CAEP, RISC and SCIM Events, and with
   `SsfGenericEvent` the application's own (`publish(SsfEvent, SsfSubject)`).
 
-What it leaves out on purpose: several streams per receiver,
-receiver authentication beyond one fixed token, a web framework. See [Limits](#limits).
+What it leaves out on purpose: a web framework, which an integration brings (the Spring Boot
+starter is one), and whatever [Limits](#limits) lists. A receiver has one stream by default, and
+one that is pushed to and one it polls if the transmitter is told so, see
+[Streams of a receiver](#streams-of-a-receiver); receivers are known by a fixed token or as OAuth
+2.0 clients, see [Receivers that are OAuth 2.0 clients](#receivers-that-are-oauth-20-clients).
 
 ## Using it
 
