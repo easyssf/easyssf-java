@@ -51,11 +51,14 @@ import org.easyssf.transmitter.stream.SsfPushEndpointPolicy;
 import org.easyssf.transmitter.stream.SsfStreamStore;
 import org.easyssf.transmitter.stream.SsfTransmitterException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.context.properties.source.InvalidConfigurationPropertyValueException;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -101,6 +104,62 @@ class SsfTransmitterAutoConfigurationTests {
         .withConfiguration(AutoConfigurations.of(SsfTransmitterOAuth2AutoConfiguration.class,
                 SsfTransmitterAutoConfiguration.class))
         .withUserConfiguration(OAuth2Client.class);
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void startupLogHidesIssuerCredentials(CapturedOutput output) {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=https://user:issuer-secret@idp.example")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(output).contains("delivers by").doesNotContain("issuer-secret");
+            });
+    }
+
+    @Test
+    void refusedUrlOfTheTransmitterHidesItsQuery() {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=" + ISSUER + "?key=issuer-secret").run((context) -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                .hasMessageContaining("easyssf.transmitter.issuer")
+                .message()
+                .doesNotContain("issuer-secret");
+        });
+    }
+
+    @Test
+    void refusedUrlOfIntrospectionWithoutAnIssuerHidesItsQuery() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.acme.introspection.uri=https://idp.example/check?key=intro-secret")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("acme.introspection.uri")
+                    .message()
+                    .doesNotContain("intro-secret");
+            });
+    }
+
+    @Test
+    void refusedUrlsOfMultipleIntrospectionIssuersHideQueries() {
+        this.clientOfOtherIssuers
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.receivers.one.issuer-uri=https://one.example?key=first-secret",
+                    "easyssf.transmitter.receivers.one.introspection.uri=https://one.example/check",
+                    "easyssf.transmitter.receivers.one.introspection.client-id=client",
+                    "easyssf.transmitter.receivers.one.introspection.client-secret=demo",
+                    "easyssf.transmitter.receivers.two.issuer-uri=https://two.example?key=second-secret",
+                    "easyssf.transmitter.receivers.two.introspection.uri=https://two.example/check",
+                    "easyssf.transmitter.receivers.two.introspection.client-id=client",
+                    "easyssf.transmitter.receivers.two.introspection.client-secret=demo")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("more than one authorization server")
+                    .message()
+                    .doesNotContain("first-secret", "second-secret");
+            });
+    }
 
     @Test
     void subjectManagementCanBeSwitchedOff() {
