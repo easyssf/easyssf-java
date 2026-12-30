@@ -72,33 +72,33 @@ public final class SsfDeliveryProtocol {
     /**
      * The request or the SET cannot be parsed or is otherwise invalid.
      */
-    public static final String INVALID_REQUEST = "invalid_request";
+    public static final String ERROR_INVALID_REQUEST = "invalid_request";
 
     /**
      * The key of the SET is not known, or the SET cannot be verified or decrypted with
      * it.
      */
-    public static final String INVALID_KEY = "invalid_key";
+    public static final String ERROR_INVALID_KEY = "invalid_key";
 
     /**
      * The issuer of the SET is not one the receiver takes SETs from.
      */
-    public static final String INVALID_ISSUER = "invalid_issuer";
+    public static final String ERROR_INVALID_ISSUER = "invalid_issuer";
 
     /**
      * The SET is for another audience.
      */
-    public static final String INVALID_AUDIENCE = "invalid_audience";
+    public static final String ERROR_INVALID_AUDIENCE = "invalid_audience";
 
     /**
      * The receiver could not authenticate the transmitter.
      */
-    public static final String AUTHENTICATION_FAILED = "authentication_failed";
+    public static final String ERROR_AUTHENTICATION_FAILED = "authentication_failed";
 
     /**
      * The transmitter is not allowed to deliver to the receiver.
      */
-    public static final String ACCESS_DENIED = "access_denied";
+    public static final String ERROR_ACCESS_DENIED = "access_denied";
 
     private SsfDeliveryProtocol() {
     }

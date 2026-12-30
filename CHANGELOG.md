@@ -177,7 +177,8 @@ The notable changes of every release. The section of a version is the text of it
   looked up by, as a SHA-256 in hex that compares the same under every collation.
 - `SsfDeliveryProtocol` in `easyssf-core` holds the names of the delivery methods as constants: the
   media type and the `typ` of a SET, the members of a poll request and response (RFC 8936), the
-  members of an error and the error codes (RFC 8935). The receiver, the transmitter and
+  members of an error and the error codes (RFC 8935), named `ERROR_INVALID_REQUEST` and so on. The
+  receiver, the transmitter and
   `TestTransmitter` write them from there; the constants that existed
   (`SsfSetVerificationException.INVALID_REQUEST` and the others, `SECEVENT_JWT_TYPE`) stay and
   have the same values.

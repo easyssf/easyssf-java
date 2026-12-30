@@ -130,7 +130,7 @@ public class SsfHttpSetPusher implements SsfSetPusher {
                 Map<String, Object> error = parse(response.body());
                 return new Result(Outcome.REFUSED, status,
                         (error.get(SsfDeliveryProtocol.ERR) instanceof String err) ? err
-                                : SsfDeliveryProtocol.INVALID_REQUEST,
+                                : SsfDeliveryProtocol.ERROR_INVALID_REQUEST,
                         (error.get(SsfDeliveryProtocol.DESCRIPTION) instanceof String description) ? description
                                 : null);
             }
