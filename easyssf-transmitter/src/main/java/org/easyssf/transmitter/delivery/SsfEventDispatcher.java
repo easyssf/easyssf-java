@@ -89,6 +89,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
     private final int maxSetSize;
 
+    private final Set<SsfProfile> profiles;
+
     private final SsfStreamStore streamStore;
 
     private final SsfStreamSubjectStore subjectStore;
@@ -155,6 +157,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         this.signer = builder.signer;
         this.setFactory = builder.setFactory;
         this.maxSetSize = builder.maxSetSize;
+        this.profiles = builder.profiles;
         this.streamStore = builder.streamStore;
         this.subjectStore = builder.subjectStore;
         this.eventFilter = builder.eventFilter;
@@ -400,8 +403,12 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
     private String enqueue(SsfEventStream stream, String eventType, Map<String, Object> subjectId,
             Map<String, Object> payload, String txn, String jti, Optional<SsfReceiverRegistration> registration,
             Duration delay) {
-        // a receiver of the drafts gets a SET of the shape it knows
-        SsfProfile profile = registration.map(SsfReceiverRegistration::profile).orElse(SsfProfile.SSF_1_0);
+        // a receiver of the drafts gets a SET of the shape it knows, from a transmitter
+        // that speaks the drafts: one of SSF 1.0 alone sends no SET without sub_id,
+        // whatever the registration of the receiver says
+        SsfProfile profile = registration.map(SsfReceiverRegistration::profile)
+            .filter(this.profiles::contains)
+            .orElse(SsfProfile.SSF_1_0);
         SsfEventToken token = this.setFactory.create(profile, this.issuer, stream.configuration().audience(), eventType,
                 subjectId, payload, txn, jti);
         String encoded = this.signer.sign(token.claims());
@@ -737,6 +744,8 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
 
         private int maxSetSize = SsfTransmitterSettings.DEFAULT_MAX_SET_SIZE;
 
+        private Set<SsfProfile> profiles = Set.of(SsfProfile.SSF_1_0);
+
         private SsfStreamStore streamStore = new InMemorySsfStreamStore();
 
         private SsfStreamSubjectStore subjectStore = new InMemorySsfStreamSubjectStore();
@@ -802,6 +811,18 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         public Builder setFactory(SsfSetFactory setFactory) {
             SsfAssert.notNull(setFactory, "setFactory must not be null");
             this.setFactory = setFactory;
+            return this;
+        }
+
+        /**
+         * @param profiles the versions of the protocol the transmitter speaks, see
+         * {@link SsfTransmitterSettings#profiles()}; SSF 1.0 alone by default. A receiver
+         * that is registered with a profile the transmitter does not speak gets its SETs
+         * in the shape of SSF 1.0
+         */
+        public Builder profiles(Collection<SsfProfile> profiles) {
+            SsfAssert.notNull(profiles, "profiles must not be null");
+            this.profiles = Set.copyOf(profiles);
             return this;
         }
 

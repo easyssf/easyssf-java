@@ -84,6 +84,35 @@ class SsfLegacyProfileTests {
         }
     }
 
+    /**
+     * The registration of a receiver may say the drafts where the transmitter does not
+     * speak them, one that is kept in a store and outlives a change of the settings for
+     * instance. Its SETs are the ones of SSF 1.0: a SET without sub_id is one of the
+     * drafts and nothing a transmitter of SSF 1.0 sends.
+     */
+    @Test
+    void transmitterThatDoesNotSpeakTheLegacyProfileSendsNoSetInItsShape() throws Exception {
+        try (SsfTransmitter current = transmitter(SsfProfile.SSF_1_0)) {
+            SsfTransmitterEndpoints currentEndpoints = endpoints(current);
+            SsfEndpointResponse created = call(currentEndpoints, "POST", "/streams", "legacy",
+                    Map.of("delivery", Map.of("method", SsfDeliveryMethod.POLL.uri())));
+            assertThat(created.status()).as(created.body()).isEqualTo(201);
+            current.publish(SsfCaepEvent.of("CaepSessionRevoked", Map.of("event_timestamp", 1798000000L)),
+                    SsfSubject.from(SsfSubjectIdentifiers.email("alice@example.com")));
+            SsfEndpointResponse polled = call(currentEndpoints, "POST",
+                    "/poll/" + JSONObjectUtils.parse(created.body()).get("stream_id"), "legacy", Map.of());
+            assertThat(polled.status()).isEqualTo(200);
+            List<Map<String, Object>> sets = JSONObjectUtils.getJSONObject(JSONObjectUtils.parse(polled.body()), "sets")
+                .values()
+                .stream()
+                .map((set) -> claims((String) set))
+                .toList();
+            assertThat(sets).hasSize(1);
+            assertThat(sets.get(0)).containsKeys("sub_id", "txn");
+            assertThat(event(sets.get(0), "session-revoked")).doesNotContainKey("subject");
+        }
+    }
+
     @Test
     void receiverOfSsfDoesNotGetTheNamesOfTheDrafts() {
         SsfEndpointResponse refused = call(this.endpoints, "POST", "/streams", "current",

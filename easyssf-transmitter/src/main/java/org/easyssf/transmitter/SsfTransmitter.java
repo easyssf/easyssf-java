@@ -909,6 +909,7 @@ public class SsfTransmitter implements AutoCloseable {
                         pushEndpointRefusal(this.settings, this.receiverRegistrationStore, this.pushEndpointPolicy))
                 .setFactory(this.setFactory)
                 .maxSetSize(this.settings.maxSetSize())
+                .profiles(this.settings.profiles())
                 .streamStore(this.streamStore)
                 .subjectStore(this.subjectStore)
                 .outboxStore(this.outboxStore)
