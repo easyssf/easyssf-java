@@ -105,8 +105,8 @@ class WorkloadEvents {
         // every WISE event says when it happened, in seconds (WISE, "Common Mandatory
         // Claims"): a member of the event, which is not the iat of its SET
         SsfGenericEvent published = SsfGenericEvent.builder(type.alias())
-            .eventTimestamp(Instant.now())
             .members(members)
+            .eventTimestamp(Instant.now())
             .build();
         SsfSubject subject = subject(type, workload, members);
         SsfPublication.Builder publication = SsfPublication.builder(published, subject);

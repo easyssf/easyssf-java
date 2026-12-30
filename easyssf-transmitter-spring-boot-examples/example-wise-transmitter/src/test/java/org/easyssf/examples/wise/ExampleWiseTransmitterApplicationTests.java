@@ -219,6 +219,21 @@ class ExampleWiseTransmitterApplicationTests {
             .statusCode()).isEqualTo(200);
     }
 
+    @Test
+    void publicationAlwaysAddsANumericEventTimestamp() throws Exception {
+        String created = newStream("{\"delivery\":{\"method\":\"urn:ietf:rfc:8936\"}}");
+        follow(member(created, "stream_id"), "wimse://trust.example.com");
+        String poll = URI.create(member(created, "endpoint_url")).getPath();
+        for (String value : List.of("null", "\"yesterday\"")) {
+            assertThat(send("POST", "/events/workload-enabled?workload=ledger", null,
+                    "{\"event_timestamp\":" + value + "}")
+                .statusCode()).isEqualTo(200);
+        }
+        List<String> claims = sets(send("POST", poll, "demo-token", "{}").body());
+        assertThat(claims).hasSize(2)
+            .allSatisfy((claim) -> assertThat(claim).containsPattern("\"event_timestamp\"\\s*:\\s*\\d{10}\\b"));
+    }
+
     private static int freePort() {
         // on the loopback address, where the test connects: a wildcard probe is handed a
         // port something else listens on there, and the test then talks to that
