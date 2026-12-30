@@ -74,7 +74,11 @@ Boot adds that validator to the `JwtDecoder` it auto-configures.
 Things to know:
 
 - **Custom `JwtDecoder`**: if you define your own `JwtDecoder` bean, add the `SsfRevokedTokenValidator`
-  bean to its validators yourself.
+  bean to its validators yourself. Without it, revoked tokens are accepted until they expire. The
+  application warns at startup about a `JwtDecoder` bean of its own that was not given the validator
+  (or the `SsfTokenRevocationStore`) when it was created. The check goes by what the bean was
+  given, so it cannot see a validator that reaches the decoder another way, and it does not look at
+  a `JwtDecoderFactory` or an `AuthenticationManagerResolver`, which need the validator as well.
 - **Multiple instances**: a SET is pushed to one instance only. Without a database the revocations
   are kept in memory of that instance. If the application has a database they are kept there, see
   [Keeping state in the database](#keeping-state-in-the-database). For any other shared store
