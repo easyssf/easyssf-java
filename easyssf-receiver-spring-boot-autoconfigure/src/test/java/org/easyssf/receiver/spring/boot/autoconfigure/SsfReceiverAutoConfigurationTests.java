@@ -88,6 +88,7 @@ import org.springframework.boot.restclient.RestClientCustomizer;
 import org.springframework.boot.restclient.autoconfigure.RestClientAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
+import org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerAutoConfiguration;
 import org.springframework.boot.ssl.DefaultSslBundleRegistry;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundleKey;
@@ -109,6 +110,8 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.MapSessionRepository;
@@ -463,6 +466,65 @@ class SsfReceiverAutoConfigurationTests {
                     .doesNotContain("maps CaepSessionRevoked")
                     .doesNotContain("maps CaepCredentialChange");
             });
+    }
+
+    /**
+     * A JwtDecoder of the application has the validators the application gave it. One
+     * that was not given the validator of the receiver accepts revoked tokens, which the
+     * start says.
+     */
+    @Test
+    void decoderOfTheApplicationWithoutTheRevokedTokenValidatorIsWarnedAbout(CapturedOutput output) {
+        this.webContextRunner.withUserConfiguration(OwnJwtDecoderConfiguration.class).run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(output).contains("The JwtDecoder bean 'ownJwtDecoder' is declared by the application")
+                .contains("SsfRevokedTokenValidator");
+        });
+    }
+
+    @Test
+    void decoderOfTheApplicationThatWasGivenTheValidatorIsNotWarnedAbout(CapturedOutput output) {
+        this.webContextRunner.withUserConfiguration(ValidatingJwtDecoderConfiguration.class).run((context) -> {
+            assertThat(context).hasNotFailed();
+            assertThat(output).doesNotContain("is declared by the application");
+        });
+        // the decoder of Spring Boot has every validator bean
+        this.webContextRunner.withConfiguration(AutoConfigurations.of(OAuth2ResourceServerAutoConfiguration.class))
+            .withPropertyValues("spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://idp.example/jwks")
+            .run((context) -> {
+                assertThat(context).hasNotFailed().hasSingleBean(JwtDecoder.class);
+                assertThat(output).doesNotContain("is declared by the application");
+            });
+        // nor is anything said to an application without a decoder, or one that revokes
+        // no tokens
+        this.webContextRunner.run((context) -> assertThat(output).doesNotContain("is declared by the application"));
+        this.webContextRunner.withUserConfiguration(OwnJwtDecoderConfiguration.class)
+            .withPropertyValues("easyssf.receiver.resource-server.enabled=false")
+            .run((context) -> assertThat(output).doesNotContain("is declared by the application"));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class OwnJwtDecoderConfiguration {
+
+        @Bean
+        JwtDecoder ownJwtDecoder() {
+            return (token) -> {
+                throw new JwtException("not used");
+            };
+        }
+
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class ValidatingJwtDecoderConfiguration {
+
+        @Bean
+        JwtDecoder validatingJwtDecoder(SsfRevokedTokenValidator revoked) {
+            return (token) -> {
+                throw new JwtException("not used");
+            };
+        }
+
     }
 
     /**

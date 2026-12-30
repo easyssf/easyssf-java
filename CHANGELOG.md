@@ -410,6 +410,12 @@ The notable changes of every release. The section of a version is the text of it
   still has it, for the transmitter as well. A transmitter may have an `http` issuer on a loopback
   address, as a receiver already accepts one.
 
+- Spring Boot starter: a `JwtDecoder` bean of the application that was not given the
+  `SsfRevokedTokenValidator` is warned about at startup. Spring Boot gives the validator to the
+  decoder it configures only, and a decoder of the application without it accepts the access tokens
+  of a revoked session or user until they expire. The check goes by what the bean was created
+  with.
+
 ### Changed
 
 - Spring Boot starter: the aliases of event types are configured at `easyssf.event-aliases.<alias>`,
