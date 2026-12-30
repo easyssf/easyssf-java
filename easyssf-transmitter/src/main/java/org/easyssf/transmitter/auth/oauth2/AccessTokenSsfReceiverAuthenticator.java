@@ -74,6 +74,14 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
     /** RFC 9449, section 6.1 */
     private static final String KEY_THUMBPRINT = "jkt";
 
+    /**
+     * The confirmation methods of the registry "JWT Confirmation Methods" (RFC 7800,
+     * section 6.2) this class cannot check: a key or a reference to one (RFC 7800,
+     * sections 3.2 to 3.5) and an OSCORE context (RFC 9203). A token that names one of
+     * them is bound in a way that is not checked here, whatever else it names.
+     */
+    private static final Set<String> OTHER_CONFIRMATION_METHODS = Set.of("jwk", "jwe", "kid", "jku", "osc");
+
     private SsfDpopProofVerifier dpopProofVerifier;
 
     private String manageScope = DEFAULT_MANAGE_SCOPE;
@@ -217,11 +225,13 @@ public abstract class AccessTokenSsfReceiverAuthenticator implements SsfReceiver
         if (!(accessToken.confirmation() instanceof Map<?, ?> confirmation) || confirmation.isEmpty()) {
             return false;
         }
-        for (Object member : confirmation.keySet()) {
-            if (!CERTIFICATE_THUMBPRINT.equals(member) && !KEY_THUMBPRINT.equals(member)) {
-                // bound in a way that cannot be checked here
-                return false;
-            }
+        // bound in a way that cannot be checked here: by another confirmation method than
+        // the two, or by none that is known. A member that is no confirmation method
+        // says nothing of the holder and is left aside: Keycloak names what a jkt is for
+        // next to it ("kc-jkt-type": "DPoP")
+        if (confirmation.keySet().stream().anyMatch(OTHER_CONFIRMATION_METHODS::contains)
+                || (!confirmation.containsKey(CERTIFICATE_THUMBPRINT) && !confirmation.containsKey(KEY_THUMBPRINT))) {
+            return false;
         }
         Object certificateThumbprint = confirmation.get(CERTIFICATE_THUMBPRINT);
         if (confirmation.containsKey(CERTIFICATE_THUMBPRINT) && !(certificateThumbprint instanceof String thumbprint

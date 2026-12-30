@@ -341,7 +341,9 @@ easyssf:
   certificate (RFC 8705, `cnf.x5t#S256`) needs that certificate in the TLS handshake of the
   request; one bound to a key (DPoP, RFC 9449, `cnf.jkt`) needs the `DPoP` authorization scheme
   and a proof for the method, the URL and the token, which is accepted once. A token bound in
-  another way is refused. The certificate is the one the servlet container saw: where a proxy
+  another way is refused: by another confirmation method (`jwk`, `jwe`, `kid`, `jku`, `osc`), or
+  by none of the two. What else `cnf` holds is left aside, the `kc-jkt-type` Keycloak adds for
+  instance. The certificate is the one the servlet container saw: where a proxy
   ends TLS, a certificate-bound token is refused.
 - **Tokens are looked up** in the `OAuth2AuthorizationService` if the application declares one
   as a bean, which knows opaque and revoked tokens. Without that bean, as with the defaults of

@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -323,6 +324,55 @@ class NimbusSsfDpopProofVerifierTests {
             .authenticate(
                     request.header("DPoP", proof(key, (claims) -> claims.claim("ath", ath).claim("htu", url))).build())
             .isAuthenticated()).isTrue();
+    }
+
+    /**
+     * What else a {@code cnf} claim holds next to the thumbprint of the key: a member
+     * that is no confirmation method is left aside, as Keycloak adds one that names what
+     * the thumbprint is for; another confirmation method is a binding that is not checked
+     * here, and a claim with no method that is known is one as well.
+     */
+    @Test
+    void membersOfTheConfirmationThatAreNoMethodAreLeftAsideAndOtherMethodsRefused() throws Exception {
+        String jkt = key.computeThumbprint().toString();
+        String ath = Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest("bound-token".getBytes(StandardCharsets.US_ASCII)));
+
+        // as Keycloak issues it
+        AccessTokenSsfReceiverAuthenticator keycloak = bound(Map.of("jkt", jkt, "kc-jkt-type", "DPoP"));
+        assertThat(authenticate(keycloak, "DPoP bound-token", proof(key, (claims) -> claims.claim("ath", ath)))
+            .isAuthenticated()).isTrue();
+        // and held to its proof as any other
+        assertThat(authenticate(keycloak, "Bearer bound-token", null).isAuthenticated()).isFalse();
+        assertThat(authenticate(keycloak, "DPoP bound-token", null).isAuthenticated()).isFalse();
+        assertThat(authenticate(keycloak, "DPoP bound-token", proof(otherKey, (claims) -> claims.claim("ath", ath)))
+            .isAuthenticated()).isFalse();
+
+        // bound by another method as well, which nothing checks here (RFC 7800)
+        for (String method : List.of("jwk", "jwe", "kid", "jku", "osc")) {
+            AccessTokenSsfReceiverAuthenticator other = bound(Map.of("jkt", jkt, method, "something"));
+            assertThat(authenticate(other, "DPoP bound-token", proof(key, (claims) -> claims.claim("ath", ath)))
+                .isAuthenticated()).as(method).isFalse();
+        }
+        // and bound by nothing that is known
+        AccessTokenSsfReceiverAuthenticator unknown = bound(Map.of("kc-jkt-type", "DPoP"));
+        assertThat(authenticate(unknown, "DPoP bound-token", proof(key, (claims) -> claims.claim("ath", ath)))
+            .isAuthenticated()).isFalse();
+        assertThat(authenticate(unknown, "Bearer bound-token", null).isAuthenticated()).isFalse();
+    }
+
+    private AccessTokenSsfReceiverAuthenticator bound(Map<String, Object> confirmation) {
+        AccessTokenSsfReceiverAuthenticator authenticator = new AccessTokenSsfReceiverAuthenticator() {
+            @Override
+            protected AccessToken accessToken(String token, SsfAuthenticationRequest request) {
+                return new AccessToken(token, "ssf-client", Set.of("ssf.manage"), true, confirmation);
+            }
+        };
+        authenticator.setDpopProofVerifier(new NimbusSsfDpopProofVerifier(
+                new InMemorySsfDpopProofStore(this.clock, 100), this.clock, Duration.ofSeconds(60)));
+        return authenticator;
     }
 
     private static SsfReceiverAuthenticator.Result authenticate(SsfReceiverAuthenticator authenticator,
