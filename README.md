@@ -2,13 +2,19 @@
 
 Building blocks for the
 [OpenID Shared Signals Framework (SSF)](https://openid.net/specs/openid-sharedsignals-framework-1_0.html)
-in Java, for applications that receive security events: a framework independent **receiver**
-library, a **Spring Boot starter**, and the foundation of the **Quarkus** extension
-[quarkus-openid-ssf](https://github.com/quarkiverse/quarkus-openid-ssf).
+in Java, for both sides of it:
 
-**Turn a Java application into an SSF receiver without implementing SET validation, metadata
-discovery, PUSH and POLL delivery, stream management and replay protection yourself.** Reacting to a
-security event is a handler:
+- A **receiver** gets security events from a transmitter, such as an identity provider, and acts
+  on them. easyssf has it as a library without framework dependencies and as a Spring Boot
+  starter, and it is the foundation of the Quarkus extension
+  [quarkus-openid-ssf](https://github.com/quarkiverse/quarkus-openid-ssf). It is released on Maven
+  Central.
+- A **transmitter** sends security events to its receivers. easyssf has it as a library, with
+  stores for a database and a Spring Boot starter. It is in this repository and **not released
+  yet**: it is planned for 0.11.0, and until then its API changes without notice.
+
+As a receiver you do not write SET validation, metadata discovery, PUSH and POLL delivery, stream
+management or replay protection yourself. You react to a security event in a handler:
 
 ```java
 SsfEventHandler handler = (event) -> {
@@ -19,11 +25,32 @@ SsfEventHandler handler = (event) -> {
 };
 ```
 
-In Spring Boot and Quarkus the handler is a bean and the transmitter one property; in plain Java a
-few lines wire the parts together, see [Getting started](#getting-started). The receiver is tested
-against the OpenID conformance suite's SSF and CAEP receiver test plans, with PUSH and POLL delivery.
+As a transmitter you publish an event where it happens, and easyssf signs it, finds the streams it
+is for and delivers it:
 
-## Integrations
+```java
+transmitter.publish(
+        SsfCaepEvent.builder(SsfEventTypes.CAEP_SESSION_REVOKED).reasonAdmin("en", "Logged out").build(),
+        SsfSubject.issSub("https://idp.example", userId));
+```
+
+Both are tested against the test plans the OpenID conformance suite has for their side, with PUSH
+and POLL delivery.
+
+Where to read on:
+
+| | Receiver | Transmitter |
+|---|---|---|
+| The concepts, if SSF is new to you | [doc/overview.md](doc/overview.md) | [doc/overview.md](doc/overview.md) |
+| A tour: what it does and how to use it | [doc/receiver.md](doc/receiver.md) | [doc/transmitter.md](doc/transmitter.md) |
+| Every Spring Boot property with its default | [doc/receiver-settings.md](doc/receiver-settings.md) | [doc/transmitter-settings.md](doc/transmitter-settings.md) |
+| First steps | [Getting started with the receiver](#getting-started-with-the-receiver) | [Getting started with the transmitter](#getting-started-with-the-transmitter) |
+| In this README | [Handling events yourself](#handling-events-yourself), [SCIM Events](#scim-events), [Assembling the receiver in plain Java](#assembling-the-receiver-in-plain-java), [Keycloak](#keycloak), [Testing your receiver](#testing-your-receiver) | [What the transmitter gives you](#what-the-transmitter-gives-you) |
+| Reference | [README of the starter](easyssf-receiver-spring-boot-starter/README.md) | [`easyssf-transmitter`](easyssf-transmitter/README.md), [its starter](easyssf-transmitter-spring-boot-starter/README.md), [its JDBC stores](easyssf-transmitter-jdbc/README.md) |
+
+## Modules
+
+The receiver comes in three integrations:
 
 | | Artifact | |
 |---|---|---|
@@ -35,45 +62,77 @@ The library and the starter are released together under the group id `org.easyss
 Java 21 or later; the extension follows every easyssf release under the same version, 0.8.0 on
 easyssf 0.8.0.
 
-The modules of the transmitter are in the repository and in no release yet: they are planned
-for 0.11.0, and until then their API changes without notice and they are not on Maven Central.
+Shared by both sides, and for tests:
 
 | Module | | Depends on |
 |---|---|---|
-| `easyssf-core` | The data structures of SSF shared by receivers and (later) transmitters: SETs, subjects, event types, stream configuration, transmitter metadata. | nothing |
+| `easyssf-core` | The data structures of SSF shared by receivers and transmitters: SETs, subjects, event types, stream configuration, transmitter metadata. | nothing |
+| `easyssf-test` | Test support: a transmitter that signs and delivers SETs, for the tests of your receiver, see [Testing your receiver](#testing-your-receiver). | `easyssf-core`, Nimbus JOSE + JWT |
+
+The receiver:
+
+| Module | | Depends on |
+|---|---|---|
 | `easyssf-receiver` | The receiver, independent of any framework: SET verification, de-duplication, event handlers, push handling, polling, stream management, token revocation and session termination logic. | `easyssf-core`, Nimbus JOSE + JWT, SLF4J |
 | `easyssf-receiver-jdbc` | The database-backed stores of the receiver (processed SETs, revocations), independent of any framework: the SQL, the schema and a small `SsfJdbcOperations` interface, implemented over a `DataSource` or by a framework's template. | `easyssf-receiver` |
 | [`easyssf-receiver-spring-boot-starter`](easyssf-receiver-spring-boot-starter/README.md) | The receiver for Spring Boot 4.2 (Spring Security 7.2, servlet stack): configuration properties, auto-configuration, push endpoint, resource server and OIDC client integration. | `easyssf-receiver`, Spring Boot |
-| `easyssf-test` | Test support: a transmitter that signs and delivers SETs, for the tests of your receiver, see [Testing your receiver](#testing-your-receiver). | `easyssf-core`, Nimbus JOSE + JWT |
 | [`easyssf-receiver-spring-boot-examples`](easyssf-receiver-spring-boot-examples) | Example resource server and OIDC client with a Keycloak setup, and a SCIM provisioning example. | |
+
+The transmitter. These modules are in no release yet and not on Maven Central:
+
+| Module | | Depends on |
+|---|---|---|
+| [`easyssf-transmitter`](easyssf-transmitter) | The transmitter, independent of any framework: metadata, stream management, signing, and poll and push delivery through an outbox. It keeps everything in memory unless it is given other stores. A proof of concept, not published. | `easyssf-core`, Nimbus JOSE + JWT, SLF4J |
+| [`easyssf-transmitter-jdbc`](easyssf-transmitter-jdbc) | The stores of that transmitter on a database: the outbox, streams and their subjects. Not published. | `easyssf-transmitter` |
+| [`easyssf-transmitter-spring-boot-starter`](easyssf-transmitter-spring-boot-starter) | Spring Boot starter for that transmitter: properties, the endpoints in Spring MVC, Spring Security. Not published. | `easyssf-transmitter`, Spring Boot 4.2 |
+| [`easyssf-transmitter-spring-boot-examples`](easyssf-transmitter-spring-boot-examples) | A Spring Authorization Server that is the transmitter, an OAuth 2.0 client that ends its sessions on its events, an application that is receiver and transmitter at once, one with a transmitter for each tenant, and a transmitter for the events of the OpenID WISE profile. | |
+
+The OpenID conformance suite:
+
+| Module | | Depends on |
+|---|---|---|
 | `easyssf-test-conformance` | Starts the OpenID conformance suite with Testcontainers and drives its test plans; the base of the two modules below. | Testcontainers |
 | `easyssf-test-conformance-receiver` | Runs the suite's SSF receiver test plans against a receiver under test, in any framework: the scenarios the receiver plays, and the plan tests a framework's test class extends. | `easyssf-test-conformance`, `easyssf-receiver`, JUnit |
 | `easyssf-test-conformance-transmitter` | Runs the suite's SSF transmitter test plans against a transmitter under test. Not published yet. | `easyssf-test-conformance`, JUnit |
 | [`easyssf-receiver-spring-boot-conformance-tests`](easyssf-receiver-spring-boot-conformance-tests) | The Spring Boot receiver under test and the four plan tests for it. | |
-| [`easyssf-transmitter`](easyssf-transmitter) | A minimal transmitter that keeps everything in memory, with poll and push delivery. A proof of concept, not published. | `easyssf-core`, Nimbus JOSE + JWT, SLF4J |
-| [`easyssf-transmitter-jdbc`](easyssf-transmitter-jdbc) | The stores of that transmitter on a database: the outbox, streams and their subjects. Not published. | `easyssf-transmitter` |
-| [`easyssf-transmitter-spring-boot-starter`](easyssf-transmitter-spring-boot-starter) | Spring Boot starter for that transmitter: properties, the endpoints in Spring MVC, Spring Security. Not published. | `easyssf-transmitter`, Spring Boot 4.2 |
-| [`easyssf-transmitter-spring-boot-examples`](easyssf-transmitter-spring-boot-examples) | A Spring Authorization Server that is the transmitter, an OAuth 2.0 client that ends its sessions on its events, and an application with a transmitter for each tenant. | |
 | [`easyssf-transmitter-spring-boot-conformance-tests`](easyssf-transmitter-spring-boot-conformance-tests) | The Spring Boot transmitter under test and the four plan tests for it. | |
 
 ## What it does
 
-- Receives SETs the transmitter **pushes** (RFC 8935) to an endpoint of the application, or
-  **polls** the transmitter for them (RFC 8936).
-- **Verifies every SET** (RFC 8417): signature against the transmitter's JWK Set, `typ`, `iss`,
-  `aud`, `jti`, `iat` and `events`. The JWK Set location is discovered from the transmitter's
+### As a receiver
+
+- Receives SETs the transmitter pushes (RFC 8935) to an endpoint of the application, or polls the
+  transmitter for them (RFC 8936).
+- Verifies every SET (RFC 8417): the signature against the transmitter's JWK Set, `typ`, `iss`,
+  `aud`, `jti`, `iat` and `events`. It finds the JWK Set through the transmitter's
   `.well-known/ssf-configuration`.
 - Skips SETs it has already processed (`jti` de-duplication).
 - Hands verified events to your `SsfEventHandler`s.
-- **Manages its stream** at the transmitter if you want: looks it up on startup and creates or updates
-  it, and offers an `SsfStreamClient` for the stream management API.
-- Ready-made reactions: **token revocation** for resource servers and **session termination** for
-  OIDC clients, which the Spring Boot starter wires up without a line of code.
-- Records **metrics** with Micrometer.
-- **SCIM Events** (RFC 9967): the event types and the `scim` subject, and an `SsfScimEventHandler`
-  that hands you typed create, patch, put, delete, activate and deactivate events.
+- Manages its stream at the transmitter if you want: it looks the stream up on startup and creates
+  or updates it, and offers an `SsfStreamClient` for the stream management API.
+- Brings two reactions with it: token revocation for resource servers and session termination for
+  OIDC clients. The Spring Boot starter sets both up from configuration.
+- Records metrics with Micrometer.
+- Knows SCIM Events (RFC 9967): the event types and the `scim` subject, and an
+  `SsfScimEventHandler` that hands you typed create, patch, put, delete, activate and deactivate
+  events.
 
-## Getting started
+### As a transmitter
+
+- Publishes the transmitter metadata (SSF 1.0, section 7) and its JWK Set.
+- Lets a receiver manage its stream (section 8.1): create, read, update, replace and delete it,
+  read and set its status, add and remove subjects, and ask for a verification event.
+- Authenticates receivers by a fixed token or an OAuth 2.0 access token, also one bound to a
+  client certificate (RFC 8705) or a key (DPoP, RFC 9449).
+- Takes events of any type from your application: CAEP, RISC, SCIM Events, and your own.
+- Signs one SET per event and stream and delivers it by push (RFC 8935) or poll (RFC 8936), from
+  an outbox that tries a failed push again.
+- Keeps streams and undelivered SETs in memory, or in your database, where an event is queued in
+  the transaction of the change that caused it.
+- Serves several issuers from one application, one transmitter per tenant.
+- Records metrics with Micrometer.
+
+## Getting started with the receiver
 
 The releases are on Maven Central. Snapshots of `main` are on the
 [Central snapshot repository](https://central.sonatype.com/repository/maven-snapshots/org/easyssf/),
@@ -101,9 +160,9 @@ easyssf:
 Every `SsfEventHandler` bean receives the events. Then create a stream with PUSH delivery at the
 transmitter that points to `https://my-app.example/ssf/push` and sends the configured
 `Authorization` header, or let the application create the stream itself. Resource servers and OIDC
-clients do not even need a handler: with Spring Security on the classpath, access tokens of a revoked
-session are rejected and local sessions are ended as the events arrive. The
-[README of the starter](easyssf-receiver-spring-boot-starter/README.md) describes all of it, the
+clients need no handler: with Spring Security on the classpath, access tokens of a revoked session
+are rejected and local sessions are ended as the events arrive. The
+[README of the starter](easyssf-receiver-spring-boot-starter/README.md) describes all of it, and the
 [examples](easyssf-receiver-spring-boot-examples) run against a Keycloak with a pre-configured realm.
 
 ### Quarkus
@@ -137,7 +196,70 @@ configuration reference.
 ```
 
 Create the verifier, the processor with your handlers, and the push handler or the poller, see
-[Assembling the receiver in plain Java](#assembling-the-receiver-in-plain-java). Every other framework integrates the library the same way.
+[Assembling the receiver in plain Java](#assembling-the-receiver-in-plain-java). Any other
+framework integrates the library the same way.
+
+## Getting started with the transmitter
+
+The transmitter is not on Maven Central. Build the project, which installs it into your local Maven
+repository, and use the version it was built with (`0.10.0-SNAPSHOT` at the moment):
+
+```sh
+./mvnw install -DskipTests
+```
+
+### Spring Boot
+
+```xml
+<dependency>
+    <groupId>org.easyssf</groupId>
+    <artifactId>easyssf-transmitter-spring-boot-starter</artifactId>
+    <version>0.10.0-SNAPSHOT</version>
+</dependency>
+```
+
+```yaml
+easyssf:
+  transmitter:
+    issuer: https://idp.example                 # required
+    events-supported: [CaepSessionRevoked, CaepCredentialChange]
+    signing:
+      jwk-location: file:/etc/idp/ssf-signing-key.json
+    receivers:
+      acme:
+        access-token: ${ACME_SSF_TOKEN}
+        audience: https://acme.example
+```
+
+Inject the `SsfTransmitter` and call `publish` where something happens, as in the example at the
+top. The receiver `acme` can now read `https://idp.example/.well-known/ssf-configuration`, create
+its stream with its token and gets the events, pushed or polled. The
+[README of the starter](easyssf-transmitter-spring-boot-starter/README.md) describes the
+properties, and the [examples](easyssf-transmitter-spring-boot-examples) show it in whole
+applications.
+
+### Plain Java
+
+```xml
+<dependency>
+    <groupId>org.easyssf</groupId>
+    <artifactId>easyssf-transmitter</artifactId>
+    <version>0.10.0-SNAPSHOT</version>
+</dependency>
+```
+
+```java
+SsfTransmitterSettings settings = SsfTransmitterSettings.builder("https://idp.example")
+    .eventsSupported("CaepSessionRevoked", "CaepCredentialChange")
+    .build();
+SsfTransmitter transmitter = SsfTransmitter.builder(settings, NimbusSsfSetSigner.generate()).build();
+SsfTransmitterEndpoints endpoints = new SsfTransmitterEndpoints(transmitter,
+        new FixedTokenSsfReceiverAuthenticator("receiver", accessToken));
+```
+
+`endpoints.handle(...)` takes an HTTP request and returns status, headers and body; whatever serves
+HTTP in your application hands it the requests below the issuer. See
+[Using it](easyssf-transmitter/README.md#using-it) in the README of the module.
 
 ## Handling events yourself
 
@@ -162,9 +284,9 @@ class StepUpHandler implements SsfEventHandler {
 }
 ```
 
-The events of a SET are also there as the types of their families, with an accessor for each claim
-the specification defines: `eventContext.events()` gives them all, `events(SsfCaepEvent.class)`
-those of one family. A handler for one family is written without looking through the SET:
+The events of a SET also come as typed objects, one type per family, with an accessor for each
+claim the specification defines: `eventContext.events()` gives them all, `events(SsfCaepEvent.class)`
+those of one family. A handler for one family does not have to look through the SET:
 
 ```java
 SsfEventHandler stepUp = SsfEventHandler.forEvents(SsfCaepEvent.class, (event, eventContext) -> {
@@ -179,16 +301,19 @@ SsfEventHandler stepUp = SsfEventHandler.forEvents(SsfCaepEvent.class, (event, e
 stream updated event) are the families; an event type without a model comes as `SsfGenericEvent`,
 with its type and its payload.
 
-For CAEP and RISC events there are typed handlers that spare you the claim names: `SsfCaepEventHandler`
-dispatches every CAEP event of a SET to a method per event (`onSessionRevoked`, `onCredentialChange`,
-`onAssuranceLevelChange`, `onDeviceComplianceChange`, `onRiskLevelChange`, ...) with an `SsfCaepEvent`
-that reads the common claims of CAEP section 2 (`eventTimestamp()`, `initiatingEntity()`, `reasonAdmin()`
-and `reasonUser()` by language tag) and the event-specific ones (`credentialType()`, `changeType()`,
-`currentLevel()`, `changeDirection()`, `currentStatus()`, `amr()`, `principal()`, ...). `SsfRiscEventHandler`
-does the same for RISC (`onAccountDisabled`, `onIdentifierChanged`, `onCredentialCompromise`, ...) with
-`SsfRiscEvent` (`reason()`, `newValue()`, `credentialType()`). An event type in the CAEP or RISC namespace
-that this version does not know reaches `onOtherCaepEvent` or `onOtherRiscEvent`, with the common claims
-typed and the rest in `payload()`; the raw map stays available through `eventContext.eventFor(...)`.
+For CAEP and RISC events there are typed handlers, so you do not need the claim names:
+
+- `SsfCaepEventHandler` calls a method for each CAEP event of a SET (`onSessionRevoked`,
+  `onCredentialChange`, `onAssuranceLevelChange`, `onDeviceComplianceChange`, `onRiskLevelChange`,
+  ...). The `SsfCaepEvent` it passes reads the common claims of CAEP section 2 (`eventTimestamp()`,
+  `initiatingEntity()`, `reasonAdmin()` and `reasonUser()` by language tag) and the ones of the
+  event (`credentialType()`, `changeType()`, `currentLevel()`, `changeDirection()`,
+  `currentStatus()`, `amr()`, `principal()`, ...).
+- `SsfRiscEventHandler` does the same for RISC (`onAccountDisabled`, `onIdentifierChanged`,
+  `onCredentialCompromise`, ...) with `SsfRiscEvent` (`reason()`, `newValue()`, `credentialType()`).
+- An event type in the CAEP or RISC namespace that this version does not know reaches
+  `onOtherCaepEvent` or `onOtherRiscEvent`, with the common claims typed and the rest in
+  `payload()`. The raw map is still there through `eventContext.eventFor(...)`.
 
 ```java
 class StepUpHandler extends SsfCaepEventHandler {
@@ -204,13 +329,16 @@ class StepUpHandler extends SsfCaepEventHandler {
 ```
 
 **A SET is handled at least once, not exactly once**, so handlers must be idempotent. If a handler
-throws, the SET is not acknowledged and the transmitter is expected to deliver it again, in which case
-all handlers run again, possibly on another instance of the application. With a shared dedup store a
-SET is claimed while its handlers run and another instance leaves it alone meanwhile, and a redelivery
-of a handled SET is skipped; but an instance that dies after a handler's side effects and before the
-success is recorded hands the SET to the next instance after a lease, which a running handler renews
-meanwhile. For side effects outside the receiver's stores, a database row, a message, an email, key 
-them by `eventContext.idempotencyKey()`, the issuer and `jti` of the SET.
+throws, the SET is not acknowledged and the transmitter is expected to deliver it again. All
+handlers then run again, possibly on another instance of the application.
+
+A shared dedup store narrows that down. An instance claims a SET while its handlers run, other
+instances leave it alone during that time, and a SET that was handled is skipped when it is
+delivered again. One case remains: an instance that dies after a handler had its side effects and
+before the success was recorded. The claim is a lease, which a running handler keeps renewing; once
+it runs out, the next instance handles the SET again. So for side effects outside the receiver's
+stores, such as a database row, a message or an email, use `eventContext.idempotencyKey()` as the
+key. It is the issuer and the `jti` of the SET.
 
 `SsfSubject` is the `sub_id` of the SET: a simple subject identifier (RFC 9493: `iss_sub`, `email`,
 `opaque`, `account`, `phone_number`, `did`, `uri`, `aliases`; RFC 9967: `scim`) or a complex subject whose members
@@ -221,16 +349,17 @@ them by `eventContext.idempotencyKey()`, the issuer and `jti` of the SET.
 its `claims()`. The shortcuts `subject()`, `sessionId()`, `email()` and `opaqueId()` cover the common
 cases.
 
-`eventTimestamp()` returns the `event_timestamp` of the event, which CAEP defines in seconds; a value
-that is clearly milliseconds is accepted as well, as some transmitters send that.
+`eventTimestamp()` returns the `event_timestamp` of the event. CAEP defines it in seconds; a value
+that is clearly in milliseconds is accepted as well, because some transmitters send that.
 
-**Event types and aliases.** Event types are identified by their URIs; the aliases are a convenience
-of easyssf, the family and the event name in PascalCase: `CaepSessionRevoked` is
-`https://schemas.openid.net/secevent/caep/event-type/session-revoked`, `RiscAccountDisabled` and
-`ScimProvCreateFull` likewise. Both forms are accepted wherever an event type is named; use the URIs
-where you persist event types, and `SsfEventTypes` to go from one to the other. Vendor specific event
-types get aliases of your own, which then work in `events-requested`, the handler configuration and
-your handlers like the built-in ones; an alias cannot redefine a built-in or an earlier one:
+**Event types and aliases.** An event type is identified by its URI. The aliases are a convenience
+of easyssf, made of the family and the event name in PascalCase: `CaepSessionRevoked` is
+`https://schemas.openid.net/secevent/caep/event-type/session-revoked`, and `RiscAccountDisabled` and
+`ScimProvCreateFull` follow the same pattern. Both forms are accepted wherever an event type is
+named. Use the URIs where you persist event types, and `SsfEventTypes` to go from one to the other.
+For vendor specific event types you register aliases of your own, which then work in
+`events-requested`, the handler configuration and your handlers like the built-in ones. An alias
+cannot redefine a built-in or an earlier one:
 
 ```java
 SsfEventTypes.registerAlias("AcmeLogin", "https://events.acme.example/login");
@@ -241,12 +370,12 @@ easyssf.event-aliases:
   AcmeLogin: https://events.acme.example/login    # the Spring Boot starter registers them on startup
 ```
 
-**Event families.** The event types of a specification are a family, known by what their URIs begin
-with: `SsfEventFamily.CAEP`, `RISC`, `SCIM` and `SSF`. The event types of an application, or of a
-profile that is still a draft, are named together by a family that is registered, and can then be
-named where a family is, in the age a SET may have for instance. easyssf has no constant for a
-draft, as its namespace may still change; for the Workload Identity Shared Events profile (OpenID
-WISE) that is:
+**Event families.** The event types of a specification form a family, recognised by what their
+URIs begin with: `SsfEventFamily.CAEP`, `RISC`, `SCIM` and `SSF`. For the event types of an
+application, or of a profile that is still a draft, you register a family of your own. It can then
+be used wherever a family is named, in the maximum age of a SET for instance. easyssf has no
+constant for a draft, because its namespace may still change. For the Workload Identity Shared
+Events profile (OpenID WISE) the registration is:
 
 ```java
 SsfEventFamily.register("wise", "https://schemas.openid.net/secevent/wise/event-type/")
@@ -260,14 +389,15 @@ easyssf.event-families:      # registered on startup as well
     event-types: workload-disabled, credential-revoked
 ```
 
-An event type of a family is named by what follows the namespace in its URI and gets an alias as
-the built-in ones have theirs, `WiseWorkloadDisabled`. The name of the family stands for all its
-event types where several are listed: `events-requested: wise, CaepSessionRevoked` asks for the
-two above and one of CAEP. An event of such a type is an `SsfGenericEvent`, which a transmitter
-builds with `SsfGenericEvent.builder("WiseWorkloadDisabled").eventTimestamp(...).member(...)`.
+An event type of a family is named by what follows the namespace in its URI, and it gets an alias
+built like the built-in ones, here `WiseWorkloadDisabled`. Where several event types are listed, the
+name of the family stands for all of its event types: `events-requested: wise, CaepSessionRevoked`
+asks for the two above and one of CAEP. An event of such a type is an `SsfGenericEvent`, which a
+transmitter builds with
+`SsfGenericEvent.builder("WiseWorkloadDisabled").eventTimestamp(...).member(...)`.
 
-Without Spring Boot, `SsfSettings` takes both and registers them, the families first; it is where
-what a receiver and a transmitter of one application have in common is settled:
+Without Spring Boot, `SsfSettings` takes both and registers them, the families first. It holds the
+settings that a receiver and a transmitter in one application share:
 
 ```java
 SsfSettings.builder()
@@ -277,15 +407,16 @@ SsfSettings.builder()
     .apply();   // before anything resolves an event type
 ```
 
-A name is a family or an alias of an event type, never both, whatever its case, and the name of a
-family has no `:` or `/`: where a configuration takes either, the name tells which one is meant.
+A name is either a family or an alias of an event type, never both, whatever its case, and the name
+of a family has no `:` or `/`. So where a configuration takes either, the name tells which one is
+meant.
 
-Both properties are at `easyssf.*` and not at `easyssf.receiver.*`: aliases and families are kept
-once for the application, so an application that is receiver and transmitter names them once for
-both. `easyssf.receiver.event-aliases`, where the aliases were before 0.10.0, still works and is
+Both properties are at `easyssf.*` and not at `easyssf.receiver.*`, because aliases and families
+exist once per application: an application that is receiver and transmitter names them once for
+both. `easyssf.receiver.event-aliases`, where the aliases were before 0.10.0, still works but is
 deprecated.
 
-**Critical subject members**: a transmitter can declare in its metadata (`critical_subject_members`)
+**Critical subject members.** A transmitter can declare in its metadata (`critical_subject_members`)
 members of a complex subject that a receiver must interpret. A SET whose subject has such a member
 is rejected (`invalid_request`) unless the member is one the application understands. By default
 these are the members `SsfSubject` gives access to: `user`, `session`, `device`, `application`,
@@ -298,9 +429,9 @@ it, and checks no critical members.
 ## SCIM Events
 
 [RFC 9967](https://www.rfc-editor.org/rfc/rfc9967) delivers provisioning changes of a SCIM service
-provider as SETs, over the same push and poll delivery. They pass the receiver like any other SET:
-RFC 9967 requires the top-level `sub_id` that the strict SSF 1.0 mode checks for. What is new is the
-vocabulary, and easyssf knows it:
+provider as SETs, over the same push and poll delivery. The receiver treats them like any other
+SET: RFC 9967 requires the top-level `sub_id` that the strict SSF 1.0 mode checks for. Only the
+vocabulary is new, and easyssf has it:
 
 - The event types under `urn:ietf:params:scim:event:` with the aliases `ScimFeedAdd`, `ScimFeedRemove`,
   `ScimProvCreateNotice`, `ScimProvCreateFull`, `ScimProvPatchNotice`, `ScimProvPatchFull`,
@@ -337,9 +468,9 @@ class ProvisioningHandler extends SsfScimEventHandler {
 }
 ```
 
-`event.subject()` is `null` if the SET carries a subject that is not a `scim` identifier, which RFC
-9967 does not allow but a handler should expect. The handler methods have to be idempotent like any
-`SsfEventHandler`.
+`event.subject()` is `null` if the SET carries a subject that is not a `scim` identifier. RFC 9967
+does not allow that, but a handler should expect it. The handler methods have to be idempotent like
+any `SsfEventHandler`.
 
 Deactivation and deletion usually mean the user may no longer be logged in. `SsfSubjectClaimsMatcher`
 matches a `scim` subject with a logged-in user by comparing attributes of the resource with claims,
@@ -352,8 +483,9 @@ if any of its values does, and values compared with the `email` claim match igno
 Spring Boot starter this is the property `easyssf.receiver.oidc-client.scim-attribute-claims`, see
 [its README](easyssf-receiver-spring-boot-starter/README.md#use-case-oidc-client).
 
-The receiver does not call the SCIM service provider itself: fetching a resource after a notice event,
-the asynchronous SCIM requests of RFC 9967 and the `Set-Txn` header are the business of a SCIM client.
+The receiver does not call the SCIM service provider itself. Fetching a resource after a notice
+event, the asynchronous SCIM requests of RFC 9967 and the `Set-Txn` header are the job of a SCIM
+client.
 The [SCIM provisioning example](easyssf-receiver-spring-boot-examples/README.md#5-scim-provisioning) mirrors
 users into a local directory this way, with a demo transmitter because Keycloak does not emit SCIM
 Events.
@@ -408,7 +540,7 @@ poller.setLongPolling(Duration.ofSeconds(30)); // optional: hold requests instea
 poller.start();
 ```
 
-Ready-made pieces for the common reactions:
+The library has these parts for the common reactions:
 
 - `SsfTokenRevocationEventHandler` + `SsfTokenRevocationStore.isRevoked(sid, sub, iat)` to reject
   access tokens of revoked sessions and users.
@@ -436,32 +568,35 @@ Ready-made pieces for the common reactions:
   `new JdkSsfHttpClient(connectTimeout, readTimeout, sslContext)`. Use the same client for stream
   management and polling, as the access token is usually bound to the certificate.
 
-A transmitter is responsible for its own issuer, the `iss` of its SETs: the two ready-made handlers
-only act on the sessions and tokens of that issuer, ignore an event whose subject names another, and
-hand the issuers to the `SsfSessionTerminator` for the subjects that name none (an email address, a
-session identifier). The signature of a SET proves who sent it, not that the sender is responsible
-for the subject, which matters as soon as a receiver has more than one transmitter, the identity
-providers of the tenants of an application for instance (`SsfTransmitters`). If a transmitter is not
-the issuer of the tokens, tell the processor which issuers it is responsible for besides its own,
-with `SsfSetProcessor.setSubjectIssuers` or `SsfTransmitter.Builder.subjectIssuers`; your own
-handlers find them in `eventContext.subjectIssuers()`.
+A transmitter is responsible for its own issuer, the `iss` of its SETs. The token revocation and
+session termination handlers act only on the sessions and tokens of that issuer and ignore an event
+whose subject names another. For a subject that names no issuer (an email address, a session
+identifier) they hand the issuers to the `SsfSessionTerminator`.
 
-The receiver starts few threads of its own, and each part that does takes a `ThreadFactory`:
+The reason is that the signature of a SET proves who sent it, not that the sender is responsible
+for the subject. That matters as soon as a receiver has more than one transmitter, for instance the
+identity providers of the tenants of an application (`SsfTransmitters`). If a transmitter is not the
+issuer of the tokens, tell the processor which issuers it is responsible for besides its own, with
+`SsfSetProcessor.setSubjectIssuers` or `SsfTransmitter.Builder.subjectIssuers`. Your own handlers
+find them in `eventContext.subjectIssuers()`.
+
+The receiver starts only a few threads of its own, and each part that starts one takes a
+`ThreadFactory`:
 `SsfPoller.setThreadFactory`, `SsfStreamRegistrar.setThreadFactory`,
 `SsfSetProcessor.setClaimRenewalThreadFactory`, `JdkSsfHttpClient.setTimeoutThreadFactory` and, for
-the JDBC stores, `JdbcSsfStoreCleanup.setThreadFactory`. `SsfReceiverThreads` names them in one
-place, a method for each with the default, for a framework that hands out the threads of its
+the JDBC stores, `JdbcSsfStoreCleanup.setThreadFactory`. `SsfReceiverThreads` lists them in one
+place, with a method and a default for each, for a framework that hands out the threads of its
 container.
 
 The Spring Boot starter (`easyssf-receiver-spring-boot-autoconfigure`) and the Quarkus extension are
-such integrations; read either to see the parts assembled.
+two such integrations. Read either to see the parts assembled.
 
 ## Keycloak
 
 Tested with the SSF transmitter of Keycloak 26.8 (`--features=ssf`), see the [examples](easyssf-receiver-spring-boot-examples).
 
-- Keycloak publishes its metadata at both locations the receiver looks at, no explicit metadata URL
-  is needed.
+- Keycloak publishes its metadata at both locations the receiver looks at, so no explicit metadata
+  URL is needed.
 - A receiver is a client in Keycloak. The audience of its SETs is `<client-id>/<stream-id>` unless
   the stream is given an explicit audience.
 - Stream management and polling need an access token of the service account of that client with the
@@ -536,15 +671,41 @@ The transmitter then has an `https` issuer, issues its token to that certificate
 token at the stream management and poll endpoints only with it (RFC 8705, sections 2 and 3).
 `transmitter.clientAuthenticationFailures()` tells why a client was refused.
 
-## Not included (yet)
+## What the transmitter gives you
 
-- A transmitter. `easyssf-core` is written to be shared with one.
+[doc/transmitter.md](doc/transmitter.md) goes through these one by one, and the
+[README of `easyssf-transmitter`](easyssf-transmitter/README.md) is the reference.
+
+- **Delivery from an outbox.** A signed SET is stored before it is sent, and a push that fails is
+  tried again with a backoff, so delivery survives a receiver that is down. Delivery is at least
+  once. See [Delivery](easyssf-transmitter/README.md#delivery).
+- **Events tied to your transaction.** With the
+  [JDBC stores](easyssf-transmitter-jdbc/README.md) an event published inside a transaction is
+  queued if and only if the change is stored, and several nodes share the streams and the outbox.
+- **Publishing the same event twice** gives one SET if you pass an idempotency key, see
+  [Publishing an event more than once](easyssf-transmitter/README.md#publishing-an-event-more-than-once).
+- **Receivers as OAuth 2.0 clients**, and a Spring Authorization Server that becomes a transmitter
+  with its issuer alone, see
+  [With Spring Authorization Server](easyssf-transmitter-spring-boot-starter/README.md#with-spring-authorization-server).
+- **Control over where it pushes.** A receiver chooses its push URL, so the transmitter restricts
+  what it calls, see
+  [Where the transmitter pushes](easyssf-transmitter/README.md#where-the-transmitter-pushes).
+- **Event types of your own**, registered as an [event family](#handling-events-yourself). The
+  [WISE example](easyssf-transmitter-spring-boot-examples/README.md#workload-identity-events) does
+  that for a profile that is still a draft.
+- **A transmitter per tenant** in one application, see
+  [Several transmitters, one per tenant](easyssf-transmitter/README.md#several-transmitters-one-per-tenant).
+
+What it leaves out is listed under [Limits](easyssf-transmitter/README.md#limits).
 
 ## Build
 
 ```sh
 ./mvnw install
 ```
+
+`./mvnw -DskipTransmitter install` builds without the modules of the transmitter, which is what a
+release does.
 
 The build checks the formatting of the Java sources with [Spotless](https://github.com/diffplug/spotless)
 (the [Spring Java Format](https://github.com/spring-io/spring-javaformat) conventions, see
@@ -559,8 +720,10 @@ and take a few minutes per plan:
 
 ```sh
 ./mvnw -pl easyssf-receiver-spring-boot-conformance-tests -Pconformance verify
+./mvnw -pl easyssf-transmitter-spring-boot-conformance-tests -Pconformance test
 ```
 
-See [`easyssf-receiver-spring-boot-conformance-tests`](easyssf-receiver-spring-boot-conformance-tests) for the details, the test plans and how to run
-them against a newer suite than the released one. The CI builds are described in
+See [`easyssf-receiver-spring-boot-conformance-tests`](easyssf-receiver-spring-boot-conformance-tests)
+and [`easyssf-transmitter-spring-boot-conformance-tests`](easyssf-transmitter-spring-boot-conformance-tests)
+for the details, the test plans and how to run them against a newer suite than the released one. The CI builds are described in
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
