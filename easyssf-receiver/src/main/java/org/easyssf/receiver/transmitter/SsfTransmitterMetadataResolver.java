@@ -130,9 +130,8 @@ public class SsfTransmitterMetadataResolver {
                 return metadata;
             }
             catch (Exception ex) {
-                // not the exception itself: a cause may name the URL with its query
                 logger.debug("Could not resolve SSF transmitter metadata from " + SsfUris.forMessage(metadataUri) + ": "
-                        + SsfUris.describe(ex));
+                        + SsfUris.reasonOf(ex));
                 if (failure == null) {
                     failure = ex;
                 }
@@ -184,7 +183,7 @@ public class SsfTransmitterMetadataResolver {
         if (endpoint != null) {
             this.uriPolicy.checkEndpoint(endpoint, "SSF transmitter metadata " + name);
             if (SsfTransmitterUriPolicy.isInsecure(endpoint) && !SsfTransmitterUriPolicy.isLoopback(endpoint)) {
-                insecure.add(name + " " + SsfUris.forMessage(endpoint));
+                insecure.add(name);
             }
         }
     }

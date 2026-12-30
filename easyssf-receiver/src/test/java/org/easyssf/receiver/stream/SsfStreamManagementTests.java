@@ -261,7 +261,8 @@ class SsfStreamManagementTests {
         assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
             .satisfies((ex) -> assertThat(ex.getStatusCode()).isEqualTo(400))
             .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("top-secret")
-                .contains("failed with status 400: invalid_delivery, cannot push with '***'"));
+                // the error code and no more: the description is text of the transmitter
+                .endsWith("failed with status 400: invalid_delivery"));
         assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
             .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("top-secret").endsWith("status 500"));
     }
@@ -279,8 +280,8 @@ class SsfStreamManagementTests {
                 new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
         assertThatExceptionOfType(SsfStreamException.class)
             .isThrownBy(() -> client.createStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null)))
-            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cr3t", "pw0rd")
-                .contains("invalid_request", "https://idp.example/streams", "https://idp.example/docs"));
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cr3t", "pw0rd", "no stream at")
+                .endsWith("failed with status 400: invalid_request"));
     }
 
     @Test

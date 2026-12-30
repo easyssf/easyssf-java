@@ -4,8 +4,6 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * What both sides of SSF ask of a URL. Not part of the public API.
@@ -83,129 +81,21 @@ public final class SsfUris {
     }
 
     /**
-     * A message of something else, an exception of an HTTP client for instance, without
-     * the URL it may quote: every occurrence of the URL is replaced by
-     * {@link #forMessage(URI)}, and so are its query, its fragment and its user
-     * information where they stand alone.
-     * @param message the message, may be {@code null}
-     * @param uri the URL that was called
-     * @return the message without what the URL may hold of a secret
-     */
-    public static String withoutSecretsOf(String message, URI uri) {
-        if (message == null || uri == null) {
-            return message;
-        }
-        String scrubbed = message.replace(uri.toString(), forMessage(uri))
-            .replace(uri.toASCIIString(), forMessage(uri));
-        for (String part : new String[] { uri.getRawQuery(), uri.getQuery(), uri.getRawFragment(), uri.getRawUserInfo(),
-                uri.getUserInfo() }) {
-            if (part != null && !part.isEmpty()) {
-                scrubbed = scrubbed.replace(part, "(left out)");
-            }
-        }
-        return scrubbed;
-    }
-
-    /** where a URL begins in a text: a scheme and what follows it in a URL with a host */
-    private static final Pattern URL_START = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://");
-
-    /** what ends a sentence or a clause and is no part of a URL that stands before it */
-    private static final String AFTER_A_URL = ".,;:!?)]}'";
-
-    /**
-     * What {@link java.net.URISyntaxException} says after its reason: the text that could
-     * not be parsed, as it is.
-     */
-    private static final Pattern PARSED_INPUT = Pattern.compile("( at index \\d+): .*", Pattern.DOTALL);
-
-    /**
-     * A text of somebody else, the message of an exception or what a transmitter says
-     * about an error, without what the URLs in it may hold of a secret: every URL it
-     * quotes is replaced by {@link #forMessage(String)}. For a text that is stored, shown
-     * by a health check or logged, where it is not known which URL it quotes.
-     *
-     * <p>
-     * A URL in a text has no certain end. It is taken to go up to the next blank, double
-     * quote or angle bracket, or to where the next URL begins: brackets, commas,
-     * semicolons and apostrophes may be part of it, an IPv6 address, path parameters, a
-     * list in a query, a name. A URL that has something to leave out is cut after its
-     * path, and what followed it up to that end goes with it, so that too much is left
-     * out rather than too little. The text a URL that could not be parsed is quoted with,
-     * as {@link java.net.URISyntaxException} does, is left out as a whole.
-     * @param text the text, may be {@code null}
-     * @return the text with its URLs cut to scheme, host, port and path
-     */
-    public static String withoutUrlSecrets(String text) {
-        if (text == null) {
-            return null;
-        }
-        String said = PARSED_INPUT.matcher(text).replaceFirst("$1");
-        Matcher starts = URL_START.matcher(said);
-        if (!starts.find()) {
-            return said;
-        }
-        StringBuilder shown = new StringBuilder();
-        int from = 0;
-        int start = starts.start();
-        while (start >= 0) {
-            int next = starts.find() ? starts.start() : -1;
-            int end = endOfUrl(said, start, (next >= 0) ? next : said.length());
-            shown.append(said, from, start).append(urlForMessage(said.substring(start, end)));
-            from = end;
-            // a scheme inside what was just taken for a URL begins no other one
-            while (next >= 0 && next < end) {
-                next = starts.find() ? starts.start() : -1;
-            }
-            start = next;
-        }
-        return shown.append(said, from, said.length()).toString();
-    }
-
-    private static int endOfUrl(String text, int start, int limit) {
-        for (int i = start; i < limit; i++) {
-            char c = text.charAt(i);
-            if (Character.isWhitespace(c) || c == '"' || c == '<' || c == '>') {
-                return i;
-            }
-        }
-        return limit;
-    }
-
-    /**
-     * A URL as it was found in a text: one with nothing to leave out keeps the
-     * punctuation of its sentence, one with a query or user information loses it with the
-     * rest.
-     */
-    private static String urlForMessage(String url) {
-        int end = url.length();
-        while (end > 0 && AFTER_A_URL.indexOf(url.charAt(end - 1)) >= 0) {
-            end--;
-        }
-        String shown = forMessage(url.substring(0, end));
-        return shown.equals(url.substring(0, end)) ? shown + url.substring(end) : forMessage(url);
-    }
-
-    /**
-     * An exception and its causes in a line, each by its type and its message without the
-     * secrets of URLs: for a log that would otherwise print the exception with its causes
-     * as they are. An HTTP client may name the URL it called in the message of a cause,
-     * Spring's {@code RestClient} does.
+     * What an exception has to say in a message that is stored or shown, the last error
+     * of a poll in the health of an application for instance. An exception of easyssf
+     * says it with its message, which is written here and names a URL without what may be
+     * a secret. Any other one is named by its type and no more: the message of an HTTP
+     * client, a parser or a handler of the application is text of somebody else, which
+     * may quote a URL as it is, and what such a text holds cannot be told for certain.
      * @param ex the exception, may be {@code null}
-     * @return the types and messages of the chain, the outermost first
+     * @return its message if it is one of easyssf, otherwise the name of its type
      */
-    public static String describe(Throwable ex) {
-        StringBuilder chain = new StringBuilder();
-        int depth = 0;
-        for (Throwable cause = ex; cause != null && depth < 8; cause = cause.getCause(), depth++) {
-            if (depth > 0) {
-                chain.append("; caused by ");
-            }
-            chain.append(cause.getClass().getName());
-            if (cause.getMessage() != null) {
-                chain.append(": ").append(withoutUrlSecrets(cause.getMessage()));
-            }
+    public static String reasonOf(Throwable ex) {
+        if (ex == null) {
+            return "unknown";
         }
-        return chain.toString();
+        String type = ex.getClass().getName();
+        return (type.startsWith("org.easyssf.") && ex.getMessage() != null) ? ex.getMessage() : type;
     }
 
     /**

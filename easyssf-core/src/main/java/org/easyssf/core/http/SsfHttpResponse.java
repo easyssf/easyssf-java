@@ -8,8 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
-import org.easyssf.core.support.SsfUris;
-
 /**
  * The response of the transmitter to an {@link SsfHttpRequest}.
  *
@@ -38,20 +36,21 @@ public record SsfHttpResponse(
      * @param declaredLength the {@code Content-Length} the response declares, {@code -1}
      * if it declares none
      * @param maxSize the largest body accepted, in bytes
-     * @param uri the URI the response came from, for the message of the exception
+     * @param uri the URI the response came from; not named in the message of the
+     * exception, as a URL of the other side may hold a secret
      * @return the body
      * @throws IOException if the body is larger than {@code maxSize}, or cannot be read
      */
     public static byte[] readBody(InputStream body, long declaredLength, long maxSize, URI uri) throws IOException {
         if (declaredLength > maxSize) {
-            throw new IOException("The response of " + SsfUris.forMessage(uri) + " is " + declaredLength
-                    + " bytes, larger than the " + maxSize + " bytes accepted");
+            throw new SsfHttpException(
+                    "The response is " + declaredLength + " bytes, larger than the " + maxSize + " bytes accepted");
         }
         int limit = (int) Math.min(maxSize, Integer.MAX_VALUE - 16);
         byte[] bytes = body.readNBytes(limit + 1);
         if (bytes.length > limit) {
-            throw new IOException("The response of " + SsfUris.forMessage(uri) + " is larger than the " + maxSize
-                    + " bytes accepted and was cut off");
+            throw new SsfHttpException(
+                    "The response is larger than the " + maxSize + " bytes accepted and was cut off");
         }
         return bytes;
     }

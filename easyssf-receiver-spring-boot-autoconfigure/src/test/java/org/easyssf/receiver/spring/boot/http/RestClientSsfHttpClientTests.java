@@ -92,11 +92,12 @@ class RestClientSsfHttpClientTests {
         SsfSetProcessor processor = new SsfSetProcessor((encoded) -> {
             throw new AssertionError();
         }, null, List.of());
-        URI url = URI.create("https://user:example-password@idp.example/poll?token=example-secret");
+        URI url = URI.create("https://idp.example/poll?token=example-secret");
         SsfPoller poller = new SsfPoller(new RestClientSsfHttpClient(rest), () -> "token", () -> url, processor);
         assertThatIllegalStateException().isThrownBy(poller::pollNow);
-        assertThat(poller.getLastPollError()).contains("https://idp.example/poll")
-            .doesNotContain("example-password", "example-secret");
+        // no URL of the transmitter at all, and what went wrong by its type
+        assertThat(poller.getLastPollError()).isEqualTo("Poll request failed: The request failed: java.io.IOException")
+            .doesNotContain("idp.example", "example-secret");
     }
 
     /**
@@ -115,8 +116,8 @@ class RestClientSsfHttpClientTests {
                 for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
                     assertThat(String.valueOf(cause.getMessage())).doesNotContain("example-password", "example-secret");
                 }
-                assertThat(ex.getMessage()).contains("https://idp.example/poll");
-                assertThat(ex.getCause()).hasMessage("test timeout");
+                assertThat(ex.getMessage()).isEqualTo("The request failed: java.io.IOException");
+                assertThat(ex.getCause()).isNull();
             });
     }
 

@@ -227,27 +227,36 @@ class SsfPollerTests {
         assertThat(transmitter.pollRequests()).isEqualTo(1);
         insecure.setUriPolicy(SsfTransmitterUriPolicy.INSECURE);
         assertThatExceptionOfType(IllegalStateException.class).isThrownBy(insecure::pollNow)
-            .withMessageContaining("Poll request to http://transmitter.example/poll failed");
+            .withMessageContaining("Poll request failed");
     }
 
     /**
-     * A transmitter may put a token into the URL of its poll endpoint. What says that a
-     * poll failed, or that the endpoint is refused, ends up in logs and in the health of
-     * the application, and has the URL without its query.
+     * The poll endpoint is a URL of the transmitter, which may put a token into it. What
+     * says that a poll failed, or that the endpoint is refused, ends up in logs and in
+     * the health of the application, and does not name the URL at all.
      */
     @Test
-    void failedPollDoesNotNameTheQueryOfThePollEndpoint() {
+    void failedPollDoesNotNameThePollEndpoint() {
         SsfPoller withToken = poller(() -> URI.create("http://transmitter.example/poll?token=s3cr3t#part"),
                 TestTransmitter.ACCESS_TOKEN);
         assertThatIllegalArgumentException().isThrownBy(withToken::pollNow)
-            .withMessageContaining("http://transmitter.example/poll")
-            .withMessageNotContaining("s3cr3t");
-        SsfPoller insecure = poller(() -> URI.create("http://user:pw0rd@transmitter.example/poll?token=s3cr3t"),
+            .withMessageContaining("poll endpoint")
+            .withMessageNotContaining("s3cr3t")
+            .withMessageNotContaining("transmitter.example");
+        SsfPoller insecure = poller(() -> URI.create("http://transmitter.example/poll?token=s3cr3t"),
                 TestTransmitter.ACCESS_TOKEN);
         insecure.setUriPolicy(SsfTransmitterUriPolicy.INSECURE);
         assertThatExceptionOfType(IllegalStateException.class).isThrownBy(insecure::pollNow)
-            .withMessageContaining("Poll request to http://transmitter.example/poll (the rest of the URL is left out)")
+            .withMessageContaining("Poll request failed")
             .withMessageNotContaining("s3cr3t")
+            .withMessageNotContaining("transmitter.example");
+        assertThat(insecure.getLastPollError()).doesNotContain("s3cr3t", "transmitter.example");
+        // an endpoint with user information is refused, with any policy
+        SsfPoller withPassword = poller(() -> URI.create("https://user:pw0rd@transmitter.example/poll"),
+                TestTransmitter.ACCESS_TOKEN);
+        withPassword.setUriPolicy(SsfTransmitterUriPolicy.INSECURE);
+        assertThatIllegalArgumentException().isThrownBy(withPassword::pollNow)
+            .withMessageContaining("must not have user information")
             .withMessageNotContaining("pw0rd");
     }
 
