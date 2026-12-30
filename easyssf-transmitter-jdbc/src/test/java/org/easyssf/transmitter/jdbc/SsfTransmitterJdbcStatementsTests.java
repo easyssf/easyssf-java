@@ -94,6 +94,14 @@ class SsfTransmitterJdbcStatementsTests {
     }
 
     @Test
+    void busyOwnersAreLookedUpAmongPendingEntriesOnly() {
+        // An index on the kind alone passes the check for a full table scan but
+        // still reads every delivered entry of the kind on every tick.
+        SsfTransmitterJdbcStatements sql = SsfTransmitterJdbcStatements.of(SsfJdbcDialect.STANDARD, "EASYSSF_");
+        assertThat(sql.outboxSelectBusyOwners()).contains("STATUS = 'PENDING'");
+    }
+
+    @Test
     void statementHasAPlaceholderForEveryParameterItNames() {
         SsfTransmitterJdbcStatements sql = SsfTransmitterJdbcStatements.of(SsfJdbcDialect.STANDARD, "EASYSSF_");
         assertThat(placeholders(sql.outboxInsert())).isEqualTo(SsfTransmitterJdbcStatements.OUTBOX_COLUMNS.size());

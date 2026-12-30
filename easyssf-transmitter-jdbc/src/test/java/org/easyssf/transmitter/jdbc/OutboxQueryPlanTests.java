@@ -63,6 +63,12 @@ class OutboxQueryPlanTests {
             .statements(JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
         String owner = pad("owner-7");
 
+        if (ENTRIES >= OWNERS * 100) {
+            assertThat(rows(database, sql.outboxSelectPending(), args(SsfOutboxKinds.POLL, owner)))
+                .as("pending entries for the measured poll stream")
+                .isNotEmpty();
+        }
+
         Map<String, Object[]> statements = new LinkedHashMap<>();
         statements.put("due " + sql.outboxSelectDue(false), args(KIND, NOW, NOW));
         statements.put("heads " + sql.outboxSelectHeads(false, 0), args(KIND, NOW, NOW, NOW, NOW));
@@ -89,7 +95,7 @@ class OutboxQueryPlanTests {
                 report.append("   ").append(millis(database, text, statement.getValue())).append(" ms (median of 5)\n");
             }
             report.append('\n');
-            if (scan) {
+            if (scan || readsTooManyRows(database, name, plan)) {
                 wholeTable.add(name);
             }
         }
@@ -111,20 +117,24 @@ class OutboxQueryPlanTests {
         String numbers = "(SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 10000 * f.d + 100000 * g.d AS n FROM "
                 + digits + " a CROSS JOIN " + digits + " b CROSS JOIN " + digits + " c CROSS JOIN " + digits
                 + " e CROSS JOIN " + digits + " f CROSS JOIN " + digits + " g) numbers";
-        String status = "CASE WHEN MOD(n, 100) < 90 THEN 'DELIVERED' WHEN MOD(n, 100) < 97 THEN 'PENDING'"
-                + " WHEN MOD(n, 100) < 99 THEN 'HELD' ELSE 'DEAD_LETTER' END";
-        String claimed = "MOD(n, 100) >= 90 AND MOD(n, 100) < 97 AND MOD(n, 5000) < 100";
+        // Rotate the status of each owner on every pass through the streams. Using
+        // n modulo 100 directly gives all 500 entries of owner 7 the same status.
+        String entries = "(SELECT n, MOD(n, " + OWNERS + ") AS stream_no, MOD(n + FLOOR(n / " + OWNERS
+                + ".0), 100) AS bucket FROM " + numbers + " WHERE n < " + ENTRIES + ") entries";
+        String status = "CASE WHEN bucket < 90 THEN 'DELIVERED' WHEN bucket < 97 THEN 'PENDING'"
+                + " WHEN bucket < 99 THEN 'HELD' ELSE 'DEAD_LETTER' END";
+        String claimed = "bucket >= 90 AND bucket < 97 AND MOD(n, 5000) < 100";
         jdbc.update("INSERT INTO " + TABLE + " (ID, KIND, ISSUER_KEY, ISSUER, OWNER_KEY, OWNER_NAME, DEDUP_KEY,"
                 + " CORRELATION_ID, ENTRY_TYPE, STATUS, PAYLOAD, ATTEMPTS, NEXT_ATTEMPT_AT, CREATED_AT, SETTLED_AT,"
                 + " CLAIM_TOKEN, CLAIMED_UNTIL) SELECT CONCAT('id-', n)," + " CASE WHEN MOD(n, 2) = 0 THEN '"
                 + SsfOutboxKinds.PUSH + "' ELSE '" + SsfOutboxKinds.POLL + "' END,"
-                + " RPAD(CONCAT('issuer-', MOD(n, 3), '-'), 64, 'x'), CONCAT('https://issuer.example/', MOD(n, 3)),"
-                + " RPAD(CONCAT('owner-', MOD(n, " + OWNERS + "), '-'), 64, 'x'), CONCAT('stream-', MOD(n, " + OWNERS
-                + "))," + " RPAD(CONCAT('dedup-', n, '-'), 64, 'x'), CONCAT('jti-', n), 'CaepSessionRevoked', " + status
-                + "," + " RPAD('set', 900, 'x'), 0, " + (NOW - 1000) + " + MOD(n, 7) * 400, " + (NOW - 7_200_000L)
-                + " + n," + " CASE WHEN MOD(n, 100) < 90 THEN " + (NOW - 3_700_000L) + " + n * (3600000 / " + ENTRIES
+                + " RPAD(CONCAT('issuer-', MOD(stream_no, 3), '-'), 64, 'x'), CONCAT('https://issuer.example/', MOD(stream_no, 3)),"
+                + " RPAD(CONCAT('owner-', stream_no, '-'), 64, 'x'), CONCAT('stream-', stream_no),"
+                + " RPAD(CONCAT('dedup-', n, '-'), 64, 'x'), CONCAT('jti-', n), 'CaepSessionRevoked', " + status + ","
+                + " RPAD('set', 900, 'x'), 0, " + (NOW - 1000) + " + MOD(n, 7) * 400, " + (NOW - 7_200_000L) + " + n,"
+                + " CASE WHEN bucket < 90 OR bucket = 99 THEN " + (NOW - 3_700_000L) + " + n * (3600000 / " + ENTRIES
                 + ") ELSE NULL END," + " CASE WHEN " + claimed + " THEN 'another-tick' ELSE NULL END," + " CASE WHEN "
-                + claimed + " THEN " + (NOW + 30_000) + " ELSE NULL END FROM " + numbers + " WHERE n < " + ENTRIES);
+                + claimed + " THEN " + (NOW + 30_000) + " ELSE NULL END FROM " + entries);
     }
 
     private static String pad(String key) {
@@ -156,6 +166,21 @@ class OutboxQueryPlanTests {
         }
         return plan.stream()
             .anyMatch((row) -> "ALL".equalsIgnoreCase(row.get("type")) || "index".equalsIgnoreCase(row.get("type")));
+    }
+
+    /**
+     * MySQL and MariaDB say {@code ref} or {@code range} also for an index they read most
+     * of: an index on the kind alone finds half of the outbox that way. What they expect
+     * to read says more, the column {@code rows}: a statement of a tick is to look at the
+     * entries that wait or are due to be removed, a small part of the table.
+     */
+    private static boolean readsTooManyRows(TestDatabase database, String name, List<Map<String, String>> plan) {
+        if (database == TestDatabase.POSTGRESQL || name.equals("countByStatus")) {
+            return false;
+        }
+        return plan.stream()
+            .map((row) -> row.get("rows"))
+            .anyMatch((rows) -> rows != null && Long.parseLong(rows) > ENTRIES / 5);
     }
 
     private static long millis(TestDatabase database, String sql, Object[] args) throws SQLException {
