@@ -19,7 +19,7 @@
         <!-- the tests tagged "database" start a database in Docker; the normal build skips them -->
         <database.groups/>
         <!-- "database-external": Oracle Database and SQL Server, which a developer starts; never part of a build -->
-        <database.excludedGroups>database | database-external</database.excludedGroups>
+        <database.excludedGroups>database | database-external | database-performance</database.excludedGroups>
         <automatic.module.name>org.easyssf.transmitter.jdbc</automatic.module.name>
         <!-- the test packages, opened to JUnit when the IDE runs the tests (profile "ide" of the root POM) -->
         <ide.test.add-opens>
@@ -140,6 +140,16 @@
             <id>database-tests</id>
             <properties>
                 <database.groups>database</database.groups>
+                <database.excludedGroups/>
+            </properties>
+        </profile>
+        <profile>
+            <!-- runs only the test that loads a large outbox and looks at how the databases plan the statements of
+                 the drainer (Docker required, minutes); for a person to read, never part of a build:
+                 ./mvnw -pl easyssf-transmitter-jdbc -Pdatabase-performance-tests test -->
+            <id>database-performance-tests</id>
+            <properties>
+                <database.groups>database-performance</database.groups>
                 <database.excludedGroups/>
             </properties>
         </profile>

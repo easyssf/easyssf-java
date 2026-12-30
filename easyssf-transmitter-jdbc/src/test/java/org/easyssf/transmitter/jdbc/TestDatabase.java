@@ -108,6 +108,14 @@ enum TestDatabase {
     }
 
     /**
+     * @return the database of the test that runs, for what {@link SsfJdbcOperations} does
+     * not do: reading a result whose columns are not known beforehand
+     */
+    DataSource current() {
+        return this.current;
+    }
+
+    /**
      * @return a database without the tables of the transmitter
      */
     SsfJdbcOperations empty() {

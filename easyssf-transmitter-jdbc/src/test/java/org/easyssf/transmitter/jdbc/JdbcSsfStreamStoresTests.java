@@ -481,12 +481,13 @@ class JdbcSsfStreamStoresTests {
         // the transmitter is where it was, and neither held up nor moved by that
         SsfJdbcMigrator transmitter = new SsfJdbcMigrator(this.jdbc, "EASYSSF_SCHEMA_VERSION",
                 JdbcSsfTransmitterSchema.COMPONENT);
-        assertThat(transmitter.version()).hasValue(2);
+        assertThat(transmitter.version()).hasValue(3);
         assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "EASYSSF_")).isEmpty();
         assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "EASYSSF_")).isNull();
         assertThat(this.jdbc.query("SELECT COMPONENT, VERSION FROM EASYSSF_SCHEMA_VERSION ORDER BY COMPONENT, VERSION",
                 (row) -> row.getString(1) + " " + row.getInt(2)))
-            .containsExactly("receiver 1", "receiver 2", "receiver 3", "transmitter 1", "transmitter 2");
+            .containsExactly("receiver 1", "receiver 2", "receiver 3", "transmitter 1", "transmitter 2",
+                    "transmitter 3");
         // a name that is no component is refused
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new SsfJdbcMigrator(this.jdbc, "EASYSSF_SCHEMA_VERSION", "Receiver; DROP"));
@@ -503,9 +504,9 @@ class JdbcSsfStreamStoresTests {
         // the first version is not run against them, as creating them again would
         // fail; what came after it is
         assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "APP_")).extracting(SsfJdbcMigrator.Migration::version)
-            .containsExactly(2);
+            .containsExactly(2, 3);
         assertThat(new SsfJdbcMigrator(this.jdbc, "APP_SCHEMA_VERSION", JdbcSsfTransmitterSchema.COMPONENT).version())
-            .hasValue(2);
+            .hasValue(3);
         assertThat(JdbcSsfTransmitterSchema.mismatch(this.jdbc, "APP_")).isNull();
     }
 
@@ -528,7 +529,7 @@ class JdbcSsfStreamStoresTests {
         // the default ones are there already
         assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "EASYSSF_")).isEmpty();
         assertThat(JdbcSsfTransmitterSchema.migrate(this.jdbc, "APP_")).extracting(SsfJdbcMigrator.Migration::version)
-            .containsExactly(1, 2);
+            .containsExactly(1, 2, 3);
         for (String table : List.of("APP_OUTBOX", "APP_LOCK", "APP_STREAM", "APP_STREAM_SUBJECT", "APP_RECEIVER",
                 "APP_SCHEMA_VERSION")) {
             assertThat(this.jdbc.tableExists(table)).as(table).isTrue();
@@ -560,9 +561,9 @@ class JdbcSsfStreamStoresTests {
         assertThat(JdbcSsfTransmitterSchema.schemaResource("Oracle")).endsWith("schema-oracle.sql");
         assertThat(JdbcSsfTransmitterSchema.schemaResource("Microsoft SQL Server")).endsWith("schema-sqlserver.sql");
         assertThat(JdbcSsfTransmitterSchema.schemaResource("PostgreSQL")).endsWith("schema.sql");
-        assertThat(JdbcSsfTransmitterSchema.statements("EASYSSF_", "Oracle")).hasSize(10)
+        assertThat(JdbcSsfTransmitterSchema.statements("EASYSSF_", "Oracle")).hasSize(11)
             .anyMatch((statement) -> statement.contains("CLOB"));
-        assertThat(JdbcSsfTransmitterSchema.statements("APP_", "Microsoft SQL Server")).hasSize(10)
+        assertThat(JdbcSsfTransmitterSchema.statements("APP_", "Microsoft SQL Server")).hasSize(11)
             .allMatch((statement) -> !statement.contains("EASYSSF_"));
         assertThat(SsfJdbcDialect.of("H2")).isSameAs(SsfJdbcDialect.STANDARD);
         assertThat(SsfJdbcDialect.of(null)).isSameAs(SsfJdbcDialect.STANDARD);

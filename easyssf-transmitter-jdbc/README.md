@@ -54,6 +54,7 @@ database the script has a variant for it, `V2__....oracle.sql` (`h2`, `postgresq
 |---|---|---|
 | 1 | `V1__baseline` | The tables as they were when the schema got its versions. |
 | 2 | `V2__stream_generation` | `GENERATION` in the stream table: how often a stream was disabled, see [what a publication guarantees](../easyssf-transmitter/README.md#what-a-publication-guarantees). An installation with SQL of its own adds the column, a number that may be null; a stream without a value is of the first generation. |
+| 3 | `V3__outbox_settled_index` | An index on `(KIND, STATUS, SETTLED_AT)` of the outbox, for the entries a drainer removes with every tick once they were settled long enough ago: without it the database reads every delivered entry of the kind to find them. An installation with SQL of its own creates the index. |
 
 `JdbcSsfTransmitterSchema.migrate(jdbc, prefix)` brings a database to the schema of the release:
 it creates the tables in a database that is new and applies the scripts a database has not seen,
@@ -266,6 +267,24 @@ docker rm -f easyssf-test-oracle easyssf-test-mssql
 `ACCEPT_EULA=Y` accepts the license of Microsoft for the container; read it before you type it.
 The tests drop and create the tables `EASYSSF_*` and `APP_*` of the transmitter in the schema of
 the user they are given: point them at a database that is for this.
+
+### How the databases plan the statements
+
+`OutboxQueryPlanTests` loads an outbox as a busy transmitter has it, 200000 entries for 400 streams
+by default, most of them delivered and kept for a while, and asks PostgreSQL, MySQL and MariaDB
+how they run the statements of a drainer. It fails if one of the statements a tick runs reads the
+whole table, and writes the plans and how long each statement took to
+`target/outbox-query-plans-<database>.txt`. The times are for a person to compare on one machine;
+nothing is asserted about them. No build runs it:
+
+```sh
+./mvnw -pl easyssf-transmitter-jdbc -Pdatabase-performance-tests test   # needs Docker, a few minutes
+./mvnw -pl easyssf-transmitter-jdbc -Pdatabase-performance-tests test -Deasyssf.test.outbox.entries=1000000
+```
+
+Run it when a statement of the outbox or one of its indexes changes. It is how the index of
+schema version 3 was found, and that the statement for the streams another node delivers to had
+to say that it means the entries that wait.
 
 ### What the tests are
 
