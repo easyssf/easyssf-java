@@ -1,8 +1,10 @@
 package org.easyssf.receiver.event;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.core.event.SsfEvent;
 import org.easyssf.core.event.SsfEventTypes;
@@ -51,20 +53,26 @@ public class SsfEventActionHandler implements SsfEventHandler {
         SsfAssert.notNull(configured, "configured must not be null");
         Map<String, String> resolved = new LinkedHashMap<>();
         // what is written in another case came from where the case is not kept, the
-        // environment, which is to win over a file and over the defaults
-        Map<String, String> inAnotherCase = new LinkedHashMap<>();
+        // environment, which is to win over a file and over the defaults. An event type
+        // keeps the place of its first entry, whichever entry says what it does
+        Set<String> inAnotherCase = new HashSet<>();
         configured.forEach((eventType, action) -> {
             String uri = SsfEventTypes.resolveName(eventType);
             if (uri == null) {
                 throw new UnknownEventTypeException(eventType, action);
             }
-            if (action != null && !action.isBlank()) {
-                boolean asWritten = uri.equals(SsfEventTypes.resolve(eventType));
-                (asWritten ? resolved : inAnotherCase).put(uri,
-                        action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
+            if (action == null || action.isBlank()) {
+                return;
             }
+            boolean asWritten = uri.equals(SsfEventTypes.resolve(eventType));
+            if (asWritten && inAnotherCase.contains(uri)) {
+                return;
+            }
+            if (!asWritten) {
+                inAnotherCase.add(uri);
+            }
+            resolved.put(uri, action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
         });
-        resolved.putAll(inAnotherCase);
         return resolved;
     }
 

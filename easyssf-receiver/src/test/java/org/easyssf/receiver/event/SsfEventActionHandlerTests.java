@@ -54,4 +54,24 @@ class SsfEventActionHandlerTests {
             .containsExactly(Map.entry(SsfEventTypes.CAEP_SESSION_REVOKED, "log"));
     }
 
+    @Test
+    void eventTypeKeepsThePlaceOfItsFirstEntryWhicheverEntrySaysWhatItDoes() {
+        Map<String, String> configured = new LinkedHashMap<>();
+        configured.put("caepsessionrevoked", "ignore");
+        configured.put("RiscAccountDisabled", "logout-user");
+        configured.put("urn:example:custom", "log");
+        configured.put("CaepSessionRevoked", "terminate-session");
+        assertThat(SsfEventActionHandler.resolveActionNames(configured)).containsExactly(
+                Map.entry(SsfEventTypes.CAEP_SESSION_REVOKED, "ignore"),
+                Map.entry(SsfEventTypes.RISC_ACCOUNT_DISABLED, "logout-user"), Map.entry("urn:example:custom", "log"));
+        // and where the entry in another case comes later, as with a default before it
+        Map<String, String> defaultFirst = new LinkedHashMap<>();
+        defaultFirst.put("CaepSessionRevoked", "terminate-session");
+        defaultFirst.put("RiscAccountDisabled", "logout-user");
+        defaultFirst.put("caepsessionrevoked", "ignore");
+        assertThat(SsfEventActionHandler.resolveActionNames(defaultFirst)).containsExactly(
+                Map.entry(SsfEventTypes.CAEP_SESSION_REVOKED, "ignore"),
+                Map.entry(SsfEventTypes.RISC_ACCOUNT_DISABLED, "logout-user"));
+    }
+
 }
