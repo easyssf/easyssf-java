@@ -65,7 +65,9 @@ class SsfReceiverRegistrationStoreTests {
     void patternIsAUrlWithAtMostOneStarAtItsEnd() {
         for (String pattern : List.of("*", "https://*.example/push", "https://receiver.example*",
                 "https://receiver.example/*/push", "receiver.example/push", "/push", "https://receiver.example",
-                "https://user@receiver.example/push", "https://receiver.example/push#here", "")) {
+                "https://user@receiver.example/push", "https://receiver.example/push#here",
+                // a prefix is the path an endpoint begins with, which has no query
+                "https://receiver.example/push?tenant=*", "https://receiver.example/push?*", "")) {
             assertThatIllegalArgumentException().as(pattern)
                 .isThrownBy(() -> SsfReceiverRegistration.builder("acme").pushEndpointPatterns(pattern));
         }

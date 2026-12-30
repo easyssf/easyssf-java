@@ -16,9 +16,10 @@ import org.easyssf.core.support.SsfAssert;
  * <ul>
  * <li>a URL with scheme, host and path, which a push endpoint has to be exactly:
  * {@code https://receiver.example/ssf/push}</li>
- * <li>such a URL followed by {@code *}, which a push endpoint has to begin with:
- * {@code https://receiver.example/ssf/*}. Scheme, host and port are always the ones of
- * the pattern; there is no wildcard for a part of a host</li>
+ * <li>such a URL without a query, followed by {@code *}, which a push endpoint has to
+ * begin with: {@code https://receiver.example/ssf/*}. Scheme, host and port are always
+ * the ones of the pattern; there is no wildcard for a part of a host. It is the path that
+ * is compared, so the query of the endpoint is whatever the receiver chose</li>
  * <li>a scheme followed by {@code ://*}, for every URL of that scheme: {@code http://*}.
  * It says nothing about where, so it is for development</li>
  * </ul>
@@ -53,6 +54,11 @@ public final class SsfPushEndpointPatterns {
                             && uri.getRawPath().startsWith("/"),
                     "A push endpoint pattern is a URL with scheme, host and path, with * at its end at most, or a "
                             + "scheme followed by ://*: " + pattern);
+            // what a prefix is compared with is the path of an endpoint, which has no
+            // query: a prefix with one would fit no endpoint
+            SsfAssert.isTrue(!pattern.endsWith("*") || uri.getRawQuery() == null,
+                    "A push endpoint pattern that ends with * has no query, as it is the path an endpoint has to "
+                            + "begin with: " + pattern);
             // A prefix ending in a dot can still match a name such as .well-known.
             String path = uri.getRawPath();
             SsfAssert.isTrue(!namesAnotherPlace(pattern.endsWith("*") ? path + "x" : path),
