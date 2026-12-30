@@ -60,7 +60,7 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
         }
         parse(uri.toString(), description);
         if (uri.getRawFragment() != null) {
-            throw new IllegalArgumentException(description + " must not have a fragment: " + uri);
+            throw new IllegalArgumentException(description + " must not have a fragment: " + SsfUris.forMessage(uri));
         }
         checkScheme(uri, description);
     }
@@ -87,7 +87,7 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
         if ("http".equals(scheme) && (this.allowInsecureHttp || isLoopback(uri))) {
             return;
         }
-        throw new IllegalArgumentException(description + " must use https: " + uri);
+        throw new IllegalArgumentException(description + " must use https: " + SsfUris.forMessage(uri));
     }
 
     /**

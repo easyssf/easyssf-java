@@ -20,6 +20,7 @@ import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
@@ -286,12 +287,11 @@ public class SsfStreamClient {
             }
         }
         catch (IOException | SsfTransmitterUnavailableException ex) {
-            throw new SsfStreamException(method + " " + uri + " failed: " + ex.getMessage(), 0, ex);
+            throw new SsfStreamException(method + " " + SsfUris.forMessage(uri) + " failed: " + ex.getMessage(), 0, ex);
         }
         if (!response.isSuccessful()) {
-            throw new SsfStreamException(
-                    method + " " + uri + " failed with status " + response.status() + errorOf(response.body(), body),
-                    response.status(), null);
+            throw new SsfStreamException(method + " " + SsfUris.forMessage(uri) + " failed with status "
+                    + response.status() + errorOf(response.body(), body), response.status(), null);
         }
         return response.body();
     }

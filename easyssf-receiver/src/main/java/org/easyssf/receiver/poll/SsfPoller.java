@@ -23,6 +23,7 @@ import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.event.SsfEventHandlingException;
 import org.easyssf.receiver.event.SsfSetInProgressException;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
@@ -557,9 +558,10 @@ public class SsfPoller {
                     return false;
                 }
                 this.unstoredAcks.remove(other);
-                logger.warn("Not reporting polled SET " + abbreviate(other.jti()) + " to " + other.key()
-                        + ", which will deliver it again: " + MAX_UNSTORED_ACKS + " SETs with a jti the store does "
-                        + "not keep wait to be reported, and " + key + " is the one polled now");
+                logger.warn("Not reporting polled SET " + abbreviate(other.jti()) + " to "
+                        + SsfUris.forMessage(other.key()) + ", which will deliver it again: " + MAX_UNSTORED_ACKS
+                        + " SETs with a jti the store does " + "not keep wait to be reported, and "
+                        + SsfUris.forMessage(key) + " is the one polled now");
             }
             this.unstoredAcks.put(unstored, ack);
             return true;
@@ -946,13 +948,16 @@ public class SsfPoller {
         }
         catch (Exception ex) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
-            throw new IllegalStateException("Poll request to " + endpoint + " failed: " + ex.getMessage(), ex);
+            // without the query of the endpoint, which may hold a token of the
+            // transmitter
+            throw new IllegalStateException(
+                    "Poll request to " + SsfUris.forMessage(endpoint) + " failed: " + ex.getMessage(), ex);
         }
         if (!httpResponse.isSuccessful()) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
             pauseIfAsked(httpResponse);
             throw new IllegalStateException(
-                    "Poll request to " + endpoint + " failed with status " + httpResponse.status());
+                    "Poll request to " + SsfUris.forMessage(endpoint) + " failed with status " + httpResponse.status());
         }
         // only a poll response tells that the transmitter took the acknowledgements:
         // after

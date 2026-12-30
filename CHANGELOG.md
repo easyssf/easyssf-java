@@ -15,6 +15,12 @@ The notable changes of every release. The section of a version is the text of it
   database. The stores are now tested on MariaDB as well. Microsoft SQL Server ignores trailing
   spaces in every collation; the stores have tables for it now and keep identifiers there in a
   way that makes them count, see Added.
+- A message that names a URL of the transmitter no longer has its query, fragment or user
+  information: the failure of a poll, of a stream management request, a response that is too
+  large, and a URL that is refused for its scheme. A transmitter that puts a token into the URL of
+  its poll endpoint had it written to the log and to whatever shows the last poll error, the
+  health of the Spring Boot starter for instance. The message has scheme, host, port and path and
+  says that the rest is left out. The Quarkus extension gets this with the library.
 
 ### Breaking changes
 
