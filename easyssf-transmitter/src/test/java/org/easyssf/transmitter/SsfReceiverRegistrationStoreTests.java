@@ -72,6 +72,19 @@ class SsfReceiverRegistrationStoreTests {
     }
 
     @Test
+    void refusesPatternsThatCannotMatchAnEndpoint() {
+        for (String pattern : List.of("https://receiver.example/ssf/.", "https://receiver.example/ssf/a%5Cb",
+                "https://receiver.example/ssf/a%5cb*")) {
+            assertThatIllegalArgumentException().as(pattern)
+                .isThrownBy(() -> SsfReceiverRegistration.builder("acme").pushEndpointPatterns(pattern));
+        }
+        assertThat(SsfReceiverRegistration.builder("acme")
+            .pushEndpointPatterns("https://receiver.example/.*")
+            .build()
+            .allowsPushEndpoint(URI.create("https://receiver.example/.well-known/push"))).isTrue();
+    }
+
+    @Test
     void pushEndpointThatFitsAPatternIsAllowed() {
         SsfReceiverRegistration registration = SsfReceiverRegistration.builder("acme")
             .pushEndpointPatterns("https://receiver.example/ssf/*", "https://other.example:8443/push?tenant=1")

@@ -53,6 +53,10 @@ public final class SsfPushEndpointPatterns {
                             && uri.getRawPath().startsWith("/"),
                     "A push endpoint pattern is a URL with scheme, host and path, with * at its end at most, or a "
                             + "scheme followed by ://*: " + pattern);
+            // A prefix ending in a dot can still match a name such as .well-known.
+            String path = uri.getRawPath();
+            SsfAssert.isTrue(!namesAnotherPlace(pattern.endsWith("*") ? path + "x" : path),
+                    "The push endpoint pattern has a path that no push endpoint may use: " + pattern);
         }
     }
 
