@@ -453,7 +453,11 @@ The notable changes of every release. The section of a version is the text of it
   row, the other one wrote its row, and the first then took that row for a more recent
   revocation and left it. A token issued between the two times was not rejected. The store now
   asks for a more recent row where it means one, and goes through update and insert again when
-  another instance got in between, ten times at most.
+  another instance got in between, ten times at most. A revocation is also never kept for less
+  long than it was: an instance that began earlier could shorten what a later one had written. And
+  a revocation that changes nothing is taken for recorded with a driver that counts the rows that
+  changed and not the ones that matched (MySQL Connector/J with `useAffectedRows`), where it had
+  looked like no row.
 - `SsfEventHandler.forEvents` refuses a type the receiver makes no events of, a class of the
   application that implements `SsfEvent` for instance: its handler was accepted and never called.
 - A SET whose ECDSA algorithm does not go with the curve of its key (RFC 7518, section 3.4), ES512

@@ -1,5 +1,9 @@
 package org.easyssf.receiver.jdbc;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import org.easyssf.core.jdbc.DataSourceSsfJdbcOperations;
@@ -7,9 +11,12 @@ import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.testcontainers.mysql.MySQLContainer;
 
 import com.mysql.cj.jdbc.MysqlDataSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The stores on MySQL, in a Testcontainers container shared by the tests of the class.
@@ -48,6 +55,22 @@ class MySqlJdbcSsfStoresTests extends AbstractJdbcSsfStoresTests {
             jdbc.execute("DROP TABLE IF EXISTS " + table);
         }
         return jdbc;
+    }
+
+    @Test
+    void unchangedRevocationWithAffectedRowsIsAlreadyRecorded() {
+        MysqlDataSource source = new MysqlDataSource();
+        String url = mysql.getJdbcUrl();
+        source.setUrl(url + (url.contains("?") ? "&" : "?") + "useAffectedRows=true");
+        source.setUser(mysql.getUsername());
+        source.setPassword(mysql.getPassword());
+        JdbcSsfTokenRevocationStore store = new JdbcSsfTokenRevocationStore(new DataSourceSsfJdbcOperations(source),
+                JdbcSsfSchema.DEFAULT_TABLE_PREFIX, Duration.ofMinutes(10));
+        Instant now = Instant.parse("2026-10-02T10:00:00Z");
+        store.setClock(Clock.fixed(now, ZoneOffset.UTC));
+        store.revokeSubject("https://idp.example", "alice", now);
+        store.revokeSubject("https://idp.example", "alice", now.minusSeconds(60));
+        assertThat(store.getSubjectRevokedAt("https://idp.example", "alice")).isEqualTo(now);
     }
 
     @Override

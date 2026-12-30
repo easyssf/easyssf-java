@@ -131,12 +131,13 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         // remove an expired row: a row that turns up between two of the statements, or
         // goes away, is seen by the next round, as each statement says what the row has
         // to be like for it to count
+        long revoked = revokedAt.toEpochMilli();
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            if (update(kind, issuer, id, revokedAt.toEpochMilli(), expiresAt)) {
+            if (update(kind, issuer, id, revoked, expiresAt) || isRecorded(kind, issuer, id, revoked, expiresAt)) {
                 return;
             }
             try {
-                this.jdbc.update(this.sql.revocationInsert(), kind, issuer, id, revokedAt.toEpochMilli(), expiresAt);
+                this.jdbc.update(this.sql.revocationInsert(), kind, issuer, id, revoked, expiresAt);
                 return;
             }
             catch (SsfJdbcDuplicateKeyException ex) {
@@ -152,19 +153,34 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
 
     /**
      * Records the revocation in a row that is there.
-     * @return whether the row has the revocation now, or a more recent one; {@code false}
-     * if there is no row
+     * @return whether a row was changed. {@code false} does not say that there is no row:
+     * one that has the revocation already, or a more recent one that is kept for as long,
+     * is not changed, see {@link #isRecorded}
      */
     private boolean update(String kind, String issuer, String id, long revokedAt, long expiresAt) {
-        // an older revocation, or one of the same time, moves to this one
-        if (this.jdbc.update(this.sql.revocationUpdate(), revokedAt, expiresAt, kind, issuer, id, revokedAt) > 0) {
+        // an older revocation, or one of the same time, moves to this one, and is kept
+        // for as long as the longer of the two
+        if (this.jdbc.update(this.sql.revocationUpdate(), revokedAt, expiresAt, expiresAt, kind, issuer, id,
+                revokedAt) > 0) {
             return true;
         }
         // an event delivered late does not shorten a more recent revocation, which is
-        // only kept for longer. The statement asks for a more recent one: a row another
-        // instance wrote since the statement above may be an older one, and this
-        // revocation would be lost if that row counted as recorded
-        return this.jdbc.update(this.sql.revocationExtend(), expiresAt, kind, issuer, id, revokedAt) > 0;
+        // only kept for longer, never for less long. The statement asks for a more recent
+        // one: a row another instance wrote since the statement above may be an older
+        // one, and this revocation would be lost if that row counted as recorded
+        return this.jdbc.update(this.sql.revocationExtend(), expiresAt, kind, issuer, id, revokedAt, expiresAt) > 0;
+    }
+
+    /**
+     * Whether the row there is has what was to be recorded: a revocation of this time or
+     * a more recent one, kept for as long at least. That is the row neither update
+     * changes, and also a row an update did set to what it has, with a driver that counts
+     * the rows whose values changed and not the ones that matched.
+     */
+    private boolean isRecorded(String kind, String issuer, String id, long revokedAt, long expiresAt) {
+        List<long[]> rows = this.jdbc.query(this.sql.revocationSelectRow(),
+                (row) -> new long[] { row.getLong(1), row.getLong(2) }, kind, issuer, id);
+        return !rows.isEmpty() && rows.getFirst()[0] >= revokedAt && rows.getFirst()[1] >= expiresAt;
     }
 
     @Override
