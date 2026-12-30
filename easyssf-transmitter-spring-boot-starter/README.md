@@ -71,8 +71,11 @@ endpoints, and every other request is left to the application. With the issuer
   OpenID Connect Discovery recommends that, and so does the draft of SSF 1.1 (section 7.2), so
   that a client in a browser can find a transmitter and verify a SET.
   `easyssf.transmitter.endpoints.cors.enabled: false` turns it off. Stream management and poll
-  delivery need a token and permit no request of another origin, as the draft says; the CORS
-  configuration of the application does not apply to the endpoints of the transmitter.
+  delivery need a token and permit no request of another origin, as the draft says. The
+  endpoints have a handler mapping of their own, so the CORS configuration of the
+  application (`addCorsMappings`, a `CorsConfigurationSource`) does not apply to them. Its MVC
+  interceptors do: the ones a `WebMvcConfigurer` registers and `MappedInterceptor` beans see the
+  requests of receivers like every other request.
 
 ## Configuration
 

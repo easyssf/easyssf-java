@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfSubject;
@@ -27,6 +29,10 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -149,6 +155,18 @@ class SsfTransmitterEndpointsIntegrationTests {
     }
 
     @Test
+    void interceptorsOfTheApplicationSeeTheRequestsOfTheTransmitter() throws Exception {
+        for (HttpResponse<String> response : List.of(send("GET", "/status", basic("user", "password"), null),
+                send("GET", "/tenants/acme/jwks", null, null),
+                send("GET", "/.well-known/ssf-configuration/tenants/acme", null, null),
+                send("GET", "/tenants/acme/streams", "Bearer " + TOKEN, null),
+                send("GET", "/tenants/acme/streams", null, null))) {
+            assertThat(response.headers().allValues("X-Seen-By")).as(response.uri().getPath())
+                .containsExactly("the interceptor of the application");
+        }
+    }
+
+    @Test
     void deliversAnEventOfTheApplicationToAPollingReceiver() throws Exception {
         HttpResponse<String> created = send("POST", "/tenants/acme/streams", "Bearer " + TOKEN,
                 "{\"delivery\":{\"method\":\"urn:ietf:rfc:8936\"},\"events_requested\":[\"" + SESSION_REVOKED + "\"]}");
@@ -200,7 +218,35 @@ class SsfTransmitterEndpointsIntegrationTests {
     @SpringBootConfiguration
     @EnableAutoConfiguration
     @Import(ApplicationController.class)
-    static class TestApplication {
+    static class TestApplication implements WebMvcConfigurer {
+
+        // Even a global MVC mapping with credentials must leave transmitter endpoints
+        // alone.
+        @Override
+        public void addCorsMappings(CorsRegistry registry) {
+            registry.addMapping("/**")
+                .allowedOrigins("https://console.example")
+                .allowedMethods("GET", "POST")
+                .allowCredentials(true);
+        }
+
+        @Override
+        public void addInterceptors(InterceptorRegistry registry) {
+            registry.addInterceptor(new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                    response.setHeader("X-Seen-By", "the interceptor of the application");
+                    return true;
+                }
+            });
+            registry.addInterceptor(new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                    response.setHeader("X-Seen-By", "an interceptor for other paths");
+                    return true;
+                }
+            }).addPathPatterns("/other/**");
+        }
 
     }
 
