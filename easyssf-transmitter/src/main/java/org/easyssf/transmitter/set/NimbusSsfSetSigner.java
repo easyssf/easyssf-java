@@ -262,9 +262,52 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
     public Map<String, Object> jwkSet() {
         Keys current = this.keys;
         List<JWK> published = new ArrayList<>();
-        published.add(current.signing().toPublicJWK());
+        published.add(published(current.signing()));
         published.addAll(current.others());
         return new JWKSet(published).toJSONObject();
+    }
+
+    /**
+     * The public part of a key as it is published. A key may say what it is for with
+     * {@code key_ops} (RFC 7517, section 4.3), and what a private key is for, its public
+     * part is not: a key that signs is published as one that verifies, and likewise one
+     * that decrypts or unwraps as one that encrypts or wraps. Nimbus keeps the operations
+     * of the private key, and a receiver that goes by them, Web Crypto for instance,
+     * refuses to verify with a key that says {@code sign}.
+     * @return the public key, {@code null} if the key has no public part
+     */
+    private static JWK published(JWK key) {
+        JWK publicKey = key.toPublicJWK();
+        if (publicKey == null || !key.isPrivate() || key.getKeyOperations() == null) {
+            return publicKey;
+        }
+        List<String> operations = new ArrayList<>();
+        for (KeyOperation operation : key.getKeyOperations()) {
+            KeyOperation published = switch (operation) {
+                case SIGN, VERIFY -> KeyOperation.VERIFY;
+                case DECRYPT, ENCRYPT -> KeyOperation.ENCRYPT;
+                case UNWRAP_KEY, WRAP_KEY -> KeyOperation.WRAP_KEY;
+                // what is derived with both parts of a key is nothing its public part
+                // does
+                default -> null;
+            };
+            if (published != null && !operations.contains(published.identifier())) {
+                operations.add(published.identifier());
+            }
+        }
+        Map<String, Object> json = publicKey.toJSONObject();
+        if (operations.isEmpty()) {
+            json.remove("key_ops");
+        }
+        else {
+            json.put("key_ops", operations);
+        }
+        try {
+            return JWK.parse(json);
+        }
+        catch (ParseException ex) {
+            throw new IllegalStateException("Could not publish the key " + key.getKeyID(), ex);
+        }
     }
 
     /**
@@ -315,7 +358,7 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
         for (JWK other : otherKeys) {
             SsfAssert.notNull(other, "a published key must not be null");
             SsfAssert.hasText(other.getKeyID(), "a published key must have a key id");
-            JWK published = other.toPublicJWK();
+            JWK published = published(other);
             SsfAssert.notNull(published, "a published key must have a public part");
             SsfAssert.isTrue(
                     !other.getKeyID().equals(key.getKeyID()) && others.put(other.getKeyID(), published) == null,

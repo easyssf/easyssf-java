@@ -1,5 +1,6 @@
 package org.easyssf.transmitter;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +46,41 @@ class SsfSetSignerRotationTests {
                 : set.verify(new RSASSAVerifier((RSAKey) key));
     }
 
+    /**
+     * RFC 7517, section 4.3: key_ops says what a key is for, and a receiver that goes by
+     * it, Web Crypto for instance, does not verify with a key that says sign.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void publishedKeysSayVerifyWhereTheKeyThatSignsSaysSign() throws Exception {
+        RSAKey first = new RSAKey.Builder(NimbusSsfSetSigner.generateKey()).keyOperations(Set.of(KeyOperation.SIGN))
+            .build();
+        ECKey second = new ECKeyGenerator(Curve.P_256).keyID("second")
+            .keyOperations(Set.of(KeyOperation.SIGN, KeyOperation.VERIFY))
+            .generate();
+        ECKey plain = new ECKeyGenerator(Curve.P_256).keyID("plain").generate();
+        ECKey publicOnly = new ECKeyGenerator(Curve.P_256).keyID("public")
+            .keyOperations(Set.of(KeyOperation.VERIFY))
+            .generate()
+            .toPublicJWK();
+        NimbusSsfSetSigner signer = new NimbusSsfSetSigner(first, JWSAlgorithm.RS256, List.of(publicOnly, plain));
+        signer.rotate(second);
+
+        Map<String, Map<String, Object>> published = new HashMap<>();
+        for (Map<String, Object> key : (List<Map<String, Object>>) signer.jwkSet().get("keys")) {
+            published.put((String) key.get("kid"), key);
+            assertThat(key).doesNotContainKeys("d", "p", "q");
+        }
+        // the key that signs, and the one that signed before
+        assertThat(published.get("second")).containsEntry("key_ops", List.of("verify"));
+        assertThat(published.get(first.getKeyID())).containsEntry("key_ops", List.of("verify"));
+        // what was given as a public key is published as it is, and a key that says
+        // nothing still says nothing
+        assertThat(published.get("public")).containsEntry("key_ops", List.of("verify"));
+        assertThat(published.get("plain")).doesNotContainKey("key_ops");
+        assertThat(verifies(signer, signer.sign(CLAIMS))).isTrue();
+    }
+
     @Test
     void refusesAKeyWhoseOperationsExcludeSigning() throws Exception {
         RSAKey decrypt = new RSAKey.Builder(NimbusSsfSetSigner.generateKey())
@@ -64,6 +100,30 @@ class SsfSetSignerRotationTests {
             .generate();
         assertThatIllegalArgumentException().isThrownBy(() -> signer.rotate(verify));
         assertThat(signer.keyId()).isEqualTo("signing");
+    }
+
+    @Test
+    void publicPartsOfSigningKeysAreForVerification() throws Exception {
+        ECKey first = new ECKeyGenerator(Curve.P_256).keyID("first")
+            .keyOperations(Set.of(KeyOperation.SIGN))
+            .generate();
+        RSAKey next = new RSAKey.Builder(NimbusSsfSetSigner.generateKey()).keyOperations(Set.of(KeyOperation.SIGN))
+            .build();
+        NimbusSsfSetSigner signer = NimbusSsfSetSigner.of(new JWKSet(List.of(first, next)));
+        String before = signer.sign(CLAIMS);
+        JWKSet original = JWKSet.parse(signer.jwkSet());
+        signer.rotate(next);
+        String after = signer.sign(CLAIMS);
+        for (JWKSet published : List.of(original, JWKSet.parse(signer.jwkSet()))) {
+            assertThat(published.getKeys()).hasSize(2).noneMatch(JWK::isPrivate);
+            for (JWK key : published.getKeys()) {
+                assertThat(key.getKeyOperations()).as(key.getKeyID()).containsExactly(KeyOperation.VERIFY);
+            }
+        }
+        assertThat(first.getKeyOperations()).containsExactly(KeyOperation.SIGN);
+        assertThat(next.getKeyOperations()).containsExactly(KeyOperation.SIGN);
+        assertThat(verifies(signer, before)).isTrue();
+        assertThat(verifies(signer, after)).isTrue();
     }
 
     @Test
