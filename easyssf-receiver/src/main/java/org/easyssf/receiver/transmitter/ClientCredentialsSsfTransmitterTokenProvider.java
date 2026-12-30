@@ -23,6 +23,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpException;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
@@ -465,14 +466,17 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
             SsfHttpResponse httpResponse = this.httpClient
                 .execute(request.withBody("application/x-www-form-urlencoded", body));
             if (!httpResponse.isSuccessful()) {
-                throw new IllegalStateException("The token endpoint answered with status " + httpResponse.status());
+                throw new SsfHttpException("the token endpoint answered with status " + httpResponse.status());
             }
             response = JSONObjectUtils.parse(httpResponse.body());
         }
         catch (Exception ex) {
+            // what went wrong is said with the message if it is one of easyssf, and by
+            // the type of the exception otherwise: an HTTP client may name the URL it
+            // called, and this message is what a poll that needed the token fails with
             throw new SsfTransmitterUnavailableException(
-                    "Could not obtain an access token for the SSF transmitter from "
-                            + SsfUris.forMessage(this.tokenUri),
+                    "Could not obtain an access token for the SSF transmitter from " + SsfUris.forMessage(this.tokenUri)
+                            + ": " + SsfUris.reasonOf(ex),
                     ex);
         }
         if (!(response.get("access_token") instanceof String token) || token.isBlank()) {

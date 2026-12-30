@@ -64,7 +64,8 @@ class TransmitterUrlDiagnosticsTests {
         }, null, List.of());
         SsfPoller poller = new SsfPoller(client, provider, () -> URI.create("https://idp.example/poll"), processor);
         assertThatIllegalStateException().isThrownBy(poller::pollNow);
-        assertThat(poller.getLastPollError()).contains("https://idp.example/poll").doesNotContain("token-secret");
+        assertThat(poller.getLastPollError()).contains("Poll request failed", "status 503")
+            .doesNotContain("token-secret", "idp.example/poll");
     }
 
     @Test
@@ -101,7 +102,7 @@ class TransmitterUrlDiagnosticsTests {
         Level previous = logger.getLevel();
         try {
             logger.setLevel(Level.DEBUG);
-            URI metadata = URI.create("https://user:meta-secret@idp.example/metadata");
+            URI metadata = URI.create("https://idp.example/metadata?key=meta-secret");
             RestClient rest = RestClient.builder().requestInterceptor((request, body, execution) -> {
                 throw new IOException("test timeout");
             }).build();

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.http.SsfHttpClient;
@@ -36,10 +37,12 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  */
 public class SsfStreamClient {
 
-    private static final List<String> ERROR_MEMBERS = List.of(SsfDeliveryProtocol.ERR, "error",
-            SsfDeliveryProtocol.DESCRIPTION, "error_description");
+    private static final List<String> ERROR_CODE_MEMBERS = List.of(SsfDeliveryProtocol.ERR, "error");
 
-    private static final int MAX_ERROR_LENGTH = 300;
+    /**
+     * an error code as RFC 8935, section 2.4 and RFC 6749, section 5.2 have them: a word
+     */
+    private static final Pattern ERROR_CODE = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
 
     private final SsfHttpClient httpClient;
 
@@ -287,55 +290,46 @@ public class SsfStreamClient {
             }
         }
         catch (IOException | SsfTransmitterUnavailableException ex) {
-            throw new SsfStreamException(method + " " + SsfUris.forMessage(uri) + " failed: "
-                    + SsfUris.withoutSecretsOf(ex.getMessage(), uri), 0, ex);
+            throw new SsfStreamException("Stream management request (" + method + ") failed: " + SsfUris.reasonOf(ex),
+                    0, ex);
         }
         if (!response.isSuccessful()) {
-            throw new SsfStreamException(method + " " + SsfUris.forMessage(uri) + " failed with status "
-                    + response.status() + errorOf(response.body(), body), response.status(), null);
+            throw new SsfStreamException("Stream management request (" + method + ") failed with status "
+                    + response.status() + errorOf(response.body()), response.status(), null);
         }
         return response.body();
     }
 
     /**
      * What the transmitter says about a failed call, for the message of the exception,
-     * which is logged and shown by health checks. Only the error code and description of
-     * an error document are taken (SSF 1.0 leaves the body of an error response open,
-     * transmitters answer with {@code err} and {@code description} or with the
-     * {@code error} and {@code error_description} of OAuth 2.0), not the body as it is: a
-     * transmitter that echoes the rejected stream configuration would put the
-     * {@code authorization_header} of the push endpoint into the logs.
+     * which is logged and shown by health checks: its error code and nothing else (SSF
+     * 1.0 leaves the body of an error response open, transmitters answer with {@code err}
+     * or with the {@code error} of OAuth 2.0). A code is a word; what is none is left
+     * out. The description is text of the transmitter, which may quote the request with
+     * the {@code authorization_header} of the push endpoint, or a URL with a token in its
+     * query, and what such a text holds cannot be told for certain: it is not part of the
+     * message, and is logged nowhere.
      */
-    private static String errorOf(String responseBody, Map<String, Object> requestBody) {
-        if (responseBody == null || responseBody.isBlank()) {
-            return "";
-        }
-        Map<String, Object> error;
-        try {
-            error = JSONObjectUtils.parse(responseBody);
-        }
-        catch (Exception ex) {
-            return "";
-        }
-        StringBuilder text = new StringBuilder();
-        for (String member : ERROR_MEMBERS) {
-            if (error.get(member) instanceof String value && !value.isBlank()) {
-                text.append(text.isEmpty() ? ": " : ", ").append(value.strip());
+    private static String errorOf(String responseBody) {
+        Map<String, Object> error = errorDocument(responseBody);
+        for (String member : ERROR_CODE_MEMBERS) {
+            if (error.get(member) instanceof String code && ERROR_CODE.matcher(code).matches()) {
+                return ": " + code;
             }
         }
-        // a description may quote the request all the same: the header first and as a
-        // whole, before anything is cut, as a cut may go through the middle of it and
-        // leave a part that is no longer found
-        String said = text.toString();
-        if (requestBody != null && requestBody.get("delivery") instanceof Map<?, ?> delivery
-                && delivery.get("authorization_header") instanceof String secret && !secret.isEmpty()) {
-            said = said.replace(secret, "***");
+        return "";
+    }
+
+    private static Map<String, Object> errorDocument(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return Map.of();
         }
-        // and the URL it was called with, or another one, without what may be a secret,
-        // also before the text is cut, so that no URL is cut in two and left as it is
-        said = SsfUris.withoutUrlSecrets(said);
-        String result = (said.length() > MAX_ERROR_LENGTH) ? said.substring(0, MAX_ERROR_LENGTH) + "..." : said;
-        return result;
+        try {
+            return JSONObjectUtils.parse(responseBody);
+        }
+        catch (Exception ex) {
+            return Map.of();
+        }
     }
 
     private SsfHttpResponse send(String method, URI uri, Map<String, Object> body, String accessToken)

@@ -70,7 +70,6 @@ public class SsfReceiverHealthIndicator implements HealthIndicator {
         SsfTransmitterMetadata metadata = transmitter.getMetadataResolver().getResolvedMetadata().orElse(null);
         details.put("metadata", (metadata != null) ? "resolved" : "not retrieved yet");
         if (metadata != null) {
-            details.put("jwksUri", (metadata.jwksUri() != null) ? SsfUris.forMessage(metadata.jwksUri()) : null);
             status = Status.UP;
         }
 

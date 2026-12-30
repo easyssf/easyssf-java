@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpException;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfUris;
@@ -70,23 +71,12 @@ public class RestClientSsfHttpClient implements SsfHttpClient {
             });
         }
         catch (RestClientException ex) {
-            // the message of Spring names the URL it called, with its query
-            // and it is not kept as the cause, as whatever logs this exception with its
-            // causes would print it. Its own cause is what went wrong underneath, and is
-            // kept if it does not name the URL either: an interceptor or a transport of
-            // the application may
+            // Spring names the URL it called in its message, with its query. So neither
+            // it nor what is underneath is quoted or kept as a cause, as whatever logs
+            // this exception with its causes would print them: what went wrong is said by
+            // the type of the cause, a ConnectException for instance
             Throwable cause = ex.getMostSpecificCause();
-            String said = (cause != ex) ? cause.getMessage() : null;
-            boolean quotesTheUrl = said != null
-                    && !said.equals(SsfUris.withoutUrlSecrets(SsfUris.withoutSecretsOf(said, request.uri())));
-            if (quotesTheUrl) {
-                cause = new IOException(cause.getClass().getName() + ": "
-                        + SsfUris.withoutUrlSecrets(SsfUris.withoutSecretsOf(said, request.uri())));
-            }
-            throw new IOException(
-                    "Request to " + SsfUris.forMessage(request.uri()) + " failed: "
-                            + SsfUris.withoutUrlSecrets(SsfUris.withoutSecretsOf(ex.getMessage(), request.uri())),
-                    (cause != ex) ? cause : null);
+            throw new SsfHttpException("The request failed: " + SsfUris.reasonOf(cause));
         }
     }
 

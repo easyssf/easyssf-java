@@ -23,7 +23,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
 import org.easyssf.test.TestTlsIdentity;
 import org.junit.jupiter.api.Test;
@@ -70,7 +69,7 @@ class ClientCredentialsSsfTransmitterTokenProviderTests {
         this.http.respond(503, "").respond(200, "{}");
         for (int i = 0; i < 2; i++) {
             assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(provider::getAccessToken)
-                .satisfies((ex) -> assertThat(SsfUris.describe(ex)).contains("https://auth.example/token")
+                .satisfies((ex) -> assertThat(ex.getMessage()).contains("https://auth.example/token")
                     .doesNotContain("token-secret", "pw0rd"));
         }
     }

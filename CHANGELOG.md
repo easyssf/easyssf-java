@@ -15,19 +15,24 @@ The notable changes of every release. The section of a version is the text of it
   database. The stores are now tested on MariaDB as well. Microsoft SQL Server ignores trailing
   spaces in every collation; the stores have tables for it now and keep identifiers there in a
   way that makes them count, see Added.
-- A message or a log line that names a URL of the transmitter no longer has its query, fragment or
-  user information: the failure of a poll, of a stream management request and of the metadata, a
-  response that is too large, a URL that is refused, and the lines that say which stream is used
-  and where the metadata comes from. A transmitter that puts a token into the URL of its poll
-  endpoint had it written to the log and to whatever shows the last poll error, the health of the
-  Spring Boot starter for instance. The message has scheme, host, port and path and says that the
-  rest is left out, and what an HTTP client says of a failed request is quoted without the URL as
-  well, the `RestClient` of Spring names it. The same holds for the token endpoint, whose failure
-  a failed poll quotes, for what a transmitter says about an error, which may quote a URL, for the
-  issuer and the JWK Set URL in the health details of the Spring Boot starter, and for the lines at
-  debug level, which had the exception with its causes and have their types and messages now. The Quarkus extension gets this with the library; an
-  `SsfHttpClient` of its own that puts the URL into the message of an exception is covered where
-  the poller and the stream client quote that message.
+- URLs that the other side provides are no longer named in messages and logs. A transmitter may
+  put a token into the URL of its poll endpoint, and that URL was written to the log and to
+  whatever shows the last poll error, the health of the Spring Boot starter for instance.
+  - The messages about a failed poll, a failed stream management request, a response that is too
+    large or late, an endpoint that is refused and the JWK Set say what failed and not where:
+    "Poll request failed with status 503". The line about the stream that is used has no delivery
+    endpoint, and the health details of the starter have no `jwksUri` any more.
+  - A URL from the configuration of the application, the issuer, the metadata locations derived
+    from it and the token endpoint, is still named, without query, fragment and user information.
+  - What somebody else says is not quoted. An exception of an HTTP client, a parser or a handler
+    is named by its type where a message is stored or shown, as its message may quote the URL it
+    called; Spring's `RestClient` does. Of an error response of the transmitter the error code is
+    taken and not the description.
+  - An endpoint of the transmitter with user information (`https://user:password@host/`) is
+    refused. Nothing of SSF needs it and RFC 9110, section 4.2.4 deprecates it.
+  The Quarkus extension gets this with the library. An `SsfHttpClient` of its own can say what
+  went wrong with an `SsfHttpException`, whose message is shown; any other exception is shown by
+  its type.
 
 ### Breaking changes
 

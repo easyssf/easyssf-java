@@ -16,7 +16,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLContext;
 
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.core.support.SsfUris;
 
 /**
  * {@link SsfHttpClient} that uses the HTTP client of the JDK. A response body larger than
@@ -220,8 +219,8 @@ public class JdkSsfHttpClient implements SsfHttpClient {
             }
             if (timedOut.get()) {
                 // a body the timer cut short reads like one that ended
-                HttpTimeoutException timeoutException = new HttpTimeoutException("The response of "
-                        + SsfUris.forMessage(request.uri()) + " was not complete within " + timeout.toMillis() + " ms");
+                HttpTimeoutException timeoutException = new HttpTimeoutException(
+                        "The response was not complete within " + timeout.toMillis() + " ms");
                 timeoutException.initCause(failure);
                 throw timeoutException;
             }
@@ -231,7 +230,7 @@ public class JdkSsfHttpClient implements SsfHttpClient {
         }
         catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new InterruptedIOException("Interrupted while calling " + SsfUris.forMessage(request.uri()));
+            throw new InterruptedIOException("Interrupted while waiting for the response");
         }
     }
 

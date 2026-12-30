@@ -558,10 +558,10 @@ public class SsfPoller {
                     return false;
                 }
                 this.unstoredAcks.remove(other);
-                logger.warn("Not reporting polled SET " + abbreviate(other.jti()) + " to "
-                        + SsfUris.forMessage(other.key()) + ", which will deliver it again: " + MAX_UNSTORED_ACKS
-                        + " SETs with a jti the store does " + "not keep wait to be reported, and "
-                        + SsfUris.forMessage(key) + " is the one polled now");
+                logger.warn("Not reporting polled SET " + abbreviate(other.jti())
+                        + " to the transmitter it came from, which will deliver it again: " + MAX_UNSTORED_ACKS
+                        + " SETs with a jti the store does not keep wait to be reported, and another transmitter "
+                        + "is the one polled now");
             }
             this.unstoredAcks.put(unstored, ack);
             return true;
@@ -673,9 +673,7 @@ public class SsfPoller {
                     if (!isCurrentThread()) {
                         return;
                     }
-                    logger.warn("Could not poll the SSF transmitter: " + SsfUris.withoutUrlSecrets(ex.getMessage()));
-                    // not the exception itself: a cause may name a URL with its query
-                    logger.debug("Cause of the failed poll: " + SsfUris.describe(ex));
+                    logger.warn("Could not poll the SSF transmitter: " + ex.getMessage());
                 }
                 if (isCurrentThread() && pause.isPositive()) {
                     pause(pause);
@@ -797,13 +795,13 @@ public class SsfPoller {
             this.lastSuccessfulPollAt = Instant.now();
             // the poll itself succeeded; a SET that could not be processed for a reason
             // nobody expected still shows, in the health details for instance
-            this.lastPollError = failures.isEmpty() ? null : SsfUris.withoutUrlSecrets(failures.get(0));
+            this.lastPollError = failures.isEmpty() ? null : failures.get(0);
             return new PollResult(fetched, settled, false, false);
         }
         catch (RuntimeException ex) {
-            // shown by health checks: without what a URL in it may hold of a secret, the
-            // token endpoint for instance, which is another URL than the poll endpoint
-            this.lastPollError = SsfUris.withoutUrlSecrets(ex.getMessage());
+            // shown by health checks. The message is one of easyssf: where it is made of
+            // something else, an exception of the HTTP client, that is named by its type
+            this.lastPollError = ex.getMessage();
             throw ex;
         }
     }
@@ -842,7 +840,8 @@ public class SsfPoller {
                 // SETs that came with it are processed all the same
                 logger.warn("Could not process polled SET " + abbreviate(set.getKey()) + ": " + ex);
                 logger.debug("Cause of the failed SET", ex);
-                failures.add("Could not process SET " + abbreviate(set.getKey()) + ": " + ex.getMessage());
+                // kept for the health: a handler of the application is named by its type
+                failures.add("Could not process SET " + abbreviate(set.getKey()) + ": " + SsfUris.reasonOf(ex));
             }
         }
         return settled;
@@ -951,16 +950,14 @@ public class SsfPoller {
         }
         catch (Exception ex) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
-            // without the query of the endpoint, which may hold a token of the
-            // transmitter
-            throw new IllegalStateException("Poll request to " + SsfUris.forMessage(endpoint) + " failed: "
-                    + SsfUris.withoutSecretsOf(ex.getMessage(), endpoint), ex);
+            // without the endpoint, which is a URL of the transmitter and may hold a
+            // token
+            throw new IllegalStateException("Poll request failed: " + SsfUris.reasonOf(ex), ex);
         }
         if (!httpResponse.isSuccessful()) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
             pauseIfAsked(httpResponse);
-            throw new IllegalStateException(
-                    "Poll request to " + SsfUris.forMessage(endpoint) + " failed with status " + httpResponse.status());
+            throw new IllegalStateException("Poll request failed with status " + httpResponse.status());
         }
         // only a poll response tells that the transmitter took the acknowledgements:
         // after
@@ -994,12 +991,12 @@ public class SsfPoller {
                 // not JSON
             }
             if (response == null) {
-                throw new IllegalStateException("the response is not a JSON object (RFC 8936, section 2.3)");
+                throw new PollResponseException("the response is not a JSON object (RFC 8936, section 2.3)");
             }
         }
         if (empty || !response.containsKey(SsfDeliveryProtocol.SETS)) {
             if (!this.allowEmptyResponse) {
-                throw new IllegalStateException(empty ? "the response has no body (RFC 8936, section 2.3)"
+                throw new PollResponseException(empty ? "the response has no body (RFC 8936, section 2.3)"
                         : "the response has no 'sets' member (RFC 8936, section 2.3)");
             }
             if (this.emptyResponseSeen.compareAndSet(false, true)) {
@@ -1010,7 +1007,7 @@ public class SsfPoller {
             return empty ? Map.of() : response;
         }
         if (!(response.get(SsfDeliveryProtocol.SETS) instanceof Map<?, ?>)) {
-            throw new IllegalStateException(
+            throw new PollResponseException(
                     "the 'sets' member of the response is not a JSON object (RFC 8936, " + "section 2.3)");
         }
         return response;
@@ -1145,6 +1142,21 @@ public class SsfPoller {
         static final PollResult SKIPPED = new PollResult(0, 0, true, false);
 
         static final PollResult NO_ENDPOINT = new PollResult(0, 0, true, true);
+
+    }
+
+    /**
+     * A response that is no poll response, said by the poller itself: an exception of
+     * easyssf, so that what it says is part of the message of the failed poll, see
+     * {@link SsfUris#reasonOf(Throwable)}.
+     */
+    private static final class PollResponseException extends IllegalStateException {
+
+        private static final long serialVersionUID = 1L;
+
+        PollResponseException(String message) {
+            super(message);
+        }
 
     }
 

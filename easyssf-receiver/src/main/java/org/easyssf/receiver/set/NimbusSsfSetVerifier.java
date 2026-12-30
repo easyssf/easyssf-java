@@ -22,11 +22,11 @@ import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpException;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
-import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -449,7 +449,7 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
                 .build();
         }
         catch (java.net.MalformedURLException ex) {
-            throw new IllegalStateException("Invalid JWK Set location: " + SsfUris.forMessage(jwkSetUri), ex);
+            throw new IllegalStateException("The JWK Set location is no URL", ex);
         }
         JWSKeySelector<SecurityContext> keySelector = new JWSVerificationKeySelector<>(this.acceptedAlgorithms,
                 jwkSource);
@@ -470,7 +470,7 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     private Resource fetchJwkSet(URI jwkSetUri) throws java.io.IOException {
         SsfHttpResponse response = this.httpClient.execute(SsfHttpRequest.get(jwkSetUri));
         if (!response.isSuccessful()) {
-            throw new java.io.IOException("The JWK Set endpoint answered with status " + response.status());
+            throw new SsfHttpException("The JWK Set endpoint answered with status " + response.status());
         }
         return new Resource(response.body(), response.header("Content-Type"));
     }

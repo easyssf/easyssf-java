@@ -42,8 +42,7 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
     public URI checkIssuer(String issuer) {
         URI uri = parse(issuer, "Transmitter issuer");
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new IllegalArgumentException(
-                    "Transmitter issuer must not have a query or fragment: " + SsfUris.forMessage(issuer));
+            throw new IllegalArgumentException("Transmitter issuer must not have a query or fragment");
         }
         checkScheme(uri, "Transmitter issuer");
         return uri;
@@ -61,7 +60,12 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
         }
         parse(uri.toString(), description);
         if (uri.getRawFragment() != null) {
-            throw new IllegalArgumentException(description + " must not have a fragment: " + SsfUris.forMessage(uri));
+            throw new IllegalArgumentException(description + " must not have a fragment");
+        }
+        if (uri.getRawUserInfo() != null) {
+            // nothing of SSF needs it, RFC 9110, section 4.2.4 deprecates it, and a
+            // password in a URL ends up where URLs do
+            throw new IllegalArgumentException(description + " must not have user information");
         }
         checkScheme(uri, description);
     }
@@ -72,13 +76,12 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
             uri = URI.create(value);
         }
         catch (IllegalArgumentException ex) {
-            // without the exception as the cause: its message quotes the value as it is
-            throw new IllegalArgumentException(description + " is not a valid URI: " + SsfUris.forMessage(value) + " ("
-                    + SsfUris.withoutUrlSecrets(ex.getMessage()) + ")");
+            // without the exception of the parser, whose message quotes the value as it
+            // is
+            throw new IllegalArgumentException(description + " is not a valid URI");
         }
         if (uri.getScheme() == null || uri.getRawAuthority() == null || uri.getHost() == null) {
-            throw new IllegalArgumentException(
-                    description + " must be an absolute URI with a host: " + SsfUris.forMessage(value));
+            throw new IllegalArgumentException(description + " must be an absolute URI with a host");
         }
         return uri;
     }
@@ -91,7 +94,7 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
         if ("http".equals(scheme) && (this.allowInsecureHttp || isLoopback(uri))) {
             return;
         }
-        throw new IllegalArgumentException(description + " must use https: " + SsfUris.forMessage(uri));
+        throw new IllegalArgumentException(description + " must use https");
     }
 
     /**
