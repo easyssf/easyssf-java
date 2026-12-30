@@ -1,6 +1,7 @@
 package org.easyssf.receiver.event;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import org.easyssf.core.event.SsfEvent;
@@ -26,6 +27,79 @@ public class SsfEventActionHandler implements SsfEventHandler {
             resolved.put(SsfEventTypes.resolve(eventType), action);
         });
         this.actions = Map.copyOf(resolved);
+    }
+
+    /**
+     * Reads what a configuration maps event types to, for an integration that has such a
+     * map in its properties: the event types by their URI and the names of the actions as
+     * actions have them, in lower case with hyphens ({@code LOGOUT_USER} is
+     * {@code logout-user}). An event type is named by its URI or alias, and an alias is
+     * found whatever its case is, as a configuration does not always keep it, an
+     * environment variable for instance ({@link SsfEventTypes#resolveName(String)}).
+     * Where two entries name one event type, the one in another case than the alias is
+     * written in goes before the one that writes it as it is, a default for instance, and
+     * otherwise the later one. An entry without an action is left out.
+     * @param configured the name of an action by event type, as the configuration has
+     * them
+     * @return the name of the action of each event type URI, in the order of the
+     * configuration; an action that does nothing, {@code ignore} in the Spring Boot
+     * starter, is an entry like any other, for the integration to take out
+     * @throws UnknownEventTypeException if a key is no event type, neither a URI nor an
+     * alias, so that a mapping for nothing is noticed
+     */
+    public static Map<String, String> resolveActionNames(Map<String, String> configured) {
+        SsfAssert.notNull(configured, "configured must not be null");
+        Map<String, String> resolved = new LinkedHashMap<>();
+        // what is written in another case came from where the case is not kept, the
+        // environment, which is to win over a file and over the defaults
+        Map<String, String> inAnotherCase = new LinkedHashMap<>();
+        configured.forEach((eventType, action) -> {
+            String uri = SsfEventTypes.resolveName(eventType);
+            if (uri == null) {
+                throw new UnknownEventTypeException(eventType, action);
+            }
+            if (action != null && !action.isBlank()) {
+                boolean asWritten = uri.equals(SsfEventTypes.resolve(eventType));
+                (asWritten ? resolved : inAnotherCase).put(uri,
+                        action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
+            }
+        });
+        resolved.putAll(inAnotherCase);
+        return resolved;
+    }
+
+    /**
+     * A configuration maps something to an action that is no event type. It names the
+     * entry, so that an integration can say which of its properties is wrong.
+     */
+    public static final class UnknownEventTypeException extends IllegalArgumentException {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String eventType;
+
+        private final String action;
+
+        UnknownEventTypeException(String eventType, String action) {
+            super("'" + eventType + "' is no event type: neither the URI of one nor an alias");
+            this.eventType = eventType;
+            this.action = action;
+        }
+
+        /**
+         * @return the key of the entry, as the configuration has it
+         */
+        public String eventType() {
+            return this.eventType;
+        }
+
+        /**
+         * @return the action the entry maps it to, as the configuration has it
+         */
+        public String action() {
+            return this.action;
+        }
+
     }
 
     @Override

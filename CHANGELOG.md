@@ -136,8 +136,12 @@ The notable changes of every release. The section of a version is the text of it
   alias in another case, as an environment variable has it, and `null` for a name that is no
   event type. The keys of `easyssf.receiver.event-actions` and of `set-validation.event-max-age`
   are read with it, so `EASYSSF_RECEIVER_EVENTACTIONS_CAEPSESSIONREVOKED=ignore` takes the
-  default away, and a key of `event-actions` that is no event type fails the start. The Quarkus
-  extension can read its keys the same way.
+  default away, and a key of `event-actions` that is no event type fails the start.
+  `SsfEventActionHandler.resolveActionNames` reads such a map of a configuration as a whole: the
+  event types by URI, the names of the actions in lower case with hyphens, an entry in another
+  case before one that writes the alias as it is, and an `UnknownEventTypeException` that names
+  the entry for a key that is no event type. The Quarkus extension can call it in place of its
+  copy.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
   through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
   `transmitter`, `common`): each once, in order, with one of several nodes that start together

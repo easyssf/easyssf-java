@@ -10,6 +10,7 @@ import java.util.Map;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.http.SsfHttpResponse;
+import org.easyssf.receiver.event.SsfEventActionHandler;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
@@ -185,23 +186,14 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
     public Map<String, String> resolvedEventActions() {
         // by URI: an alias and its URI are one event type, and the entry that was
         // bound last says what it does
-        Map<String, String> resolved = new LinkedHashMap<>();
-        // what is written in another case came from where the case is not kept, the
-        // environment, which is to win over a file and over the defaults
-        Map<String, String> inAnotherCase = new LinkedHashMap<>();
-        this.eventActions.forEach((eventType, action) -> {
-            String uri = SsfEventTypes.resolveName(eventType);
-            if (uri == null) {
-                throw new InvalidConfigurationPropertyValueException("easyssf.receiver.event-actions." + eventType,
-                        action, "'" + eventType + "' is no event type: neither the URI of one nor an alias");
-            }
-            if (action != null && !action.isBlank()) {
-                boolean asWritten = uri.equals(SsfEventTypes.resolve(eventType));
-                (asWritten ? resolved : inAnotherCase).put(uri,
-                        action.strip().toLowerCase(Locale.ROOT).replace('_', '-'));
-            }
-        });
-        resolved.putAll(inAnotherCase);
+        Map<String, String> resolved;
+        try {
+            resolved = SsfEventActionHandler.resolveActionNames(this.eventActions);
+        }
+        catch (SsfEventActionHandler.UnknownEventTypeException ex) {
+            throw new InvalidConfigurationPropertyValueException("easyssf.receiver.event-actions." + ex.eventType(),
+                    ex.action(), ex.getMessage());
+        }
         List<String> userEventTypes = this.oidcClient.userEventTypes;
         if (userEventTypes != null) {
             resolved.values().removeIf(OidcClient.SessionAction.LOGOUT_USER.actionName()::equals);
