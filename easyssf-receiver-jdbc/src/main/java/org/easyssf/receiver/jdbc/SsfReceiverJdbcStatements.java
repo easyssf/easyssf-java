@@ -243,13 +243,19 @@ public interface SsfReceiverJdbcStatements {
     }
 
     /**
-     * Keeps a revocation for longer without changing since when it counts.
+     * Keeps a revocation that is more recent for longer, without changing since when it
+     * counts. It has to change no row for a revocation that is older or of the same time,
+     * which is what the condition on {@code REVOKED_AT} is for: a row another instance
+     * wrote between {@link #revocationUpdate()} and this statement may be an older one,
+     * and the store tells by the number of changed rows whether the more recent
+     * revocation is kept.
      *
      * <p>
-     * Parameters: EXPIRES_AT, KIND, ISSUER, ID.
+     * Parameters: EXPIRES_AT, KIND, ISSUER, ID, REVOKED_AT.
      */
     default String revocationExtend() {
-        return "UPDATE " + revocationTable() + " SET EXPIRES_AT = ? WHERE KIND = ? AND ISSUER = ? AND ID = ?";
+        return "UPDATE " + revocationTable()
+                + " SET EXPIRES_AT = ? WHERE KIND = ? AND ISSUER = ? AND ID = ? AND REVOKED_AT > ?";
     }
 
     /**
