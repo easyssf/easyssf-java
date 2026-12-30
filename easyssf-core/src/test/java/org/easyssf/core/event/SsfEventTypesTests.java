@@ -219,4 +219,20 @@ class SsfEventTypesTests {
         assertThatIllegalArgumentException().isThrownBy(() -> SsfEventFamily.register("urn:x", "urn:example:x:"));
     }
 
+    @Test
+    void aNameIsAFamilyOrAnAliasAlsoWhereItsCaseIsNotTheOneOfLatinLetters() {
+        // the dotted capital I is i for equalsIgnoreCase, by which an alias is found in
+        // another case, and no i for the lower case of the whole name
+        SsfEventFamily.register("risk", "urn:family:risk:");
+        assertThat("R\u0130SK".equalsIgnoreCase("risk")).isTrue();
+        assertThat(SsfEventFamily.named("R\u0130SK")).isSameAs(SsfEventFamily.named("risk"));
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventTypes.registerAlias("R\u0130SK", "urn:vendor:incident"))
+            .withMessageContaining("event family");
+        // and the other way round
+        SsfEventTypes.registerAlias("F\u0130LE", "urn:vendor:file-changed");
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfEventFamily.register("file", "urn:family:file:"))
+            .withMessageContaining("alias");
+    }
+
 }

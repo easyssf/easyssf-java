@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -35,7 +35,15 @@ import org.easyssf.core.support.SsfAssert;
  */
 public final class SsfEventFamily {
 
-    private static final Map<String, SsfEventFamily> BY_NAME = new ConcurrentHashMap<>();
+    /**
+     * By name whatever its case is, compared as {@link String#equalsIgnoreCase} compares
+     * and as {@link SsfEventTypes} finds an alias in another case: the two have to agree
+     * on which names are the same, or a name could be a family for the one and an alias
+     * for the other. Lower case of the whole name is another comparison: it takes the
+     * dotted capital I (U+0130) for another letter than i, which the first does not.
+     */
+    private static final Map<String, SsfEventFamily> BY_NAME = new ConcurrentSkipListMap<>(
+            String.CASE_INSENSITIVE_ORDER);
 
     private static final List<SsfEventFamily> ALL = new CopyOnWriteArrayList<>();
 
@@ -82,7 +90,7 @@ public final class SsfEventFamily {
 
     private static SsfEventFamily builtIn(String name, String namespace) {
         SsfEventFamily family = new SsfEventFamily(name, namespace, true);
-        BY_NAME.put(key(name), family);
+        BY_NAME.put(name, family);
         ALL.add(family);
         return family;
     }
@@ -114,7 +122,7 @@ public final class SsfEventFamily {
                 "namespace must be an absolute URI that ends with / or : and was " + namespace);
         registration.lock();
         try {
-            SsfEventFamily named = BY_NAME.get(key(name));
+            SsfEventFamily named = BY_NAME.get(name);
             if (named != null) {
                 SsfAssert.isTrue(named.namespace.equals(namespace), "The event family " + named.name
                         + " has the namespace " + named.namespace + " and cannot have " + namespace + " as well");
@@ -127,7 +135,7 @@ public final class SsfEventFamily {
                         + " is the one of the event family " + family.name + " and cannot be the one of " + name);
             }
             SsfEventFamily family = new SsfEventFamily(name, namespace, false);
-            BY_NAME.put(key(name), family);
+            BY_NAME.put(name, family);
             ALL.add(family);
             return family;
         }
@@ -150,7 +158,7 @@ public final class SsfEventFamily {
      * {@code null}
      */
     public static SsfEventFamily named(String name) {
-        return (name != null) ? BY_NAME.get(key(name)) : null;
+        return (name != null) ? BY_NAME.get(name) : null;
     }
 
     /**
