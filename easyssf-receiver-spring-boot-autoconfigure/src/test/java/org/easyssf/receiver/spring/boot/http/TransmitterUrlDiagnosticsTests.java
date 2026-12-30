@@ -1,0 +1,118 @@
+package org.easyssf.receiver.spring.boot.http;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
+
+import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpResponse;
+import org.easyssf.receiver.poll.SsfPoller;
+import org.easyssf.receiver.set.SsfSetProcessor;
+import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
+import org.easyssf.receiver.spring.boot.SsfTransmitterProperties;
+import org.easyssf.receiver.spring.boot.health.SsfReceiverHealthIndicator;
+import org.easyssf.receiver.stream.SsfStreamClient;
+import org.easyssf.receiver.stream.SsfStreamException;
+import org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider;
+import org.easyssf.receiver.transmitter.SsfTransmitter;
+import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
+import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
+import org.easyssf.receiver.transmitter.SsfTransmitters;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.web.client.RestClient;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+
+@ExtendWith(OutputCaptureExtension.class)
+class TransmitterUrlDiagnosticsTests {
+
+    @Test
+    void healthKeepsDiscoveredJwksCredentialsOutOfDetails() {
+        String discovery = """
+                {"issuer":"https://idp.example","jwks_uri":"https://idp.example/jwks?key=jwks-secret"}
+                """;
+        var resolver = new SsfTransmitterMetadataResolver("https://idp.example", null,
+                (request) -> new SsfHttpResponse(200, Map.of(), discovery));
+        assertThat(resolver.resolve().jwksUri().getQuery()).isEqualTo("key=jwks-secret");
+        var transmitter = SsfTransmitter.builder("test", resolver.getIssuer())
+            .metadataResolver(resolver)
+            .verifier((encoded) -> {
+                throw new AssertionError();
+            })
+            .build();
+        var health = new SsfReceiverHealthIndicator(new SsfTransmitters(List.of(transmitter))).health();
+        assertThat(health.getDetails().toString()).doesNotContain("jwks-secret");
+    }
+
+    @Test
+    void failedTokenRequestKeepsTokenEndpointSecretsOutOfPollHealth() {
+        URI token = URI.create("https://auth.example/token?key=token-secret");
+        SsfHttpClient client = (request) -> new SsfHttpResponse(503, Map.of(), "");
+        var provider = new ClientCredentialsSsfTransmitterTokenProvider(client, token, "client", "password");
+        SsfSetProcessor processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of());
+        SsfPoller poller = new SsfPoller(client, provider, () -> URI.create("https://idp.example/poll"), processor);
+        assertThatIllegalStateException().isThrownBy(poller::pollNow);
+        assertThat(poller.getLastPollError()).contains("https://idp.example/poll").doesNotContain("token-secret");
+    }
+
+    @Test
+    void streamErrorQuotingTheRequestKeepsTheQueryOutOfTheMessage() {
+        URI metadata = URI.create("https://idp.example/metadata");
+        String discovery = """
+                {"issuer":"https://idp.example","jwks_uri":"https://idp.example/jwks",
+                 "configuration_endpoint":"https://idp.example/streams?key=stream-secret"}
+                """;
+        SsfHttpClient client = (request) -> request.uri().equals(metadata)
+                ? new SsfHttpResponse(200, Map.of(), discovery) : new SsfHttpResponse(400, Map.of(), """
+                        {"error":"invalid_request","error_description":"Cannot GET %s"}
+                        """.formatted(request.uri()));
+        SsfStreamClient streams = new SsfStreamClient(client, () -> "token",
+                new SsfTransmitterMetadataResolver("https://idp.example", metadata, client));
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(streams::getStreams)
+            .withMessageContaining("400")
+            .withMessageNotContaining("stream-secret");
+    }
+
+    @Test
+    void metadataStartupLogDoesNotExposeIssuerUserInfo(CapturedOutput output) {
+        SsfTransmitterProperties properties = new SsfTransmitterProperties();
+        properties.setTransmitterIssuer("https://user:issuer-secret@idp.example");
+        SsfTransmitterFactory.metadataResolver("test", properties, (request) -> {
+            throw new AssertionError();
+        });
+        assertThat(output).contains("metadata is resolved from").doesNotContain("issuer-secret");
+    }
+
+    @Test
+    void metadataDebugLogDoesNotExposeTheTransportCauseCredentials(CapturedOutput output) {
+        Logger logger = (Logger) LoggerFactory.getLogger(SsfTransmitterMetadataResolver.class);
+        Level previous = logger.getLevel();
+        try {
+            logger.setLevel(Level.DEBUG);
+            URI metadata = URI.create("https://user:meta-secret@idp.example/metadata");
+            RestClient rest = RestClient.builder().requestInterceptor((request, body, execution) -> {
+                throw new IOException("test timeout");
+            }).build();
+            var resolver = new SsfTransmitterMetadataResolver("https://idp.example", metadata,
+                    new RestClientSsfHttpClient(rest));
+            assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(resolver::resolve);
+            assertThat(output).contains("Could not resolve SSF transmitter metadata").doesNotContain("meta-secret");
+        }
+        finally {
+            logger.setLevel(previous);
+        }
+    }
+
+}

@@ -22,7 +22,10 @@ The notable changes of every release. The section of a version is the text of it
   endpoint had it written to the log and to whatever shows the last poll error, the health of the
   Spring Boot starter for instance. The message has scheme, host, port and path and says that the
   rest is left out, and what an HTTP client says of a failed request is quoted without the URL as
-  well, the `RestClient` of Spring names it. The Quarkus extension gets this with the library; an
+  well, the `RestClient` of Spring names it. The same holds for the token endpoint, whose failure
+  a failed poll quotes, for what a transmitter says about an error, which may quote a URL, for the
+  issuer and the JWK Set URL in the health details of the Spring Boot starter, and for the lines at
+  debug level, which had the exception with its causes and have their types and messages now. The Quarkus extension gets this with the library; an
   `SsfHttpClient` of its own that puts the URL into the message of an exception is covered where
   the poller and the stream client quote that message.
 

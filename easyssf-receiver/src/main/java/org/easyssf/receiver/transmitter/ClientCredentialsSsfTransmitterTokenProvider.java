@@ -399,7 +399,8 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         }
         catch (JOSEException ex) {
             throw new SsfTransmitterUnavailableException(
-                    "Could not sign the client assertion for the token endpoint " + this.tokenUri, ex);
+                    "Could not sign the client assertion for the token endpoint " + SsfUris.forMessage(this.tokenUri),
+                    ex);
         }
         return assertion.serialize();
     }
@@ -411,11 +412,12 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         }
         catch (RuntimeException ex) {
             throw new SsfTransmitterUnavailableException(
-                    "Could not obtain the client assertion for the token endpoint " + this.tokenUri, ex);
+                    "Could not obtain the client assertion for the token endpoint " + SsfUris.forMessage(this.tokenUri),
+                    ex);
         }
         if (assertion == null || assertion.isBlank()) {
             throw new SsfTransmitterUnavailableException(
-                    "There is no client assertion for the token endpoint " + this.tokenUri, null);
+                    "There is no client assertion for the token endpoint " + SsfUris.forMessage(this.tokenUri), null);
         }
         return assertion;
     }
@@ -469,11 +471,13 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         }
         catch (Exception ex) {
             throw new SsfTransmitterUnavailableException(
-                    "Could not obtain an access token for the SSF transmitter from " + this.tokenUri, ex);
+                    "Could not obtain an access token for the SSF transmitter from "
+                            + SsfUris.forMessage(this.tokenUri),
+                    ex);
         }
         if (!(response.get("access_token") instanceof String token) || token.isBlank()) {
             throw new SsfTransmitterUnavailableException(
-                    "The token response of " + this.tokenUri + " has no access_token", null);
+                    "The token response of " + SsfUris.forMessage(this.tokenUri) + " has no access_token", null);
         }
         long expiresIn = (response.get("expires_in") instanceof Number seconds) ? seconds.longValue() : 60;
         this.accessToken = token;

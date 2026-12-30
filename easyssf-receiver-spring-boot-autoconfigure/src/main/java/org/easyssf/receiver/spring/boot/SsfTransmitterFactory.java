@@ -653,7 +653,8 @@ public final class SsfTransmitterFactory {
     }
 
     private static String describe(String name, String issuer) {
-        return SsfTransmitter.DEFAULT_NAME.equals(name) ? issuer : "'" + name + "' (" + issuer + ")";
+        String shown = SsfUris.forMessage(issuer);
+        return SsfTransmitter.DEFAULT_NAME.equals(name) ? shown : "'" + name + "' (" + shown + ")";
     }
 
 }

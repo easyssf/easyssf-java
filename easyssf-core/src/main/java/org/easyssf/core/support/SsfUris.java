@@ -4,6 +4,8 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * What both sides of SSF ask of a URL. Not part of the public API.
@@ -102,6 +104,47 @@ public final class SsfUris {
             }
         }
         return scrubbed;
+    }
+
+    /** something that looks like a URL in a text, up to what ends it there */
+    private static final Pattern URL_IN_TEXT = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://[^\\s\"'<>\\]\\[,;]+");
+
+    /**
+     * A text of somebody else, the message of an exception or what a transmitter says
+     * about an error, without what the URLs in it may hold of a secret: every URL it
+     * quotes is replaced by {@link #forMessage(String)}. For a text that is stored, shown
+     * by a health check or logged, where it is not known which URL it quotes.
+     * @param text the text, may be {@code null}
+     * @return the text with its URLs cut to scheme, host, port and path
+     */
+    public static String withoutUrlSecrets(String text) {
+        if (text == null || !text.contains("://")) {
+            return text;
+        }
+        return URL_IN_TEXT.matcher(text).replaceAll((url) -> Matcher.quoteReplacement(forMessage(url.group())));
+    }
+
+    /**
+     * An exception and its causes in a line, each by its type and its message without the
+     * secrets of URLs: for a log that would otherwise print the exception with its causes
+     * as they are. An HTTP client may name the URL it called in the message of a cause,
+     * Spring's {@code RestClient} does.
+     * @param ex the exception, may be {@code null}
+     * @return the types and messages of the chain, the outermost first
+     */
+    public static String describe(Throwable ex) {
+        StringBuilder chain = new StringBuilder();
+        int depth = 0;
+        for (Throwable cause = ex; cause != null && depth < 8; cause = cause.getCause(), depth++) {
+            if (depth > 0) {
+                chain.append("; caused by ");
+            }
+            chain.append(cause.getClass().getName());
+            if (cause.getMessage() != null) {
+                chain.append(": ").append(withoutUrlSecrets(cause.getMessage()));
+            }
+        }
+        return chain.toString();
     }
 
     /**

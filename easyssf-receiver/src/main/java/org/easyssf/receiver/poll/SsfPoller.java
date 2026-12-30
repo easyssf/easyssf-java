@@ -673,8 +673,9 @@ public class SsfPoller {
                     if (!isCurrentThread()) {
                         return;
                     }
-                    logger.warn("Could not poll the SSF transmitter: " + ex.getMessage());
-                    logger.debug("Cause of the failed poll", ex);
+                    logger.warn("Could not poll the SSF transmitter: " + SsfUris.withoutUrlSecrets(ex.getMessage()));
+                    // not the exception itself: a cause may name a URL with its query
+                    logger.debug("Cause of the failed poll: " + SsfUris.describe(ex));
                 }
                 if (isCurrentThread() && pause.isPositive()) {
                     pause(pause);
@@ -796,11 +797,13 @@ public class SsfPoller {
             this.lastSuccessfulPollAt = Instant.now();
             // the poll itself succeeded; a SET that could not be processed for a reason
             // nobody expected still shows, in the health details for instance
-            this.lastPollError = failures.isEmpty() ? null : failures.get(0);
+            this.lastPollError = failures.isEmpty() ? null : SsfUris.withoutUrlSecrets(failures.get(0));
             return new PollResult(fetched, settled, false, false);
         }
         catch (RuntimeException ex) {
-            this.lastPollError = ex.getMessage();
+            // shown by health checks: without what a URL in it may hold of a secret, the
+            // token endpoint for instance, which is another URL than the poll endpoint
+            this.lastPollError = SsfUris.withoutUrlSecrets(ex.getMessage());
             throw ex;
         }
     }

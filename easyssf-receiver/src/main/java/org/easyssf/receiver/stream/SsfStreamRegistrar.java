@@ -360,7 +360,8 @@ public class SsfStreamRegistrar {
                     logger.info("Deleted SSF stream " + registeredStreamId);
                 }
                 catch (RuntimeException ex) {
-                    logger.warn("Could not delete SSF stream " + registeredStreamId + ": " + ex.getMessage());
+                    logger.warn("Could not delete SSF stream " + registeredStreamId + ": "
+                            + SsfUris.withoutUrlSecrets(ex.getMessage()));
                 }
             }
             deleteOrphans(unadopted);
@@ -425,8 +426,8 @@ public class SsfStreamRegistrar {
                 this.publication.lock();
                 try {
                     if (this.current == attempt) {
-                        logger.error("Not using the SSF stream: " + ex.getMessage());
-                        this.lastError = ex.getMessage();
+                        logger.error("Not using the SSF stream: " + SsfUris.withoutUrlSecrets(ex.getMessage()));
+                        this.lastError = SsfUris.withoutUrlSecrets(ex.getMessage());
                         this.state = State.FAILED;
                     }
                 }
@@ -444,14 +445,15 @@ public class SsfStreamRegistrar {
                     if (this.current != attempt) {
                         return;
                     }
-                    this.lastError = ex.getMessage();
+                    this.lastError = SsfUris.withoutUrlSecrets(ex.getMessage());
                 }
                 finally {
                     this.publication.unlock();
                 }
                 logger.warn("Could not set up the SSF stream, trying again in " + delay.toSeconds() + "s: "
-                        + ex.getMessage());
-                logger.debug("Cause of the failed SSF stream setup", ex);
+                        + SsfUris.withoutUrlSecrets(ex.getMessage()));
+                // not the exception itself: a cause may name a URL with its query
+                logger.debug("Cause of the failed SSF stream setup: " + SsfUris.describe(ex));
             }
             try {
                 Thread.sleep(delay);
@@ -638,7 +640,7 @@ public class SsfStreamRegistrar {
             this.streamClient.deleteStream(streamId);
         }
         catch (RuntimeException ex) {
-            logger.warn("Could not delete SSF stream " + streamId + ": " + ex.getMessage());
+            logger.warn("Could not delete SSF stream " + streamId + ": " + SsfUris.withoutUrlSecrets(ex.getMessage()));
         }
     }
 

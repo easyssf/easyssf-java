@@ -65,7 +65,7 @@ class HealthPushIntegrationTests {
         Health after = this.health.health();
         assertThat(after.getStatus()).isEqualTo(Status.UP);
         assertThat(after.getDetails()).containsEntry("metadata", "resolved")
-            .containsEntry("jwksUri", transmitter.jwksUri());
+            .containsEntry("jwksUri", transmitter.jwksUri().toString());
     }
 
     @SpringBootConfiguration

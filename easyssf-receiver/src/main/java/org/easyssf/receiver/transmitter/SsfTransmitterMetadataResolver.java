@@ -130,7 +130,9 @@ public class SsfTransmitterMetadataResolver {
                 return metadata;
             }
             catch (Exception ex) {
-                logger.debug("Could not resolve SSF transmitter metadata from " + SsfUris.forMessage(metadataUri), ex);
+                // not the exception itself: a cause may name the URL with its query
+                logger.debug("Could not resolve SSF transmitter metadata from " + SsfUris.forMessage(metadataUri) + ": "
+                        + SsfUris.describe(ex));
                 if (failure == null) {
                     failure = ex;
                 }

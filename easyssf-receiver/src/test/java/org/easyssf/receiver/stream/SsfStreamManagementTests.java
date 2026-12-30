@@ -252,6 +252,23 @@ class SsfStreamManagementTests {
             .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("top-secret").endsWith("status 500"));
     }
 
+    /**
+     * A transmitter may quote the URL it was called with in what it says about an error,
+     * or another URL of its own.
+     */
+    @Test
+    void errorOfTheTransmitterIsQuotedWithoutTheQueryOfAUrl() {
+        String quoting = "{\"error\":\"invalid_request\",\"error_description\":\"no stream at "
+                + "https://idp.example/streams?stream_id=1&access_token=s3cr3t, see https://user:pw0rd@idp.example/docs\"}";
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(400, quoting);
+        SsfStreamClient client = new SsfStreamClient(scripted, () -> "token",
+                new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
+        assertThatExceptionOfType(SsfStreamException.class)
+            .isThrownBy(() -> client.createStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null)))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cr3t", "pw0rd")
+                .contains("invalid_request", "https://idp.example/streams", "https://idp.example/docs"));
+    }
+
     @Test
     void rejectedAccessTokenIsNotSentAgainWhenThereIsNoOther() {
         ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(401, null);

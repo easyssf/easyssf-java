@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.http.ScriptedSsfHttpClient;
 import org.easyssf.test.TestTlsIdentity;
 import org.junit.jupiter.api.Test;
@@ -55,6 +56,23 @@ class ClientCredentialsSsfTransmitterTokenProviderTests {
 
     ClientCredentialsSsfTransmitterTokenProviderTests() {
         this.provider.setClock(this.clock);
+    }
+
+    /**
+     * The message of a token request that failed is what a poll that needed the token
+     * fails with, and what the health of an application shows.
+     */
+    @Test
+    void failedTokenRequestDoesNotNameTheQueryOfTheTokenEndpoint() {
+        URI withKey = URI.create("https://user:pw0rd@auth.example/token?key=token-secret");
+        ClientCredentialsSsfTransmitterTokenProvider provider = new ClientCredentialsSsfTransmitterTokenProvider(
+                this.http, withKey, "receiver", "secret");
+        this.http.respond(503, "").respond(200, "{}");
+        for (int i = 0; i < 2; i++) {
+            assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(provider::getAccessToken)
+                .satisfies((ex) -> assertThat(SsfUris.describe(ex)).contains("https://auth.example/token")
+                    .doesNotContain("token-secret", "pw0rd"));
+        }
     }
 
     @Test
