@@ -1,6 +1,8 @@
 package org.easyssf.core.event;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -294,6 +296,19 @@ class SsfEventTypesTests {
         assertThatIllegalArgumentException().isThrownBy(() -> SsfEventTypes.resolveAll(List.of("listed-empty")))
             .withMessageContaining("listed-empty");
         assertThat(family.name()).isEqualTo("listed");
+    }
+
+    @Test
+    void addingALanguageKeepsTheReasonsOfTheCallerUnchanged() {
+        Map<String, String> original = new LinkedHashMap<>(Map.of("en", "Hello"));
+        SsfGenericEvent event = SsfGenericEvent.builder("urn:example:localized")
+            .members(Map.of("reason_user", original, "reason_admin", Map.of("en", "Done")))
+            .reasonUser("fr", "Bonjour")
+            .reasonAdmin("fr", "Fini")
+            .build();
+        assertThat(original).containsOnlyKeys("en");
+        assertThat(event.payload()).containsEntry("reason_user", Map.of("en", "Hello", "fr", "Bonjour"))
+            .containsEntry("reason_admin", Map.of("en", "Done", "fr", "Fini"));
     }
 
     @Test

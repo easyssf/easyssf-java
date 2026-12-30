@@ -137,12 +137,12 @@ public record SsfGenericEvent(
             return this;
         }
 
-        @SuppressWarnings("unchecked")
         private Builder localized(String name, String languageTag, String reason) {
             SsfAssert.hasText(languageTag, "languageTag must not be empty");
             SsfAssert.hasText(reason, "reason must not be empty");
-            Map<String, String> byLanguage = (this.payload.get(name) instanceof Map<?, ?> map)
-                    ? (Map<String, String>) map : new LinkedHashMap<>();
+            // A previous member() may have supplied a shared or unmodifiable map.
+            Map<Object, Object> byLanguage = (this.payload.get(name) instanceof Map<?, ?> map)
+                    ? new LinkedHashMap<>(map) : new LinkedHashMap<>();
             byLanguage.put(languageTag, reason);
             this.payload.put(name, byLanguage);
             return this;
