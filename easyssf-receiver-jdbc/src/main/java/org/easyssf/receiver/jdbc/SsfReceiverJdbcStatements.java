@@ -232,30 +232,46 @@ public interface SsfReceiverJdbcStatements {
 
     /**
      * Moves a revocation that is there to a later time; an event that was delivered late
-     * changes no row and so does not shorten a more recent revocation.
+     * changes no row and so does not shorten a more recent revocation. The revocation is
+     * kept until the later of the two times it and the row have for that: an instance
+     * that began before another one must not shorten what the other one wrote.
      *
      * <p>
-     * Parameters: REVOKED_AT, EXPIRES_AT, KIND, ISSUER, ID, REVOKED_AT.
+     * Parameters: REVOKED_AT, EXPIRES_AT, EXPIRES_AT, KIND, ISSUER, ID, REVOKED_AT.
      */
     default String revocationUpdate() {
         return "UPDATE " + revocationTable()
-                + " SET REVOKED_AT = ?, EXPIRES_AT = ? WHERE KIND = ? AND ISSUER = ? AND ID = ? AND REVOKED_AT <= ?";
+                + " SET REVOKED_AT = ?, EXPIRES_AT = CASE WHEN EXPIRES_AT > ? THEN EXPIRES_AT ELSE ? END"
+                + " WHERE KIND = ? AND ISSUER = ? AND ID = ? AND REVOKED_AT <= ?";
     }
 
     /**
      * Keeps a revocation that is more recent for longer, without changing since when it
-     * counts. It has to change no row for a revocation that is older or of the same time,
-     * which is what the condition on {@code REVOKED_AT} is for: a row another instance
-     * wrote between {@link #revocationUpdate()} and this statement may be an older one,
-     * and the store tells by the number of changed rows whether the more recent
-     * revocation is kept.
+     * counts, and never for less long than it is kept already. A row that is older, of
+     * the same time, or kept for as long already is not changed. That no row changed
+     * therefore does not say that there is none: the store asks with
+     * {@link #revocationSelectRow()}.
      *
      * <p>
-     * Parameters: EXPIRES_AT, KIND, ISSUER, ID, REVOKED_AT.
+     * Parameters: EXPIRES_AT, KIND, ISSUER, ID, REVOKED_AT, EXPIRES_AT.
      */
     default String revocationExtend() {
         return "UPDATE " + revocationTable()
-                + " SET EXPIRES_AT = ? WHERE KIND = ? AND ISSUER = ? AND ID = ? AND REVOKED_AT > ?";
+                + " SET EXPIRES_AT = ? WHERE KIND = ? AND ISSUER = ? AND ID = ? AND REVOKED_AT > ? AND EXPIRES_AT < ?";
+    }
+
+    /**
+     * The revocation there is for a session or a subject, whether it still counts or not:
+     * two columns, {@code REVOKED_AT} and {@code EXPIRES_AT}. For the store to tell, when
+     * neither update changed a row, whether the row has what was to be recorded already,
+     * a row that is the same included, which some drivers do not count as changed (MySQL
+     * Connector/J with {@code useAffectedRows}).
+     *
+     * <p>
+     * Parameters: KIND, ISSUER, ID.
+     */
+    default String revocationSelectRow() {
+        return "SELECT REVOKED_AT, EXPIRES_AT FROM " + revocationTable() + " WHERE KIND = ? AND ISSUER = ? AND ID = ?";
     }
 
     /**

@@ -145,7 +145,9 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(placeholders(sql.processedSetMoveClaim())).isEqualTo(4);
         assertThat(placeholders(sql.processedSetMarkProcessed())).isEqualTo(4);
         assertThat(placeholders(sql.pollAckDelete(3))).isEqualTo(1 + 3);
-        assertThat(placeholders(sql.revocationUpdate())).isEqualTo(6);
+        assertThat(placeholders(sql.revocationUpdate())).isEqualTo(7);
+        assertThat(placeholders(sql.revocationExtend())).isEqualTo(6);
+        assertThat(placeholders(sql.revocationSelectRow())).isEqualTo(3);
         assertThat(placeholders(sql.revocationSelect(1))).isEqualTo(2 + 2);
         assertThat(placeholders(sql.revocationSelect(2))).isEqualTo(2 + 4);
     }
@@ -1203,6 +1205,7 @@ abstract class AbstractJdbcSsfStoresTests {
         AtomicBoolean interleaved = new AtomicBoolean();
         JdbcSsfTokenRevocationStore store = new JdbcSsfTokenRevocationStore(interleaving((sql, updated) -> {
             if (sql.equals(update) && updated == 0 && interleaved.compareAndSet(false, true)) {
+                this.clock.advance(Duration.ofMinutes(1));
                 other.revokeSubject(ISSUER, "alice", later);
             }
         }), PREFIX, Duration.ofMinutes(10));
@@ -1212,6 +1215,61 @@ abstract class AbstractJdbcSsfStoresTests {
 
         assertThat(interleaved).isTrue();
         assertThat(store.getSubjectRevokedAt(ISSUER, "alice")).isEqualTo(later);
+        // The second instance recorded its revocation a minute later and keeps it for ten
+        // minutes.
+        this.clock.advance(Duration.ofMinutes(9).plusSeconds(30));
+        assertThat(store.isRevoked(ISSUER, null, "alice", NOW.plusSeconds(15))).isTrue();
+    }
+
+    /**
+     * Some drivers count the rows an update changed and not the ones it matched (MySQL
+     * Connector/J with useAffectedRows): a revocation that is there already, or a more
+     * recent one, then looks like no row. It is recorded all the same, and is not tried
+     * until the store gives up.
+     */
+    @Test
+    void revocationThatChangesNothingIsRecordedWhateverTheDriverCounts() {
+        String table = JdbcSsfSchema.revocationTable(PREFIX);
+        SsfJdbcOperations real = this.jdbc;
+        JdbcSsfTokenRevocationStore store = new JdbcSsfTokenRevocationStore(new SsfJdbcOperations() {
+            @Override
+            public int update(String sql, Object... args) {
+                int updated = real.update(sql, args);
+                // as a driver that counts changed rows answers when nothing changed
+                return sql.startsWith("UPDATE " + table) ? 0 : updated;
+            }
+
+            @Override
+            public <T> List<T> query(String sql, SsfJdbcRowMapper<T> mapper, Object... args) {
+                return real.query(sql, mapper, args);
+            }
+
+            @Override
+            public <T> List<T> query(String sql, int maxRows, SsfJdbcRowMapper<T> mapper, Object... args) {
+                return real.query(sql, maxRows, mapper, args);
+            }
+
+            @Override
+            public void execute(String sql) {
+                real.execute(sql);
+            }
+
+            @Override
+            public boolean tableExists(String table) {
+                return real.tableExists(table);
+            }
+
+            @Override
+            public String databaseProductName() {
+                return real.databaseProductName();
+            }
+        }, PREFIX, Duration.ofMinutes(10));
+        store.setClock(this.clock);
+        store.revokeSubject(ISSUER, "alice", NOW);
+        // the same again, and one that was delivered late
+        store.revokeSubject(ISSUER, "alice", NOW);
+        store.revokeSubject(ISSUER, "alice", NOW.minusSeconds(60));
+        assertThat(store.getSubjectRevokedAt(ISSUER, "alice")).isEqualTo(NOW);
     }
 
     @Test
