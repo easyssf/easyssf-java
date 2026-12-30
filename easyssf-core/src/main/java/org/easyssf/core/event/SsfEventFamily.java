@@ -205,22 +205,23 @@ public final class SsfEventFamily {
     }
 
     /**
-     * @return the names of the families as a configuration writes them, in lower case,
-     * for a message that says which there are
+     * @return the names of the families as a configuration writes them, for a message
+     * that says which there are: in lower case where that is a name the family is
+     * {@link #named(String) found} by, and as it was registered otherwise, as lower case
+     * is not the same name for every letter
      */
     public static List<String> names() {
         List<String> names = new ArrayList<>();
-        ALL.forEach((family) -> names.add(key(family.name)));
+        for (SsfEventFamily family : ALL) {
+            String lowerCase = family.name.toLowerCase(Locale.ROOT);
+            names.add((named(lowerCase) == family) ? lowerCase : family.name);
+        }
         return names;
     }
 
     @Override
     public String toString() {
         return this.name;
-    }
-
-    private static String key(String name) {
-        return name.toLowerCase(Locale.ROOT);
     }
 
     private static boolean isAbsoluteUri(String namespace) {

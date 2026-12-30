@@ -235,4 +235,13 @@ class SsfEventTypesTests {
             .withMessageContaining("alias");
     }
 
+    @Test
+    void namesOfTheFamiliesAreOnesTheyAreFoundBy() {
+        // lower case of the dotted capital I is no name this family is found by
+        SsfEventFamily dotted = SsfEventFamily.register("D\u0130SK", "urn:family:disk:");
+        assertThat(SsfEventFamily.names()).contains("caep", "ssf", "D\u0130SK")
+            .allSatisfy((name) -> assertThat(SsfEventFamily.named(name)).as(name).isNotNull());
+        assertThat(SsfEventFamily.named("D\u0130SK")).isSameAs(dotted);
+    }
+
 }
