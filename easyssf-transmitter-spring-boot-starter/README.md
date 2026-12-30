@@ -152,7 +152,8 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.oauth2.client-token-claims` | `sub` is `{client_id}` | How such a token shows that the client got it for itself: the value one of these claims has to have, with `{client_id}` for the client and `{client_id:lowercase}` for it in lower case. What is set takes the place of the default. |
 | `easyssf.transmitter.oauth2.introspection-cache-duration` | `0` | How long the answer of an introspection endpoint for an active token is kept, at most until the token expires; `0` asks with every request. A revoked token is accepted for that long at most. |
 | `easyssf.transmitter.oauth2.insecure-urls` | none | Patterns of the `http` URLs of authorization servers the transmitter calls without TLS: for their metadata, their keys (`jwk-set-uri`) and their introspection endpoint. Without them it calls https only, and http on this machine. For development: `http://keycloak:8080/*`, or `http://*` for any. |
-| `easyssf.transmitter.event-aliases.<alias>` | | Aliases for event type URIs of the application, usable wherever an event type is named. |
+| `easyssf.event-aliases.<alias>` | | Aliases for event type URIs of the application, usable wherever an event type is named. Not at `easyssf.transmitter.*`, as they are the same for a receiver of the application, whose starter reads the same property. |
+| `easyssf.event-families.<name>` | | A family of event types of the application, or of a profile that is still a draft, by the name it is referred to with: what the URIs of its event types start with, ending in `/` or `:`. Shared with a receiver of the application like the aliases. |
 
 Without `signing.jwk-location` the key is generated for the run and a warning is logged: every
 start and every instance has another key, which is fine for development only.

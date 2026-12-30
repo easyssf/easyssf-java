@@ -9,7 +9,6 @@ import java.util.TreeSet;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.http.JdkSsfHttpClient;
@@ -29,6 +28,7 @@ import org.easyssf.receiver.set.SsfSetPolicies;
 import org.easyssf.receiver.set.SsfSetPolicy;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.set.SsfSetVerifier;
+import org.easyssf.receiver.spring.boot.SsfProperties;
 import org.easyssf.receiver.spring.boot.SsfReceiverLifecycle;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties;
 import org.easyssf.receiver.spring.boot.SsfReceiverProperties.OidcClient.SessionAction;
@@ -84,7 +84,7 @@ import org.springframework.core.Ordered;
 @AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
 @ConditionalOnClass(SsfSetProcessor.class)
 @ConditionalOnBooleanProperty(name = "easyssf.receiver.enabled", matchIfMissing = true)
-@EnableConfigurationProperties(SsfReceiverProperties.class)
+@EnableConfigurationProperties({ SsfReceiverProperties.class, SsfProperties.class })
 public final class SsfReceiverAutoConfiguration {
 
     private static final String DEFAULT_ISSUER_PROPERTY = "easyssf.receiver.transmitter-issuer";
@@ -93,18 +93,13 @@ public final class SsfReceiverAutoConfiguration {
 
     /**
      * Registers the configured event families and event type aliases before any bean
-     * resolves event types or reads a property that names a family.
+     * resolves event types or reads a property that names a family: those of
+     * {@code easyssf.*}, then the aliases of {@code easyssf.receiver.event-aliases}, the
+     * deprecated place for them.
      */
-    SsfReceiverAutoConfiguration(SsfReceiverProperties properties) {
-        properties.getEventFamilies().forEach((name, namespace) -> {
-            try {
-                SsfEventFamily.register(name, namespace);
-            }
-            catch (IllegalArgumentException ex) {
-                throw new InvalidConfigurationPropertyValueException("easyssf.receiver.event-families." + name,
-                        namespace, ex.getMessage());
-            }
-        });
+    @SuppressWarnings("removal")
+    SsfReceiverAutoConfiguration(SsfReceiverProperties properties, SsfProperties sharedProperties) {
+        sharedProperties.apply();
         properties.getEventAliases().forEach((alias, uri) -> {
             try {
                 SsfEventTypes.registerAlias(alias, uri);

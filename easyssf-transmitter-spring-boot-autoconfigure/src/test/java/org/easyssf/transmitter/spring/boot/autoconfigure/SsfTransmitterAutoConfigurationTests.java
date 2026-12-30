@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.caep.SsfCaepEvent;
+import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.event.SsfSubjectIdentifiers;
@@ -650,11 +651,35 @@ class SsfTransmitterAutoConfigurationTests {
     void refusesAnEventAliasThatRedefinesOne() {
         this.runner
             .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
-                    "easyssf.transmitter.event-aliases.CaepSessionRevoked=https://events.example/other")
+                    "easyssf.event-aliases.CaepSessionRevoked=https://events.example/other")
             .run((context) -> {
                 assertThat(context).hasFailed();
                 assertThat(context.getStartupFailure()).rootCause()
-                    .hasMessageContaining("easyssf.transmitter.event-aliases.CaepSessionRevoked");
+                    .hasMessageContaining("easyssf.event-aliases.CaepSessionRevoked");
+            });
+    }
+
+    @Test
+    void eventFamiliesOfTheApplicationAreRegistered() {
+        String namespace = "https://events.acme.example/transmitter-family/";
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.event-families.acme-transmitter=" + namespace)
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(SsfEventFamily.named("acme-transmitter")).isSameAs(SsfEventFamily.of(namespace + "moved"))
+                    .isNotNull();
+            });
+    }
+
+    @Test
+    void refusesAnEventFamilyWithTheNamespaceOfASpecification() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.event-families.mine=https://schemas.openid.net/secevent/risc/event-type/")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("easyssf.event-families.mine");
             });
     }
 
@@ -662,7 +687,7 @@ class SsfTransmitterAutoConfigurationTests {
     void eventTypesOfTheApplicationAreNamedByTheirAliases() {
         this.runner
             .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
-                    "easyssf.transmitter.event-aliases.AcmeDoorOpened=https://events.acme.example/door-opened",
+                    "easyssf.event-aliases.AcmeDoorOpened=https://events.acme.example/door-opened",
                     "easyssf.transmitter.events-supported=CaepSessionRevoked,AcmeDoorOpened",
                     "easyssf.transmitter.receivers.fixed.access-token=secret",
                     "easyssf.transmitter.receivers.fixed.events=AcmeDoorOpened")

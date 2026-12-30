@@ -110,10 +110,21 @@ The notable changes of every release. The section of a version is the text of it
   profile (OpenID WISE) for instance, whose namespace may still change and which easyssf therefore
   has no constant for: `SsfEventFamily.register("wise",
   "https://schemas.openid.net/secevent/wise/event-type/")`, with `SsfEventTypes.registerAlias` for
-  the event types an application uses. A name or a namespace that another family has is refused.
+  the event types an application uses. A name or a namespace that another family has is refused,
+  and a name is a family or an alias of an event type and never both, whatever its case: a family
+  called `caepsessionrevoked` would otherwise take the age limit of `CaepSessionRevoked`.
   `SsfEventFamily` is a class and no enum, so it cannot be switched over. In the Spring Boot
-  starter: `easyssf.receiver.event-families.<name>=<namespace>`, a property the Quarkus extension
-  can mirror by calling `register` before it reads a property that names a family.
+  starter: `easyssf.event-families.<name>=<namespace>`, a property the Quarkus extension can mirror
+  by calling `register` before it reads a property that names a family. It is not at
+  `easyssf.receiver.*`, as the families are kept once for an application and are the same for its
+  receiver and its transmitter.
+- `SsfSettings` in `easyssf-core` is what an application settles once for all of easyssf in it, for
+  its receiver and its transmitter alike: so far `eventFamilies` and `eventAliases`.
+  `SsfSettings.builder()...build().apply()` registers the families, then the aliases, and an
+  `SsfSettingsException` names the setting and the entry that was refused (`setting()`, `name()`,
+  `value()`), so that an integration can say it with the name of its property. The Spring Boot
+  starter maps `easyssf.event-families` and `easyssf.event-aliases` onto it; the Quarkus extension
+  can do the same with its properties, and settings both sides share will be added here.
 - `SsfSetPolicy` is what a receiver demands of a SET beyond what makes it a valid SET of its
   transmitter, by event type, event family or transmitter: `NimbusSsfSetVerifier.addPolicy` adds
   one, it is asked about every SET that is verified, and a SET it refuses is answered like one
@@ -360,6 +371,13 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Changed
 
+- Spring Boot starter: the aliases of event types are configured at `easyssf.event-aliases.<alias>`,
+  next to `easyssf.event-families` and no longer below `easyssf.receiver`. `SsfEventTypes` keeps
+  aliases once for an application, so the ones of a receiver were the ones of a transmitter in the
+  same application already, and one property now says so for both.
+  `easyssf.receiver.event-aliases` is deprecated, still works, and is removed in 0.11.0; an alias
+  may be at both with the same URI. The Quarkus extension can keep its property where it is, as it
+  has no transmitter.
 - The client assertion of `private_key_jwt` has the `typ` header `JWT` and the claim `nbf`, the time
   it was issued at. Both are optional in RFC 7523 and listed by Microsoft Entra ID. An authorization
   server that validates `nbf` and whose clock is behind the receiver's by more than it tolerates

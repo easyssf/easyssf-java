@@ -19,3 +19,7 @@ OIDC client support. The starter module only depends on this one.
   `TestTransmitter`. Mockito is attached as a Java agent through surefire; an attach warning when
   running from an IDE is harmless.
 - The Spring Boot version is managed by the root POM (`spring-boot.version`); Dependabot bumps it.
+- `SsfProperties` (`easyssf.*`) holds what is the same for a receiver and a transmitter of one
+  application and maps onto `SsfSettings` of `easyssf-core`. The other autoconfigure module has
+  a class of the same name with the same properties, as neither depends on the other: change
+  both, and the configuration tables of both starters.

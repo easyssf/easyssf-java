@@ -237,7 +237,7 @@ SsfEventTypes.registerAlias("AcmeLogin", "https://events.acme.example/login");
 ```
 
 ```yaml
-easyssf.receiver.event-aliases:
+easyssf.event-aliases:
   AcmeLogin: https://events.acme.example/login    # the Spring Boot starter registers them on startup
 ```
 
@@ -253,9 +253,28 @@ SsfEventFamily.register("wise", "https://schemas.openid.net/secevent/wise/event-
 ```
 
 ```yaml
-easyssf.receiver.event-families:
+easyssf.event-families:
   wise: https://schemas.openid.net/secevent/wise/event-type/   # registered on startup as well
 ```
+
+Without Spring Boot, `SsfSettings` takes both and registers them, the families first; it is where
+what a receiver and a transmitter of one application have in common is settled:
+
+```java
+SsfSettings.builder()
+    .eventFamily("wise", "https://schemas.openid.net/secevent/wise/event-type/")
+    .eventAlias("AcmeLogin", "https://events.acme.example/login")
+    .build()
+    .apply();   // before anything resolves an event type
+```
+
+A name is a family or an alias of an event type, never both, whatever its case, and the name of a
+family has no `:` or `/`: where a configuration takes either, the name tells which one is meant.
+
+Both properties are at `easyssf.*` and not at `easyssf.receiver.*`: aliases and families are kept
+once for the application, so an application that is receiver and transmitter names them once for
+both. `easyssf.receiver.event-aliases`, where the aliases were before 0.10.0, still works and is
+deprecated.
 
 **Critical subject members**: a transmitter can declare in its metadata (`critical_subject_members`)
 members of a complex subject that a receiver must interpret. A SET whose subject has such a member

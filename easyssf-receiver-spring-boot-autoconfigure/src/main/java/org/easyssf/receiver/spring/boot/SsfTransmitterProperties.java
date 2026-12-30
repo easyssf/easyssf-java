@@ -735,9 +735,9 @@ public class SsfTransmitterProperties {
         /**
          * How long ago a SET with an event of a type or a family may have been issued, in
          * place of 'max-age': by the alias or URI of an event type, by 'caep', 'risc',
-         * 'scim', 'ssf' or a name of 'easyssf.receiver.event-families' for all event
-         * types of that family, or by what the URIs of the event types of an application
-         * start with, ending in '/' or ':'.
+         * 'scim', 'ssf' or a name of 'easyssf.event-families' for all event types of that
+         * family, or by what the URIs of the event types of an application start with,
+         * ending in '/' or ':'.
          */
         private Map<String, Duration> eventMaxAge = new LinkedHashMap<>();
 

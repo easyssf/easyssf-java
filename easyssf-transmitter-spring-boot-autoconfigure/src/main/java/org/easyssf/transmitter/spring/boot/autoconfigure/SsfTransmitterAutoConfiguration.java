@@ -9,7 +9,6 @@ import java.util.concurrent.Executor;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.SsfTransmitterCustomizer;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
@@ -42,6 +41,7 @@ import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.easyssf.transmitter.set.SsfSetFactory;
 import org.easyssf.transmitter.set.SsfSetSigner;
 import org.easyssf.transmitter.settings.SsfTransmitterSettings;
+import org.easyssf.transmitter.spring.boot.SsfProperties;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.transaction.SsfAfterCommitExecutor;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
@@ -94,7 +94,7 @@ import org.springframework.util.ClassUtils;
 @AutoConfigureOrder(Ordered.LOWEST_PRECEDENCE)
 @ConditionalOnClass(SsfTransmitter.class)
 @ConditionalOnBooleanProperty(name = "easyssf.transmitter.enabled", matchIfMissing = true)
-@EnableConfigurationProperties(SsfTransmitterProperties.class)
+@EnableConfigurationProperties({ SsfTransmitterProperties.class, SsfProperties.class })
 public final class SsfTransmitterAutoConfiguration {
 
     private static final String ISSUER_PROPERTY = "easyssf.transmitter.issuer";
@@ -102,18 +102,11 @@ public final class SsfTransmitterAutoConfiguration {
     private static final Log logger = LogFactory.getLog(SsfTransmitterAutoConfiguration.class);
 
     /**
-     * Registers the configured event type aliases before any bean resolves event types.
+     * Registers the event families and event type aliases of {@code easyssf.*} before any
+     * bean resolves event types.
      */
-    SsfTransmitterAutoConfiguration(SsfTransmitterProperties properties) {
-        properties.getEventAliases().forEach((alias, uri) -> {
-            try {
-                SsfEventTypes.registerAlias(alias, uri);
-            }
-            catch (IllegalArgumentException ex) {
-                throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.event-aliases." + alias, uri,
-                        ex.getMessage());
-            }
-        });
+    SsfTransmitterAutoConfiguration(SsfProperties sharedProperties) {
+        sharedProperties.apply();
     }
 
     // ---- what transmitters share

@@ -40,3 +40,7 @@ differs:
   and writes the response.
 - Tests use `ApplicationContextRunner` (`SsfTransmitterAutoConfigurationTests`) and a started
   application called over HTTP (`SsfTransmitterEndpointsIntegrationTests`). Nothing mocks.
+- `SsfProperties` (`easyssf.*`) holds what is the same for a receiver and a transmitter of one
+  application and maps onto `SsfSettings` of `easyssf-core`. The other autoconfigure module has
+  a class of the same name with the same properties, as neither depends on the other: change
+  both, and the configuration tables of both starters.

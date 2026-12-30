@@ -38,9 +38,8 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
     private boolean enabled = true;
 
     /**
-     * Aliases for event type URIs, e.g. 'AcmeLogin: https://events.acme.example/login',
-     * usable wherever an event type is named. They add to the built-in aliases of the
-     * SSF, CAEP and RISC event types and cannot redefine one.
+     * Aliases for event type URIs, as 'easyssf.event-aliases', which is for the receiver
+     * and the transmitter of an application alike.
      */
     private final Map<String, String> eventAliases = new LinkedHashMap<>();
 
@@ -84,22 +83,6 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
      */
     private Map<String, String> eventActions = new LinkedHashMap<>(defaultEventActions());
 
-    /**
-     * Families of event types of the application, or of a profile that is still a draft,
-     * by the name they are referred to with: what the URIs of their event types start
-     * with, ending in '/' or ':'. A family that is named here can be named where 'caep'
-     * or 'risc' can, in 'set-validation.event-max-age' for instance.
-     */
-    private Map<String, String> eventFamilies = new LinkedHashMap<>();
-
-    public Map<String, String> getEventFamilies() {
-        return this.eventFamilies;
-    }
-
-    public void setEventFamilies(Map<String, String> eventFamilies) {
-        this.eventFamilies = eventFamilies;
-    }
-
     public boolean isEnabled() {
         return this.enabled;
     }
@@ -108,6 +91,8 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
         this.enabled = enabled;
     }
 
+    @Deprecated(since = "0.10.0", forRemoval = true)
+    @DeprecatedConfigurationProperty(replacement = "easyssf.event-aliases", since = "0.10.0")
     public Map<String, String> getEventAliases() {
         return this.eventAliases;
     }

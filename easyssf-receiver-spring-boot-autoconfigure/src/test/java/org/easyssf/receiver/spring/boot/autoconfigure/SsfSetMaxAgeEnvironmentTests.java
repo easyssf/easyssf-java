@@ -94,7 +94,7 @@ class SsfSetMaxAgeEnvironmentTests {
             new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
                 .withPropertyValues("easyssf.receiver.transmitter-issuer=" + tx.issuer(),
                         "easyssf.receiver.expected-audience=" + TestTransmitter.AUDIENCE,
-                        "easyssf.receiver.event-families.spring-family=" + namespace,
+                        "easyssf.event-families.spring-family=" + namespace,
                         "easyssf.receiver.set-validation.event-max-age.spring-family=5m")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
@@ -106,15 +106,28 @@ class SsfSetMaxAgeEnvironmentTests {
     }
 
     @Test
+    void eventFamilyWithTheNameOfAnEventTypeFailsTheStartAndTakesNoAgeLimit() {
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=https://tx.example",
+                    "easyssf.receiver.expected-audience=receiver",
+                    "easyssf.event-families.caepsessionrevoked=urn:example:unrelated:",
+                    "easyssf.receiver.set-validation.event-max-age.CaepSessionRevoked=5m")
+            .run(context -> assertThat(context).hasFailed()
+                .getFailure()
+                .rootCause()
+                .hasMessageContaining("easyssf.event-families.caepsessionrevoked"));
+    }
+
+    @Test
     void eventFamilyThatTakesTheNamespaceOfASpecificationFailsTheStart() {
         new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
             .withPropertyValues("easyssf.receiver.transmitter-issuer=https://tx.example",
                     "easyssf.receiver.expected-audience=receiver",
-                    "easyssf.receiver.event-families.mine=https://schemas.openid.net/secevent/caep/event-type/")
+                    "easyssf.event-families.mine=https://schemas.openid.net/secevent/caep/event-type/")
             .run(context -> assertThat(context).hasFailed()
                 .getFailure()
                 .rootCause()
-                .hasMessageContaining("easyssf.receiver.event-families.mine"));
+                .hasMessageContaining("easyssf.event-families.mine"));
     }
 
     @Test

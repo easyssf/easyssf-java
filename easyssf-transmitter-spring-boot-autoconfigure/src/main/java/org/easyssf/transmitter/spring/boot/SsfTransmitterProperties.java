@@ -175,14 +175,6 @@ public class SsfTransmitterProperties {
 
     private final Oauth2 oauth2 = new Oauth2();
 
-    /**
-     * Aliases for event type URIs, e.g. 'AcmeLogin: https://events.acme.example/login',
-     * usable wherever an event type is named: in 'events-supported', for a receiver, and
-     * when an event is published. They add to the built-in aliases of the SSF, CAEP and
-     * RISC event types and cannot redefine one.
-     */
-    private final Map<String, String> eventAliases = new LinkedHashMap<>();
-
     public boolean isEnabled() {
         return this.enabled;
     }
@@ -373,10 +365,6 @@ public class SsfTransmitterProperties {
 
     public Oauth2 getOauth2() {
         return this.oauth2;
-    }
-
-    public Map<String, String> getEventAliases() {
-        return this.eventAliases;
     }
 
     /**

@@ -300,7 +300,7 @@ class SsfReceiverAutoConfigurationTests {
     @Test
     void registersConfiguredEventTypeAliases() {
         this.webContextRunner
-            .withPropertyValues("easyssf.receiver.event-aliases.AcmeLogin=https://events.acme.example/login",
+            .withPropertyValues("easyssf.event-aliases.AcmeLogin=https://events.acme.example/login",
                     "easyssf.receiver.stream.events-requested=AcmeLogin")
             .run((context) -> {
                 assertThat(context).hasNotFailed();
@@ -309,7 +309,36 @@ class SsfReceiverAutoConfigurationTests {
     }
 
     @Test
+    void registersEventTypeAliasesOfTheDeprecatedPropertyOfTheReceiver() {
+        this.webContextRunner
+            .withPropertyValues("easyssf.receiver.event-aliases.AcmeLogout=https://events.acme.example/logout",
+                    "easyssf.receiver.stream.events-requested=AcmeLogout")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(SsfEventTypes.resolve("AcmeLogout")).isEqualTo("https://events.acme.example/logout");
+            });
+    }
+
+    @Test
+    void takesAnEventTypeAliasThatIsAtBothPropertiesWithTheSameUri() {
+        this.webContextRunner
+            .withPropertyValues("easyssf.event-aliases.AcmeMoved=https://events.acme.example/moved",
+                    "easyssf.receiver.event-aliases.AcmeMoved=https://events.acme.example/moved")
+            .run((context) -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
     void rejectsEventTypeAliasThatRedefinesABuiltInOne() {
+        this.webContextRunner
+            .withPropertyValues("easyssf.event-aliases.CaepSessionRevoked=https://events.acme.example/x")
+            .run((context) -> assertThat(context).hasFailed()
+                .getFailure()
+                .rootCause()
+                .hasMessageContaining("easyssf.event-aliases.CaepSessionRevoked"));
+    }
+
+    @Test
+    void rejectsEventTypeAliasOfTheDeprecatedPropertyThatRedefinesABuiltInOne() {
         this.webContextRunner
             .withPropertyValues("easyssf.receiver.event-aliases.CaepSessionRevoked=https://events.acme.example/x")
             .run((context) -> assertThat(context).hasFailed()
