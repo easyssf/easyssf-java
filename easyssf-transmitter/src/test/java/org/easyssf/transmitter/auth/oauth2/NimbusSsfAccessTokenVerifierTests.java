@@ -242,7 +242,9 @@ class NimbusSsfAccessTokenVerifierTests {
             .toJSONString(Map.of("issuer", "https://login.evil.example", "jwks_uri", JWKS.toString()))));
         assertThatIllegalStateException()
             .isThrownBy(() -> NimbusSsfAccessTokenVerifier.ofIssuer(ISSUER, this.httpClient))
-            .withMessageContaining("https://login.evil.example");
+            // what the other side says it is is not quoted
+            .withMessageContaining("is of another issuer")
+            .withMessageNotContaining("login.evil.example");
         this.answers.put(oidc, json(JSONObjectUtils.toJSONString(Map.of("issuer", ISSUER))));
         assertThatIllegalStateException()
             .isThrownBy(() -> NimbusSsfAccessTokenVerifier.ofIssuer(ISSUER, this.httpClient))

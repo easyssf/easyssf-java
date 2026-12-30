@@ -2,6 +2,7 @@ package org.easyssf.transmitter.spring.boot.autoconfigure;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -421,9 +422,9 @@ public final class SsfTransmitterAutoConfiguration {
             settings = SsfTransmitterSettings.builder(properties.getIssuer());
         }
         catch (IllegalArgumentException ex) {
-            // the message of a URL that cannot be parsed quotes it
+            // not the message of the parser for an issuer that is no URL: it quotes it
             throw new InvalidConfigurationPropertyValueException(ISSUER_PROPERTY, shown(properties.getIssuer()),
-                    SsfUris.withoutUrlSecrets(ex.getMessage()));
+                    (ex.getCause() instanceof URISyntaxException) ? "The issuer is no URL" : ex.getMessage());
         }
         if (!properties.getEventsSupported().isEmpty()) {
             settings.eventsSupported(properties.getEventsSupported());

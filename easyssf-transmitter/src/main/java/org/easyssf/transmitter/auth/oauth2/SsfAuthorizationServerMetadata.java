@@ -65,8 +65,7 @@ public final class SsfAuthorizationServerMetadata {
                 Map<String, Object> metadata = JSONObjectUtils.parse(response.body());
                 if (!issuer.equals(metadata.get("issuer"))) {
                     throw new IllegalStateException("The metadata at " + SsfUris.forMessage(location)
-                            + " is of the issuer " + SsfUris.forMessage(String.valueOf(metadata.get("issuer")))
-                            + ", not of " + SsfUris.forMessage(issuer));
+                            + " is of another issuer than " + SsfUris.forMessage(issuer));
                 }
                 if (!(metadata.get("jwks_uri") instanceof String jwksUri)) {
                     throw new IllegalStateException(
@@ -87,7 +86,7 @@ public final class SsfAuthorizationServerMetadata {
                 return keys;
             }
             catch (IOException | ParseException ex) {
-                failures.add(SsfUris.forMessage(location) + ": " + SsfUris.withoutSecretsOf(ex.getMessage(), location));
+                failures.add(SsfUris.forMessage(location) + ": " + SsfUris.reasonOf(ex));
             }
         }
         throw new IllegalStateException(
