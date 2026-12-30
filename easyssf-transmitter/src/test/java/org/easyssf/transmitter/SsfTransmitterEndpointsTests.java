@@ -1449,6 +1449,10 @@ class SsfTransmitterEndpointsTests {
         assertThat(call("POST", "/subjects/remove", null, subject).status()).isEqualTo(404);
         // also for who has no credentials: the endpoints are not there
         assertThat(call("POST", "/subjects/add", null, null, null).status()).isEqualTo(404);
+        // and whatever is sent: a body that is too large is not looked at either
+        this.endpoints.setMaxRequestSize(64);
+        assertThat(call("POST", "/subjects/add", null, null, "x".repeat(65)).status()).isEqualTo(404);
+        assertThat(call("POST", "/streams", null, null, "x".repeat(65)).status()).isEqualTo(413);
         // and the stream gets the events of every subject
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
     }

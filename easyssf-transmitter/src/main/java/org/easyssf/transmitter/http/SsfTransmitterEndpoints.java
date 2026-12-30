@@ -279,10 +279,17 @@ public class SsfTransmitterEndpoints {
         if (target == null) {
             return error(404, "not_found", "There is no such endpoint");
         }
+        SsfTransmitter transmitter = target.transmitter();
+        if (!target.metadata() && !transmitter.getSettings().subjectManagementEnabled()
+                && (target.endpoint().equals(SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH)
+                        || target.endpoint().equals(SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH))) {
+            // not there, as the metadata says, whoever asks and whatever is sent: before
+            // the request is looked at, as for any other path that is no endpoint
+            return error(404, "not_found", "There is no such endpoint");
+        }
         if (isTooLarge(request.body())) {
             return SsfEndpointResponse.empty(413);
         }
-        SsfTransmitter transmitter = target.transmitter();
         if (target.metadata()) {
             return get(request, () -> json(200, SSE_METADATA.equals(target.endpoint())
                     ? transmitter.sseMetadata().orElseThrow() : transmitter.metadata().claims()));
@@ -290,12 +297,6 @@ public class SsfTransmitterEndpoints {
         String endpoint = target.endpoint();
         if (endpoint.equals(SsfTransmitterEndpointPaths.JWKS_PATH)) {
             return get(request, () -> json(200, transmitter.jwkSet()));
-        }
-        if (!transmitter.getSettings().subjectManagementEnabled()
-                && (endpoint.equals(SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH)
-                        || endpoint.equals(SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH))) {
-            // not there, as the metadata says, whoever asks
-            return error(404, "not_found", "There is no such endpoint");
         }
         boolean poll = endpoint.startsWith(SsfTransmitterEndpointPaths.POLL_PATH + "/");
         // RFC 6750, section 2.3: a token in the query is not looked at
