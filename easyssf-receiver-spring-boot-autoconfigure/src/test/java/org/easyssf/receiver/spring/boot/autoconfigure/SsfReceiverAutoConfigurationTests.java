@@ -977,6 +977,28 @@ class SsfReceiverAutoConfigurationTests {
                 .queryForObject("SELECT COUNT(*) FROM APP_REVOCATION", Integer.class)).isZero());
     }
 
+    /**
+     * A database that is compatible with another and reports a name of its own is taken
+     * for the one the configuration names: its tables are the ones of that database.
+     */
+    @Test
+    void databaseIsTakenForTheOneTheConfigurationNames() {
+        this.webContextRunner.withConfiguration(JDBC)
+            .withPropertyValues("easyssf.receiver.jdbc.database=postgresql")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBean(JdbcTemplate.class)
+                    .queryForObject("SELECT COUNT(*) FROM EASYSSF_REVOCATION", Integer.class)).isZero();
+            });
+        // H2 does not know the collation the tables of SQL Server have: they were tried
+        this.webContextRunner.withConfiguration(JDBC)
+            .withPropertyValues("easyssf.receiver.jdbc.database=sqlserver")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("Latin1_General_100_BIN2");
+            });
+    }
+
     @Test
     void jdbcTablesAreBroughtToTheSchemaOfTheReleaseAndSayWhichVersionTheyAreAt() {
         this.webContextRunner.withConfiguration(JDBC).run((context) -> {

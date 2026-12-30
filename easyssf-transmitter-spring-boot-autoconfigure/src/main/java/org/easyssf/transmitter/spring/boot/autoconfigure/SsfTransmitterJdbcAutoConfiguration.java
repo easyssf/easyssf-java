@@ -68,7 +68,8 @@ public final class SsfTransmitterJdbcAutoConfiguration {
     SsfTransmitterDatabase ssfTransmitterDatabase(JdbcOperations jdbc, ObjectProvider<DataSource> dataSource,
             ObjectProvider<SsfJdbcDialect> dialect, ObjectProvider<SsfTransmitterJdbcStatements> statements,
             SsfTransmitterProperties properties) {
-        SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
+        SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc)
+            .withDatabase(properties.getJdbc().getDatabase());
         String tablePrefix = properties.getJdbc().getTablePrefix();
         List<SsfJdbcMigrator.Migration> applied;
         try {

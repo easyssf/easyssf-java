@@ -10,6 +10,7 @@ import java.util.Map;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.http.SsfHttpResponse;
+import org.easyssf.core.jdbc.SsfJdbcDatabase;
 import org.easyssf.receiver.event.SsfEventActionHandler;
 import org.easyssf.receiver.jdbc.JdbcSsfPollAckStore;
 import org.easyssf.receiver.session.SsfSubjectClaimsMatcher;
@@ -393,6 +394,14 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
         private String tablePrefix = "EASYSSF_";
 
         /**
+         * The database to take the one of the application for, where it is compatible
+         * with another and its JDBC driver reports a name of its own: 'postgresql',
+         * 'mysql', 'mariadb', 'oracle', 'sqlserver' or 'h2'. The tables and statements
+         * are the ones of that database. By default the one the driver names.
+         */
+        private SsfJdbcDatabase database;
+
+        /**
          * How often expired rows (processed SETs past 'easyssf.receiver.dedup.retention',
          * revocations past 'easyssf.receiver.resource-server.revocation-ttl') are purged.
          * The stores also purge when they are written to; '0' turns the periodic cleanup
@@ -430,6 +439,14 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
 
         public String getTablePrefix() {
             return this.tablePrefix;
+        }
+
+        public SsfJdbcDatabase getDatabase() {
+            return this.database;
+        }
+
+        public void setDatabase(SsfJdbcDatabase database) {
+            this.database = database;
         }
 
         public void setTablePrefix(String tablePrefix) {

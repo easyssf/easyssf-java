@@ -1000,6 +1000,7 @@ name, with its own status. Switch it off with `management.health.easyssf.enabled
 | `easyssf.receiver.jdbc.enabled` | `true` | Keep state in the database if the application has a `JdbcTemplate`. |
 | `easyssf.receiver.jdbc.initialize-schema` | `embedded` | When the tables are created and brought to the schema of the release by its numbered migrations: `embedded` for embedded databases only, `always` or `never`. With `never` the application stops if a table is missing or the version table says the tables are behind. |
 | `easyssf.receiver.jdbc.table-prefix` | `EASYSSF_` | Prefix of the table names. |
+| `easyssf.receiver.jdbc.database` | the one the JDBC driver names | The database to take the one of the application for, where it is compatible with another and its driver reports a name of its own: `postgresql`, `mysql`, `mariadb`, `oracle`, `sqlserver` or `h2`. The tables and statements are the ones of that database; `mariadb` also for a MariaDB server behind the driver of MySQL, which reports MySQL. |
 | `easyssf.receiver.jdbc.cleanup-interval` | `15m` | How often expired rows are purged; `0` turns it off. |
 | `easyssf.receiver.jdbc.ack-retention` | `7d` | How long the JDBC store keeps a poll acknowledgement no request managed to deliver. |
 | `easyssf.receiver.jdbc.ack-delete-batch-size` | `100` | How many delivered acknowledgements one `DELETE` of the JDBC store removes at once. |

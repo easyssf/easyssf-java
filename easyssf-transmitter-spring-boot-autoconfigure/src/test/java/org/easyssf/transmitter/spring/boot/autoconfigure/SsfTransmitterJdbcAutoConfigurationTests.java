@@ -10,6 +10,7 @@ import org.awaitility.Awaitility;
 import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.event.SsfSubjectIdentifiers;
+import org.easyssf.core.jdbc.SsfJdbcDatabase;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.transmitter.SsfTransmitter;
@@ -28,6 +29,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
+import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.actuate.SsfTransmitterOutboxEndpoint;
 import org.easyssf.transmitter.spring.boot.health.SsfTransmitterHealthIndicator;
 import org.easyssf.transmitter.stream.InMemorySsfStreamStore;
@@ -150,6 +152,22 @@ class SsfTransmitterJdbcAutoConfigurationTests {
             .run((context) -> context.getBean(JdbcTemplate.class).execute("DROP TABLE EASYSSF_SCHEMA_VERSION"));
         database.withPropertyValues("easyssf.transmitter.jdbc.initialize-schema=never")
             .run((context) -> assertThat(context).hasNotFailed());
+    }
+
+    /**
+     * A database that is compatible with another and reports a name of its own is taken
+     * for the one the configuration names: tables and statements are of that database.
+     */
+    @Test
+    void databaseIsTakenForTheOneTheConfigurationNames() {
+        this.runner.withPropertyValues("easyssf.transmitter.jdbc.database=h2").run((context) -> {
+            assertThat(context).hasNotFailed();
+            polledStream(context.getBean(SsfTransmitter.class));
+        });
+        // named in any case, with or without a hyphen
+        this.runner.withPropertyValues("easyssf.transmitter.jdbc.database=SQL-Server")
+            .run((context) -> assertThat(context.getBean(SsfTransmitterProperties.class).getJdbc().getDatabase())
+                .isEqualTo(SsfJdbcDatabase.SQLSERVER));
     }
 
     @Test

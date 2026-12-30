@@ -10,6 +10,7 @@ import java.util.Set;
 
 import org.easyssf.core.SsfDeliveryMethod;
 import org.easyssf.core.SsfProfile;
+import org.easyssf.core.jdbc.SsfJdbcDatabase;
 import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.outbox.SsfOutboxBackoff;
@@ -996,6 +997,14 @@ public class SsfTransmitterProperties {
         private String tablePrefix = "EASYSSF_";
 
         /**
+         * The database to take the one of the application for, where it is compatible
+         * with another and its JDBC driver reports a name of its own: 'postgresql',
+         * 'mysql', 'mariadb', 'oracle', 'sqlserver' or 'h2'. The tables and statements
+         * are the ones of that database. By default the one the driver names.
+         */
+        private SsfJdbcDatabase database;
+
+        /**
          * Whether the receivers are kept in the database as well, so that receivers
          * registered while the application runs are known to all its instances. The
          * receivers of the configuration are written there on startup.
@@ -1028,6 +1037,14 @@ public class SsfTransmitterProperties {
 
         public String getTablePrefix() {
             return this.tablePrefix;
+        }
+
+        public SsfJdbcDatabase getDatabase() {
+            return this.database;
+        }
+
+        public void setDatabase(SsfJdbcDatabase database) {
+            this.database = database;
         }
 
         public void setTablePrefix(String tablePrefix) {

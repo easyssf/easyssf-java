@@ -69,4 +69,21 @@ public interface SsfJdbcOperations {
         return null;
     }
 
+    /**
+     * These operations for a database that is to be taken for another one than its JDBC
+     * driver names: a database that speaks the SQL of PostgreSQL or of MySQL and reports
+     * a name of its own, or a MariaDB server behind the driver of MySQL, which reports
+     * {@code MySQL}. The stores choose their statements and their schema by the name, so
+     * a database they do not know by its name gets the ones of the database it is
+     * compatible with.
+     * @param database the database to take this one for; {@code null} for the one its
+     * driver names
+     * @return operations that run everything as these do and answer
+     * {@link #databaseProductName()} with the name of the given database; these
+     * operations for {@code null}
+     */
+    default SsfJdbcOperations withDatabase(SsfJdbcDatabase database) {
+        return (database != null) ? new NamedSsfJdbcOperations(this, database.productName()) : this;
+    }
+
 }

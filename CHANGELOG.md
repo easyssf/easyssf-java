@@ -174,6 +174,14 @@ The notable changes of every release. The section of a version is the text of it
   trailing spaces two. Both are tested on a database somebody started
   (`-Pexternal-database-tests`) and by no build and no CI job, as running them takes accepting a
   license. The Quarkus extension needs nothing for it but the drivers.
+- A database that is compatible with another and whose JDBC driver reports a name of its own can
+  be taken for that other one. `SsfJdbcDatabase` in `easyssf-core` names the databases the stores
+  have tables and statements for (`H2`, `POSTGRESQL`, `MYSQL`, `MARIADB`, `ORACLE`, `SQLSERVER`),
+  each with the name its driver reports, and `SsfJdbcOperations.withDatabase(database)` returns
+  operations that answer with that name, by which the stores choose. In the Spring Boot starter:
+  `easyssf.receiver.jdbc.database`, `postgresql` for a database that speaks its SQL for instance,
+  or `mariadb` for a MariaDB server behind the driver of MySQL. The Quarkus extension can offer
+  the same with a property of its own.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
   through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
   `transmitter`, `common`): each once, in order, with one of several nodes that start together

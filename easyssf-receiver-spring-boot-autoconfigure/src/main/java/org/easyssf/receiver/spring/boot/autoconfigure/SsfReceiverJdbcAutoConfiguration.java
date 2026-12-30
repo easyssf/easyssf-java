@@ -66,7 +66,7 @@ public final class SsfReceiverJdbcAutoConfiguration {
             SsfReceiverProperties properties, ObjectProvider<SsfReceiverJdbcStatements> statements) {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.processedSetTable(tablePrefix);
-        SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
+        SsfJdbcOperations operations = operations(jdbc, properties);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createProcessedSetTable(tablePrefix),
                 JdbcSsfSchema.processedSetUpgrades(tablePrefix), prepareSchema(operations, properties, dataSource),
                 SCHEMA_HINT);
@@ -87,7 +87,7 @@ public final class SsfReceiverJdbcAutoConfiguration {
             SsfReceiverProperties properties, ObjectProvider<SsfReceiverJdbcStatements> statements) {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.revocationTable(tablePrefix);
-        SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
+        SsfJdbcOperations operations = operations(jdbc, properties);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createRevocationTable(tablePrefix),
                 prepareSchema(operations, properties, dataSource), SCHEMA_HINT);
         logger.info("Revoked sessions and subjects are kept in the table " + table);
@@ -106,7 +106,7 @@ public final class SsfReceiverJdbcAutoConfiguration {
             SsfReceiverProperties properties, ObjectProvider<SsfReceiverJdbcStatements> statements) {
         String tablePrefix = properties.getJdbc().getTablePrefix();
         String table = JdbcSsfSchema.pollAckTable(tablePrefix);
-        SsfJdbcOperations operations = new JdbcTemplateSsfJdbcOperations(jdbc);
+        SsfJdbcOperations operations = operations(jdbc, properties);
         JdbcSsfSchema.prepareTable(operations, table, JdbcSsfSchema.createPollAckTable(tablePrefix),
                 prepareSchema(operations, properties, dataSource), SCHEMA_HINT);
         JdbcSsfPollAckStore store = new JdbcSsfPollAckStore(operations, statements(statements, tablePrefix));
@@ -132,6 +132,14 @@ public final class SsfReceiverJdbcAutoConfiguration {
                     "Expired rows of the easyssf tables are purged every " + properties.getJdbc().getCleanupInterval());
         }
         return cleanup;
+    }
+
+    /**
+     * The database of the application, under the name the configuration gives it where it
+     * is to be taken for a database it is compatible with.
+     */
+    private static SsfJdbcOperations operations(JdbcOperations jdbc, SsfReceiverProperties properties) {
+        return new JdbcTemplateSsfJdbcOperations(jdbc).withDatabase(properties.getJdbc().getDatabase());
     }
 
     /**
