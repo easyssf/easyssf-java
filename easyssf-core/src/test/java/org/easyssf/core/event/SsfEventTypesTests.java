@@ -357,4 +357,23 @@ class SsfEventTypesTests {
             .isEqualTo("urn:example:built:thing-happened");
     }
 
+    /**
+     * Where event types are listed by the application, a name that is none is refused: a
+     * misspelled alias is no event type to ask a transmitter for, or to publish in the
+     * metadata of one.
+     */
+    @Test
+    void nameThatIsNoEventTypeIsRefusedWhereEventTypesAreListed() {
+        for (String name : List.of("CaepSesionRevoked", "session-revoked", "Caep Session Revoked", "", " ")) {
+            assertThatIllegalArgumentException().as(name)
+                .isThrownBy(() -> SsfEventTypes.resolveAll(List.of("CaepSessionRevoked", name)))
+                .withMessageContaining("is no event type");
+        }
+        // an alias in any case, a URI of the application and a family are what they were
+        assertThat(SsfEventTypes
+            .resolveAll(List.of("caepsessionrevoked", "https://events.example/own", "urn:example:own")))
+            .containsExactly(SsfEventTypes.CAEP_SESSION_REVOKED, "https://events.example/own", "urn:example:own");
+        assertThat(SsfEventTypes.resolveAll(List.of("risc"))).isNotEmpty();
+    }
+
 }
