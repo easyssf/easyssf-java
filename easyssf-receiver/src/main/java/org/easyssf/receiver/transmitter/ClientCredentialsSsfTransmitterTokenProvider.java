@@ -7,6 +7,8 @@ import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECKey;
 import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,10 +35,12 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.JWSSigner;
+import com.nimbusds.jose.JWSVerifier;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.RSASSASigner;
-import com.nimbusds.jose.crypto.factories.DefaultJWSVerifierFactory;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jose.util.JSONObjectUtils;
 import com.nimbusds.jose.util.X509CertUtils;
@@ -271,8 +275,12 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         try {
             JWSObject probe = new JWSObject(new JWSHeader(this.assertionAlgorithm), new Payload("easyssf"));
             probe.sign(signer());
-            keyOfCertificate = probe.verify(
-                    new DefaultJWSVerifierFactory().createJWSVerifier(probe.getHeader(), certificate.getPublicKey()));
+            // by the type of the key and not from the factory of Nimbus, whose verifier
+            // for an Edwards curve needs Google Tink: a native image does not build
+            // without a class that is referred to
+            JWSVerifier verifier = (certificate.getPublicKey() instanceof ECPublicKey ecKey) ? new ECDSAVerifier(ecKey)
+                    : (certificate.getPublicKey() instanceof RSAPublicKey rsaKey) ? new RSASSAVerifier(rsaKey) : null;
+            keyOfCertificate = verifier != null && probe.verify(verifier);
         }
         catch (JOSEException ex) {
             // a certificate for a key of another type
