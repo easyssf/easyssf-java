@@ -13,6 +13,7 @@ import org.easyssf.core.caep.SsfCaepEvent;
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpException;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.stream.SsfStreamConfiguration;
@@ -73,13 +74,20 @@ class SsfPushAuthorizerTests {
     @Test
     void pushThatCannotBeAuthorizedHasFailedAndNothingIsSent() {
         this.pusher.setAuthorizer((request, context, client) -> {
-            throw new IOException("no access token for " + context.receiver());
+            throw new SsfHttpException("no access token for " + context.receiver());
         });
         Result result = this.pusher.push(ENDPOINT, "set", stream("Bearer s3cret"));
         // worth another try, as a receiver that cannot be reached is
         assertThat(result.outcome()).isEqualTo(Outcome.FAILED);
         assertThat(result.error()).contains("no access token for acme");
         assertThat(this.receiver.requests).isEmpty();
+
+        // an exception that is none of easyssf is kept with the entry by its type: its
+        // message is text of somebody else and may name the endpoint with its query
+        this.pusher.setAuthorizer((request, context, client) -> {
+            throw new IOException("POST " + request.uri() + "?token=s3cr3t failed");
+        });
+        assertThat(this.pusher.push(ENDPOINT, "set", stream("Bearer s3cret")).error()).isEqualTo("java.io.IOException");
     }
 
     @Test

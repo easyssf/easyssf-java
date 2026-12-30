@@ -108,7 +108,7 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
         }
         catch (IOException ex) {
             throw new IllegalStateException("The introspection endpoint " + SsfUris.forMessage(this.uri)
-                    + " did not answer: " + SsfUris.withoutSecretsOf(ex.getMessage(), this.uri), ex);
+                    + " did not answer: " + SsfUris.reasonOf(ex), ex);
         }
         catch (ParseException ex) {
             throw new IllegalStateException(

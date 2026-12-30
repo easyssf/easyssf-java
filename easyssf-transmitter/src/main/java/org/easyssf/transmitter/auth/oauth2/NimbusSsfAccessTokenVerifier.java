@@ -11,10 +11,10 @@ import java.util.Set;
 
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.http.SsfHttpException;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
-import org.easyssf.core.support.SsfUris;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
@@ -82,8 +82,7 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
             keys = jwkSetUri.toURL();
         }
         catch (IOException | IllegalArgumentException ex) {
-            throw new IllegalArgumentException(
-                    "Not a URL of a JWK Set: " + SsfUris.forMessage(String.valueOf(jwkSetUri)), ex);
+            throw new IllegalArgumentException("The JWK Set URI is no URL", ex);
         }
         Set<JWSAlgorithm> algorithms = new LinkedHashSet<>(JWSAlgorithm.Family.RSA);
         algorithms.addAll(JWSAlgorithm.Family.EC);
@@ -188,7 +187,7 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
         try {
             SsfHttpResponse response = httpClient.execute(SsfHttpRequest.get(url.toURI()));
             if (!response.isSuccessful()) {
-                throw new IOException("HTTP " + response.status() + " from " + SsfUris.forMessage(String.valueOf(url)));
+                throw new SsfHttpException("The JWK Set endpoint answered with status " + response.status());
             }
             return new Resource(response.body(), response.header("Content-Type"));
         }

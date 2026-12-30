@@ -154,6 +154,12 @@ public interface SsfPushEndpointPolicy {
      */
     static SsfPushEndpointPolicy standard() {
         return (endpointUrl, context) -> {
+            if (endpointUrl.getRawUserInfo() != null) {
+                // nothing of SSF needs it, RFC 9110, section 4.2.4 deprecates it, and a
+                // password in a URL ends up where URLs do: in the stream that is stored,
+                // and in a log
+                return Optional.of("delivery.endpoint_url must not have user information");
+            }
             if (!context.settings().allowsPushEndpoint(endpointUrl)) {
                 return Optional.of("delivery.endpoint_url must be an https URL");
             }

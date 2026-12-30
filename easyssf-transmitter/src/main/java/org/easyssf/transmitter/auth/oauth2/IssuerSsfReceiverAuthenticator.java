@@ -169,7 +169,7 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
                 // its metadata could not be read: nobody of it is let in, and it is not
                 // asked again for a moment
                 this.failedAt.put(name, System.nanoTime());
-                logger.warn("Could not make what verifies the access tokens of " + name + ": " + ex.getMessage());
+                logger.warn("Could not make what verifies the access tokens of " + name + ": " + SsfUris.reasonOf(ex));
                 return null;
             }
         });
@@ -183,7 +183,8 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         catch (RuntimeException ex) {
             // this token is refused and no other: a token is what anybody can send, and
             // what one of them brings about must not keep the receivers of its issuer out
-            logger.warn("Could not verify an access token of " + SsfUris.forMessage(issuer) + ": " + ex.getMessage());
+            logger.warn(
+                    "Could not verify an access token of " + SsfUris.forMessage(issuer) + ": " + SsfUris.reasonOf(ex));
             return null;
         }
         // the issuer is checked here as well, whatever the verifier made of it

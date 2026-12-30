@@ -15,6 +15,7 @@ import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 
 import com.nimbusds.jose.util.JSONObjectUtils;
 
@@ -140,7 +141,9 @@ public class SsfHttpSetPusher implements SsfSetPusher {
             if (Thread.currentThread().isInterrupted()) {
                 return new Result(Outcome.FAILED, 0, "interrupted", null);
             }
-            return new Result(Outcome.FAILED, 0, ex.toString(), null);
+            // kept with the entry of the outbox: an exception of an HTTP client may name
+            // the push endpoint with its query, and is named by its type
+            return new Result(Outcome.FAILED, 0, SsfUris.reasonOf(ex), null);
         }
     }
 
