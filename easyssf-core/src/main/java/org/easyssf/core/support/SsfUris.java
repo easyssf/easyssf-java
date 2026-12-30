@@ -106,40 +106,83 @@ public final class SsfUris {
         return scrubbed;
     }
 
-    /**
-     * Something that looks like a URL in a text: up to the next blank, quote or angle
-     * bracket. Brackets, commas and semicolons are part of it, as a URL may have them: an
-     * IPv6 address, path parameters, a list in a query.
-     */
-    private static final Pattern URL_IN_TEXT = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://[^\\s\"'<>]+");
+    /** where a URL begins in a text: a scheme and what follows it in a URL with a host */
+    private static final Pattern URL_START = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://");
 
     /** what ends a sentence or a clause and is no part of a URL that stands before it */
-    private static final String AFTER_A_URL = ".,;:!?)]}";
+    private static final String AFTER_A_URL = ".,;:!?)]}'";
+
+    /**
+     * What {@link java.net.URISyntaxException} says after its reason: the text that could
+     * not be parsed, as it is.
+     */
+    private static final Pattern PARSED_INPUT = Pattern.compile("( at index \\d+): .*", Pattern.DOTALL);
 
     /**
      * A text of somebody else, the message of an exception or what a transmitter says
      * about an error, without what the URLs in it may hold of a secret: every URL it
      * quotes is replaced by {@link #forMessage(String)}. For a text that is stored, shown
      * by a health check or logged, where it is not known which URL it quotes.
+     *
+     * <p>
+     * A URL in a text has no certain end. It is taken to go up to the next blank, double
+     * quote or angle bracket, or to where the next URL begins: brackets, commas,
+     * semicolons and apostrophes may be part of it, an IPv6 address, path parameters, a
+     * list in a query, a name. A URL that has something to leave out is cut after its
+     * path, and what followed it up to that end goes with it, so that too much is left
+     * out rather than too little. The text a URL that could not be parsed is quoted with,
+     * as {@link java.net.URISyntaxException} does, is left out as a whole.
      * @param text the text, may be {@code null}
      * @return the text with its URLs cut to scheme, host, port and path
      */
     public static String withoutUrlSecrets(String text) {
-        if (text == null || !text.contains("://")) {
-            return text;
+        if (text == null) {
+            return null;
         }
-        return URL_IN_TEXT.matcher(text).replaceAll((found) -> {
-            String url = found.group();
-            int end = url.length();
-            // a URL with a query or user information is shown without them, and with them
-            // goes whatever follows; one without keeps the punctuation of its sentence
-            while (end > 0 && AFTER_A_URL.indexOf(url.charAt(end - 1)) >= 0) {
-                end--;
+        String said = PARSED_INPUT.matcher(text).replaceFirst("$1");
+        Matcher starts = URL_START.matcher(said);
+        if (!starts.find()) {
+            return said;
+        }
+        StringBuilder shown = new StringBuilder();
+        int from = 0;
+        int start = starts.start();
+        while (start >= 0) {
+            int next = starts.find() ? starts.start() : -1;
+            int end = endOfUrl(said, start, (next >= 0) ? next : said.length());
+            shown.append(said, from, start).append(urlForMessage(said.substring(start, end)));
+            from = end;
+            // a scheme inside what was just taken for a URL begins no other one
+            while (next >= 0 && next < end) {
+                next = starts.find() ? starts.start() : -1;
             }
-            String shown = forMessage(url.substring(0, end));
-            boolean cut = !shown.equals(url.substring(0, end));
-            return Matcher.quoteReplacement(cut ? forMessage(url) : shown + url.substring(end));
-        });
+            start = next;
+        }
+        return shown.append(said, from, said.length()).toString();
+    }
+
+    private static int endOfUrl(String text, int start, int limit) {
+        for (int i = start; i < limit; i++) {
+            char c = text.charAt(i);
+            if (Character.isWhitespace(c) || c == '"' || c == '<' || c == '>') {
+                return i;
+            }
+        }
+        return limit;
+    }
+
+    /**
+     * A URL as it was found in a text: one with nothing to leave out keeps the
+     * punctuation of its sentence, one with a query or user information loses it with the
+     * rest.
+     */
+    private static String urlForMessage(String url) {
+        int end = url.length();
+        while (end > 0 && AFTER_A_URL.indexOf(url.charAt(end - 1)) >= 0) {
+            end--;
+        }
+        String shown = forMessage(url.substring(0, end));
+        return shown.equals(url.substring(0, end)) ? shown + url.substring(end) : forMessage(url);
     }
 
     /**
