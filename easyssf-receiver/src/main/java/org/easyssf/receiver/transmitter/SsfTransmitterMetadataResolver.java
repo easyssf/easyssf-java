@@ -14,6 +14,7 @@ import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -181,7 +182,7 @@ public class SsfTransmitterMetadataResolver {
         if (endpoint != null) {
             this.uriPolicy.checkEndpoint(endpoint, "SSF transmitter metadata " + name);
             if (SsfTransmitterUriPolicy.isInsecure(endpoint) && !SsfTransmitterUriPolicy.isLoopback(endpoint)) {
-                insecure.add(name + " " + endpoint);
+                insecure.add(name + " " + SsfUris.forMessage(endpoint));
             }
         }
     }

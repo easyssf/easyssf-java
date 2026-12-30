@@ -230,6 +230,27 @@ class SsfPollerTests {
             .withMessageContaining("Poll request to http://transmitter.example/poll failed");
     }
 
+    /**
+     * A transmitter may put a token into the URL of its poll endpoint. What says that a
+     * poll failed, or that the endpoint is refused, ends up in logs and in the health of
+     * the application, and has the URL without its query.
+     */
+    @Test
+    void failedPollDoesNotNameTheQueryOfThePollEndpoint() {
+        SsfPoller withToken = poller(() -> URI.create("http://transmitter.example/poll?token=s3cr3t#part"),
+                TestTransmitter.ACCESS_TOKEN);
+        assertThatIllegalArgumentException().isThrownBy(withToken::pollNow)
+            .withMessageContaining("http://transmitter.example/poll")
+            .withMessageNotContaining("s3cr3t");
+        SsfPoller insecure = poller(() -> URI.create("http://user:pw0rd@transmitter.example/poll?token=s3cr3t"),
+                TestTransmitter.ACCESS_TOKEN);
+        insecure.setUriPolicy(SsfTransmitterUriPolicy.INSECURE);
+        assertThatExceptionOfType(IllegalStateException.class).isThrownBy(insecure::pollNow)
+            .withMessageContaining("Poll request to http://transmitter.example/poll (the rest of the URL is left out)")
+            .withMessageNotContaining("s3cr3t")
+            .withMessageNotContaining("pw0rd");
+    }
+
     @Test
     void doesNotFlushAcknowledgementsOnStopToAPollEndpointWithoutTls() {
         // the endpoint moves to a host without TLS while acknowledgements are pending, as
