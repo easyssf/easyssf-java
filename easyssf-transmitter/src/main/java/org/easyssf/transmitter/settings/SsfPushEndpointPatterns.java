@@ -47,8 +47,8 @@ public final class SsfPushEndpointPatterns {
                 uri = URI.create(url);
             }
             catch (IllegalArgumentException ex) {
-                throw new IllegalArgumentException(
-                        "The push endpoint pattern is no URL: " + SsfUris.forMessage(pattern), ex);
+                throw new IllegalArgumentException("The push endpoint pattern is no URL: " + SsfUris.forMessage(pattern)
+                        + " (" + SsfUris.withoutUrlSecrets(ex.getMessage()) + ")");
             }
             SsfAssert.isTrue(
                     !url.contains("*") && uri.getScheme() != null && uri.getHost() != null
