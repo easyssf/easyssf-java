@@ -60,6 +60,15 @@ with Spring MVC, from properties.
 | `/verify` | verification request |
 | `/poll/{stream_id}` | poll delivery |
 
+The metadata and the JWK Set are public documents, and a page of another origin may read them:
+they are answered with `Access-Control-Allow-Origin: *`, and a preflight request for them is
+answered (CORS). OpenID Connect Discovery recommends that, and so does the draft of SSF 1.1
+(section 7.2), so that a client in a browser can find a transmitter and verify a SET.
+`setCorsEnabled(false)` turns it off. The other endpoints need a token and never permit a request
+of another origin. Whatever serves HTTP has to pass the headers `Origin`,
+`Access-Control-Request-Method` and `Access-Control-Request-Headers` on with the request, and a
+framework that answers preflight requests itself can ask `permitsCrossOrigin(url)`.
+
 ## Several transmitters, one per tenant
 
 A transmitter is one issuer. An application with tenants has a transmitter for each, with its own

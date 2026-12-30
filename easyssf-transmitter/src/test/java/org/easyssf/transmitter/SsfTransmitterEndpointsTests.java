@@ -334,6 +334,71 @@ class SsfTransmitterEndpointsTests {
         assertThat(call("POST", "/streams", null, Map.of("delivery", "poll")).status()).isEqualTo(400);
     }
 
+    private SsfEndpointResponse preflight(String url) {
+        return this.endpoints.handle(new SsfEndpointRequest("OPTIONS", URI.create(url),
+                Map.of("Origin", "https://console.example", "Access-Control-Request-Method", "GET",
+                        "Access-Control-Request-Headers", "x-requested-with"),
+                null, null));
+    }
+
+    @Test
+    void endpointsThatNeedCredentialsPermitNoOtherOrigin() {
+        SsfStreamConfiguration stream = createPollStream();
+        for (String path : List.of("/streams", "/status", "/verify", "/subjects/add", "/subjects/remove",
+                "/poll/" + stream.streamId())) {
+            SsfEndpointResponse preflight = preflight(ISSUER + path);
+            assertThat(preflight.status()).as(path).isIn(401, 405);
+            assertThat(preflight.headers().keySet()).as(path).noneMatch((name) -> name.startsWith("Access-Control-"));
+        }
+        SsfEndpointResponse read = call("GET", "/streams", null, null);
+        assertThat(read.status()).isEqualTo(200);
+        assertThat(read.headers()).doesNotContainKey("Access-Control-Allow-Origin");
+        assertThat(this.endpoints.permitsCrossOrigin(URI.create(ISSUER + "/streams"))).isFalse();
+        assertThat(this.endpoints.permitsCrossOrigin(URI.create("https://other.example/jwks"))).isFalse();
+    }
+
+    @Test
+    void metadataAndKeysAreNotReadFromAnotherOriginWhenThatIsTurnedOff() {
+        this.endpoints.setCorsEnabled(false);
+        String metadata = "https://transmitter.example/.well-known/ssf-configuration/tenants/one";
+        for (String url : List.of(metadata, ISSUER + "/jwks")) {
+            assertThat(this.endpoints.permitsCrossOrigin(URI.create(url))).isFalse();
+            SsfEndpointResponse preflight = preflight(url);
+            assertThat(preflight.status()).isEqualTo(405);
+            assertThat(preflight.headers()).doesNotContainKey("Access-Control-Allow-Origin");
+            SsfEndpointResponse read = this.endpoints
+                .handle(new SsfEndpointRequest("GET", URI.create(url), null, null));
+            assertThat(read.status()).isEqualTo(200);
+            assertThat(read.headers()).doesNotContainKey("Access-Control-Allow-Origin");
+        }
+        // what an integration has in its configuration does not undo it
+        this.endpoints.setDefaultCorsEnabled(true);
+        assertThat(this.endpoints.permitsCrossOrigin(URI.create(metadata))).isFalse();
+    }
+
+    @Test
+    void metadataAndKeysAreReadFromAnyOrigin() {
+        String metadata = "https://transmitter.example/.well-known/ssf-configuration/tenants/one";
+        for (String url : List.of(metadata, ISSUER + "/jwks")) {
+            assertThat(this.endpoints.permitsCrossOrigin(URI.create(url))).isTrue();
+            SsfEndpointResponse read = this.endpoints
+                .handle(new SsfEndpointRequest("GET", URI.create(url), null, null));
+            assertThat(read.status()).isEqualTo(200);
+            assertThat(read.headers()).containsEntry("Access-Control-Allow-Origin", "*")
+                .doesNotContainKey("Access-Control-Allow-Credentials");
+            SsfEndpointResponse preflight = preflight(url);
+            assertThat(preflight.status()).isEqualTo(204);
+            assertThat(preflight.body()).isNull();
+            assertThat(preflight.headers()).containsEntry("Access-Control-Allow-Origin", "*")
+                .containsEntry("Access-Control-Allow-Methods", "GET")
+                .containsEntry("Access-Control-Allow-Headers", "x-requested-with")
+                .doesNotContainKey("Access-Control-Allow-Credentials");
+            // OPTIONS that is no preflight request is a method the document does not have
+            assertThat(this.endpoints.handle(new SsfEndpointRequest("OPTIONS", URI.create(url), null, null)).status())
+                .isEqualTo(405);
+        }
+    }
+
     @Test
     void metadataAndKeysNeedNoCredentials() {
         SsfEndpointResponse response = this.endpoints.handle(new SsfEndpointRequest("GET",

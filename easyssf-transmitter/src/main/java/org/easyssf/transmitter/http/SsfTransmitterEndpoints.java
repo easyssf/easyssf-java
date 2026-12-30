@@ -54,6 +54,10 @@ public class SsfTransmitterEndpoints {
             SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH, SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH,
             SsfTransmitterEndpointPaths.VERIFICATION_PATH);
 
+    private static final String CORS_ALLOW_ORIGIN = "Access-Control-Allow-Origin";
+
+    private static final String CORS_REQUEST_METHOD = "Access-Control-Request-Method";
+
     /** marks the target of a request for the legacy metadata */
     private static final String SSE_METADATA = "sse-metadata";
 
@@ -70,6 +74,11 @@ public class SsfTransmitterEndpoints {
 
     /** whether {@link #setMaxRequestSize(int)} was called */
     private volatile boolean maxRequestSizeSet;
+
+    private volatile boolean corsEnabled = true;
+
+    /** whether {@link #setCorsEnabled(boolean)} said it */
+    private volatile boolean corsEnabledSet;
 
     /**
      * The endpoints of one transmitter.
@@ -126,6 +135,52 @@ public class SsfTransmitterEndpoints {
      */
     public int getMaxRequestSize() {
         return this.maxRequestSize;
+    }
+
+    /**
+     * Sets whether the metadata and the JWK Set may be read from a page of another origin
+     * with Cross-Origin Resource Sharing (Fetch Standard, "CORS protocol"); {@code true}
+     * by default. Both are public documents, and OpenID Connect Discovery 1.0, sections 3
+     * and 4, and the draft of SSF 1.1, section 7.2, recommend it, so that a client in a
+     * browser can read them: they are answered with
+     * {@code Access-Control-Allow-Origin: *}, and a preflight request for them is
+     * answered. The endpoints a receiver has to authenticate for never permit it,
+     * whatever is set here.
+     */
+    public void setCorsEnabled(boolean corsEnabled) {
+        this.corsEnabled = corsEnabled;
+        this.corsEnabledSet = true;
+    }
+
+    /**
+     * Sets whether the metadata and the JWK Set may be read from another origin unless
+     * {@link #setCorsEnabled(boolean)} said it, as {@link #setDefaultMaxRequestSize(int)}
+     * does for the size of a request.
+     */
+    public void setDefaultCorsEnabled(boolean corsEnabled) {
+        if (!this.corsEnabledSet) {
+            this.corsEnabled = corsEnabled;
+        }
+    }
+
+    /**
+     * Whether a request from a page of another origin to the URL is permitted
+     * ({@link #setCorsEnabled(boolean)}): it is the metadata or the JWK Set of a
+     * transmitter that is known. For whatever serves HTTP and answers preflight requests
+     * itself.
+     * @param uri the URL as it was called, with its host
+     */
+    public boolean permitsCrossOrigin(URI uri) {
+        SsfAssert.notNull(uri, "uri must not be null");
+        if (!this.corsEnabled || uri.getHost() == null || !mayHandle(uri.getRawPath())) {
+            return false;
+        }
+        Target target = resolve(uri);
+        return target != null && isPublic(target);
+    }
+
+    private static boolean isPublic(Target target) {
+        return target.metadata() || SsfTransmitterEndpointPaths.JWKS_PATH.equals(target.endpoint());
     }
 
     /**
@@ -291,12 +346,12 @@ public class SsfTransmitterEndpoints {
             return SsfEndpointResponse.empty(413);
         }
         if (target.metadata()) {
-            return get(request, () -> json(200, SSE_METADATA.equals(target.endpoint())
+            return publicDocument(request, () -> json(200, SSE_METADATA.equals(target.endpoint())
                     ? transmitter.sseMetadata().orElseThrow() : transmitter.metadata().claims()));
         }
         String endpoint = target.endpoint();
         if (endpoint.equals(SsfTransmitterEndpointPaths.JWKS_PATH)) {
-            return get(request, () -> json(200, transmitter.jwkSet()));
+            return publicDocument(request, () -> json(200, transmitter.jwkSet()));
         }
         boolean poll = endpoint.startsWith(SsfTransmitterEndpointPaths.POLL_PATH + "/");
         // RFC 6750, section 2.3: a token in the query is not looked at
@@ -467,6 +522,37 @@ public class SsfTransmitterEndpoints {
             return methodNotAllowed("POST");
         }
         return json(200, transmitter.pollService().poll(receiver, streamId, parse(request)));
+    }
+
+    /**
+     * The metadata or the JWK Set, which anyone may read, also a page of another origin
+     * unless {@link #setCorsEnabled(boolean)} says otherwise: the response permits every
+     * origin, as it is the same for all and no credentials are involved, and a preflight
+     * request (Fetch Standard, "CORS-preflight request": {@code OPTIONS} with
+     * {@code Origin} and {@code Access-Control-Request-Method}) is answered for
+     * {@code GET}, with the headers it asks for.
+     */
+    private SsfEndpointResponse publicDocument(SsfEndpointRequest request, Supplier<SsfEndpointResponse> document) {
+        if (!this.corsEnabled) {
+            return get(request, document);
+        }
+        if ("OPTIONS".equals(request.method()) && request.headers().get("Origin") != null
+                && request.headers().get(CORS_REQUEST_METHOD) != null) {
+            Map<String, String> headers = new LinkedHashMap<>();
+            headers.put(CORS_ALLOW_ORIGIN, "*");
+            headers.put("Access-Control-Allow-Methods", "GET");
+            String requested = request.headers().get("Access-Control-Request-Headers");
+            if (requested != null) {
+                headers.put("Access-Control-Allow-Headers", requested);
+                headers.put("Vary", "Access-Control-Request-Headers");
+            }
+            headers.put("Access-Control-Max-Age", "86400");
+            return new SsfEndpointResponse(204, headers, null);
+        }
+        SsfEndpointResponse response = get(request, document);
+        Map<String, String> headers = new LinkedHashMap<>(response.headers());
+        headers.put(CORS_ALLOW_ORIGIN, "*");
+        return new SsfEndpointResponse(response.status(), headers, response.body());
     }
 
     private static SsfEndpointResponse get(SsfEndpointRequest request, Supplier<SsfEndpointResponse> response) {
