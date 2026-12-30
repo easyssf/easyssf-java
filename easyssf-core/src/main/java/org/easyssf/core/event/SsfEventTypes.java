@@ -364,10 +364,18 @@ public final class SsfEventTypes {
      * {@link #eventTypes(SsfEventFamily)}. So {@code caep} is every CAEP event type
      * easyssf has a constant for, and the name of a family an application registered is
      * the event types it registered for it.
+     *
+     * <p>
+     * A name that is none of these is refused, and not taken for an event type as
+     * {@link #resolve(String)} takes it: an alias that is misspelled would otherwise be
+     * requested of a transmitter, or published in the metadata of one, as an event type
+     * that is no URI (RFC 8417, section 2.2). An alias is found in any case, as
+     * {@link #resolveName(String)} finds it.
      * @param names aliases, URIs and names of families
      * @return the event type URIs, each once, in the order they were named
-     * @throws IllegalArgumentException if a family is named that has no event types known
-     * by name, which would be a list of nothing
+     * @throws IllegalArgumentException if a name is no event type, alias or family, or if
+     * a family is named that has no event types known by name, which would be a list of
+     * nothing
      */
     public static List<String> resolveAll(Collection<String> names) {
         SsfAssert.notNull(names, "names must not be null");
@@ -375,7 +383,10 @@ public final class SsfEventTypes {
         for (String name : names) {
             SsfEventFamily family = SsfEventFamily.named(name);
             if (family == null) {
-                resolved.add(resolve(name));
+                String eventType = resolveName(name);
+                SsfAssert.isTrue(eventType != null, "'" + name + "' is no event type: not the URI of one, no alias "
+                        + "and not the name of an event family (" + String.join(", ", SsfEventFamily.names()) + ")");
+                resolved.add(eventType);
                 continue;
             }
             List<String> ofTheFamily = eventTypes(family);

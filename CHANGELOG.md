@@ -425,6 +425,13 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Changed
 
+- Where an application lists event types, the event types a stream asks for
+  (`SsfStreamRequest`, `easyssf.receiver.stream.events-requested`), a name that is no event type is
+  refused: not an absolute URI, no alias and not the name of an event family. It was passed on as
+  it is, so a misspelled alias was requested of the transmitter as an event type that is no URI.
+  `SsfEventTypes.resolveAll` throws an `IllegalArgumentException` that names it; an alias is found
+  in any case. What a transmitter sends is not read that way. The Quarkus extension gets this with
+  the library: an application with such a name in its configuration no longer starts.
 - Spring Boot starter: the aliases of event types are configured at `easyssf.event-aliases.<alias>`,
   next to `easyssf.event-families` and no longer below `easyssf.receiver`. `SsfEventTypes` keeps
   aliases once for an application, so the ones of a receiver were the ones of a transmitter in the
