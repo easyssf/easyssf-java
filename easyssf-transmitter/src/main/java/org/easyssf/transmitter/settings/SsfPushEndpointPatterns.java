@@ -71,6 +71,18 @@ public final class SsfPushEndpointPatterns {
     }
 
     /**
+     * Whether a path has a segment that a server or a client may read as another place
+     * than the path looks like (RFC 3986, section 5.2.4): {@code .} and {@code ..},
+     * wherever they are and also at the end, a dot that is percent-encoded, and a
+     * backslash, which some take for a slash, as it is or percent-encoded.
+     */
+    private static boolean namesAnotherPlace(String path) {
+        String lowerCase = path.toLowerCase(Locale.ROOT);
+        return path.contains("/../") || path.endsWith("/..") || path.contains("/./") || path.endsWith("/.")
+                || lowerCase.contains("%2e") || path.contains("\\") || lowerCase.contains("%5c");
+    }
+
+    /**
      * @param patterns the patterns, validated
      * @param endpointUrl the push endpoint a stream asks for
      * @return whether the URL fits one of the patterns; {@code false} for no patterns,
@@ -81,8 +93,7 @@ public final class SsfPushEndpointPatterns {
         String path = endpointUrl.getRawPath();
         // nothing that names another place than it looks like
         if (endpointUrl.getScheme() == null || endpointUrl.getHost() == null || endpointUrl.getRawUserInfo() != null
-                || path == null || endpointUrl.getRawFragment() != null || path.contains("/../") || path.endsWith("/..")
-                || path.contains("/./") || path.toLowerCase(Locale.ROOT).contains("%2e") || path.contains("\\")) {
+                || path == null || endpointUrl.getRawFragment() != null || namesAnotherPlace(path)) {
             return false;
         }
         String pathAndQuery = path + ((endpointUrl.getRawQuery() != null) ? "?" + endpointUrl.getRawQuery() : "");
