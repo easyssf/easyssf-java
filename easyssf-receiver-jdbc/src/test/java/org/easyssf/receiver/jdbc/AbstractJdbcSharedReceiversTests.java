@@ -70,10 +70,11 @@ abstract class AbstractJdbcSharedReceiversTests {
     void setUp() {
         this.transmitter = new TestTransmitter();
         this.jdbc = emptyDatabase();
+        String database = this.jdbc.databaseProductName();
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.processedSetTable(PREFIX),
-                JdbcSsfSchema.createProcessedSetTable(PREFIX), true, null);
+                JdbcSsfSchema.createProcessedSetTable(PREFIX, database), true, null);
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.pollAckTable(PREFIX),
-                JdbcSsfSchema.createPollAckTable(PREFIX), true, null);
+                JdbcSsfSchema.createPollAckTable(PREFIX, database), true, null);
         this.dedupStore = dedupStore();
         this.ackStore = new JdbcSsfPollAckStore(this.jdbc, PREFIX);
     }
@@ -467,7 +468,10 @@ abstract class AbstractJdbcSharedReceiversTests {
     }
 
     private String state(String jti) {
-        return this.jdbc.query("SELECT STATE FROM EASYSSF_PROCESSED_SET WHERE JTI = ?", (row) -> row.getString(1), jti)
+        // as the store writes it into the column
+        String stored = JdbcSsfIdentifiers.of(this.jdbc.databaseProductName()).stored(jti);
+        return this.jdbc
+            .query("SELECT STATE FROM EASYSSF_PROCESSED_SET WHERE JTI = ?", (row) -> row.getString(1), stored)
             .get(0);
     }
 

@@ -44,6 +44,9 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
 
     private final String table;
 
+    /** how an identifier is written into a column of this database */
+    private final JdbcSsfIdentifiers identifiers;
+
     private Duration retention = Duration.ofDays(7);
 
     private int deleteBatchSize = DEFAULT_DELETE_BATCH_SIZE;
@@ -75,6 +78,7 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         this.jdbc = jdbc;
         this.sql = statements;
         this.table = table;
+        this.identifiers = JdbcSsfIdentifiers.of(jdbc.databaseProductName());
         if (jdbc.tableExists(table)) {
             // otherwise the first access reports the missing table
             JdbcSsfSchema.requireExactIdentifiers(jdbc, table);
@@ -123,8 +127,8 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         // cut above may have left
         description = SsfUnicode.storable(description);
         try {
-            this.jdbc.update(this.sql.pollAckInsert(), issuer, ack.jti(), ack.errorCode(), description,
-                    now.toEpochMilli());
+            this.jdbc.update(this.sql.pollAckInsert(), this.identifiers.stored(issuer),
+                    this.identifiers.stored(ack.jti()), ack.errorCode(), description, now.toEpochMilli());
         }
         catch (SsfJdbcDuplicateKeyException ex) {
             // recorded already, for example a SET delivered twice before it was
@@ -136,7 +140,8 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
     public List<SsfPendingAck> pending(String issuer, int limit) {
         requireStorableIssuer(issuer);
         return this.jdbc.query(this.sql.pollAckSelect(), limit,
-                (row) -> new SsfPendingAck(row.getString(1), row.getString(2), row.getString(3)), issuer);
+                (row) -> new SsfPendingAck(this.identifiers.read(row.getString(1)), row.getString(2), row.getString(3)),
+                this.identifiers.stored(issuer));
     }
 
     @Override
@@ -146,9 +151,9 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
         for (int from = 0; from < remaining.size(); from += this.deleteBatchSize) {
             List<String> chunk = remaining.subList(from, Math.min(from + this.deleteBatchSize, remaining.size()));
             Object[] args = new Object[chunk.size() + 1];
-            args[0] = issuer;
+            args[0] = this.identifiers.stored(issuer);
             for (int i = 0; i < chunk.size(); i++) {
-                args[i + 1] = chunk.get(i);
+                args[i + 1] = this.identifiers.stored(chunk.get(i));
             }
             this.jdbc.update(this.sql.pollAckDelete(chunk.size()), args);
         }
@@ -157,7 +162,7 @@ public class JdbcSsfPollAckStore implements SsfPollAckStore, JdbcSsfExpiringStor
     @Override
     public int size(String issuer) {
         requireStorableIssuer(issuer);
-        return this.jdbc.query(this.sql.pollAckCount(), (row) -> row.getInt(1), issuer).get(0);
+        return this.jdbc.query(this.sql.pollAckCount(), (row) -> row.getInt(1), this.identifiers.stored(issuer)).get(0);
     }
 
     @Override

@@ -595,8 +595,20 @@ the state is kept in its database instead, without further configuration:
   [`schema.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema.sql)
   is the current schema for a database that is new. If a table or a column is missing, or the
   version table says the tables are behind, the application fails on startup with what to run,
-  rather than on the first event. The stores use plain SQL (`VARCHAR`, `BIGINT`, no vendor syntax;
-  a result limit is applied by the JDBC driver) and are tested on H2, PostgreSQL, MySQL and MariaDB.
+  rather than on the first event. The stores use plain SQL (no vendor syntax; a result limit is
+  applied by the JDBC driver) and are tested on H2, PostgreSQL, MySQL and MariaDB by every build,
+  and on Oracle Database and Microsoft SQL Server by hand, as running those takes accepting a
+  license.
+- **Oracle Database and Microsoft SQL Server** have tables of their own, with their types:
+  [`schema-oracle.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-oracle.sql)
+  and
+  [`schema-sqlserver.sql`](../easyssf-receiver-jdbc/src/main/resources/org/easyssf/receiver/jdbc/schema-sqlserver.sql),
+  and the migrations have a variant for each. An application that is a receiver and a transmitter
+  has the tables of both in one database there. On SQL Server the identifiers (`ISSUER`, `JTI`,
+  `ID`) are kept with `|` behind them: it compares text without its trailing spaces in every
+  collation, so `a` and `a ` would be one `jti`, and the character makes them two. The stores add
+  it and take it off; whoever reads or writes the tables by other means sees it and has to do the
+  same.
 - **A migration that fails** stays noted as started, as most databases do not undo a schema change,
   and every later start refuses and names it. Look at the tables, finish or undo the change, and
   remove its row from `EASYSSF_SCHEMA_VERSION` (`COMPONENT = 'receiver'`), or set its `FINISHED_AT`.
@@ -652,7 +664,7 @@ the state is kept in its database instead, without further configuration:
   their SQL, over a `DataSource` (`DataSourceSsfJdbcOperations`) or, in Spring Boot, the `JdbcTemplate`
   of the application, so its transactions and exception translation apply.
 - The stores use plain SQL (timestamps are stored as milliseconds since the epoch) and were tested
-  with H2, PostgreSQL, MySQL and MariaDB. The revocation table is only used by resource servers. Sessions of an
+  with H2, PostgreSQL, MySQL, MariaDB, Oracle Database and Microsoft SQL Server. The revocation table is only used by resource servers. Sessions of an
   OIDC client are not affected, see `SsfSessionTerminator`.
 
 ## Sizing

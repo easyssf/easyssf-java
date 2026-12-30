@@ -68,15 +68,48 @@ abstract class AbstractJdbcSsfStoresTests {
      */
     protected abstract List<String> typesThatCompareInexactly();
 
+    /**
+     * Whether a release before 0.10.0 had tables for this database: the tests about
+     * tables of such a release are for the others only.
+     */
+    protected boolean hadTablesBeforeTheSchemaHadVersions() {
+        return true;
+    }
+
+    private static String schemaThatComparesExactly(String database) {
+        return switch (String.valueOf(database)) {
+            case "MariaDB" -> "schema-mariadb.sql";
+            case "Oracle" -> "schema-oracle.sql";
+            case "Microsoft SQL Server" -> "schema-sqlserver.sql";
+            default -> "schema-mysql.sql";
+        };
+    }
+
+    private void assumeTablesOfEarlierReleases() {
+        Assumptions.assumeTrue(hadTablesBeforeTheSchemaHadVersions(),
+                "no release before 0.10.0 had tables for this database");
+    }
+
+    /** an identifier as the stores write it into a column of this database */
+    private String stored(String identifier) {
+        return JdbcSsfIdentifiers.of(this.jdbc.databaseProductName()).stored(identifier);
+    }
+
+    /** the identifier a column of this database keeps */
+    private String read(String stored) {
+        return JdbcSsfIdentifiers.of(this.jdbc.databaseProductName()).read(stored);
+    }
+
     @BeforeEach
     void createTables() {
         this.jdbc = emptyDatabase();
+        String database = this.jdbc.databaseProductName();
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.processedSetTable(PREFIX),
-                JdbcSsfSchema.createProcessedSetTable(PREFIX), true, null);
+                JdbcSsfSchema.createProcessedSetTable(PREFIX, database), true, null);
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.revocationTable(PREFIX),
-                JdbcSsfSchema.createRevocationTable(PREFIX), true, null);
+                JdbcSsfSchema.createRevocationTable(PREFIX, database), true, null);
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.pollAckTable(PREFIX),
-                JdbcSsfSchema.createPollAckTable(PREFIX), true, null);
+                JdbcSsfSchema.createPollAckTable(PREFIX, database), true, null);
     }
 
     private JdbcSsfPollAckStore ackStore() {
@@ -207,6 +240,70 @@ abstract class AbstractJdbcSsfStoresTests {
         expected.addAll(JdbcSsfSchema.createRevocationTable(PREFIX));
         expected.addAll(JdbcSsfSchema.createPollAckTable(PREFIX));
         assertThat(statements).isEqualTo(expected.stream().map(AbstractJdbcSsfStoresTests::normalize).toList());
+    }
+
+    /**
+     * Oracle Database and Microsoft SQL Server have types of their own: the scripts for
+     * them are the statements the library makes for them, in the migration and in the
+     * schema an installation creates by hand.
+     */
+    @Test
+    void scriptsForOracleAndSqlServerAreTheStatementsMadeForThem() throws Exception {
+        for (Map.Entry<String, String> database : Map
+            .of("Oracle", "schema-oracle.sql", "Microsoft SQL Server", "schema-sqlserver.sql")
+            .entrySet()) {
+            String product = database.getKey();
+            List<String> expected = new ArrayList<>(JdbcSsfSchema.createProcessedSetTable(PREFIX, product));
+            expected.addAll(JdbcSsfSchema.createRevocationTable(PREFIX, product));
+            expected.addAll(JdbcSsfSchema.createPollAckTable(PREFIX, product));
+            List<String> normalized = expected.stream().map(AbstractJdbcSsfStoresTests::normalize).toList();
+            String schema = new String(getClass().getResourceAsStream(database.getValue()).readAllBytes(),
+                    StandardCharsets.UTF_8);
+            assertThat(Arrays.stream(schema.replaceAll("(?m)^--.*$", "").split(";"))
+                .map(AbstractJdbcSsfStoresTests::normalize)
+                .filter((statement) -> !statement.isEmpty())).as(database.getValue())
+                .containsExactlyElementsOf(normalized);
+            List<SsfJdbcMigrator.Migration> migrations = JdbcSsfSchema.migrations(PREFIX, product);
+            assertThat(migrations.get(0).statements().stream().map(AbstractJdbcSsfStoresTests::normalize)).as(product)
+                .containsExactlyElementsOf(normalized);
+            // identifiers are exact from the first version on
+            assertThat(migrations.get(1).statements()).as(product).isEmpty();
+            assertThat(JdbcSsfSchema.schemaLocation(product)).endsWith(database.getValue());
+        }
+        assertThat(JdbcSsfSchema.createProcessedSetTable(PREFIX, "Oracle").get(0)).contains("VARCHAR2(255 CHAR)")
+            .contains("NUMBER(19)")
+            .doesNotContain("BIGINT");
+        assertThat(JdbcSsfSchema.createRevocationTable(PREFIX, "Microsoft SQL Server").get(0))
+            .contains("ID NVARCHAR(256) COLLATE Latin1_General_100_BIN2 NOT NULL")
+            .contains("KIND NVARCHAR(16) NOT NULL")
+            .contains("PRIMARY KEY NONCLUSTERED");
+        assertThat(JdbcSsfSchema.schemaLocation("PostgreSQL")).isEqualTo(JdbcSsfSchema.SCHEMA_LOCATION);
+    }
+
+    /**
+     * A {@code jti} is compared as it is (RFC 7519, section 4.1.7): two that differ in
+     * case or in trailing spaces are two SETs, on every database. Microsoft SQL Server
+     * compares text without its trailing spaces, which the stores work around.
+     */
+    @Test
+    void setsWhoseJtiDifferInCaseOrTrailingSpacesAreDifferentSets() {
+        JdbcSsfJtiDedupStore dedup = dedupStore();
+        for (String jti : List.of("jti-a", "jti-a ", "jti-a  ", "JTI-A", " jti-a")) {
+            assertThat(dedup.claim(set(jti)).isNew()).as("'" + jti + "'").isTrue();
+        }
+        assertThat(dedup.claim(set("jti-a ")).isNew()).isFalse();
+        JdbcSsfPollAckStore acks = ackStore();
+        acks.record(ISSUER, new SsfPendingAck("jti-a", null, null));
+        acks.record(ISSUER, new SsfPendingAck("jti-a ", null, null));
+        // read back as they were given
+        assertThat(acks.pending(ISSUER, 10)).extracting(SsfPendingAck::jti)
+            .containsExactlyInAnyOrder("jti-a", "jti-a ");
+        acks.remove(ISSUER, List.of("jti-a "));
+        assertThat(acks.pending(ISSUER, 10)).extracting(SsfPendingAck::jti).containsExactly("jti-a");
+        JdbcSsfTokenRevocationStore revocations = revocationStore();
+        revocations.revokeSession(ISSUER, "session-1 ");
+        assertThat(revocations.isSessionRevoked(ISSUER, "session-1 ")).isTrue();
+        assertThat(revocations.isSessionRevoked(ISSUER, "session-1")).isFalse();
     }
 
     @Test
@@ -398,6 +495,7 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void tablesOfRelease0dot9dot0AreTakenForTheBaselineAndMigratedFromThere() {
+        assumeTablesOfEarlierReleases();
         SsfJdbcOperations old = emptyDatabase();
         // as 0.9.0 created them: nothing said about how identifiers are compared
         JdbcSsfSchema.createProcessedSetTable(PREFIX).forEach(old::execute);
@@ -420,6 +518,7 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void tablesOfTheFirstReleaseAreBroughtToTheBaselineFirst() throws Exception {
+        assumeTablesOfEarlierReleases();
         SsfJdbcOperations first = emptyDatabase();
         // 0.1.0: no state of a SET, and no table of acknowledgements
         statements("migration/V0_1_0__processed_sets_and_revocations.sql").forEach(first::execute);
@@ -458,6 +557,7 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void migrationScriptsLeadToTheCurrentSchema() throws Exception {
+        assumeTablesOfEarlierReleases();
         SsfJdbcOperations fresh = emptyDatabase();
         for (String script : List.of("migration/V0_1_0__processed_sets_and_revocations.sql",
                 "migration/V0_3_0__dedup_state_and_poll_acks.sql", "migration/V0_4_0__state_changed_at.sql")) {
@@ -484,6 +584,7 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void missingColumnsAreAddedWhereTablesMayBeCreatedAndReportedOtherwise() {
+        assumeTablesOfEarlierReleases();
         this.jdbc.execute("DROP TABLE EASYSSF_PROCESSED_SET");
         statements("migration/V0_1_0__processed_sets_and_revocations.sql").stream()
             .filter((statement) -> statement.contains("EASYSSF_PROCESSED_SET"))
@@ -513,6 +614,7 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void tableOf0dot3dot0IsUpgradedByRenamingTheColumn() {
+        assumeTablesOfEarlierReleases();
         this.jdbc.execute("DROP TABLE EASYSSF_PROCESSED_SET");
         for (String script : List.of("migration/V0_1_0__processed_sets_and_revocations.sql",
                 "migration/V0_3_0__dedup_state_and_poll_acks.sql")) {
@@ -605,16 +707,18 @@ abstract class AbstractJdbcSsfStoresTests {
                 Runnable store
         ) {
         }
-        List<Table> tables = List.of(
-                new Table(JdbcSsfSchema.processedSetTable(PREFIX), JdbcSsfSchema.createProcessedSetTable(PREFIX),
-                        this::dedupStore),
-                new Table(JdbcSsfSchema.revocationTable(PREFIX), JdbcSsfSchema.createRevocationTable(PREFIX),
+        List<Table> tables = List.of(new Table(JdbcSsfSchema.processedSetTable(PREFIX),
+                JdbcSsfSchema.createProcessedSetTable(PREFIX, this.jdbc.databaseProductName()), this::dedupStore),
+                new Table(JdbcSsfSchema.revocationTable(PREFIX),
+                        JdbcSsfSchema.createRevocationTable(PREFIX, this.jdbc.databaseProductName()),
                         this::revocationStore),
-                new Table(JdbcSsfSchema.pollAckTable(PREFIX), JdbcSsfSchema.createPollAckTable(PREFIX),
-                        this::ackStore));
+                new Table(JdbcSsfSchema.pollAckTable(PREFIX),
+                        JdbcSsfSchema.createPollAckTable(PREFIX, this.jdbc.databaseProductName()), this::ackStore));
         String database = this.jdbc.databaseProductName();
         boolean changeable = "MySQL".equals(database) || "MariaDB".equals(database);
-        assertThat(typesThatCompareInexactly()).isNotEmpty();
+        // a database that has none in the configuration it comes with has nothing to tell
+        Assumptions.assumeFalse(typesThatCompareInexactly().isEmpty(),
+                "this database has no type that compares inexactly");
         for (String type : typesThatCompareInexactly()) {
             for (Table table : tables) {
                 String name = table.name() + " as " + type;
@@ -623,7 +727,8 @@ abstract class AbstractJdbcSsfStoresTests {
                 // the table as a database with such a collation creates it
                 table.create()
                     .stream()
-                    .map((statement) -> statement.replaceAll("(ISSUER|JTI|ID) VARCHAR\\(255\\) NOT NULL",
+                    .map((statement) -> statement.replaceAll(
+                            "(ISSUER|JTI|ID) N?VARCHAR2?\\([^)]*\\)( COLLATE \\w+)? NOT NULL",
                             "$1 " + type + " NOT NULL"))
                     .forEach(this.jdbc::execute);
                 // Even with creation enabled, startup must not rebuild an existing table.
@@ -631,7 +736,7 @@ abstract class AbstractJdbcSsfStoresTests {
                 assertThatThrownBy(table.store()::run).as(name)
                     .isInstanceOfAny(IllegalStateException.class, SsfJdbcException.class)
                     .hasMessageContaining(table.name())
-                    .hasMessageContaining("MariaDB".equals(database) ? "schema-mariadb.sql" : "schema-mysql.sql")
+                    .hasMessageContaining(schemaThatComparesExactly(database))
                     // the statements as they are run, not as a list is printed
                     .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("[ALTER"));
                 assertThat(count(table.name())).isZero();
@@ -780,7 +885,8 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(hash).hasSize(64);
         store.revokeSession(ISSUER, longSession);
         store.revokeSubject(ISSUER, longSession, NOW);
-        assertThat(this.jdbc.query("SELECT KIND FROM EASYSSF_REVOCATION WHERE ID = ?", (row) -> row.getString(1), hash))
+        assertThat(this.jdbc.query("SELECT KIND FROM EASYSSF_REVOCATION WHERE ID = ?", (row) -> row.getString(1),
+                stored(hash)))
             .containsExactlyInAnyOrder("SESSION/ID", "SUBJECT/ID");
         // the text the row of the long id holds is the id of another session
         assertThat(store.isSessionRevoked(ISSUER, hash)).isFalse();
@@ -802,12 +908,13 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(store.isSessionRevoked(longIssuer, hash)).isFalse();
         assertThat(store.isSessionRevoked(longIssuer, longSession)).isTrue();
         assertThat(this.jdbc.query("SELECT KIND FROM EASYSSF_REVOCATION WHERE ISSUER = ?", (row) -> row.getString(1),
-                JdbcSsfTokenRevocationStore.Kept.of(longIssuer).text()))
+                stored(JdbcSsfTokenRevocationStore.Kept.of(longIssuer).text())))
             .containsExactlyInAnyOrder("SESSION/ISS", "SESSION/ISS+ID");
     }
 
     @Test
     void revocationsOfEarlierReleasesStayInEffectWhateverTheIdLooksLike() {
+        assumeTablesOfEarlierReleases();
         // 0.9.0 kept every id as it is, under the kinds SESSION and SUBJECT
         long expiresAt = NOW.plusSeconds(3600).toEpochMilli();
         List<String> ids = List.of("ordinary", "easyssf:sha256:abc", "easyssf:sha256:" + "0".repeat(64), "0".repeat(64),
@@ -849,21 +956,23 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void preparingTablesIsRepeatableAndReportsMissingTables() {
+        String database = this.jdbc.databaseProductName();
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.revocationTable(PREFIX),
-                JdbcSsfSchema.createRevocationTable(PREFIX), true, null);
+                JdbcSsfSchema.createRevocationTable(PREFIX, database), true, null);
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.revocationTable(PREFIX),
-                JdbcSsfSchema.createRevocationTable(PREFIX), false, null);
+                JdbcSsfSchema.createRevocationTable(PREFIX, database), false, null);
         assertThatIllegalStateException()
             .isThrownBy(() -> JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.revocationTable("OTHER_"),
-                    JdbcSsfSchema.createRevocationTable("OTHER_"), false, null))
+                    JdbcSsfSchema.createRevocationTable("OTHER_", database), false, null))
             .withMessageContaining("OTHER_REVOCATION")
-            .withMessageContaining("schema.sql");
+            // the schema of this database
+            .withMessageContaining(JdbcSsfSchema.schemaLocation(database));
     }
 
     @Test
     void tablePrefixIsConfigurableButRestricted() {
         JdbcSsfSchema.prepareTable(this.jdbc, JdbcSsfSchema.processedSetTable("APP_SSF_"),
-                JdbcSsfSchema.createProcessedSetTable("APP_SSF_"), true, null);
+                JdbcSsfSchema.createProcessedSetTable("APP_SSF_", this.jdbc.databaseProductName()), true, null);
         JdbcSsfJtiDedupStore store = new JdbcSsfJtiDedupStore(this.jdbc, "APP_SSF_");
         assertThat(store.claim(set("jti-1")).isNew()).isTrue();
         assertThat(count("APP_SSF_PROCESSED_SET")).isEqualTo(1);
@@ -903,7 +1012,7 @@ abstract class AbstractJdbcSsfStoresTests {
         a.forget(set("jti-2"), second);
         assertThat(b.claim(set("jti-2")).isNew()).isTrue();
         assertThat(this.jdbc.query("SELECT STATE FROM EASYSSF_PROCESSED_SET WHERE JTI = ?", (row) -> row.getString(1),
-                "jti-1"))
+                stored("jti-1")))
             .containsExactly("PROCESSED");
     }
 
@@ -962,6 +1071,7 @@ abstract class AbstractJdbcSsfStoresTests {
 
     @Test
     void tableOfAnOldReleaseIsRejectedWithTheStatementsToRun() {
+        assumeTablesOfEarlierReleases();
         this.jdbc.execute("DROP TABLE EASYSSF_PROCESSED_SET");
         this.jdbc
             .execute("CREATE TABLE EASYSSF_PROCESSED_SET (ISSUER VARCHAR(255) NOT NULL, JTI VARCHAR(255) NOT NULL, "
@@ -1059,7 +1169,7 @@ abstract class AbstractJdbcSsfStoresTests {
         // an id of 255 characters is kept as it is
         store.revokeSession(ISSUER, "k".repeat(255));
         assertThat(this.jdbc.query("SELECT ID FROM EASYSSF_REVOCATION WHERE ID = ?", (row) -> row.getString(1),
-                "k".repeat(255)))
+                stored("k".repeat(255))))
             .hasSize(1);
         // text that is not Unicode, as the sid of an access token may be: told apart
         assertThat(JdbcSsfTokenRevocationStore.Kept.of("\uD800")).matches(JdbcSsfTokenRevocationStore.Kept::hashed)
@@ -1100,7 +1210,7 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(store.getSubjectRevokedAt(ISSUER, "alice")).isNull();
         assertThat(store.isRevoked(ISSUER, "session-1", "alice", NOW.minusSeconds(60))).isFalse();
         store.revokeSession(ISSUER, "session-2");
-        assertThat(this.jdbc.query("SELECT ID FROM EASYSSF_REVOCATION", (row) -> row.getString(1)))
+        assertThat(this.jdbc.query("SELECT ID FROM EASYSSF_REVOCATION", (row) -> read(row.getString(1))))
             .containsExactly("session-2");
     }
 
@@ -1178,7 +1288,7 @@ abstract class AbstractJdbcSsfStoresTests {
         dedupStore.claim(set("recent"));
         this.clock.advance(Duration.ofHours(12).plusSeconds(1));
         assertThat(dedupStore.purgeExpired()).isEqualTo(1);
-        assertThat(this.jdbc.query("SELECT JTI FROM EASYSSF_PROCESSED_SET", (row) -> row.getString(1)))
+        assertThat(this.jdbc.query("SELECT JTI FROM EASYSSF_PROCESSED_SET", (row) -> read(row.getString(1))))
             .containsExactly("recent");
         assertThat(dedupStore.purgeExpired()).isZero();
 
@@ -1189,7 +1299,7 @@ abstract class AbstractJdbcSsfStoresTests {
         revocationStore.revokeSession(ISSUER, "recent-session");
         this.clock.advance(Duration.ofMinutes(5));
         assertThat(revocationStore.purgeExpired()).isEqualTo(1);
-        assertThat(this.jdbc.query("SELECT ID FROM EASYSSF_REVOCATION", (row) -> row.getString(1)))
+        assertThat(this.jdbc.query("SELECT ID FROM EASYSSF_REVOCATION", (row) -> read(row.getString(1))))
             .containsExactly("recent-session");
         assertThat(revocationStore.purgeExpired()).isZero();
     }
@@ -1222,7 +1332,8 @@ abstract class AbstractJdbcSsfStoresTests {
     }
 
     private String state(String jti) {
-        return this.jdbc.query("SELECT STATE FROM EASYSSF_PROCESSED_SET WHERE JTI = ?", (row) -> row.getString(1), jti)
+        return this.jdbc
+            .query("SELECT STATE FROM EASYSSF_PROCESSED_SET WHERE JTI = ?", (row) -> row.getString(1), stored(jti))
             .get(0);
     }
 
@@ -1265,7 +1376,7 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(issuer.codePointCount(0, issuer.length())).isEqualTo(255);
         assertThat(issuer).hasSize(256);
         JdbcSsfPollAckStore acks = ackStore();
-        if (List.of("PostgreSQL", "MySQL", "MariaDB").contains(this.jdbc.databaseProductName())) {
+        if (List.of("PostgreSQL", "MySQL", "MariaDB", "Oracle").contains(this.jdbc.databaseProductName())) {
             assertThat(dedupStore().claim(set(issuer, "jti-1")).isNew()).isTrue();
             acks.record(issuer, new SsfPendingAck("jti-1", null, null));
             assertThat(acks.pending(issuer, 10)).hasSize(1);

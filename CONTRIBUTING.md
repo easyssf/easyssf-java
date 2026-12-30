@@ -66,7 +66,11 @@ to submit the change under the project's license. The CI checks it for every com
 - **Database tests**: the JDBC stores are tested on H2 by the normal build and on PostgreSQL,
   MySQL and MariaDB in Testcontainers containers by the tests tagged `database`, which the normal build excludes:
   `./mvnw -pl easyssf-receiver-jdbc -Pdatabase-tests verify` runs them (Docker required). CI runs
-  them in the `database` job.
+  them in the `database` job. The stores also have tables for Oracle Database and Microsoft SQL
+  Server, which are tested on a database that somebody started and by no build, as running them
+  takes accepting a license: `-Pexternal-database-tests`, with the databases and the system
+  properties as the [README of `easyssf-transmitter-jdbc`](easyssf-transmitter-jdbc/README.md#oracle-database-and-sql-server)
+  has them, for `easyssf-receiver-jdbc` as well.
 - **Redis tests**: the termination of sessions that Spring Session keeps is tested with its JDBC
   store on H2 by the normal build and with its Redis store in a Testcontainers container by the
   tests tagged `redis`, which the normal build excludes:

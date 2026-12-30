@@ -16,7 +16,8 @@
     <properties>
         <!-- the tests tagged "database" start a database in Docker; the normal build skips them -->
         <database.groups/>
-        <database.excludedGroups>database</database.excludedGroups>
+        <!-- "database-external": Oracle Database and SQL Server, which a developer starts; never part of a build -->
+        <database.excludedGroups>database | database-external</database.excludedGroups>
         <automatic.module.name>org.easyssf.receiver.jdbc</automatic.module.name>
         <!-- the test packages, opened to JUnit when the IDE runs the tests (profile "ide" of the root POM) -->
         <ide.test.add-opens>
@@ -132,6 +133,30 @@
                 <database.groups>database</database.groups>
                 <database.excludedGroups/>
             </properties>
+        </profile>
+        <profile>
+            <!-- runs only the tests against Oracle Database and Microsoft SQL Server that a developer started,
+                 see the README of the starter. Not for the CI: the databases are not free software. Their JDBC
+                 drivers are test dependencies of this profile alone, so that no other build resolves them and
+                 nothing ships them:
+                 ./mvnw -pl easyssf-receiver-jdbc -Pexternal-database-tests test -Deasyssf.test.oracle.url=... -->
+            <id>external-database-tests</id>
+            <properties>
+                <database.groups>database-external</database.groups>
+                <database.excludedGroups/>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>com.oracle.database.jdbc</groupId>
+                    <artifactId>ojdbc11</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.microsoft.sqlserver</groupId>
+                    <artifactId>mssql-jdbc</artifactId>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
         </profile>
     </profiles>
 

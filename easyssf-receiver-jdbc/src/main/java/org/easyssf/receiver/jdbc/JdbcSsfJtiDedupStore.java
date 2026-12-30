@@ -50,6 +50,9 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
 
     private final String table;
 
+    /** how an identifier is written into a column of this database */
+    private final JdbcSsfIdentifiers identifiers;
+
     private final SsfReceiverJdbcStatements sql;
 
     private Duration retention = Duration.ofDays(7);
@@ -83,6 +86,7 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
         this.table = statements.processedSetTable();
         this.jdbc = jdbc;
         this.sql = statements;
+        this.identifiers = JdbcSsfIdentifiers.of(jdbc.databaseProductName());
         requireCurrentColumns(statements.tablePrefix());
     }
 
@@ -134,7 +138,7 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
         removeExpired(now);
         long token = now.toEpochMilli();
         try {
-            this.jdbc.update(this.sql.processedSetInsert(), eventToken.iss(), eventToken.jti(), IN_PROGRESS, token);
+            this.jdbc.update(this.sql.processedSetInsert(), iss(eventToken), jti(eventToken), IN_PROGRESS, token);
             return Claim.granted(token);
         }
         catch (SsfJdbcDuplicateKeyException ex) {
@@ -153,8 +157,8 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
                 // STATE_CHANGED_AT is the token of the new claim; the old holder's token
                 // no
                 // longer matches, so it can neither complete nor forget this claim.
-                int taken = this.jdbc.update(this.sql.processedSetMoveClaim(), token, eventToken.iss(),
-                        eventToken.jti(), row.since());
+                int taken = this.jdbc.update(this.sql.processedSetMoveClaim(), token, iss(eventToken), jti(eventToken),
+                        row.since());
                 return (taken == 1) ? Claim.granted(token) : Claim.inProgress();
             }
             return Claim.inProgress();
@@ -165,14 +169,14 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
     public void processed(SsfEventToken eventToken, Claim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
         long now = this.clock.instant().toEpochMilli();
-        int updated = this.jdbc.update(this.sql.processedSetMarkProcessed(), now, eventToken.iss(), eventToken.jti(),
+        int updated = this.jdbc.update(this.sql.processedSetMarkProcessed(), now, iss(eventToken), jti(eventToken),
                 claim.token());
         if (updated == 0 && select(eventToken).isEmpty()) {
             // the claim was purged in between: record the success anyway. A duplicate
             // means
             // another instance claimed the SET since, which then owns it.
             try {
-                this.jdbc.update(this.sql.processedSetInsert(), eventToken.iss(), eventToken.jti(), PROCESSED, now);
+                this.jdbc.update(this.sql.processedSetInsert(), iss(eventToken), jti(eventToken), PROCESSED, now);
             }
             catch (SsfJdbcDuplicateKeyException ex) {
                 // taken over meanwhile
@@ -185,7 +189,7 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
     @Override
     public void forget(SsfEventToken eventToken, Claim claim) {
         SsfAssert.notNull(claim, "claim must not be null");
-        this.jdbc.update(this.sql.processedSetDelete(), eventToken.iss(), eventToken.jti(), claim.token());
+        this.jdbc.update(this.sql.processedSetDelete(), iss(eventToken), jti(eventToken), claim.token());
     }
 
     @Override
@@ -194,14 +198,22 @@ public class JdbcSsfJtiDedupStore implements SsfJtiDedupStore, JdbcSsfExpiringSt
         // the new STATE_CHANGED_AT is the token of the renewed claim: later than the old
         // one even within the same millisecond, so that the row is seen as changed
         long token = Math.max(this.clock.instant().toEpochMilli(), claim.token() + 1);
-        int renewed = this.jdbc.update(this.sql.processedSetMoveClaim(), token, eventToken.iss(), eventToken.jti(),
+        int renewed = this.jdbc.update(this.sql.processedSetMoveClaim(), token, iss(eventToken), jti(eventToken),
                 claim.token());
         return (renewed == 1) ? Claim.granted(token) : null;
     }
 
+    private String iss(SsfEventToken eventToken) {
+        return this.identifiers.stored(eventToken.iss());
+    }
+
+    private String jti(SsfEventToken eventToken) {
+        return this.identifiers.stored(eventToken.jti());
+    }
+
     private List<Row> select(SsfEventToken eventToken) {
         return this.jdbc.query(this.sql.processedSetSelect(), (row) -> new Row(row.getString(1), row.getLong(2)),
-                eventToken.iss(), eventToken.jti());
+                iss(eventToken), jti(eventToken));
     }
 
     @Override

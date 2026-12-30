@@ -264,6 +264,9 @@ docker run -d --name easyssf-test-mssql -p 14330:1433 -e ACCEPT_EULA=Y \
 docker rm -f easyssf-test-oracle easyssf-test-mssql
 ```
 
+The stores of the receiver are tested the same way, on the same two databases and with the same
+system properties: `./mvnw -pl easyssf-receiver-jdbc -Pexternal-database-tests test ...`.
+
 `ACCEPT_EULA=Y` accepts the license of Microsoft for the container; read it before you type it.
 The tests drop and create the tables `EASYSSF_*` and `APP_*` of the transmitter in the schema of
 the user they are given: point them at a database that is for this.

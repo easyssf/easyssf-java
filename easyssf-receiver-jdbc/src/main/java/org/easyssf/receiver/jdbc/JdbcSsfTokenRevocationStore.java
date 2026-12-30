@@ -52,6 +52,9 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
 
     private final SsfReceiverJdbcStatements sql;
 
+    /** how an identifier is written into a column of this database */
+    private final JdbcSsfIdentifiers identifiers;
+
     private final Duration ttl;
 
     private Clock clock = Clock.systemUTC();
@@ -81,6 +84,7 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         SsfAssert.isTrue(ttl != null && ttl.isPositive(), "ttl must be positive");
         this.jdbc = jdbc;
         this.sql = statements;
+        this.identifiers = JdbcSsfIdentifiers.of(jdbc.databaseProductName());
         this.ttl = ttl;
         if (jdbc.tableExists(statements.revocationTable())) {
             // otherwise the first access reports the missing table
@@ -114,8 +118,8 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         Kept keptIssuer = Kept.of(issuer);
         Kept keptId = Kept.of(id);
         kind = kind(kind, keptIssuer, keptId);
-        issuer = keptIssuer.text();
-        id = keptId.text();
+        issuer = this.identifiers.stored(keptIssuer.text());
+        id = this.identifiers.stored(keptId.text());
         Instant now = this.clock.instant();
         purgeExpired();
         long expiresAt = now.plus(this.ttl).toEpochMilli();
@@ -153,8 +157,8 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         Kept keptIssuer = Kept.of(issuer);
         Kept keptSubject = Kept.of(subject);
         List<Long> revokedAt = this.jdbc.query(this.sql.revocationSelectRevokedAt(), (row) -> row.getLong(1),
-                kind(SUBJECT, keptIssuer, keptSubject), keptIssuer.text(), keptSubject.text(),
-                this.clock.instant().toEpochMilli());
+                kind(SUBJECT, keptIssuer, keptSubject), this.identifiers.stored(keptIssuer.text()),
+                this.identifiers.stored(keptSubject.text()), this.clock.instant().toEpochMilli());
         return revokedAt.isEmpty() ? null : Instant.ofEpochMilli(revokedAt.getFirst());
     }
 
@@ -167,18 +171,18 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         List<Object> arguments = new ArrayList<>();
         arguments.add(this.clock.instant().toEpochMilli());
         Kept keptIssuer = Kept.of(issuer);
-        arguments.add(keptIssuer.text());
+        arguments.add(this.identifiers.stored(keptIssuer.text()));
         if (sessionId != null) {
             Kept keptSession = Kept.of(sessionId);
             identifiers++;
             arguments.add(kind(SESSION, keptIssuer, keptSession));
-            arguments.add(keptSession.text());
+            arguments.add(this.identifiers.stored(keptSession.text()));
         }
         if (subject != null) {
             Kept keptSubject = Kept.of(subject);
             identifiers++;
             arguments.add(kind(SUBJECT, keptIssuer, keptSubject));
-            arguments.add(keptSubject.text());
+            arguments.add(this.identifiers.stored(keptSubject.text()));
         }
         String query = this.sql.revocationSelect(identifiers);
         List<Boolean> revoked = this.jdbc.query(query, (row) -> row.getString(1).startsWith(SESSION) || issuedAt == null

@@ -80,8 +80,9 @@ pins a released version. Consequences for a change here:
   check `target/surefire-reports/*.xml` for `failures="0"` and `errors="0"`.
 - Three test groups are excluded from the normal build and need Docker: the `database` tag of
   `easyssf-receiver-jdbc` and `easyssf-transmitter-jdbc` (PostgreSQL, MySQL and MariaDB,
-  `-Pdatabase-tests`; Oracle Database and SQL Server are a fourth group of
-  `easyssf-transmitter-jdbc` that no build and no CI job runs, see its README), the `redis` tag of
+  `-Pdatabase-tests`; Oracle Database and SQL Server are a fourth group of both modules,
+  `-Pexternal-database-tests`, that no build and no CI job runs, see the README of
+  `easyssf-transmitter-jdbc`), the `redis` tag of
   `easyssf-receiver-spring-boot-autoconfigure` (Spring Session on Redis, `-Predis-tests`) and the
   `conformance` tag of the conformance tests (`-Pconformance`, minutes per plan). Run them only when
   a change touches the stores, the termination of sessions or the conformance harness, and say so.

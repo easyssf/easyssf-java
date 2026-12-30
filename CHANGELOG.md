@@ -12,8 +12,9 @@ The notable changes of every release. The section of a version is the text of it
   `order-A` and `order-a`, causing the receiver to acknowledge the second event without running
   its handlers. They can also apply a revocation to the wrong session. The JDBC stores now check
   identifier comparisons and Unicode storage at startup and refuse incompatible tables, on any
-  database. SQL Server ignores trailing spaces in every collation, so the stores do not start on
-  it; it was never tested. The stores are now tested on MariaDB as well.
+  database. The stores are now tested on MariaDB as well. Microsoft SQL Server ignores trailing
+  spaces in every collation; the stores have tables for it now and keep identifiers there in a
+  way that makes them count, see Added.
 
 ### Breaking changes
 
@@ -161,6 +162,18 @@ The notable changes of every release. The section of a version is the text of it
   case before one that writes the alias as it is, and an `UnknownEventTypeException` that names
   the entry for a key that is no event type. The Quarkus extension can call it in place of its
   copy.
+- **The JDBC stores of the receiver have tables for Oracle Database and Microsoft SQL Server**,
+  as the stores of the transmitter have, so that an application that is both keeps all of it in
+  one database. The baseline migration has a variant for each (`V1__baseline.oracle.sql`,
+  `V1__baseline.sqlserver.sql`), `schema-oracle.sql` and `schema-sqlserver.sql` are the schemas
+  for an installation that creates its tables by hand, and `JdbcSsfSchema.createProcessedSetTable`
+  and its two siblings take the name of the database. Until now the receiver failed on Oracle
+  Database with the first table (`ORA-00902: invalid datatype`), reported as a migration that
+  broke, and refused its tables on SQL Server. On SQL Server an identifier is kept with `|`
+  behind it, which the stores add and take off: it is what makes two identifiers that differ in
+  trailing spaces two. Both are tested on a database somebody started
+  (`-Pexternal-database-tests`) and by no build and no CI job, as running them takes accepting a
+  license. The Quarkus extension needs nothing for it but the drivers.
 - `SsfJdbcMigrator` in `easyssf-core` (`org.easyssf.core.jdbc`) applies numbered schema migrations
   through `SsfJdbcOperations` and notes them in a version table, by component (`receiver`,
   `transmitter`, `common`): each once, in order, with one of several nodes that start together
@@ -414,8 +427,8 @@ The notable changes of every release. The section of a version is the text of it
   endpoint a poller is known by, of more than 255 characters with a message that says so and does
   not quote it. The column keeps 255: the database refused the row with an error of its own, or
   kept the start of it only where it is not strict about that. Such a transmitter cannot use these
-  stores. A character outside of the Basic Multilingual Plane counts as one on PostgreSQL, MySQL
-  and MariaDB, as they count it, and as two on any other database.
+  stores. A character outside of the Basic Multilingual Plane counts as one on PostgreSQL, MySQL,
+  MariaDB and Oracle Database, as they count it, and as two on any other database.
   `SsfJtiDedupStore.requireStorableIssuer` and `SsfPollAckStore.requireStorableIssuer`, which do
   nothing unless a store overrides them, let an integration ask when it starts: the Spring Boot
   starter does for the issuer of every transmitter and fails the start, and the Quarkus extension

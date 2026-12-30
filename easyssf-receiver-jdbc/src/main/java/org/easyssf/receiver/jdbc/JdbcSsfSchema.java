@@ -66,6 +66,16 @@ public final class JdbcSsfSchema {
      */
     public static final String MARIADB_SCHEMA_LOCATION = "classpath:org/easyssf/receiver/jdbc/schema-mariadb.sql";
 
+    /**
+     * The schema for Oracle Database, in place of {@link #SCHEMA_LOCATION}.
+     */
+    public static final String ORACLE_SCHEMA_LOCATION = "classpath:org/easyssf/receiver/jdbc/schema-oracle.sql";
+
+    /**
+     * The schema for Microsoft SQL Server, in place of {@link #SCHEMA_LOCATION}.
+     */
+    public static final String SQLSERVER_SCHEMA_LOCATION = "classpath:org/easyssf/receiver/jdbc/schema-sqlserver.sql";
+
     private static final String PROCESSED_SET = "PROCESSED_SET";
 
     private static final String REVOCATION = "REVOCATION";
@@ -90,6 +100,10 @@ public final class JdbcSsfSchema {
     private static final String MARIADB = "MariaDB";
 
     private static final String POSTGRESQL = "PostgreSQL";
+
+    private static final String ORACLE = "Oracle";
+
+    static final String SQLSERVER = "Microsoft SQL Server";
 
     /**
      * A column a current table has and the statement that adds it to a table of an older
@@ -233,6 +247,17 @@ public final class JdbcSsfSchema {
         return migrator.mismatch(migrations(tablePrefix, jdbc.databaseProductName()));
     }
 
+    /**
+     * @return where the schema for a database is: the one of its own for Oracle Database
+     * and Microsoft SQL Server, {@link #SCHEMA_LOCATION} for any other
+     */
+    public static String schemaLocation(String databaseProductName) {
+        if (ORACLE.equalsIgnoreCase(databaseProductName)) {
+            return ORACLE_SCHEMA_LOCATION;
+        }
+        return SQLSERVER.equalsIgnoreCase(databaseProductName) ? SQLSERVER_SCHEMA_LOCATION : SCHEMA_LOCATION;
+    }
+
     private static String validPrefix(String tablePrefix) {
         SsfAssert.isTrue(tablePrefix != null && tablePrefix.matches("[A-Za-z0-9_.]*"),
                 "The table prefix may only consist of letters, digits, '_' and '.'");
@@ -243,16 +268,27 @@ public final class JdbcSsfSchema {
      * The statements that create the table of the {@link JdbcSsfJtiDedupStore}.
      */
     public static List<String> createProcessedSetTable(String tablePrefix) {
+        return createProcessedSetTable(tablePrefix, null);
+    }
+
+    /**
+     * The same for a database: with the types of Oracle Database and of Microsoft SQL
+     * Server where it is one of them, see {@link #forDatabase}.
+     * @param databaseProductName the name of the database as its JDBC driver reports it,
+     * may be {@code null}
+     */
+    public static List<String> createProcessedSetTable(String tablePrefix, String databaseProductName) {
         String table = processedSetTable(tablePrefix);
         String name = table.replace('.', '_');
-        return List.of("""
+        return forDatabase(List.of("""
                 CREATE TABLE %s (
                     ISSUER VARCHAR(255) NOT NULL,
                     JTI VARCHAR(255) NOT NULL,
                     STATE VARCHAR(16) NOT NULL,
                     STATE_CHANGED_AT BIGINT NOT NULL,
                     CONSTRAINT %s_PK PRIMARY KEY (ISSUER, JTI)
-                )""".formatted(table, name), "CREATE INDEX %s_IX1 ON %s (STATE_CHANGED_AT)".formatted(name, table));
+                )""".formatted(table, name), "CREATE INDEX %s_IX1 ON %s (STATE_CHANGED_AT)".formatted(name, table)),
+                databaseProductName);
     }
 
     /**
@@ -273,9 +309,19 @@ public final class JdbcSsfSchema {
      * The statements that create the table of the {@link JdbcSsfTokenRevocationStore}.
      */
     public static List<String> createRevocationTable(String tablePrefix) {
+        return createRevocationTable(tablePrefix, null);
+    }
+
+    /**
+     * The same for a database: with the types of Oracle Database and of Microsoft SQL
+     * Server where it is one of them, see {@link #forDatabase}.
+     * @param databaseProductName the name of the database as its JDBC driver reports it,
+     * may be {@code null}
+     */
+    public static List<String> createRevocationTable(String tablePrefix, String databaseProductName) {
         String table = revocationTable(tablePrefix);
         String name = table.replace('.', '_');
-        return List.of("""
+        return forDatabase(List.of("""
                 CREATE TABLE %s (
                     KIND VARCHAR(16) NOT NULL,
                     ISSUER VARCHAR(255) NOT NULL,
@@ -283,13 +329,24 @@ public final class JdbcSsfSchema {
                     REVOKED_AT BIGINT NOT NULL,
                     EXPIRES_AT BIGINT NOT NULL,
                     CONSTRAINT %s_PK PRIMARY KEY (KIND, ISSUER, ID)
-                )""".formatted(table, name), "CREATE INDEX %s_IX1 ON %s (EXPIRES_AT)".formatted(name, table));
+                )""".formatted(table, name), "CREATE INDEX %s_IX1 ON %s (EXPIRES_AT)".formatted(name, table)),
+                databaseProductName);
     }
 
     /**
      * The statements that create the table of the {@link JdbcSsfPollAckStore}.
      */
     public static List<String> createPollAckTable(String tablePrefix) {
+        return createPollAckTable(tablePrefix, null);
+    }
+
+    /**
+     * The same for a database: with the types of Oracle Database and of Microsoft SQL
+     * Server where it is one of them, see {@link #forDatabase}.
+     * @param databaseProductName the name of the database as its JDBC driver reports it,
+     * may be {@code null}
+     */
+    public static List<String> createPollAckTable(String tablePrefix, String databaseProductName) {
         String table = pollAckTable(tablePrefix);
         String name = table.replace('.', '_');
         String tableDdl = """
@@ -302,7 +359,40 @@ public final class JdbcSsfSchema {
                     CONSTRAINT %s_PK PRIMARY KEY (ISSUER, JTI)
                 )""".formatted(table, name);
         String indexDdl = "CREATE INDEX %s_IX1 ON %s (RECORDED_AT)".formatted(name, table);
-        return List.of(tableDdl, indexDdl);
+        return forDatabase(List.of(tableDdl, indexDdl), databaseProductName);
+    }
+
+    /**
+     * The statements that create a table, with the types of a database that has others
+     * than the ones the statements are written with.
+     * <ul>
+     * <li>Oracle Database: {@code VARCHAR2} with its length in characters, as a
+     * {@code VARCHAR2} counts bytes otherwise, and {@code NUMBER(19)} for a
+     * {@code BIGINT}. It compares a {@code VARCHAR2} exactly.</li>
+     * <li>Microsoft SQL Server: {@code NVARCHAR}, which keeps all of Unicode. The
+     * identifiers have a binary collation, as the default one takes {@code A} for
+     * {@code a}, and a character more, for what {@link JdbcSsfIdentifiers} puts behind
+     * each so that trailing spaces count. The primary key is not clustered: a clustered
+     * one may be 900 bytes long, which two identifiers exceed.</li>
+     * </ul>
+     */
+    static List<String> forDatabase(List<String> statements, String databaseProductName) {
+        if (ORACLE.equalsIgnoreCase(databaseProductName)) {
+            return statements.stream()
+                .map((statement) -> statement.replaceAll("VARCHAR\\((\\d+)\\)", "VARCHAR2($1 CHAR)")
+                    .replace("BIGINT", "NUMBER(19)"))
+                .toList();
+        }
+        if (SQLSERVER.equalsIgnoreCase(databaseProductName)) {
+            return statements.stream()
+                .map((statement) -> statement
+                    .replaceAll("\\b(ISSUER|JTI|ID) VARCHAR\\(255\\)",
+                            "$1 NVARCHAR(256) COLLATE Latin1_General_100_BIN2")
+                    .replaceAll("(?<!N)VARCHAR\\((\\d+)\\)", "NVARCHAR($1)")
+                    .replace("PRIMARY KEY (", "PRIMARY KEY NONCLUSTERED ("))
+                .toList();
+        }
+        return statements;
     }
 
     /**
@@ -341,7 +431,8 @@ public final class JdbcSsfSchema {
         if (!jdbc.tableExists(table)) {
             if (!create) {
                 throw new IllegalStateException("The table " + table + " of the easyssf receiver does not exist. "
-                        + "Create it with the statements in " + SCHEMA_LOCATION + orElse + ".");
+                        + "Create it with the statements in " + schemaLocation(jdbc.databaseProductName()) + orElse
+                        + ".");
             }
             createStatements.forEach(jdbc::execute);
             exactIdentifierStatements(table, jdbc.databaseProductName()).forEach(jdbc::execute);
@@ -421,8 +512,9 @@ public final class JdbcSsfSchema {
             }
         }
         catch (SsfJdbcException ex) {
-            throw new SsfJdbcException("Could not check Unicode support in " + table + ". " + ex.getMessage()
-                    + " For character set errors see " + MYSQL_SCHEMA_LOCATION + " or " + MARIADB_SCHEMA_LOCATION + ".",
+            throw new SsfJdbcException(
+                    "Could not check Unicode support in " + table + ". " + ex.getMessage()
+                            + " For character set errors see " + exactSchemaLocations(jdbc.databaseProductName()) + ".",
                     ex.getSqlState(), ex);
         }
         // the statements for this table, which the scripts hold for the default prefix
@@ -430,7 +522,19 @@ public final class JdbcSsfSchema {
         throw new IllegalStateException("The table " + table + " must compare ISSUER and " + idColumn(table)
                 + " exactly, including case, accents and trailing spaces. "
                 + (statements.isEmpty() ? "" : "Run: " + String.join("; ", statements) + "; ") + "See "
-                + MYSQL_SCHEMA_LOCATION + " or " + MARIADB_SCHEMA_LOCATION + ".");
+                + exactSchemaLocations(jdbc.databaseProductName()) + ".");
+    }
+
+    /**
+     * Where the columns are as they have to be: in the schema of the database for Oracle
+     * Database and Microsoft SQL Server, in the scripts for MySQL and MariaDB for any
+     * other, where a collation is what makes a table compare inexactly.
+     */
+    private static String exactSchemaLocations(String databaseProductName) {
+        if (ORACLE.equalsIgnoreCase(databaseProductName) || SQLSERVER.equalsIgnoreCase(databaseProductName)) {
+            return schemaLocation(databaseProductName);
+        }
+        return MYSQL_SCHEMA_LOCATION + " or " + MARIADB_SCHEMA_LOCATION;
     }
 
     /**
@@ -442,13 +546,16 @@ public final class JdbcSsfSchema {
      * @throws SsfJdbcException if the probe cannot be stored or queried
      */
     public static boolean comparesIdentifiersExactly(SsfJdbcOperations jdbc, String table) {
+        // as the stores write them: on Microsoft SQL Server with what makes trailing
+        // spaces count
+        JdbcSsfIdentifiers identifiers = JdbcSsfIdentifiers.of(jdbc.databaseProductName());
         String id = idColumn(table);
         String unique = UUID.randomUUID().toString();
         // with an accent, written as one character, and a character outside of the
         // Basic Multilingual Plane, which utf8mb3 of MySQL and MariaDB does not keep
         String tail = "-\uD83D\uDD11-" + unique;
-        String probe = "easyssf-prob\u00e9" + tail;
-        List<String> others = probeVariants(tail);
+        String probe = identifiers.stored("easyssf-prob\u00e9" + tail);
+        List<String> others = probeVariants(tail).stream().map(identifiers::stored).toList();
         insertProbe(jdbc, table, probe);
         try {
             String count = "SELECT COUNT(*) FROM " + table + " WHERE ";
@@ -528,7 +635,7 @@ public final class JdbcSsfSchema {
      */
     private static boolean countsCharacters(String databaseProductName) {
         return POSTGRESQL.equalsIgnoreCase(databaseProductName) || MYSQL.equalsIgnoreCase(databaseProductName)
-                || MARIADB.equalsIgnoreCase(databaseProductName);
+                || MARIADB.equalsIgnoreCase(databaseProductName) || ORACLE.equalsIgnoreCase(databaseProductName);
     }
 
     /**
