@@ -13,6 +13,7 @@ import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 
 import com.nimbusds.jose.util.JSONObjectUtils;
 
@@ -52,22 +53,24 @@ public final class SsfAuthorizationServerMetadata {
             // each of them: RFC 8414 puts the document at the root of the host, where a
             // pattern that allows the issuer for development may not reach
             if (!settings.allowsUrl(location)) {
-                failures.add(location + ": not https, and not allowed for development");
+                failures.add(SsfUris.forMessage(location) + ": not https, and not allowed for development");
                 continue;
             }
             try {
                 SsfHttpResponse response = httpClient.execute(SsfHttpRequest.get(location));
                 if (!response.isSuccessful()) {
-                    failures.add(location + ": HTTP " + response.status());
+                    failures.add(SsfUris.forMessage(location) + ": HTTP " + response.status());
                     continue;
                 }
                 Map<String, Object> metadata = JSONObjectUtils.parse(response.body());
                 if (!issuer.equals(metadata.get("issuer"))) {
-                    throw new IllegalStateException("The metadata at " + location + " is of the issuer "
-                            + metadata.get("issuer") + ", not of " + issuer);
+                    throw new IllegalStateException("The metadata at " + SsfUris.forMessage(location)
+                            + " is of the issuer " + SsfUris.forMessage(String.valueOf(metadata.get("issuer")))
+                            + ", not of " + SsfUris.forMessage(issuer));
                 }
                 if (!(metadata.get("jwks_uri") instanceof String jwksUri)) {
-                    throw new IllegalStateException("The metadata at " + location + " names no jwks_uri");
+                    throw new IllegalStateException(
+                            "The metadata at " + SsfUris.forMessage(location) + " names no jwks_uri");
                 }
                 URI keys;
                 try {
@@ -77,17 +80,18 @@ public final class SsfAuthorizationServerMetadata {
                     keys = null;
                 }
                 if (keys == null || !settings.allowsUrl(keys)) {
-                    throw new IllegalStateException("The jwks_uri of the metadata at " + location
+                    throw new IllegalStateException("The jwks_uri of the metadata at " + SsfUris.forMessage(location)
                             + " cannot be used: it has to be an https URL, or an http URL of a loopback address "
                             + "or one that is allowed for development");
                 }
                 return keys;
             }
             catch (IOException | ParseException ex) {
-                failures.add(location + ": " + ex.getMessage());
+                failures.add(SsfUris.forMessage(location) + ": " + SsfUris.withoutSecretsOf(ex.getMessage(), location));
             }
         }
-        throw new IllegalStateException("The metadata of " + issuer + " could not be read: " + failures);
+        throw new IllegalStateException(
+                "The metadata of " + SsfUris.forMessage(issuer) + " could not be read: " + failures);
     }
 
     /**
@@ -131,17 +135,17 @@ public final class SsfAuthorizationServerMetadata {
             uri = URI.create(issuer);
         }
         catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("The issuer " + issuer + " is no URL");
+            throw new IllegalArgumentException("The issuer " + SsfUris.forMessage(issuer) + " is no URL");
         }
         if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
-            throw new IllegalArgumentException("The issuer " + issuer + " is no https URL");
+            throw new IllegalArgumentException("The issuer " + SsfUris.forMessage(issuer) + " is no https URL");
         }
         if (uri.getHost() == null) {
-            throw new IllegalArgumentException("The issuer " + issuer
+            throw new IllegalArgumentException("The issuer " + SsfUris.forMessage(issuer)
                     + " is no URL of an authorization server: it needs a host, as in https://host/path");
         }
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new IllegalArgumentException("The issuer " + issuer
+            throw new IllegalArgumentException("The issuer " + SsfUris.forMessage(issuer)
                     + " is no URL of an authorization server: it may have no query and no fragment");
         }
         return uri;

@@ -625,7 +625,7 @@ public final class SsfTransmitterSettings {
             SsfPushEndpointPatterns.validate(insecurePushEndpointPatterns);
             for (String pattern : insecurePushEndpointPatterns) {
                 SsfAssert.isTrue("http".equals(SsfPushEndpointPatterns.schemeOf(pattern)),
-                        "A pattern for insecure push endpoints is one for http URLs: " + pattern);
+                        "A pattern for insecure push endpoints is one for http URLs: " + SsfUris.forMessage(pattern));
             }
             this.insecurePushEndpointPatterns = List.copyOf(insecurePushEndpointPatterns);
             return this;

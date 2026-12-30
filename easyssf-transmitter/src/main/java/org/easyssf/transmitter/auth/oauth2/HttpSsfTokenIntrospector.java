@@ -17,6 +17,7 @@ import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -100,17 +101,18 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
             // RFC 7662, section 2.2: a token that is not known is answered with 200 as
             // well; everything else is a fault of the call, section 2.3
             if (response.status() != 200) {
-                throw new IllegalStateException(
-                        "The introspection endpoint " + this.uri + " answered with status " + response.status());
+                throw new IllegalStateException("The introspection endpoint " + SsfUris.forMessage(this.uri)
+                        + " answered with status " + response.status());
             }
             return JSONObjectUtils.parse(response.body());
         }
         catch (IOException ex) {
-            throw new IllegalStateException(
-                    "The introspection endpoint " + this.uri + " did not answer: " + ex.getMessage(), ex);
+            throw new IllegalStateException("The introspection endpoint " + SsfUris.forMessage(this.uri)
+                    + " did not answer: " + SsfUris.withoutSecretsOf(ex.getMessage(), this.uri), ex);
         }
         catch (ParseException ex) {
-            throw new IllegalStateException("The introspection endpoint " + this.uri + " did not answer with JSON", ex);
+            throw new IllegalStateException(
+                    "The introspection endpoint " + SsfUris.forMessage(this.uri) + " did not answer with JSON", ex);
         }
     }
 
@@ -133,7 +135,8 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
             assertion.sign(new MACSigner(this.clientSecret.getBytes(StandardCharsets.UTF_8)));
         }
         catch (JOSEException ex) {
-            throw new IllegalStateException("The client assertion for " + this.uri + " could not be signed", ex);
+            throw new IllegalStateException(
+                    "The client assertion for " + SsfUris.forMessage(this.uri) + " could not be signed", ex);
         }
         return assertion.serialize();
     }

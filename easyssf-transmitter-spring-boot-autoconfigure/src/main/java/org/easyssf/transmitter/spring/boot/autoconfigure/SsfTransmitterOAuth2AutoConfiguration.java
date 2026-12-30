@@ -7,6 +7,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticatorContribution;
@@ -105,10 +106,11 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
         }
         catch (IllegalArgumentException ex) {
             throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.oauth2.insecure-urls",
-                    oauth2.getInsecureUrls(), ex.getMessage());
+                    SsfTransmitterAutoConfiguration.shown(oauth2.getInsecureUrls()), ex.getMessage());
         }
         if (!oauth2.getInsecureUrls().isEmpty()) {
-            logger.warn("The SSF transmitter calls authorization servers without TLS at " + oauth2.getInsecureUrls()
+            logger.warn("The SSF transmitter calls authorization servers without TLS at "
+                    + SsfTransmitterAutoConfiguration.shown(oauth2.getInsecureUrls())
                     + " (easyssf.transmitter.oauth2.insecure-urls), which is for development only");
         }
         SsfOAuth2Settings settings = builder.manageScope(oauth2.getManageScope())
@@ -159,7 +161,8 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
             if (StringUtils.hasText(registration.issuer()) && !registration.issuer().equals(issuer)) {
                 // the tokens of one authorization server are not shown to another
                 throw new InvalidConfigurationPropertyValueException(property + ".client-registration", registrationId,
-                        "The client registration is a client of " + registration.issuer() + ", not of " + issuer);
+                        "The client registration is a client of " + SsfUris.forMessage(registration.issuer())
+                                + ", not of " + SsfUris.forMessage(issuer));
             }
             authentication = ClientAuthentication.from(registration.authenticationMethod());
             if (authentication == null) {
@@ -172,7 +175,8 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
             clientSecret = registration.clientSecret();
             endpoint = StringUtils.hasText(endpoint) ? endpoint : registration.introspectionEndpoint();
             if (!StringUtils.hasText(endpoint)) {
-                throw new InvalidConfigurationPropertyValueException(property + ".uri", endpoint,
+                throw new InvalidConfigurationPropertyValueException(property + ".uri",
+                        SsfTransmitterAutoConfiguration.shown(endpoint),
                         "The metadata of the provider of the client registration names no introspection endpoint: "
                                 + "set it");
             }
@@ -233,7 +237,8 @@ public final class SsfTransmitterOAuth2AutoConfiguration {
             clientId = StringUtils.hasText(clientId) ? clientId : registration.clientId();
         }
         if (!StringUtils.hasText(issuer)) {
-            throw new InvalidConfigurationPropertyValueException(property + ".issuer-uri", issuer,
+            throw new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
+                    SsfTransmitterAutoConfiguration.shown(issuer),
                     "The issuer of the access tokens of the receiver is not known: set it, or the issuer-uri of the "
                             + "provider of its client registration");
         }
