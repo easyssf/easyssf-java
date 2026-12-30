@@ -72,7 +72,9 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
             uri = URI.create(value);
         }
         catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException(description + " is not a valid URI: " + SsfUris.forMessage(value), ex);
+            // without the exception as the cause: its message quotes the value as it is
+            throw new IllegalArgumentException(description + " is not a valid URI: " + SsfUris.forMessage(value) + " ("
+                    + SsfUris.withoutUrlSecrets(ex.getMessage()) + ")");
         }
         if (uri.getScheme() == null || uri.getRawAuthority() == null || uri.getHost() == null) {
             throw new IllegalArgumentException(

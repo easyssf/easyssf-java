@@ -82,4 +82,38 @@ class SsfUrisTests {
         assertThat(SsfUris.forMessage("https://not a url/?token=s3cr3t")).doesNotContain("s3cr3t");
     }
 
+    @Test
+    void quotedUrlsWithAnApostropheKeepTheQueryOutOfTheMessage() {
+        String url = "https://idp.example/users/O'Connor?token=query-secret";
+        assertThat(SsfUris.withoutUrlSecrets("Cannot GET " + url)).doesNotContain("query-secret");
+    }
+
+    @Test
+    void quotedUrlsWithoutASpaceBetweenThemKeepUserInfoOutOfTheMessage() {
+        String urls = "https://one.example/path,https://user:second-secret@two.example/path";
+        assertThat(SsfUris.withoutUrlSecrets("Tried " + urls)).doesNotContain("second-secret");
+    }
+
+    /**
+     * Where a URL ends in a text is a guess, so the guess leaves out too much rather than
+     * too little.
+     */
+    @Test
+    void urlInATextIsCutGenerouslyWhereItsEndIsNotCertain() {
+        // a URL in the query of another one
+        assertThat(SsfUris.withoutUrlSecrets("see https://a.example/login?next=https://b.example/cb?code=s3cr3t now"))
+            .doesNotContain("s3cr3t")
+            .contains("https://a.example/login", "now");
+        // what a URL that cannot be parsed is quoted with
+        assertThat(SsfUris
+            .withoutUrlSecrets("Illegal character in authority at index 8: https://bad host.example/path?key=s3cr3t"))
+            .isEqualTo("Illegal character in authority at index 8");
+        // quoted with apostrophes, and ending a sentence
+        assertThat(SsfUris.withoutUrlSecrets("at 'https://idp.example/poll', twice."))
+            .isEqualTo("at 'https://idp.example/poll', twice.");
+        assertThat(SsfUris.withoutUrlSecrets("at 'https://idp.example/poll?token=s3cr3t', twice."))
+            .doesNotContain("s3cr3t")
+            .contains("https://idp.example/poll", "twice.");
+    }
+
 }
