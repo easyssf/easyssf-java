@@ -70,6 +70,10 @@ public record SsfStreamDelivery(
      */
     public static SsfStreamDelivery push(URI endpointUrl) {
         SsfAssert.notNull(endpointUrl, "endpointUrl must not be null");
+        // a push is authorized with the authorization_header of the stream (SSF 1.0,
+        // section 6.1.1), not with a password in the URL, which RFC 9110, section 4.2.4
+        // deprecates and which ends up wherever the URL of a stream does
+        SsfAssert.isTrue(endpointUrl.getRawUserInfo() == null, "endpointUrl must not have user information");
         return new SsfStreamDelivery(SsfDeliveryMethod.PUSH.uri(), endpointUrl, null);
     }
 
@@ -101,8 +105,9 @@ public record SsfStreamDelivery(
      * Reads the {@code delivery} member of a request of a receiver, strictly.
      * @param delivery the value of the member
      * @throws SsfStreamRequestException if it is not an object, has no {@code method}, an
-     * {@code endpoint_url} that is not an absolute URL, none although the transmitter is
-     * to push, or an {@code authorization_header} that is not a string
+     * {@code endpoint_url} that is not an absolute URL or has user information, none
+     * although the transmitter is to push, or an {@code authorization_header} that is not
+     * a string
      */
     public static SsfStreamDelivery parse(Object delivery) {
         if (!(delivery instanceof Map<?, ?> claims)) {
@@ -122,6 +127,10 @@ public record SsfStreamDelivery(
             }
             if (endpointUrl == null || !endpointUrl.isAbsolute() || endpointUrl.getHost() == null) {
                 throw new SsfStreamRequestException("delivery.endpoint_url", "must be an absolute URL");
+            }
+            if (endpointUrl.getRawUserInfo() != null) {
+                // the authorization_header is what a push is authorized with
+                throw new SsfStreamRequestException("delivery.endpoint_url", "must not have user information");
             }
         }
         // by either name of the method: the one of SSF 1.0 and the one the drafts had

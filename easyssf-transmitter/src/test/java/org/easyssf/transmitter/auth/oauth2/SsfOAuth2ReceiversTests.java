@@ -155,6 +155,9 @@ class SsfOAuth2ReceiversTests {
         assertThat(development.allowsUrl(java.net.URI.create("https://login.acme.example/keys"))).isTrue();
         assertThat(development.allowsUrl(java.net.URI.create("http://localhost:8080/keys"))).isTrue();
         assertThat(development.allowsUrl(java.net.URI.create("ftp://keycloak:8080/keys"))).isFalse();
+        // never with user information, a password in a URL
+        assertThat(development.allowsUrl(java.net.URI.create("https://user:pw0rd@login.acme.example/keys"))).isFalse();
+        assertThat(development.allowsUrl(java.net.URI.create("http://user:pw0rd@localhost:8080/keys"))).isFalse();
         assertThat(development.allowsUrl(null)).isFalse();
         // a pattern for https would allow nothing that is not allowed
         assertThatIllegalArgumentException()

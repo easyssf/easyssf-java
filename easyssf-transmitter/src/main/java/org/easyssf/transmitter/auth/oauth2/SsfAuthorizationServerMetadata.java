@@ -147,6 +147,10 @@ public final class SsfAuthorizationServerMetadata {
             throw new IllegalArgumentException("The issuer " + SsfUris.forMessage(issuer)
                     + " is no URL of an authorization server: it may have no query and no fragment");
         }
+        if (uri.getRawUserInfo() != null) {
+            throw new IllegalArgumentException("The issuer " + SsfUris.forMessage(issuer)
+                    + " is no URL of an authorization server: it may have no user information");
+        }
         return uri;
     }
 

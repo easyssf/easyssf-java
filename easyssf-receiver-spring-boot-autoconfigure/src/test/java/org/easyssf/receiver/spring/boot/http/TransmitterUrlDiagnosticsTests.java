@@ -87,13 +87,16 @@ class TransmitterUrlDiagnosticsTests {
     }
 
     @Test
-    void metadataStartupLogDoesNotExposeIssuerUserInfo(CapturedOutput output) {
+    void issuerWithUserInformationIsRefusedWithoutShowingIt(CapturedOutput output) {
         SsfTransmitterProperties properties = new SsfTransmitterProperties();
         properties.setTransmitterIssuer("https://user:issuer-secret@idp.example");
-        SsfTransmitterFactory.metadataResolver("test", properties, (request) -> {
-            throw new AssertionError();
-        });
-        assertThat(output).contains("metadata is resolved from").doesNotContain("issuer-secret");
+        assertThatExceptionOfType(RuntimeException.class)
+            .isThrownBy(() -> SsfTransmitterFactory.metadataResolver("test", properties, (request) -> {
+                throw new AssertionError();
+            }))
+            .withMessageContaining("must not have user information")
+            .withMessageNotContaining("issuer-secret");
+        assertThat(output).doesNotContain("issuer-secret");
     }
 
     @Test
