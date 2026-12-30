@@ -124,7 +124,8 @@ public record SsfStreamDelivery(
                 throw new SsfStreamRequestException("delivery.endpoint_url", "must be an absolute URL");
             }
         }
-        else if (SsfDeliveryMethod.PUSH.uri().equals(method)) {
+        // by either name of the method: the one of SSF 1.0 and the one the drafts had
+        else if (SsfDeliveryMethod.fromUri(method) == SsfDeliveryMethod.PUSH) {
             throw new SsfStreamRequestException("delivery.endpoint_url", "is required for push delivery");
         }
         Object header = claims.get("authorization_header");

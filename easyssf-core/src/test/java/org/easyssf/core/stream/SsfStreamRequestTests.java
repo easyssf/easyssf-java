@@ -361,4 +361,16 @@ class SsfStreamRequestTests {
             .satisfies(SsfStreamRequest.builder().delivery(delivery).build())).isFalse();
     }
 
+    @Test
+    void pushDeliveryNeedsAnEndpointAlsoUnderTheNameTheDraftsHadForIt() {
+        for (String method : List.of(SsfDeliveryMethod.PUSH.uri(), SsfDeliveryMethod.PUSH.legacyUri())) {
+            assertThatExceptionOfType(SsfStreamRequestException.class)
+                .isThrownBy(() -> SsfStreamDelivery.parse(Map.of("method", method)))
+                .as(method)
+                .withMessageContaining("endpoint_url");
+        }
+        // which a receiver that polls does not name
+        assertThat(SsfStreamDelivery.parse(Map.of("method", SsfDeliveryMethod.POLL.legacyUri())).isPoll()).isTrue();
+    }
+
 }
