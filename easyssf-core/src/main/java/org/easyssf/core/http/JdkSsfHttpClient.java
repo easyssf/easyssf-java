@@ -231,7 +231,7 @@ public class JdkSsfHttpClient implements SsfHttpClient {
         }
         catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new InterruptedIOException("Interrupted while calling " + request.uri());
+            throw new InterruptedIOException("Interrupted while calling " + SsfUris.forMessage(request.uri()));
         }
     }
 

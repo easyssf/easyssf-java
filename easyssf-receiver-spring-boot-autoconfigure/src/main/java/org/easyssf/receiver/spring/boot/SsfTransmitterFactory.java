@@ -18,6 +18,7 @@ import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.poll.SsfPollAckStore;
 import org.easyssf.receiver.poll.SsfPoller;
@@ -88,17 +89,18 @@ public final class SsfTransmitterFactory {
                     uriPolicy(properties));
         }
         catch (IllegalArgumentException ex) {
-            throw new InvalidConfigurationPropertyValueException(prefix(name) + "transmitter-issuer", issuer,
-                    ex.getMessage());
+            throw new InvalidConfigurationPropertyValueException(prefix(name) + "transmitter-issuer",
+                    SsfUris.forMessage(issuer), ex.getMessage());
         }
         logger.info("SSF transmitter " + describe(name, issuer) + ": metadata is resolved from "
-                + resolver.getMetadataUris());
+                + resolver.getMetadataUris().stream().map(SsfUris::forMessage).toList());
         if (properties.isAllowInsecureHttp()) {
-            List<URI> insecure = Stream
+            List<String> insecure = Stream
                 .concat(Stream.of(URI.create(issuer), properties.getTransmitterJwksUrl()),
                         resolver.getMetadataUris().stream())
                 .filter(SsfTransmitterUriPolicy::isInsecure)
                 .filter((uri) -> !SsfTransmitterUriPolicy.isLoopback(uri))
+                .map(SsfUris::forMessage)
                 .toList();
             logger.warn(prefix(name) + "allow-insecure-http is on, the SSF transmitter " + describe(name, issuer)
                     + " is used without TLS. For development only" + (insecure.isEmpty() ? "." : ": " + insecure));
@@ -258,7 +260,7 @@ public final class SsfTransmitterFactory {
         }
         catch (IllegalArgumentException ex) {
             throw new InvalidConfigurationPropertyValueException(prefix(name) + "oauth2.token-uri",
-                    oauth2.getTokenUri(), ex.getMessage());
+                    SsfUris.forMessage(oauth2.getTokenUri()), ex.getMessage());
         }
         SsfTransmitterProperties.Oauth2.ClientAuthenticationMethod method = oauth2.getClientAuthenticationMethod();
         // RFC 8705, section 2: the certificate of the HTTP client authenticates; RFC
@@ -611,8 +613,8 @@ public final class SsfTransmitterFactory {
                 uriPolicy(properties).checkEndpoint(configured, "The poll endpoint");
             }
             catch (IllegalArgumentException ex) {
-                throw new InvalidConfigurationPropertyValueException(prefix(name) + "poll.endpoint-url", configured,
-                        ex.getMessage());
+                throw new InvalidConfigurationPropertyValueException(prefix(name) + "poll.endpoint-url",
+                        SsfUris.forMessage(configured), ex.getMessage());
             }
             return () -> configured;
         }
@@ -635,8 +637,8 @@ public final class SsfTransmitterFactory {
                 uriPolicy(properties).checkEndpoint(configured, "The JWK Set URL");
             }
             catch (IllegalArgumentException ex) {
-                throw new InvalidConfigurationPropertyValueException(prefix(name) + "transmitter-jwks-url", configured,
-                        ex.getMessage());
+                throw new InvalidConfigurationPropertyValueException(prefix(name) + "transmitter-jwks-url",
+                        SsfUris.forMessage(configured), ex.getMessage());
             }
             return configured::toString;
         }

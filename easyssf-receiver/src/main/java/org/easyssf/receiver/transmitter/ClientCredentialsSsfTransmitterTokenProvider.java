@@ -26,6 +26,7 @@ import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -203,7 +204,7 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         provider.assertionAlgorithm = defaultAlgorithm(privateKey);
         if (JWSAlgorithm.ES256.equals(provider.assertionAlgorithm)) {
             // draft-jones-jose-update-alg-recommendations-00, section 3.1: deprecated
-            logger.warn("The client assertions of " + clientId + " for " + tokenUri
+            logger.warn("The client assertions of " + clientId + " for " + SsfUris.forMessage(tokenUri)
                     + " are signed with ES256: algorithms on 256-bit elliptic curves are being deprecated "
                     + "for JOSE, use an RSA key of 3072 bits or more or an EC key of the curve P-384 or P-521");
         }

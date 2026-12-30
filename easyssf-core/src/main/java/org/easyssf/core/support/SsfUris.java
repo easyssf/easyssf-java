@@ -46,21 +46,62 @@ public final class SsfUris {
     }
 
     /**
-     * {@link #forMessage(URI)} for text that is a URL or something else: the name of a
-     * transmitter, for instance, under which the same thing is kept as under a URL.
+     * {@link #forMessage(URI)} for text that is a URL, is meant to be one, or is
+     * something else: a value of a configuration that is refused for not being a URL, or
+     * the name of a transmitter under which the same thing is kept as under a URL.
      * @param text the text, may be {@code null}
-     * @return the text, and a URL without what may be a secret
+     * @return a URL without what may be a secret; text that has nothing of a URL as it is
      */
     public static String forMessage(String text) {
-        if (text == null || !text.contains("://")) {
-            return String.valueOf(text);
+        if (text == null) {
+            return "null";
         }
         try {
-            return forMessage(URI.create(text));
+            URI uri = URI.create(text);
+            if (uri.getHost() != null) {
+                return forMessage(uri);
+            }
         }
         catch (IllegalArgumentException ex) {
+            // not a URL: what is before its query is shown below
+        }
+        int cut = firstOf(text, '?', '#');
+        String shown = (cut >= 0) ? text.substring(0, cut) : text;
+        if (shown.indexOf('@') >= 0) {
+            // user information, wherever a URL that cannot be parsed has it
             return "(left out)";
         }
+        return (cut >= 0) ? shown + " (the rest of the URL is left out)" : shown;
+    }
+
+    private static int firstOf(String text, char first, char second) {
+        int a = text.indexOf(first);
+        int b = text.indexOf(second);
+        return (a < 0) ? b : (b < 0) ? a : Math.min(a, b);
+    }
+
+    /**
+     * A message of something else, an exception of an HTTP client for instance, without
+     * the URL it may quote: every occurrence of the URL is replaced by
+     * {@link #forMessage(URI)}, and so are its query, its fragment and its user
+     * information where they stand alone.
+     * @param message the message, may be {@code null}
+     * @param uri the URL that was called
+     * @return the message without what the URL may hold of a secret
+     */
+    public static String withoutSecretsOf(String message, URI uri) {
+        if (message == null || uri == null) {
+            return message;
+        }
+        String scrubbed = message.replace(uri.toString(), forMessage(uri))
+            .replace(uri.toASCIIString(), forMessage(uri));
+        for (String part : new String[] { uri.getRawQuery(), uri.getQuery(), uri.getRawFragment(), uri.getRawUserInfo(),
+                uri.getUserInfo() }) {
+            if (part != null && !part.isEmpty()) {
+                scrubbed = scrubbed.replace(part, "(left out)");
+            }
+        }
+        return scrubbed;
     }
 
     /**

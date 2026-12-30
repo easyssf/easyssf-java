@@ -126,11 +126,11 @@ public class SsfTransmitterMetadataResolver {
         for (URI metadataUri : this.metadataUris) {
             try {
                 SsfTransmitterMetadata metadata = fetch(metadataUri);
-                logger.info("Resolved SSF transmitter metadata from " + metadataUri);
+                logger.info("Resolved SSF transmitter metadata from " + SsfUris.forMessage(metadataUri));
                 return metadata;
             }
             catch (Exception ex) {
-                logger.debug("Could not resolve SSF transmitter metadata from " + metadataUri, ex);
+                logger.debug("Could not resolve SSF transmitter metadata from " + SsfUris.forMessage(metadataUri), ex);
                 if (failure == null) {
                     failure = ex;
                 }
@@ -139,8 +139,8 @@ public class SsfTransmitterMetadataResolver {
                 }
             }
         }
-        throw new SsfTransmitterUnavailableException(
-                "Could not resolve SSF transmitter metadata from " + this.metadataUris, failure);
+        throw new SsfTransmitterUnavailableException("Could not resolve SSF transmitter metadata from "
+                + this.metadataUris.stream().map(SsfUris::forMessage).toList(), failure);
     }
 
     private SsfTransmitterMetadata fetch(URI metadataUri) throws Exception {

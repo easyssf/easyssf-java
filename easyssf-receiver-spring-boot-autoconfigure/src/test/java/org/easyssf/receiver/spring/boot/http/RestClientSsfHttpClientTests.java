@@ -4,22 +4,31 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamRequest;
+import org.easyssf.receiver.poll.SsfPoller;
+import org.easyssf.receiver.set.SsfSetProcessor;
+import org.easyssf.receiver.stream.SsfReceiverStream;
 import org.easyssf.receiver.stream.SsfStreamClient;
+import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.transmitter.SsfTransmitterMetadataResolver;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIOException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 class RestClientSsfHttpClientTests {
 
@@ -36,6 +45,43 @@ class RestClientSsfHttpClientTests {
     @AfterAll
     static void stopTransmitter() {
         transmitter.close();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void registrationKeepsEndpointQueriesOutOfLogs(CapturedOutput output) {
+        URI metadata = URI.create("https://idp.example/metadata?token=metadata-secret");
+        String discovery = """
+                {"issuer":"https://idp.example","jwks_uri":"https://idp.example/jwks",
+                 "configuration_endpoint":"https://idp.example/streams"}
+                """;
+        String stream = """
+                {"stream_id":"test","iss":"https://idp.example","delivery":{"method":"urn:ietf:rfc:8936",
+                 "endpoint_url":"https://idp.example/poll?token=poll-secret"}}
+                """;
+        SsfHttpClient client = (request) -> new SsfHttpResponse(200, Map.of(),
+                request.uri().equals(metadata) ? discovery : stream);
+        SsfStreamClient streams = new SsfStreamClient(client, () -> "token",
+                new SsfTransmitterMetadataResolver("https://idp.example", metadata, client));
+        SsfStreamConfiguration result = SsfStreamRegistrar.forExistingStream(streams, new SsfReceiverStream(), "test")
+            .register();
+        assertThat(result.deliveryEndpointUrl().getQuery()).isEqualTo("token=poll-secret");
+        assertThat(output).doesNotContain("metadata-secret", "poll-secret");
+    }
+
+    @Test
+    void failedTransportKeepsPollSecretsOutOfHealth() {
+        RestClient rest = RestClient.builder().requestInterceptor((request, body, execution) -> {
+            throw new IOException("test timeout");
+        }).build();
+        SsfSetProcessor processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of());
+        URI url = URI.create("https://user:example-password@idp.example/poll?token=example-secret");
+        SsfPoller poller = new SsfPoller(new RestClientSsfHttpClient(rest), () -> "token", () -> url, processor);
+        assertThatIllegalStateException().isThrownBy(poller::pollNow);
+        assertThat(poller.getLastPollError()).contains("https://idp.example/poll")
+            .doesNotContain("example-password", "example-secret");
     }
 
     @Test

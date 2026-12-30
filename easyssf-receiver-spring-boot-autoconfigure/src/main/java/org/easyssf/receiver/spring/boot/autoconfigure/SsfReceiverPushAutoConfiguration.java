@@ -8,6 +8,7 @@ import java.util.Map;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.easyssf.core.SsfDeliveryMethod;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.metrics.SsfReceiverMetrics;
 import org.easyssf.receiver.push.SsfPushHandler;
 import org.easyssf.receiver.set.SsfSetProcessor;
@@ -136,9 +137,10 @@ public final class SsfReceiverPushAutoConfiguration {
         }
         String expected = path + "/" + name;
         if (!deliveryEndpointUrl.getPath().endsWith(expected)) {
-            logger.warn("The push delivery endpoint URL of the SSF transmitter '" + name + "', " + deliveryEndpointUrl
-                    + ", does not end with " + expected + ", the path of the push endpoint of that transmitter. "
-                    + "The shared endpoint at " + path + " is switched off (easyssf.receiver.push.endpoints).");
+            logger.warn("The push delivery endpoint URL of the SSF transmitter '" + name + "', "
+                    + SsfUris.forMessage(deliveryEndpointUrl) + ", does not end with " + expected
+                    + ", the path of the push endpoint of that transmitter. " + "The shared endpoint at " + path
+                    + " is switched off (easyssf.receiver.push.endpoints).");
         }
     }
 

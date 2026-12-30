@@ -287,7 +287,8 @@ public class SsfStreamClient {
             }
         }
         catch (IOException | SsfTransmitterUnavailableException ex) {
-            throw new SsfStreamException(method + " " + SsfUris.forMessage(uri) + " failed: " + ex.getMessage(), 0, ex);
+            throw new SsfStreamException(method + " " + SsfUris.forMessage(uri) + " failed: "
+                    + SsfUris.withoutSecretsOf(ex.getMessage(), uri), 0, ex);
         }
         if (!response.isSuccessful()) {
             throw new SsfStreamException(method + " " + SsfUris.forMessage(uri) + " failed with status "

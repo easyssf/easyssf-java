@@ -6,7 +6,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadFactory;
@@ -17,6 +16,7 @@ import org.easyssf.core.stream.SsfStreamConfiguration;
 import org.easyssf.core.stream.SsfStreamDelivery;
 import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.thread.SsfReceiverThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -580,8 +580,8 @@ public class SsfStreamRegistrar {
             this.publication.unlock();
         }
         logger.info(registration.action() + " SSF stream " + stream.streamId() + " (delivery " + stream.deliveryMethod()
-                + " " + Objects.toString(stream.deliveryEndpointUrl(), "") + ", events "
-                + stream.eventsDelivered().stream().map(SsfEventTypes::aliasOf).toList() + ", audience "
+                + " " + ((stream.deliveryEndpointUrl() != null) ? SsfUris.forMessage(stream.deliveryEndpointUrl()) : "")
+                + ", events " + stream.eventsDelivered().stream().map(SsfEventTypes::aliasOf).toList() + ", audience "
                 + stream.audience() + ")");
         this.lastError = null;
         this.state = State.REGISTERED;

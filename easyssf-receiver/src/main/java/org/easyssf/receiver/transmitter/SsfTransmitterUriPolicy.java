@@ -42,7 +42,8 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
     public URI checkIssuer(String issuer) {
         URI uri = parse(issuer, "Transmitter issuer");
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new IllegalArgumentException("Transmitter issuer must not have a query or fragment: " + issuer);
+            throw new IllegalArgumentException(
+                    "Transmitter issuer must not have a query or fragment: " + SsfUris.forMessage(issuer));
         }
         checkScheme(uri, "Transmitter issuer");
         return uri;
@@ -71,10 +72,11 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
             uri = URI.create(value);
         }
         catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException(description + " is not a valid URI: " + value, ex);
+            throw new IllegalArgumentException(description + " is not a valid URI: " + SsfUris.forMessage(value), ex);
         }
         if (uri.getScheme() == null || uri.getRawAuthority() == null || uri.getHost() == null) {
-            throw new IllegalArgumentException(description + " must be an absolute URI with a host: " + value);
+            throw new IllegalArgumentException(
+                    description + " must be an absolute URI with a host: " + SsfUris.forMessage(value));
         }
         return uri;
     }

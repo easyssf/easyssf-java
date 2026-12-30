@@ -1,8 +1,10 @@
 package org.easyssf.receiver.transmitter;
 
 import java.net.URI;
+import java.util.Map;
 
 import org.easyssf.core.http.JdkSsfHttpClient;
+import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.test.TestTransmitter;
 import org.easyssf.test.TestTransmitter.MetadataLocation;
@@ -13,6 +15,16 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 class SsfTransmitterMetadataResolverTests {
+
+    @Test
+    void metadataFailureDoesNotDiscloseTheQuery() {
+        URI url = URI.create("https://idp.example/metadata?token=example-secret");
+        SsfTransmitterMetadataResolver resolver = new SsfTransmitterMetadataResolver("https://idp.example", url,
+                (request) -> new SsfHttpResponse(503, Map.of(), ""));
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(resolver::resolve)
+            .withMessageContaining("https://idp.example/metadata")
+            .withMessageNotContaining("example-secret");
+    }
 
     @Test
     void insertsWellKnownPathBetweenHostAndIssuerPath() {
