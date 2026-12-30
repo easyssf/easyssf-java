@@ -9,6 +9,7 @@ import java.util.TreeSet;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.http.JdkSsfHttpClient;
@@ -91,9 +92,19 @@ public final class SsfReceiverAutoConfiguration {
     private static final Log logger = LogFactory.getLog(SsfReceiverAutoConfiguration.class);
 
     /**
-     * Registers the configured event type aliases before any bean resolves event types.
+     * Registers the configured event families and event type aliases before any bean
+     * resolves event types or reads a property that names a family.
      */
     SsfReceiverAutoConfiguration(SsfReceiverProperties properties) {
+        properties.getEventFamilies().forEach((name, namespace) -> {
+            try {
+                SsfEventFamily.register(name, namespace);
+            }
+            catch (IllegalArgumentException ex) {
+                throw new InvalidConfigurationPropertyValueException("easyssf.receiver.event-families." + name,
+                        namespace, ex.getMessage());
+            }
+        });
         properties.getEventAliases().forEach((alias, uri) -> {
             try {
                 SsfEventTypes.registerAlias(alias, uri);

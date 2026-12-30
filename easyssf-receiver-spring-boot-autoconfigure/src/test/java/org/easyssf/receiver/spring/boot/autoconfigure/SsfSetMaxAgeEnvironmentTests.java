@@ -80,4 +80,53 @@ class SsfSetMaxAgeEnvironmentTests {
                 .hasMessageContaining("easyssf.receiver.event-actions.CaepSessionRevokd"));
     }
 
+    /**
+     * A family of event types of the application, a profile that is still a draft for
+     * instance, is named in the configuration and then where a family is named.
+     */
+    @Test
+    void eventFamilyOfTheConfigurationIsNamedWhereAFamilyIsNamed() {
+        String namespace = "https://schemas.openid.example/spring-family/event-type/";
+        try (var tx = new TestTransmitter()) {
+            var old = tx.signSet(tx.setClaims(namespace + "thing-happened", SsfSubjectIdentifiers.opaque("s"))
+                .issueTime(Date.from(Instant.now().minusSeconds(600)))
+                .build());
+            new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
+                .withPropertyValues("easyssf.receiver.transmitter-issuer=" + tx.issuer(),
+                        "easyssf.receiver.expected-audience=" + TestTransmitter.AUDIENCE,
+                        "easyssf.receiver.event-families.spring-family=" + namespace,
+                        "easyssf.receiver.set-validation.event-max-age.spring-family=5m")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThatExceptionOfType(SsfSetVerificationException.class)
+                        .isThrownBy(() -> context.getBean(SsfSetProcessor.class).process(old))
+                        .withMessageContaining("thing-happened");
+                });
+        }
+    }
+
+    @Test
+    void eventFamilyThatTakesTheNamespaceOfASpecificationFailsTheStart() {
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=https://tx.example",
+                    "easyssf.receiver.expected-audience=receiver",
+                    "easyssf.receiver.event-families.mine=https://schemas.openid.net/secevent/caep/event-type/")
+            .run(context -> assertThat(context).hasFailed()
+                .getFailure()
+                .rootCause()
+                .hasMessageContaining("easyssf.receiver.event-families.mine"));
+    }
+
+    @Test
+    void ageLimitForAFamilyNobodyRegisteredFailsTheStart() {
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SsfReceiverAutoConfiguration.class))
+            .withPropertyValues("easyssf.receiver.transmitter-issuer=https://tx.example",
+                    "easyssf.receiver.expected-audience=receiver",
+                    "easyssf.receiver.set-validation.event-max-age.no-such-family=5m")
+            .run(context -> assertThat(context).hasFailed()
+                .getFailure()
+                .rootCause()
+                .hasMessageContaining("event-max-age"));
+    }
+
 }

@@ -241,6 +241,22 @@ easyssf.receiver.event-aliases:
   AcmeLogin: https://events.acme.example/login    # the Spring Boot starter registers them on startup
 ```
 
+**Event families.** The event types of a specification are a family, known by what their URIs begin
+with: `SsfEventFamily.CAEP`, `RISC`, `SCIM` and `SSF`. The event types of an application, or of a
+profile that is still a draft, are named together by a family that is registered, and can then be
+named where a family is, in the age a SET may have for instance. easyssf has no constant for a
+draft, as its namespace may still change; for the Workload Identity Shared Events profile (OpenID
+WISE) that is:
+
+```java
+SsfEventFamily.register("wise", "https://schemas.openid.net/secevent/wise/event-type/");
+```
+
+```yaml
+easyssf.receiver.event-families:
+  wise: https://schemas.openid.net/secevent/wise/event-type/   # registered on startup as well
+```
+
 **Critical subject members**: a transmitter can declare in its metadata (`critical_subject_members`)
 members of a complex subject that a receiver must interpret. A SET whose subject has such a member
 is rejected (`invalid_request`) unless the member is one the application understands. By default

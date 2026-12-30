@@ -15,9 +15,11 @@ import org.easyssf.core.support.SsfAssert;
 /**
  * Event type URIs defined by OpenID SSF, CAEP and RISC, and by SCIM Events (RFC 9967),
  * together with short aliases (for example {@code CaepSessionRevoked}) that can be used
- * wherever an event type is expected. The event types of OpenID WISE, which is a draft,
- * have their {@link SsfEventFamily#WISE family} and no constants or aliases here yet: an
- * application {@link #registerAlias registers} the ones it uses.
+ * wherever an event type is expected. The event types of an application, and those of a
+ * profile that is still a draft, OpenID WISE for instance, have no constants or aliases
+ * here: an application {@link #registerAlias registers} the ones it uses, and their
+ * {@link SsfEventFamily#register(String, String) family} if it wants to name them
+ * together.
  */
 public final class SsfEventTypes {
 
@@ -277,13 +279,24 @@ public final class SsfEventTypes {
     }
 
     /**
-     * The event types of a specification that easyssf has a constant for.
-     * @param family the specification
-     * @return the event type URIs, in the order of the specification
+     * The event types of a family that are known by name: of a specification, the ones
+     * easyssf has a constant for; of a registered family, the ones an alias was
+     * {@link #registerAlias registered} for.
+     * @param family the family
+     * @return the event type URIs, in the order of the specification, or sorted for a
+     * registered family
      */
     public static List<String> eventTypes(SsfEventFamily family) {
         SsfAssert.notNull(family, "family must not be null");
-        return BUILT_IN.stream().filter((eventType) -> eventType.startsWith(family.namespace())).toList();
+        if (family.isBuiltIn()) {
+            return BUILT_IN.stream().filter((eventType) -> SsfEventFamily.of(eventType) == family).toList();
+        }
+        return URI_BY_ALIAS.values()
+            .stream()
+            .filter((eventType) -> SsfEventFamily.of(eventType) == family)
+            .distinct()
+            .sorted()
+            .toList();
     }
 
     /**

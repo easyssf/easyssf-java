@@ -84,6 +84,22 @@ public class SsfReceiverProperties extends SsfTransmitterProperties {
      */
     private Map<String, String> eventActions = new LinkedHashMap<>(defaultEventActions());
 
+    /**
+     * Families of event types of the application, or of a profile that is still a draft,
+     * by the name they are referred to with: what the URIs of their event types start
+     * with, ending in '/' or ':'. A family that is named here can be named where 'caep'
+     * or 'risc' can, in 'set-validation.event-max-age' for instance.
+     */
+    private Map<String, String> eventFamilies = new LinkedHashMap<>();
+
+    public Map<String, String> getEventFamilies() {
+        return this.eventFamilies;
+    }
+
+    public void setEventFamilies(Map<String, String> eventFamilies) {
+        this.eventFamilies = eventFamilies;
+    }
+
     public boolean isEnabled() {
         return this.enabled;
     }

@@ -1,47 +1,171 @@
 package org.easyssf.core.event;
 
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.easyssf.core.support.SsfAssert;
+
 /**
- * The specifications the event types of {@link SsfEventTypes} come from. A family is
- * known by the namespace of its event types, so a later event type of a specification is
+ * A family of event types: the event types of one specification, or of an application,
+ * known by the namespace their URIs begin with. A later event type of a specification is
  * of its family before easyssf has a constant for it.
+ *
+ * <p>
+ * The families of the specifications that are final are constants: {@link #SSF},
+ * {@link #CAEP}, {@link #RISC} and {@link #SCIM}. Any other is
+ * {@link #register(String, String) registered} under a name: the event types of an
+ * application, or of a profile that is still a draft and whose namespace may change, the
+ * Workload Identity Shared Events profile (OpenID WISE) for instance:
+ *
+ * <pre>{@code
+ * SsfEventFamily wise = SsfEventFamily.register("wise", "https://schemas.openid.net/secevent/wise/event-type/");
+ * }</pre>
+ *
+ * A registered family is found like the others, by {@link #of(String)} and
+ * {@link #named(String)}, and a configuration names it where it names a family. It is
+ * registered for the whole application, as an alias of {@link SsfEventTypes} is, and
+ * before it is used.
  */
-public enum SsfEventFamily {
+public final class SsfEventFamily {
+
+    private static final Map<String, SsfEventFamily> BY_NAME = new ConcurrentHashMap<>();
+
+    private static final List<SsfEventFamily> ALL = new CopyOnWriteArrayList<>();
+
+    private static final ReentrantLock registration = new ReentrantLock();
 
     /**
      * The events about a stream itself (SSF 1.0, section 8.1.4 and 8.1.5): verification
      * and stream updated. A receiver does not ask for them and a transmitter does not
      * list them as supported.
      */
-    SSF("https://schemas.openid.net/secevent/ssf/event-type/"),
+    public static final SsfEventFamily SSF = builtIn("SSF", "https://schemas.openid.net/secevent/ssf/event-type/");
 
     /**
      * The events of the Continuous Access Evaluation Profile (CAEP 1.0).
      */
-    CAEP("https://schemas.openid.net/secevent/caep/event-type/"),
+    public static final SsfEventFamily CAEP = builtIn("CAEP", "https://schemas.openid.net/secevent/caep/event-type/");
 
     /**
      * The events of the Risk Incident Sharing and Coordination Profile (RISC 1.0).
      */
-    RISC("https://schemas.openid.net/secevent/risc/event-type/"),
+    public static final SsfEventFamily RISC = builtIn("RISC", "https://schemas.openid.net/secevent/risc/event-type/");
 
     /**
      * SCIM Events (RFC 9967).
      */
-    SCIM("urn:ietf:params:scim:event:"),
+    public static final SsfEventFamily SCIM = builtIn("SCIM", "urn:ietf:params:scim:event:");
 
-    /**
-     * The events of the Workload Identity Shared Events profile (OpenID WISE 1.0, section
-     * "Event Types"), which is a draft: workload credentials, workloads, trust anchors
-     * and federations, policies and posture. easyssf has no constants and no aliases for
-     * them yet, as their names may change; an application registers the ones it uses with
-     * {@link SsfEventTypes#registerAlias}.
-     */
-    WISE("https://schemas.openid.net/secevent/wise/event-type/");
+    private final String name;
 
     private final String namespace;
 
-    SsfEventFamily(String namespace) {
+    private final boolean builtIn;
+
+    private SsfEventFamily(String name, String namespace, boolean builtIn) {
+        this.name = name;
         this.namespace = namespace;
+        this.builtIn = builtIn;
+    }
+
+    private static SsfEventFamily builtIn(String name, String namespace) {
+        SsfEventFamily family = new SsfEventFamily(name, namespace, true);
+        BY_NAME.put(key(name), family);
+        ALL.add(family);
+        return family;
+    }
+
+    /**
+     * Registers a family of event types under a name, or returns the one that is
+     * registered under that name with that namespace already.
+     * @param name the name a configuration refers to the family by, {@code wise} for
+     * instance; found whatever its case is, see {@link #named(String)}
+     * @param namespace what the event type URIs of the family begin with: an absolute URI
+     * that ends with {@code /} or {@code :}, so that it is the start of whole event types
+     * and of no others
+     * @return the family
+     * @throws IllegalArgumentException if the name is the one of another family, or the
+     * namespace the one of another family, one of a specification among them
+     */
+    public static SsfEventFamily register(String name, String namespace) {
+        SsfAssert.hasText(name, "name must not be empty");
+        SsfAssert.hasText(namespace, "namespace must not be empty");
+        SsfAssert.isTrue(name.equals(name.strip()) && name.chars().noneMatch(Character::isWhitespace),
+                "name must not hold whitespace: " + name);
+        SsfAssert.isTrue(isAbsoluteUri(namespace) && (namespace.endsWith("/") || namespace.endsWith(":")),
+                "namespace must be an absolute URI that ends with / or : and was " + namespace);
+        registration.lock();
+        try {
+            SsfEventFamily named = BY_NAME.get(key(name));
+            if (named != null) {
+                SsfAssert.isTrue(named.namespace.equals(namespace), "The event family " + named.name
+                        + " has the namespace " + named.namespace + " and cannot have " + namespace + " as well");
+                return named;
+            }
+            for (SsfEventFamily family : ALL) {
+                SsfAssert.isTrue(!family.namespace.equals(namespace), "The namespace " + namespace
+                        + " is the one of the event family " + family.name + " and cannot be the one of " + name);
+            }
+            SsfEventFamily family = new SsfEventFamily(name, namespace, false);
+            BY_NAME.put(key(name), family);
+            ALL.add(family);
+            return family;
+        }
+        finally {
+            registration.unlock();
+        }
+    }
+
+    /**
+     * @return the families: those of the specifications, then the registered ones in the
+     * order they were registered in
+     */
+    public static List<SsfEventFamily> values() {
+        return List.copyOf(ALL);
+    }
+
+    /**
+     * @param name the name of a family, in any case: {@code caep} is {@link #CAEP}
+     * @return the family of that name, {@code null} if there is none, which includes
+     * {@code null}
+     */
+    public static SsfEventFamily named(String name) {
+        return (name != null) ? BY_NAME.get(key(name)) : null;
+    }
+
+    /**
+     * @param eventTypeUri an event type URI
+     * @return the family whose namespace the URI is in, {@code null} if it is in none,
+     * which includes {@code null}; of two families of which one namespace is the start of
+     * the other, the one with the longer namespace
+     */
+    public static SsfEventFamily of(String eventTypeUri) {
+        SsfEventFamily found = null;
+        if (eventTypeUri != null) {
+            for (SsfEventFamily family : ALL) {
+                if (eventTypeUri.startsWith(family.namespace)
+                        && (found == null || family.namespace.length() > found.namespace.length())) {
+                    found = family;
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * @return the name of the family: {@code SSF}, {@code CAEP}, {@code RISC} and
+     * {@code SCIM} for the ones of the specifications, and the name a registered one was
+     * registered under
+     */
+    public String name() {
+        return this.name;
     }
 
     /**
@@ -52,19 +176,39 @@ public enum SsfEventFamily {
     }
 
     /**
-     * @param eventTypeUri an event type URI
-     * @return the family whose namespace the URI is in, {@code null} if it is in none,
-     * which includes {@code null}
+     * @return whether the family is one of a specification that is final, a constant of
+     * this class, and not a registered one
      */
-    public static SsfEventFamily of(String eventTypeUri) {
-        if (eventTypeUri != null) {
-            for (SsfEventFamily family : values()) {
-                if (eventTypeUri.startsWith(family.namespace)) {
-                    return family;
-                }
-            }
+    public boolean isBuiltIn() {
+        return this.builtIn;
+    }
+
+    /**
+     * @return the names of the families as a configuration writes them, in lower case,
+     * for a message that says which there are
+     */
+    public static List<String> names() {
+        List<String> names = new ArrayList<>();
+        ALL.forEach((family) -> names.add(key(family.name)));
+        return names;
+    }
+
+    @Override
+    public String toString() {
+        return this.name;
+    }
+
+    private static String key(String name) {
+        return name.toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isAbsoluteUri(String namespace) {
+        try {
+            return new URI(namespace).isAbsolute();
         }
-        return null;
+        catch (URISyntaxException ex) {
+            return false;
+        }
     }
 
 }

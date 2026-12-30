@@ -101,11 +101,19 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
-- `SsfEventFamily.WISE` is the family of the event types of the Workload Identity Shared Events
-  profile, `https://schemas.openid.net/secevent/wise/event-type/`, so that they can be told from
-  others and named together (`set-validation.event-max-age.wise`). The profile is a draft: there
-  are no constants and no aliases for its event types yet, an application registers the ones it
-  uses with `SsfEventTypes.registerAlias`. Code that switches over the families has a case more.
+- **Families of event types can be registered.** `SsfEventFamily` names the event types of a
+  specification, or of an application, by what their URIs begin with: `SSF`, `CAEP`, `RISC` and
+  `SCIM` are its constants, and `SsfEventFamily.register(name, namespace)` adds one, which is then
+  found like the others (`of(uri)`, `named(name)`, `SsfEventTypes.familyOf`) and named where a
+  configuration names a family (`set-validation.event-max-age.<name>`). That is how the event types
+  of a profile that is still a draft are named together, the Workload Identity Shared Events
+  profile (OpenID WISE) for instance, whose namespace may still change and which easyssf therefore
+  has no constant for: `SsfEventFamily.register("wise",
+  "https://schemas.openid.net/secevent/wise/event-type/")`, with `SsfEventTypes.registerAlias` for
+  the event types an application uses. A name or a namespace that another family has is refused.
+  `SsfEventFamily` is a class and no enum, so it cannot be switched over. In the Spring Boot
+  starter: `easyssf.receiver.event-families.<name>=<namespace>`, a property the Quarkus extension
+  can mirror by calling `register` before it reads a property that names a family.
 - `SsfSetPolicy` is what a receiver demands of a SET beyond what makes it a valid SET of its
   transmitter, by event type, event family or transmitter: `NimbusSsfSetVerifier.addPolicy` adds
   one, it is asked about every SET that is verified, and a SET it refuses is answered like one
@@ -162,9 +170,8 @@ The notable changes of every release. The section of a version is the text of it
   `TestTransmitter` write them from there; the constants that existed
   (`SsfSetVerificationException.INVALID_REQUEST` and the others, `SECEVENT_JWT_TYPE`) stay and
   have the same values.
-- `SsfEventFamily` (SSF, CAEP, RISC, SCIM) and, on `SsfEventTypes`, `familyOf(aliasOrUri)`,
-  `eventTypes(family)` and `eventTypes()`, the event types a stream can deliver, in the order of
-  their specifications.
+- On `SsfEventTypes`, `familyOf(aliasOrUri)`, `eventTypes(family)` and `eventTypes()`, the event
+  types a stream can deliver, in the order of their specifications.
 - **Builders for events**, for code that publishes them: `SsfCaepEvent.builder(eventType)`,
   `SsfRiscEvent.builder(eventType)` and `SsfScimEvent.builder(eventType, subject)` have a method
   for each claim the record reads, under the same name, and `member(name, value)` for any other.

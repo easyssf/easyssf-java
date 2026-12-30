@@ -79,13 +79,8 @@ class SsfEventTypesTests {
             .isEqualTo(SsfEventFamily.CAEP);
         assertThat(SsfEventTypes.isCaepEvent(SsfEventFamily.CAEP.namespace() + "something-new")).isTrue();
         // and what is of no specification
-        // a profile that is a draft: its family is known, its event types are the
-        // application's to name
-        String wise = "https://schemas.openid.net/secevent/wise/event-type/credential-revoked";
-        assertThat(SsfEventTypes.familyOf(wise)).isEqualTo(SsfEventFamily.WISE);
-        assertThat(SsfEventTypes.eventTypes(SsfEventFamily.WISE)).isEmpty();
-        assertThat(SsfEventTypes.eventTypes())
-            .noneMatch((eventType) -> SsfEventFamily.of(eventType) == SsfEventFamily.WISE);
+        // a profile that is a draft is of no family until the application registers one
+        assertThat(SsfEventTypes.familyOf("https://schemas.openid.example/draft/event-type/thing")).isNull();
         assertThat(SsfEventTypes.familyOf("https://vendor.example/events/thing")).isNull();
         assertThat(SsfEventTypes.familyOf("NoSuchAlias")).isNull();
         assertThat(SsfEventTypes.familyOf(null)).isNull();
@@ -140,6 +135,60 @@ class SsfEventTypesTests {
         SsfEventTypes.registerAlias("vendorcaseone", "https://vendor.example/events/case-two");
         assertThat(SsfEventTypes.resolveName("VENDORCASEONE")).isNull();
         assertThat(SsfEventTypes.resolveName("VendorCaseOne")).isEqualTo("https://vendor.example/events/case-one");
+    }
+
+    @Test
+    void familyOfAnApplicationIsRegisteredAndFoundLikeTheOnesOfTheSpecifications() {
+        String namespace = "https://schemas.openid.net/secevent/wise/event-type/";
+        SsfEventFamily wise = SsfEventFamily.register("wise", namespace);
+        assertThat(wise.name()).isEqualTo("wise");
+        assertThat(wise.namespace()).isEqualTo(namespace);
+        assertThat(wise.isBuiltIn()).isFalse();
+        assertThat(SsfEventFamily.CAEP.isBuiltIn()).isTrue();
+        // once more is the same family
+        assertThat(SsfEventFamily.register("wise", namespace)).isSameAs(wise);
+        assertThat(SsfEventFamily.named("WISE")).isSameAs(wise);
+        assertThat(SsfEventFamily.named("caep")).isSameAs(SsfEventFamily.CAEP);
+        assertThat(SsfEventFamily.named("no-such-family")).isNull();
+        assertThat(SsfEventFamily.values())
+            .startsWith(SsfEventFamily.SSF, SsfEventFamily.CAEP, SsfEventFamily.RISC, SsfEventFamily.SCIM)
+            .contains(wise);
+        assertThat(SsfEventFamily.names()).contains("caep", "wise");
+        assertThat(SsfEventTypes.familyOf(namespace + "credential-revoked")).isSameAs(wise);
+        // its event types are the ones the application has an alias for
+        assertThat(SsfEventTypes.eventTypes(wise)).isEmpty();
+        SsfEventTypes.registerAlias("WiseCredentialRevoked", namespace + "credential-revoked");
+        assertThat(SsfEventTypes.eventTypes(wise)).containsExactly(namespace + "credential-revoked");
+        // and none of what a stream delivers by default
+        assertThat(SsfEventTypes.eventTypes()).doesNotContain(namespace + "credential-revoked");
+    }
+
+    @Test
+    void familyThatWouldTakeTheNameOrTheNamespaceOfAnotherIsRefused() {
+        SsfEventFamily.register("vendor-one", "https://vendor-one.example/events/");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventFamily.register("vendor-one", "https://elsewhere.example/events/"))
+            .withMessageContaining("vendor-one");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventFamily.register("vendor-two", "https://vendor-one.example/events/"));
+        // of a specification
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventFamily.register("caep", "https://vendor.example/caep/"));
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventFamily.register("mine", SsfEventFamily.CAEP.namespace()));
+        // and what is no namespace: it ends where an event type begins
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfEventFamily.register("open", "https://vendor.example/events"));
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfEventFamily.register("relative", "events/"));
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfEventFamily.register("two words", "urn:x:"));
+    }
+
+    @Test
+    void eventTypeIsOfTheFamilyWithTheLongerNamespace() {
+        SsfEventFamily outer = SsfEventFamily.register("nested-outer", "https://nested.example/events/");
+        SsfEventFamily inner = SsfEventFamily.register("nested-inner", "https://nested.example/events/billing/");
+        assertThat(SsfEventFamily.of("https://nested.example/events/billing/paid")).isSameAs(inner);
+        assertThat(SsfEventFamily.of("https://nested.example/events/other")).isSameAs(outer);
     }
 
 }

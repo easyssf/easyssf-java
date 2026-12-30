@@ -364,6 +364,9 @@ class NimbusSsfSetVerifierTests {
         assertRefused(byNamespace, token(now.minusSeconds(601), wise + "workload-disabled"), "workload-disabled");
 
         // by the names a configuration has: a family, the start of URIs, an event type
+        // a family of the application among them, here the one of a profile that is a
+        // draft
+        SsfEventFamily.register("wise", wise);
         SsfSetMaxAgePolicy byName = SsfSetMaxAgePolicy.builder()
             .maxAgeOf("caep", Duration.ofHours(1))
             .maxAgeOf("WISE", Duration.ofMinutes(30))

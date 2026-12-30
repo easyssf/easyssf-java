@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -86,9 +85,16 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
                 return namespace.getValue();
             }
         }
-        SsfEventFamily family = SsfEventFamily.of(resolved);
-        Duration ofFamily = (family != null) ? this.byFamily.get(family) : null;
-        return (ofFamily != null) ? ofFamily : this.maxAge;
+        // of the families that have a limit, the one with the longest namespace: an
+        // application may have registered one inside another
+        SsfEventFamily family = null;
+        for (SsfEventFamily limited : this.byFamily.keySet()) {
+            if (resolved.startsWith(limited.namespace())
+                    && (family == null || limited.namespace().length() > family.namespace().length())) {
+                family = limited;
+            }
+        }
+        return (family != null) ? this.byFamily.get(family) : this.maxAge;
     }
 
     /**
@@ -149,7 +155,7 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
 
         private Duration maxAge;
 
-        private final Map<SsfEventFamily, Duration> byFamily = new EnumMap<>(SsfEventFamily.class);
+        private final Map<SsfEventFamily, Duration> byFamily = new LinkedHashMap<>();
 
         private final Map<String, Duration> byEventType = new LinkedHashMap<>();
 
@@ -170,8 +176,8 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
         }
 
         /**
-         * @param family a family of event types: CAEP, RISC, SCIM, WISE, or the events
-         * about a stream itself
+         * @param family a family of event types: CAEP, RISC, SCIM, the events about a
+         * stream itself, or one that was {@link SsfEventFamily#register registered}
          * @param maxAge how old a SET with an event of that family may be
          */
         public Builder maxAge(SsfEventFamily family, Duration maxAge) {
@@ -212,9 +218,9 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
         /**
          * Says how old a SET may be by a name as a configuration has it, for an
          * integration that reads such names from its properties: the name of a family
-         * ({@code caep}, {@code risc}, {@code scim}, {@code wise}, {@code ssf}, in upper
-         * or lower case), what the URIs of some event types start with if it ends with
-         * {@code /} or {@code :}, and an event type (alias or URI) otherwise.
+         * ({@code caep}, {@code risc}, {@code scim}, {@code ssf} or a registered one, in
+         * upper or lower case), what the URIs of some event types start with if it ends
+         * with {@code /} or {@code :}, and an event type (alias or URI) otherwise.
          * @param name the family, namespace or event type
          * @param maxAge how old a SET with such an event may be
          * @see #maxAge(SsfEventFamily, Duration)
@@ -223,10 +229,9 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
          */
         public Builder maxAgeOf(String name, Duration maxAge) {
             SsfAssert.hasText(name, "name must not be empty");
-            for (SsfEventFamily family : SsfEventFamily.values()) {
-                if (family.name().equalsIgnoreCase(name)) {
-                    return maxAge(family, maxAge);
-                }
+            SsfEventFamily family = SsfEventFamily.named(name);
+            if (family != null) {
+                return maxAge(family, maxAge);
             }
             if (name.endsWith("/") || name.endsWith(":")) {
                 return maxAgeOfNamespace(name, maxAge);
@@ -246,7 +251,7 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
                 return resolved;
             }
             throw new IllegalArgumentException("'" + name + "' is no event type: not the URI of one, no alias, "
-                    + "no family (caep, risc, scim, wise, ssf) and not what URIs start with, which ends in / or :");
+                    + "no family " + SsfEventFamily.names() + " and not what URIs start with, which ends in / or :");
         }
 
         /**
