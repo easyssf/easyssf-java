@@ -244,4 +244,31 @@ class SsfEventTypesTests {
         assertThat(SsfEventFamily.named("D\u0130SK")).isSameAs(dotted);
     }
 
+    @Test
+    void eventWithoutAModelIsBuiltMemberByMember() {
+        SsfGenericEvent event = SsfGenericEvent.builder("urn:example:built:thing-happened")
+            .eventTimestamp(java.time.Instant.ofEpochSecond(1_700_000_000L, 999_000_000))
+            .initiatingEntity(SsfInitiatingEntity.POLICY)
+            .reasonAdmin("en", "Because")
+            .reasonAdmin("de", "Darum")
+            .reasonUser("en", "Sorry")
+            .member("credential_type", "wit")
+            .member("gone", "x")
+            .member("gone", null)
+            .members(java.util.Map.of("severity", "high"))
+            .build();
+        assertThat(event.eventType()).isEqualTo("urn:example:built:thing-happened");
+        assertThat(event.payload()).containsEntry("event_timestamp", 1_700_000_000L)
+            .containsEntry("initiating_entity", "policy")
+            .containsEntry("reason_admin", java.util.Map.of("en", "Because", "de", "Darum"))
+            .containsEntry("reason_user", java.util.Map.of("en", "Sorry"))
+            .containsEntry("credential_type", "wit")
+            .containsEntry("severity", "high")
+            .doesNotContainKey("gone");
+        // by an alias as well
+        SsfEventTypes.registerAlias("BuiltThingHappened", "urn:example:built:thing-happened");
+        assertThat(SsfGenericEvent.builder("BuiltThingHappened").build().eventType())
+            .isEqualTo("urn:example:built:thing-happened");
+    }
+
 }

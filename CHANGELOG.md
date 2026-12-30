@@ -119,6 +119,11 @@ The notable changes of every release. The section of a version is the text of it
   by calling `register` before it reads a property that names a family. It is not at
   `easyssf.receiver.*`, as the families are kept once for an application and are the same for its
   receiver and its transmitter.
+- `SsfGenericEvent.builder(eventType)` builds an event of a type easyssf has no model of, member
+  by member, with a method for each of the members CAEP 1.0, section 2 has for all its events
+  and other profiles take over: `eventTimestamp(Instant)`, which is written in seconds,
+  `initiatingEntity`, and `reasonAdmin` and `reasonUser` by language. Until now such an event was
+  a map an application filled.
 - `SsfSettings` in `easyssf-core` is what an application settles once for all of easyssf in it, for
   its receiver and its transmitter alike: so far `eventFamilies` and `eventAliases`.
   `SsfSettings.builder()...build().apply()` registers the families, then the aliases, and an
