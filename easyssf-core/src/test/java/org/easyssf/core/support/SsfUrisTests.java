@@ -33,6 +33,38 @@ class SsfUrisTests {
         assertThat(SsfUris.forMessage(URI.create("/poll?token=s3cr3t"))).doesNotContain("s3cr3t");
     }
 
+    /**
+     * What somebody else says may quote a URL: the message of an HTTP client, what a
+     * transmitter answers. Every URL in it loses what may be a secret, whichever it is.
+     */
+    @Test
+    void textOfSomebodyElseHasNoSecretsOfTheUrlsItQuotes() {
+        assertThat(SsfUris.withoutUrlSecrets(
+                "I/O error on POST request for \"https://user:pw0rd@idp.example/poll?token=s3cr3t\": timeout, see"
+                        + " https://auth.example/token?key=s3cr3t."))
+            .doesNotContain("s3cr3t", "pw0rd")
+            .contains("https://idp.example/poll", "https://auth.example/token", "timeout");
+        assertThat(SsfUris.withoutUrlSecrets("no URL in here")).isEqualTo("no URL in here");
+        assertThat(SsfUris.withoutUrlSecrets("at https://idp.example/poll, twice"))
+            .isEqualTo("at https://idp.example/poll, twice");
+        assertThat(SsfUris.withoutUrlSecrets(null)).isNull();
+        // the query of the URL that was called, also where it stands alone
+        URI called = URI.create("https://idp.example/poll?token=s3cr3t");
+        assertThat(SsfUris.withoutSecretsOf("refused: token=s3cr3t at " + called, called)).doesNotContain("s3cr3t");
+    }
+
+    @Test
+    void exceptionIsDescribedWithItsCausesAndWithoutTheSecretsOfUrls() {
+        Exception ex = new IllegalStateException("Poll request to https://idp.example/poll failed",
+                new java.io.IOException("I/O error on GET request for \"https://idp.example/poll?token=s3cr3t\"",
+                        new java.net.ConnectException("Connection refused")));
+        assertThat(SsfUris.describe(ex)).doesNotContain("s3cr3t")
+            .contains("java.lang.IllegalStateException: Poll request to https://idp.example/poll failed")
+            .contains("caused by java.io.IOException")
+            .contains("caused by java.net.ConnectException: Connection refused");
+        assertThat(SsfUris.describe(null)).isEmpty();
+    }
+
     @Test
     void textThatIsNoUrlIsLeftAsItIs() {
         assertThat(SsfUris.forMessage("acme")).isEqualTo("acme");

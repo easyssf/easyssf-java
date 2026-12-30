@@ -71,8 +71,13 @@ public class RestClientSsfHttpClient implements SsfHttpClient {
         }
         catch (RestClientException ex) {
             // the message of Spring names the URL it called, with its query
-            throw new IOException("Request to " + SsfUris.forMessage(request.uri()) + " failed: "
-                    + SsfUris.withoutSecretsOf(ex.getMessage(), request.uri()), ex);
+            // and it is not kept as the cause, as whatever logs this exception with its
+            // causes would print it. Its own cause is what went wrong underneath
+            Throwable cause = ex.getMostSpecificCause();
+            throw new IOException(
+                    "Request to " + SsfUris.forMessage(request.uri()) + " failed: "
+                            + SsfUris.withoutUrlSecrets(SsfUris.withoutSecretsOf(ex.getMessage(), request.uri())),
+                    (cause != ex) ? cause : null);
         }
     }
 

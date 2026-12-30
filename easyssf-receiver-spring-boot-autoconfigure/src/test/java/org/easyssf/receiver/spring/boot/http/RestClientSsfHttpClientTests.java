@@ -27,6 +27,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIOException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
@@ -82,6 +83,27 @@ class RestClientSsfHttpClientTests {
         assertThatIllegalStateException().isThrownBy(poller::pollNow);
         assertThat(poller.getLastPollError()).contains("https://idp.example/poll")
             .doesNotContain("example-password", "example-secret");
+    }
+
+    /**
+     * Spring names the URL it called in its exception. Something that logs the failure
+     * with its causes prints every one of them.
+     */
+    @Test
+    void failedTransportHasNoCauseThatNamesTheQuery() {
+        RestClient rest = RestClient.builder().requestInterceptor((request, body, execution) -> {
+            throw new IOException("test timeout");
+        }).build();
+        URI url = URI.create("https://user:example-password@idp.example/poll?token=example-secret");
+        assertThatExceptionOfType(IOException.class)
+            .isThrownBy(() -> new RestClientSsfHttpClient(rest).execute(SsfHttpRequest.get(url)))
+            .satisfies((ex) -> {
+                for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+                    assertThat(String.valueOf(cause.getMessage())).doesNotContain("example-password", "example-secret");
+                }
+                assertThat(ex.getMessage()).contains("https://idp.example/poll");
+                assertThat(ex.getCause()).hasMessage("test timeout");
+            });
     }
 
     @Test

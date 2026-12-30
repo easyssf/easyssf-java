@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.stream.SsfStreamRegistrar;
 import org.easyssf.receiver.transmitter.SsfTransmitter;
@@ -63,13 +64,13 @@ public class SsfReceiverHealthIndicator implements HealthIndicator {
 
     private static Status status(SsfTransmitter transmitter, Details details) {
         Status status = Status.UNKNOWN;
-        details.put("transmitter", transmitter.getIssuer());
+        details.put("transmitter", SsfUris.forMessage(transmitter.getIssuer()));
         details.put("delivery", (transmitter.getPoller() != null) ? "poll" : "push");
 
         SsfTransmitterMetadata metadata = transmitter.getMetadataResolver().getResolvedMetadata().orElse(null);
         details.put("metadata", (metadata != null) ? "resolved" : "not retrieved yet");
         if (metadata != null) {
-            details.put("jwksUri", metadata.jwksUri());
+            details.put("jwksUri", (metadata.jwksUri() != null) ? SsfUris.forMessage(metadata.jwksUri()) : null);
             status = Status.UP;
         }
 
