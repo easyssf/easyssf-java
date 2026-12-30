@@ -1334,4 +1334,16 @@ class SsfTransmitterAutoConfigurationTests {
 
     }
 
+    @Test
+    void malformedIssuerKeepsItsQueryOutOfThePropertyError() {
+        this.runner.withPropertyValues("easyssf.transmitter.issuer=https://bad host.example/path?key=issuer-secret")
+            .run((context) -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("easyssf.transmitter.issuer")
+                    .message()
+                    .doesNotContain("issuer-secret");
+            });
+    }
+
 }
