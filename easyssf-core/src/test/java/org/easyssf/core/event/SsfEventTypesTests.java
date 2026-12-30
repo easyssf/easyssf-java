@@ -376,4 +376,12 @@ class SsfEventTypesTests {
         assertThat(SsfEventTypes.resolveAll(List.of("risc"))).isNotEmpty();
     }
 
+    @Test
+    void invalidAliasTargetCannotBeIncludedInAnEventList() {
+        assertThatIllegalArgumentException().isThrownBy(() -> {
+            SsfEventTypes.registerAlias("FleetVehicleStoppedCheck", "https://events.example/vehicle stopped");
+            SsfEventTypes.resolveAll(List.of("fleetvehiclestoppedcheck"));
+        });
+    }
+
 }

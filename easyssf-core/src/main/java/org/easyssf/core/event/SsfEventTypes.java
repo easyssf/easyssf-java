@@ -244,7 +244,9 @@ public final class SsfEventTypes {
                     "An event type alias must be a name without ':' or '/' and surrounding whitespace: '" + alias
                             + "'");
         }
-        if (uri == null || uri.isBlank() || !uri.contains(":") || !uri.equals(uri.strip())) {
+        // RFC 8417, section 2.2: an event type is a URI. A text with a colon is not one
+        // yet, and the alias would stand for it wherever event types are listed
+        if (uri == null || uri.isBlank() || !uri.equals(uri.strip()) || !isAbsoluteUri(uri)) {
             throw new IllegalArgumentException("An event type must be an absolute URI: '" + uri + "'");
         }
         registration.lock();

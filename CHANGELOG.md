@@ -430,7 +430,9 @@ The notable changes of every release. The section of a version is the text of it
   refused: not an absolute URI, no alias and not the name of an event family. It was passed on as
   it is, so a misspelled alias was requested of the transmitter as an event type that is no URI.
   `SsfEventTypes.resolveAll` throws an `IllegalArgumentException` that names it; an alias is found
-  in any case. What a transmitter sends is not read that way. The Quarkus extension gets this with
+  in any case. What a transmitter sends is not read that way. For the same reason an alias is
+  registered for an absolute URI only (`SsfEventTypes.registerAlias`, `easyssf.event-aliases`):
+  a text with a colon that is no URI was taken, and the alias then stood for it in such a list. The Quarkus extension gets this with
   the library: an application with such a name in its configuration no longer starts.
 - Spring Boot starter: the aliases of event types are configured at `easyssf.event-aliases.<alias>`,
   next to `easyssf.event-families` and no longer below `easyssf.receiver`. `SsfEventTypes` keeps
