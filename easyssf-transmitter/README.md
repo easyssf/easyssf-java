@@ -53,7 +53,7 @@ with Spring MVC, from properties.
 | `/jwks` | JWK Set |
 | `/streams` | stream configuration: `POST`, `GET`, `PATCH`, `PUT`, `DELETE` |
 | `/status` | stream status: `GET`, `POST` |
-| `/subjects:add`, `/subjects:remove` | subjects of a stream |
+| `/subjects/add`, `/subjects/remove` | subjects of a stream; without the colon the examples of the specification have, which some HTTP clients and proxies send percent-encoded. A receiver has the endpoints from the metadata |
 | `/verify` | verification request |
 | `/poll/{stream_id}` | poll delivery |
 

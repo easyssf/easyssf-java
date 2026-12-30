@@ -60,9 +60,9 @@ class SsfReceiverAccessTests {
         assertForbidden(call("PUT", "/streams", "read", stream));
         assertForbidden(call("DELETE", "/streams?stream_id=" + streamId, "read", null));
         assertForbidden(call("POST", "/status", "read", Map.of("stream_id", streamId, "status", "disabled")));
-        assertForbidden(call("POST", "/subjects:add", "read",
+        assertForbidden(call("POST", "/subjects/add", "read",
                 Map.of("stream_id", streamId, "subject", Map.of("format", "email", "email", "a@example.com"))));
-        assertForbidden(call("POST", "/subjects:remove", "read",
+        assertForbidden(call("POST", "/subjects/remove", "read",
                 Map.of("stream_id", streamId, "subject", Map.of("format", "email", "email", "a@example.com"))));
         assertForbidden(call("POST", "/verify", "read", stream));
 

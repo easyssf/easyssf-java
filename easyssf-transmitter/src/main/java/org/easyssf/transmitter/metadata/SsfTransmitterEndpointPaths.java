@@ -26,14 +26,19 @@ public final class SsfTransmitterEndpointPaths {
     public static final String STATUS_PATH = "/status";
 
     /**
-     * The endpoint to add a subject (SSF 1.0, section 8.1.3.2), below the issuer.
+     * The endpoint to add a subject (SSF 1.0, section 8.1.3.2), below the issuer. The
+     * specification does not say where it is: a receiver has it from the metadata
+     * ({@code add_subject_endpoint}, section 7.1). Its examples have a colon in the path
+     * ({@code /subjects:add}), which this one has not: some HTTP clients and proxies send
+     * a colon percent-encoded, and a path without one is the same for all of them.
      */
-    public static final String ADD_SUBJECT_PATH = "/subjects:add";
+    public static final String ADD_SUBJECT_PATH = "/subjects/add";
 
     /**
-     * The endpoint to remove a subject (SSF 1.0, section 8.1.3.3), below the issuer.
+     * The endpoint to remove a subject (SSF 1.0, section 8.1.3.3), below the issuer, see
+     * {@link #ADD_SUBJECT_PATH}.
      */
-    public static final String REMOVE_SUBJECT_PATH = "/subjects:remove";
+    public static final String REMOVE_SUBJECT_PATH = "/subjects/remove";
 
     /**
      * The verification endpoint (SSF 1.0, section 8.1.4.2), below the issuer.

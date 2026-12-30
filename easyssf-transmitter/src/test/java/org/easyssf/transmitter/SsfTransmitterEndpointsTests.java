@@ -1226,7 +1226,7 @@ class SsfTransmitterEndpointsTests {
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
 
         Map<String, Object> subject = Map.of("stream_id", stream.streamId(), "subject", USER.raw(), "verified", true);
-        assertThat(call("POST", "/subjects:add", null, subject).status()).isEqualTo(200);
+        assertThat(call("POST", "/subjects/add", null, subject).status()).isEqualTo(200);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
         // a complex subject with that user
         SsfSubject session = SsfSubject
@@ -1235,14 +1235,15 @@ class SsfTransmitterEndpointsTests {
         SsfSubject other = SsfSubject.from(SsfSubjectIdentifiers.email("other@example.com"));
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), other)).isEmpty();
 
-        // a colon that is sent percent-encoded, as some HTTP clients do, is the same path
-        assertThat(SsfTransmitterEndpoints.mayHandle("/subjects%3Aadd")).isTrue();
-        assertThat(call("POST", "/subjects%3Aadd", null, subject).status()).isEqualTo(200);
-        assertThat(call("POST", "/subjects%3aremove", null, subject).status()).isEqualTo(204);
-        assertThat(call("POST", "/subjects:add", null, subject).status()).isEqualTo(200);
-        assertThat(call("POST", "/subjects:remove", null, subject).status()).isEqualTo(204);
+        assertThat(call("POST", "/subjects/add", null, subject).status()).isEqualTo(200);
+        assertThat(call("POST", "/subjects/remove", null, subject).status()).isEqualTo(204);
+        // the paths of the examples of the specification, with a colon, are not the ones
+        // of this transmitter: a receiver has them from the metadata
+        assertThat(SsfTransmitterEndpoints.mayHandle("/subjects:add")).isFalse();
+        assertThat(SsfTransmitterEndpoints.mayHandle("/subjects%3Aadd")).isFalse();
+        assertThat(call("POST", "/subjects:add", null, subject).status()).isEqualTo(404);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
-        assertThat(call("POST", "/subjects:add", null, Map.of("stream_id", stream.streamId(), "subject", Map.of()))
+        assertThat(call("POST", "/subjects/add", null, Map.of("stream_id", stream.streamId(), "subject", Map.of()))
             .status()).isEqualTo(400);
     }
 
@@ -1266,7 +1267,7 @@ class SsfTransmitterEndpointsTests {
             .build());
         SsfStreamConfiguration exact = createPollStream();
         assertThat(
-                call("POST", "/subjects:add", null, Map.of("stream_id", exact.streamId(), "subject", domain)).status())
+                call("POST", "/subjects/add", null, Map.of("stream_id", exact.streamId(), "subject", domain)).status())
             .isEqualTo(200);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).isEmpty();
 
@@ -1276,7 +1277,7 @@ class SsfTransmitterEndpointsTests {
         SsfStreamConfiguration stream = createPollStream();
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).isEmpty();
         assertThat(
-                call("POST", "/subjects:add", null, Map.of("stream_id", stream.streamId(), "subject", domain)).status())
+                call("POST", "/subjects/add", null, Map.of("stream_id", stream.streamId(), "subject", domain)).status())
             .isEqualTo(200);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).hasSize(1);
         // the domain itself, as an event about its trust anchors names it
@@ -1302,7 +1303,7 @@ class SsfTransmitterEndpointsTests {
             .from(SsfSubjectIdentifiers.uri("spiffe://trust.example.com/ns/production/sa/payment-service"));
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).hasSize(1);
 
-        assertThat(call("POST", "/subjects:remove", null, Map.of("stream_id", stream.streamId(), "subject",
+        assertThat(call("POST", "/subjects/remove", null, Map.of("stream_id", stream.streamId(), "subject",
                 SsfSubjectIdentifiers.uri("spiffe://trust.example.com/")))
             .status()).isEqualTo(204);
         assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), workload)).isEmpty();
@@ -1329,7 +1330,7 @@ class SsfTransmitterEndpointsTests {
             .defaultSubjects(SsfTransmitterSettings.DEFAULT_SUBJECTS_NONE)
             .build(), SsfSubjectMatcher.anyOf(List.of(SsfSubjectMatcher.uriOrigin(), parents)));
         SsfStreamConfiguration stream = createPollStream();
-        assertThat(call("POST", "/subjects:add", null,
+        assertThat(call("POST", "/subjects/add", null,
                 Map.of("stream_id", stream.streamId(), "subject",
                         SsfSubjectIdentifiers.uri("spiffe://trust.example.com/ns/production")))
             .status()).isEqualTo(200);
