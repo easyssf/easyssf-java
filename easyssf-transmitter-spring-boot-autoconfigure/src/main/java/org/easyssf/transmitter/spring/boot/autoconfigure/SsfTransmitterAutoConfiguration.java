@@ -440,9 +440,19 @@ public final class SsfTransmitterAutoConfiguration {
             logger.warn("The SSF transmitter pushes SETs without TLS to " + properties.getInsecurePushEndpointUrls()
                     + " (easyssf.transmitter.insecure-push-endpoint-urls), which is for development only");
         }
+        if (!properties.isSubjectManagementEnabled()
+                && properties.getDefaultSubjects() != SsfTransmitterProperties.DefaultSubjects.ALL) {
+            // not refused: the application may register the subjects of the streams
+            // itself
+            logger.warn("easyssf.transmitter.subject-management-enabled=false with "
+                    + "easyssf.transmitter.default-subjects=none: no receiver can add a subject, so a stream "
+                    + "gets events only of the subjects the application registers for it itself, and none "
+                    + "until it does");
+        }
         return settings.deliveryMethods(properties.getDeliveryMethods())
             .profiles(properties.getProfiles())
             .defaultSubjects(properties.getDefaultSubjects().value())
+            .subjectManagementEnabled(properties.isSubjectManagementEnabled())
 
             .authorizationSchemes(properties.getAuthorizationSchemes())
             .maxPollEvents(properties.getMaxPollEvents())

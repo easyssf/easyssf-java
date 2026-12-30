@@ -22,18 +22,22 @@ public class DefaultSsfTransmitterMetadataProvider implements SsfTransmitterMeta
     @Override
     public SsfTransmitterMetadata getMetadata(SsfTransmitterSettings settings) {
         String issuer = settings.issuer();
-        return SsfTransmitterMetadata.builder(issuer)
+        SsfTransmitterMetadata.Builder metadata = SsfTransmitterMetadata.builder(issuer)
             .specVersion(SsfVersion.SSF_1_0)
             .jwksUri(URI.create(issuer + SsfTransmitterEndpointPaths.JWKS_PATH))
             .deliveryMethodsSupported(settings.deliveryMethods())
             .configurationEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.CONFIGURATION_PATH))
             .statusEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.STATUS_PATH))
-            .addSubjectEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH))
-            .removeSubjectEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH))
             .verificationEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.VERIFICATION_PATH))
             .authorizationSchemes(settings.authorizationSchemes())
-            .defaultSubjects(settings.defaultSubjects())
-            .build();
+            .defaultSubjects(settings.defaultSubjects());
+        // both are optional (SSF 1.0, section 7.1): a transmitter whose receivers do not
+        // manage subjects names neither
+        if (settings.subjectManagementEnabled()) {
+            metadata.addSubjectEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH))
+                .removeSubjectEndpoint(URI.create(issuer + SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH));
+        }
+        return metadata.build();
     }
 
 }

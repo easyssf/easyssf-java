@@ -56,6 +56,8 @@ public final class SsfTransmitterSettings {
 
     private final String defaultSubjects;
 
+    private final boolean subjectManagementEnabled;
+
     private final List<String> authorizationSchemes;
 
     private final Function<String, List<String>> audience;
@@ -84,6 +86,7 @@ public final class SsfTransmitterSettings {
         this.deliveryMethods = Collections.unmodifiableSet(EnumSet.copyOf(builder.deliveryMethods));
         this.profiles = Collections.unmodifiableSet(EnumSet.copyOf(builder.profiles));
         this.defaultSubjects = builder.defaultSubjects;
+        this.subjectManagementEnabled = builder.subjectManagementEnabled;
         this.authorizationSchemes = builder.authorizationSchemes;
         this.audience = builder.audience;
         this.maxPollEvents = builder.maxPollEvents;
@@ -122,6 +125,7 @@ public final class SsfTransmitterSettings {
         builder.deliveryMethods = this.deliveryMethods;
         builder.profiles = this.profiles;
         builder.defaultSubjects = this.defaultSubjects;
+        builder.subjectManagementEnabled = this.subjectManagementEnabled;
         builder.authorizationSchemes = this.authorizationSchemes;
         builder.audience = this.audience;
         builder.maxPollEvents = this.maxPollEvents;
@@ -182,6 +186,20 @@ public final class SsfTransmitterSettings {
      */
     public String defaultSubjects() {
         return this.defaultSubjects;
+    }
+
+    /**
+     * Whether receivers add subjects to their streams and remove them: the Add Subject
+     * and the Remove Subject Endpoint, which SSF 1.0, section 7.1 has as optional. A
+     * transmitter that delivers the events of all subjects and has no use for the two
+     * leaves them out: its metadata does not name them and they are not there (404).
+     * Subjects that were registered before stay in effect, and the application still
+     * manages them itself: with {@link #DEFAULT_SUBJECTS_NONE} it is the only one that
+     * says whose events a stream gets.
+     * @return {@code true} unless switched off
+     */
+    public boolean subjectManagementEnabled() {
+        return this.subjectManagementEnabled;
     }
 
     /**
@@ -367,6 +385,8 @@ public final class SsfTransmitterSettings {
 
         private String defaultSubjects = DEFAULT_SUBJECTS_ALL;
 
+        private boolean subjectManagementEnabled = true;
+
         private List<String> authorizationSchemes = List.of("urn:ietf:rfc:6750");
 
         private Function<String, List<String>> audience = List::of;
@@ -457,6 +477,18 @@ public final class SsfTransmitterSettings {
                     DEFAULT_SUBJECTS_ALL.equals(defaultSubjects) || DEFAULT_SUBJECTS_NONE.equals(defaultSubjects),
                     "defaultSubjects must be ALL or NONE");
             this.defaultSubjects = defaultSubjects;
+            return this;
+        }
+
+        /**
+         * @param subjectManagementEnabled whether receivers add subjects to their streams
+         * and remove them, see {@link SsfTransmitterSettings#subjectManagementEnabled()};
+         * on by default. Off and with {@link #DEFAULT_SUBJECTS_NONE}, a stream gets the
+         * events of the subjects the application registers for it itself, and none until
+         * it does
+         */
+        public Builder subjectManagementEnabled(boolean subjectManagementEnabled) {
+            this.subjectManagementEnabled = subjectManagementEnabled;
             return this;
         }
 

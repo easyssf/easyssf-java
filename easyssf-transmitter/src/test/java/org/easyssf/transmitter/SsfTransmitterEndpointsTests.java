@@ -1435,4 +1435,35 @@ class SsfTransmitterEndpointsTests {
         assertThat(polled.keySet()).containsExactlyInAnyOrderElementsOf(fresh);
     }
 
+    @Test
+    void transmitterWhoseReceiversDoNotManageSubjectsHasNoEndpointsForThem() {
+        use(SsfTransmitterSettings.builder(ISSUER).subjectManagementEnabled(false).build());
+        // SSF 1.0, section 7.1: both endpoints are optional
+        Map<String, Object> metadata = this.transmitter.metadata().claims();
+        assertThat(metadata).doesNotContainKeys("add_subject_endpoint", "remove_subject_endpoint")
+            .containsKeys("configuration_endpoint", "status_endpoint", "verification_endpoint")
+            .containsEntry("default_subjects", "ALL");
+        SsfStreamConfiguration stream = createPollStream();
+        Map<String, Object> subject = Map.of("stream_id", stream.streamId(), "subject", USER.raw());
+        assertThat(call("POST", "/subjects/add", null, subject).status()).isEqualTo(404);
+        assertThat(call("POST", "/subjects/remove", null, subject).status()).isEqualTo(404);
+        // also for who has no credentials: the endpoints are not there
+        assertThat(call("POST", "/subjects/add", null, null, null).status()).isEqualTo(404);
+        // and the stream gets the events of every subject
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).hasSize(1);
+    }
+
+    @Test
+    void subjectsOfAStreamAreTheOnesOfTheApplicationWhereReceiversDoNotManageThem() {
+        use(SsfTransmitterSettings.builder(ISSUER)
+            .subjectManagementEnabled(false)
+            .defaultSubjects(SsfTransmitterSettings.DEFAULT_SUBJECTS_NONE)
+            .build());
+        SsfStreamConfiguration stream = createPollStream();
+        assertThat(call("POST", "/subjects/add", null, Map.of("stream_id", stream.streamId(), "subject", USER.raw()))
+            .status()).isEqualTo(404);
+        // nothing until the application says whose events the stream gets
+        assertThat(this.transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER)).isEmpty();
+    }
+
 }

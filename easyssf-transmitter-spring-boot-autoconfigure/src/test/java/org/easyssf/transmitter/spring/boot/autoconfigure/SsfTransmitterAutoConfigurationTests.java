@@ -102,6 +102,25 @@ class SsfTransmitterAutoConfigurationTests {
         .withUserConfiguration(OAuth2Client.class);
 
     @Test
+    void subjectManagementCanBeSwitchedOff() {
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.subject-management-enabled=false")
+            .run((context) -> {
+                assertThat(context).hasNotFailed();
+                SsfTransmitter transmitter = context.getBean(SsfTransmitter.class);
+                assertThat(transmitter.getSettings().subjectManagementEnabled()).isFalse();
+                assertThat(transmitter.metadata().claims()).doesNotContainKeys("add_subject_endpoint",
+                        "remove_subject_endpoint");
+            });
+        // with 'none' the application registers the subjects itself: started, not refused
+        this.runner
+            .withPropertyValues("easyssf.transmitter.issuer=" + ISSUER,
+                    "easyssf.transmitter.subject-management-enabled=false", "easyssf.transmitter.default-subjects=none")
+            .run((context) -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
     void refusesAnIssuerThatIsNoHttpsUrl() {
         this.runner.withPropertyValues("easyssf.transmitter.issuer=http://idp.example").run((context) -> {
             assertThat(context).hasFailed();

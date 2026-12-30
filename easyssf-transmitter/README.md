@@ -53,7 +53,7 @@ with Spring MVC, from properties.
 | `/jwks` | JWK Set |
 | `/streams` | stream configuration: `POST`, `GET`, `PATCH`, `PUT`, `DELETE` |
 | `/status` | stream status: `GET`, `POST` |
-| `/subjects/add`, `/subjects/remove` | subjects of a stream; without the colon the examples of the specification have, which some HTTP clients and proxies send percent-encoded. A receiver has the endpoints from the metadata |
+| `/subjects/add`, `/subjects/remove` | subjects of a stream, unless the transmitter has them switched off; without the colon the examples of the specification have, which some HTTP clients and proxies send percent-encoded. A receiver has the endpoints from the metadata |
 | `/verify` | verification request |
 | `/poll/{stream_id}` | poll delivery |
 
@@ -826,6 +826,13 @@ in which several instances get the same keys, and change them together.
   its receiver added; with `ALL` it gets all but the ones its receiver removed (SSF 1.0, section
   7.1). The transmitter asks the subject store for exactly those subjects, so the store compares
   whole subjects and never matches.
+  A transmitter that delivers the events of all subjects and has no use for the two endpoints
+  leaves them out with `SsfTransmitterSettings.builder(issuer).subjectManagementEnabled(false)`: its
+  metadata names neither, which the specification allows as both are optional, and a request to
+  them is answered with 404. Subjects that were registered before stay in effect, and the
+  application still adds and removes them itself, see
+  [Administering streams](#administering-streams): with `default_subjects` `NONE` it is then the
+  only one that says whose events a stream gets.
   What else stands for a subject is said by a `SsfSubjectMatcher`: it names the subjects a
   receiver may have registered that count for the subject of an event, and the transmitter asks
   the store for those as well, so a rule costs a look-up key and no comparison.

@@ -291,6 +291,12 @@ public class SsfTransmitterEndpoints {
         if (endpoint.equals(SsfTransmitterEndpointPaths.JWKS_PATH)) {
             return get(request, () -> json(200, transmitter.jwkSet()));
         }
+        if (!transmitter.getSettings().subjectManagementEnabled()
+                && (endpoint.equals(SsfTransmitterEndpointPaths.ADD_SUBJECT_PATH)
+                        || endpoint.equals(SsfTransmitterEndpointPaths.REMOVE_SUBJECT_PATH))) {
+            // not there, as the metadata says, whoever asks
+            return error(404, "not_found", "There is no such endpoint");
+        }
         boolean poll = endpoint.startsWith(SsfTransmitterEndpointPaths.POLL_PATH + "/");
         // RFC 6750, section 2.3: a token in the query is not looked at
         SsfReceiverAuthenticator.Result authentication = this.authenticator

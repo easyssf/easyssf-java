@@ -66,6 +66,14 @@ public class SsfTransmitterProperties {
     private DefaultSubjects defaultSubjects = DefaultSubjects.ALL;
 
     /**
+     * Whether receivers add subjects to their streams and remove them. Off, the
+     * transmitter has no Add Subject and no Remove Subject Endpoint and its metadata
+     * names none. With 'default-subjects' 'none' a stream then gets the events of the
+     * subjects the application registers for it itself only.
+     */
+    private boolean subjectManagementEnabled = true;
+
+    /**
      * Whether a 'uri' subject without a path that a receiver added or removed, such as
      * 'wimse://trust.example.com', stands for every 'uri' subject under it.
      */
@@ -221,6 +229,14 @@ public class SsfTransmitterProperties {
 
     public void setDefaultSubjects(DefaultSubjects defaultSubjects) {
         this.defaultSubjects = defaultSubjects;
+    }
+
+    public boolean isSubjectManagementEnabled() {
+        return this.subjectManagementEnabled;
+    }
+
+    public void setSubjectManagementEnabled(boolean subjectManagementEnabled) {
+        this.subjectManagementEnabled = subjectManagementEnabled;
     }
 
     public boolean isMatchSubjectsByOrigin() {
