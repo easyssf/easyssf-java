@@ -24,6 +24,7 @@ import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -33,6 +34,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.servlet.handler.MappedInterceptor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -155,6 +157,17 @@ class SsfTransmitterEndpointsIntegrationTests {
     }
 
     @Test
+    void theApplicationAndTheTransmitterShareTheStateOfAnInterceptor() throws Exception {
+        HttpResponse<String> application = send("GET", "/status", basic("user", "password"), null);
+        HttpResponse<String> transmitter = send("GET", "/tenants/acme/jwks", null, null);
+        String id = "X-Interceptor-Registration";
+        assertThat(application.headers().allValues(id)).hasSize(1);
+        assertThat(application.headers().allValues("X-Tenant-Interceptor")).isEmpty();
+        assertThat(transmitter.headers().allValues("X-Tenant-Interceptor")).containsExactly("seen");
+        assertThat(transmitter.headers().allValues(id)).isEqualTo(application.headers().allValues(id));
+    }
+
+    @Test
     void interceptorsOfTheApplicationSeeTheRequestsOfTheTransmitter() throws Exception {
         for (HttpResponse<String> response : List.of(send("GET", "/status", basic("user", "password"), null),
                 send("GET", "/tenants/acme/jwks", null, null),
@@ -220,6 +233,19 @@ class SsfTransmitterEndpointsIntegrationTests {
     @Import(ApplicationController.class)
     static class TestApplication implements WebMvcConfigurer {
 
+        private int registrations;
+
+        @Bean
+        MappedInterceptor tenantInterceptor() {
+            return new MappedInterceptor(new String[] { "/tenants/**" }, new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                    response.addHeader("X-Tenant-Interceptor", "seen");
+                    return true;
+                }
+            });
+        }
+
         // Even a global MVC mapping with credentials must leave transmitter endpoints
         // alone.
         @Override
@@ -232,9 +258,11 @@ class SsfTransmitterEndpointsIntegrationTests {
 
         @Override
         public void addInterceptors(InterceptorRegistry registry) {
+            String registration = Integer.toString(++this.registrations);
             registry.addInterceptor(new HandlerInterceptor() {
                 @Override
                 public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                    response.addHeader("X-Interceptor-Registration", registration);
                     response.setHeader("X-Seen-By", "the interceptor of the application");
                     return true;
                 }

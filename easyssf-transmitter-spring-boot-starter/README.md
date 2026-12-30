@@ -75,7 +75,8 @@ endpoints, and every other request is left to the application. With the issuer
   endpoints have a handler mapping of their own, so the CORS configuration of the
   application (`addCorsMappings`, a `CorsConfigurationSource`) does not apply to them. Its MVC
   interceptors do: the ones a `WebMvcConfigurer` registers and `MappedInterceptor` beans see the
-  requests of receivers like every other request.
+  requests of receivers like every other request, as the same objects, so one that keeps state
+  keeps it once.
 
 ## Configuration
 

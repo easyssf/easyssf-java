@@ -1,11 +1,13 @@
 package org.easyssf.transmitter.spring.boot.autoconfigure;
 
+import java.util.Collections;
 import java.util.List;
 
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.easyssf.transmitter.spring.boot.SsfTransmitterProperties;
 import org.easyssf.transmitter.spring.boot.web.SsfTransmitterMvcEndpoints;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -17,8 +19,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.web.servlet.DispatcherServlet;
-import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.support.RouterFunctionMapping;
 
@@ -60,34 +61,35 @@ public final class SsfTransmitterEndpointsAutoConfiguration {
      * order is -1, and is no candidate where the application has a mapping injected.
      *
      * <p>
-     * The interceptors of the application see these requests as they see every other: the
-     * ones its {@link WebMvcConfigurer}s register are given to this mapping too, in the
-     * order of the configurers, and a {@code MappedInterceptor} bean is found by every
-     * mapping.
+     * The interceptors of the application see these requests as they see every other:
+     * this mapping takes the ones Spring MVC has for the routes of the application, the
+     * ones a {@code WebMvcConfigurer} registers and the {@code MappedInterceptor} beans,
+     * with their paths. They are the same objects and not made a second time, so an
+     * interceptor that counts, a rate limit for instance, counts once.
      */
     @Bean(defaultCandidate = false)
     RouterFunctionMapping ssfTransmitterRouterFunctionMapping(SsfTransmitterMvcEndpoints endpoints,
-            ObjectProvider<WebMvcConfigurer> configurers) {
+            @Qualifier("routerFunctionMapping") ObjectProvider<RouterFunctionMapping> applicationMapping) {
         // the handler itself, not a reference to its method: Spring MVC asks the handler
         // of a route what a page of another origin may ask
-        RouterFunctionMapping mapping = new RouterFunctionMapping(RouterFunctions.route(endpoints::matches, endpoints));
+        RouterFunctionMapping mapping = new RouterFunctionMapping(
+                RouterFunctions.route(endpoints::matches, endpoints)) {
+            @Override
+            protected void detectMappedInterceptors(List<HandlerInterceptor> interceptors) {
+                RouterFunctionMapping mvc = applicationMapping.getIfAvailable();
+                if (mvc == null) {
+                    super.detectMappedInterceptors(interceptors);
+                    return;
+                }
+                // with the MappedInterceptor beans, which that mapping has found already
+                HandlerInterceptor[] registered = mvc.getAdaptedInterceptors();
+                if (registered != null) {
+                    Collections.addAll(interceptors, registered);
+                }
+            }
+        };
         mapping.setOrder(-2);
-        Interceptors interceptors = new Interceptors();
-        configurers.orderedStream().forEach((configurer) -> configurer.addInterceptors(interceptors));
-        mapping.setInterceptors(interceptors.registered().toArray());
         return mapping;
-    }
-
-    /**
-     * What the configurers of the application register, which a registry shows to a
-     * subclass only.
-     */
-    private static final class Interceptors extends InterceptorRegistry {
-
-        List<Object> registered() {
-            return getInterceptors();
-        }
-
     }
 
 }
