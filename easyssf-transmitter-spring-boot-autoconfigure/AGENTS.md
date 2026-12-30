@@ -7,8 +7,8 @@ differs:
 
 - Properties live in `SsfTransmitterProperties` (`easyssf.transmitter.*`) and describe **one**
   transmitter. A new property gets a javadoc sentence, a default that matches
-  `SsfTransmitterSettings`, and a row in the configuration table of the starter's README
-  (`../easyssf-transmitter-spring-boot-starter/README.md`).
+  `SsfTransmitterSettings`, and a row in the settings page of the starter
+  (`../doc/transmitter-settings.md`), under the heading it belongs to.
 - Several transmitters (tenants) are beans of the application, not properties: every
   `SsfTransmitter` bean ends up in the `SsfTransmitters` bean, and a `SsfTransmitterResolver` bean
   replaces that. Do not add `easyssf.transmitter.transmitters.<name>.*` without an issue.
@@ -43,4 +43,5 @@ differs:
 - `SsfProperties` (`easyssf.*`) holds what is the same for a receiver and a transmitter of one
   application and maps onto `SsfSettings` of `easyssf-core`. The other autoconfigure module has
   a class of the same name with the same properties, as neither depends on the other: change
-  both, and the configuration tables of both starters.
+  both, and the settings pages of both starters (`../doc/receiver-settings.md`,
+  `../doc/transmitter-settings.md`).

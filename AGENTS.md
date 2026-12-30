@@ -27,7 +27,7 @@ Maven multi-module build, Java 21, group id `org.easyssf`. Modules, in dependenc
 | `easyssf-test-conformance` | Starts the OpenID conformance suite with Testcontainers and drives its plans through its API; knows neither role | Testcontainers |
 | `easyssf-test-conformance-receiver` | The suite's receiver plans against any receiver: the scenarios a receiver plays and the plan tests a framework's test class extends | test-conformance, receiver, JUnit |
 | `easyssf-test-conformance-transmitter` | The suite's transmitter plans against any transmitter; not published while the transmitter is a proof of concept | test-conformance, core, JUnit |
-| `easyssf-transmitter` | A minimal transmitter in memory: metadata, stream management, verification, and poll and push delivery through an outbox; a proof of concept for the types of core (#55), not published | core, Nimbus JOSE + JWT, SLF4J |
+| `easyssf-transmitter` | The transmitter without a framework, in memory unless given other stores: metadata, stream management, verification, and poll and push delivery through an outbox; a proof of concept for the types of core (#55), not published | core, Nimbus JOSE + JWT, SLF4J |
 | `easyssf-transmitter-jdbc` | The JDBC stores of the transmitter in plain SQL: the outbox with its lock, streams and their subjects; not published | transmitter |
 | `easyssf-receiver-spring-boot-autoconfigure` | Properties, auto-configuration, push endpoint, resource server and OIDC client integration | receiver, Spring Boot 4.2, Spring Security 7.2 |
 | `easyssf-receiver-spring-boot-starter` | Only the dependency and a `package-info.java` | autoconfigure |
@@ -139,9 +139,15 @@ pins a released version. Consequences for a change here:
 ## Documentation that changes with the code
 
 - `README.md` is the user document of the library and of the integrations as a whole; the Spring
-  Boot specifics live in `easyssf-receiver-spring-boot-starter/README.md`, whose configuration table
-  lists every property with its default. A new property, alias, subject format or handler is
-  documented in the right one of the two in the same change.
+  Boot specifics live in `easyssf-receiver-spring-boot-starter/README.md`. Every property of the two
+  starters is in `doc/receiver-settings.md` and `doc/transmitter-settings.md`, with its default. A
+  new property, alias, subject format or handler is documented in the right place in the same
+  change.
+- `doc/overview.md` explains the concepts both sides share, for a reader who does not know SSF.
+- `doc/receiver.md` and `doc/transmitter.md` are the tours: what each side does and how it is
+  used, for a reader who is new to it, with links into the READMEs for the detail. A new feature
+  that a user has to know about to get started gets a sentence there; the reference stays in the
+  READMEs.
 - `CHANGELOG.md` follows Keep a Changelog. Add to the `Unreleased` section in the voice of the
   existing entries; the release workflow publishes that section as the release notes.
 - `CONTRIBUTING.md` for build structure, CI and the release procedure. Do not change versions or
