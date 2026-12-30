@@ -299,6 +299,25 @@ class SsfEventTypesTests {
     }
 
     @Test
+    void familyAliasesResolveBackToTheBuiltInEventTypes() {
+        for (SsfEventFamily family : SsfEventFamily.values()) {
+            if (family.isBuiltIn()) {
+                for (String uri : SsfEventTypes.eventTypes(family)) {
+                    assertThat(SsfEventTypes.resolve(family.aliasOf(uri))).as(uri).isEqualTo(uri);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aMalformedEventTypeIsRefusedBeforeItsAliasIsRegistered() {
+        SsfEventFamily family = SsfEventFamily.register("bad-uri-demo", "https://events.example.org/bad-uri-demo/");
+        assertThatIllegalArgumentException().isThrownBy(() -> family.registerEventTypes("broken%zz"));
+        assertThat(SsfEventTypes.isAlias("BadUriDemoBrokenZz")).isFalse();
+        assertThat(family.eventType("value%20changed")).isEqualTo(family.namespace() + "value%20changed");
+    }
+
+    @Test
     void addingALanguageKeepsTheReasonsOfTheCallerUnchanged() {
         Map<String, String> original = new LinkedHashMap<>(Map.of("en", "Hello"));
         SsfGenericEvent event = SsfGenericEvent.builder("urn:example:localized")

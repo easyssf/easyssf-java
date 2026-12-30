@@ -215,20 +215,32 @@ public final class SsfEventFamily {
         }
         SsfAssert.isTrue(!name.isEmpty() && name.chars().noneMatch(Character::isWhitespace),
                 "The name of an event type must not be empty and not hold whitespace: '" + eventName + "'");
+        SsfAssert.isTrue(isAbsoluteUri(this.namespace + name),
+                "The event type of the family " + this.name + " must be an absolute URI: " + this.namespace + name);
         return name;
     }
 
     /**
      * The alias of an event type of this family, as the event types of the specifications
      * have theirs: the name of the family and the name of the event type, each word with
-     * a capital, without what is between the words. {@code session-revoked} of
-     * {@code CAEP} is {@code CaepSessionRevoked}, {@code prov:create:full} of
-     * {@code SCIM} is {@code ScimProvCreateFull}.
+     * a capital, without what is between the words. An existing alias of a built-in
+     * family takes precedence. {@code session-revoked} of {@code CAEP} is
+     * {@code CaepSessionRevoked}, {@code prov:create:full} of {@code SCIM} is
+     * {@code ScimProvCreateFull}.
      * @param eventName the name of the event type, as it ends its URI, or what
      * {@link #eventType(String)} takes for it
      */
     public String aliasOf(String eventName) {
-        return pascalCase(this.name) + pascalCase(eventName(eventName));
+        String name = eventName(eventName);
+        if (this.builtIn) {
+            // Some aliases spell out more than the URI, as in ScimMiscAsyncResponse.
+            String uri = this.namespace + name;
+            String alias = SsfEventTypes.aliasOf(uri);
+            if (!alias.equals(uri)) {
+                return alias;
+            }
+        }
+        return pascalCase(this.name) + pascalCase(name);
     }
 
     private static String pascalCase(String name) {
