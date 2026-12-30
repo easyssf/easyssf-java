@@ -67,6 +67,12 @@ endpoints, and every other request is left to the application. With the issuer
 - **With Spring Security** a filter chain of its own lets these requests through, without session
   and CSRF protection; the rest of the application keeps its security. The endpoints authenticate
   the receiver themselves, metadata and JWK Set are public.
+- **A page of another origin** may read the metadata and the JWK Set, which are public documents:
+  OpenID Connect Discovery recommends that, and so does the draft of SSF 1.1 (section 7.2), so
+  that a client in a browser can find a transmitter and verify a SET.
+  `easyssf.transmitter.endpoints.cors.enabled: false` turns it off. Stream management and poll
+  delivery need a token and permit no request of another origin, as the draft says; the CORS
+  configuration of the application does not apply to the endpoints of the transmitter.
 
 ## Configuration
 
@@ -117,6 +123,7 @@ endpoints, and every other request is left to the application. With the issuer
 | `easyssf.transmitter.signing.jwk-set-location` | | Several keys as a JWK Set in a JSON file, in place of `jwk-location`: the first private key signs, all keys are published. See [Changing the signing key](#changing-the-signing-key). |
 | `easyssf.transmitter.endpoints.enabled` | `true` | Whether the application serves the endpoints with Spring MVC. |
 | `easyssf.transmitter.endpoints.max-request-size` | `256KB` | The largest request body the endpoints read; a larger one is answered with 413. |
+| `easyssf.transmitter.endpoints.cors.enabled` | `true` | Whether the metadata and the JWK Set may be read from a page of another origin (CORS): they are answered with `Access-Control-Allow-Origin: *`, and a preflight request for them is answered. The endpoints a receiver authenticates for never permit it. |
 | `easyssf.transmitter.endpoints.security.enabled` | `true` | Whether a security filter chain lets receivers through to the endpoints. |
 | `easyssf.transmitter.administration.manage-authority` | | The authority of Spring Security that allows operating the transmitter: changing streams and the outbox, and looking at them (`ROLE_SSF_ADMIN`, `SCOPE_ssf.admin`). Without it nothing is checked, see [Who may operate the transmitter](#who-may-operate-the-transmitter). |
 | `easyssf.transmitter.administration.read-authority` | | The authority that allows looking only. Needs `manage-authority`. |

@@ -1440,6 +1440,8 @@ public class SsfTransmitterProperties {
          */
         private DataSize maxRequestSize = DataSize.ofKilobytes(256);
 
+        private final Cors cors = new Cors();
+
         private final Security security = new Security();
 
         public boolean isEnabled() {
@@ -1458,8 +1460,33 @@ public class SsfTransmitterProperties {
             this.maxRequestSize = maxRequestSize;
         }
 
+        public Cors getCors() {
+            return this.cors;
+        }
+
         public Security getSecurity() {
             return this.security;
+        }
+
+    }
+
+    /**
+     * Cross-Origin Resource Sharing for the public documents of the transmitter.
+     */
+    public static class Cors {
+
+        /**
+         * Whether the metadata and the JWK Set may be read from a page of another origin.
+         * The endpoints a receiver authenticates for never permit it.
+         */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return this.enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
 
     }

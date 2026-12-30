@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 import org.easyssf.core.caep.SsfCaepEvent;
@@ -102,6 +103,49 @@ class SsfTransmitterEndpointsIntegrationTests {
         assertThat(keys.statusCode()).isEqualTo(200);
         assertThat(keys.body()).contains("\"keys\"");
         assertThat(send("POST", "/tenants/acme/jwks", null, "{}").statusCode()).isEqualTo(405);
+    }
+
+    private HttpResponse<String> crossOrigin(String method, String path, String requestMethod) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + PORT + path))
+            .method(method, HttpRequest.BodyPublishers.noBody())
+            .header("Origin", "https://console.example");
+        if (requestMethod != null) {
+            request.header("Access-Control-Request-Method", requestMethod)
+                .header("Access-Control-Request-Headers", "x-requested-with");
+        }
+        return this.http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void permitsNoOtherOriginWhereAReceiverAuthenticates() throws Exception {
+        for (String path : List.of("/tenants/acme/streams", "/tenants/acme/status", "/tenants/acme/verify",
+                "/tenants/acme/poll/any")) {
+            for (String method : List.of("GET", "POST")) {
+                HttpResponse<String> preflight = crossOrigin("OPTIONS", path, method);
+                // Spring MVC answers a preflight request itself, with 200 and nothing
+                // that permits it: what a browser goes by is the header
+                assertThat(preflight.headers().firstValue("Access-Control-Allow-Origin")).as(path).isEmpty();
+            }
+            HttpResponse<String> read = crossOrigin("GET", path, null);
+            assertThat(read.headers().firstValue("Access-Control-Allow-Origin")).as(path).isEmpty();
+        }
+    }
+
+    @Test
+    void letsAPageOfAnotherOriginReadMetadataAndKeys() throws Exception {
+        for (String path : List.of("/.well-known/ssf-configuration/tenants/acme", "/tenants/acme/jwks")) {
+            HttpResponse<String> preflight = crossOrigin("OPTIONS", path, "GET");
+            assertThat(preflight.statusCode()).as(path).isIn(200, 204);
+            assertThat(preflight.headers().allValues("Access-Control-Allow-Origin")).as(path).containsExactly("*");
+            assertThat(preflight.headers().firstValue("Access-Control-Allow-Methods")).as(path).hasValue("GET");
+            assertThat(preflight.headers().firstValue("Access-Control-Allow-Headers")).as(path)
+                .hasValue("x-requested-with");
+            assertThat(preflight.headers().firstValue("Access-Control-Allow-Credentials")).isEmpty();
+            for (HttpResponse<String> read : List.of(crossOrigin("GET", path, null), send("GET", path, null, null))) {
+                assertThat(read.statusCode()).as(path).isEqualTo(200);
+                assertThat(read.headers().allValues("Access-Control-Allow-Origin")).as(path).containsExactly("*");
+            }
+        }
     }
 
     @Test

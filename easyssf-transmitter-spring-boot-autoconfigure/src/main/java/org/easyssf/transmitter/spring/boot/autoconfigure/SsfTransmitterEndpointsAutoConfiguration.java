@@ -38,6 +38,7 @@ public final class SsfTransmitterEndpointsAutoConfiguration {
         // also for the endpoints an application declares itself, unless it gave them a
         // limit of their own
         endpoints.setDefaultMaxRequestSize(Math.toIntExact(properties.getEndpoints().getMaxRequestSize().toBytes()));
+        endpoints.setDefaultCorsEnabled(properties.getEndpoints().getCors().isEnabled());
         return new SsfTransmitterMvcEndpoints(endpoints);
     }
 
@@ -47,7 +48,9 @@ public final class SsfTransmitterEndpointsAutoConfiguration {
      */
     @Bean
     RouterFunction<ServerResponse> ssfTransmitterRouterFunction(SsfTransmitterMvcEndpoints endpoints) {
-        return RouterFunctions.route(endpoints::matches, endpoints::handle);
+        // the handler itself, not a reference to its method: Spring MVC asks the handler
+        // of a route what a page of another origin may ask
+        return RouterFunctions.route(endpoints::matches, endpoints);
     }
 
 }

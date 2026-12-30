@@ -55,6 +55,10 @@ public final class SsfTransmitterEndpointsSecurityAutoConfiguration {
         http.securityMatcher(endpoints::matches);
         http.authorizeHttpRequests((requests) -> requests.anyRequest().permitAll());
         http.csrf(AbstractHttpConfigurer::disable);
+        // what a page of another origin may ask of a transmitter is said by its
+        // endpoints, metadata and JWK Set only: the CORS configuration of the
+        // application is for its own paths and does not open the others
+        http.cors(AbstractHttpConfigurer::disable);
         http.logout(AbstractHttpConfigurer::disable);
         http.requestCache(AbstractHttpConfigurer::disable);
         http.sessionManagement((sessions) -> sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS));

@@ -11,6 +11,9 @@ import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.http.SsfEndpointResponse;
 import org.easyssf.transmitter.http.SsfTransmitterEndpoints;
 import org.springframework.util.Assert;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.servlet.function.HandlerFunction;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
@@ -26,8 +29,16 @@ import org.springframework.web.servlet.function.ServerResponse;
  * other request is left to the application. The URL has to be the one the receiver
  * called: behind a reverse proxy the application has to honour the forwarded headers
  * ({@code server.forward-headers-strategy}).
+ *
+ * <p>
+ * The metadata and the JWK Set may be read from a page of another origin unless
+ * {@link SsfTransmitterEndpoints#setCorsEnabled(boolean)} says otherwise. Spring MVC
+ * answers a preflight request before a handler sees it, and refuses it for a handler that
+ * permits nothing: so this is the handler of the route and says for which requests it
+ * permits what. For every other endpoint it permits nothing, so a preflight request for
+ * one is refused.
  */
-public class SsfTransmitterMvcEndpoints {
+public class SsfTransmitterMvcEndpoints implements HandlerFunction<ServerResponse>, CorsConfigurationSource {
 
     private final SsfTransmitterEndpoints endpoints;
 
@@ -55,6 +66,26 @@ public class SsfTransmitterMvcEndpoints {
         return matches(request.servletRequest());
     }
 
+    /**
+     * What a page of another origin may ask: the metadata and the JWK Set with
+     * {@code GET}, from any origin and without credentials, nothing else.
+     * @return {@code null} for a request that is not one for a public document
+     */
+    @Override
+    public CorsConfiguration getCorsConfiguration(HttpServletRequest request) {
+        URI uri = uri(request);
+        if (uri == null || !this.endpoints.permitsCrossOrigin(uri)) {
+            return null;
+        }
+        CorsConfiguration configuration = new CorsConfiguration();
+        configuration.addAllowedOrigin(CorsConfiguration.ALL);
+        configuration.addAllowedMethod("GET");
+        configuration.addAllowedHeader(CorsConfiguration.ALL);
+        configuration.setMaxAge(86400L);
+        return configuration;
+    }
+
+    @Override
     public ServerResponse handle(ServerRequest request) throws IOException {
         URI uri = uri(request.servletRequest());
         if (uri == null) {
@@ -70,16 +101,15 @@ public class SsfTransmitterMvcEndpoints {
                 request.headers().asHttpHeaders().toSingleValueMap(),
                 (body.length > 0) ? new String(body, StandardCharsets.UTF_8) : null,
                 clientCertificate(request.servletRequest())));
-        ServerResponse.BodyBuilder builder = ServerResponse.status(response.status());
-        if (response.body() == null) {
-            response.headers().forEach(builder::header);
-            return builder.build();
-        }
-        byte[] content = response.body().getBytes(StandardCharsets.UTF_8);
-        return builder.build((servletRequest, servletResponse) -> {
+        byte[] content = (response.body() != null) ? response.body().getBytes(StandardCharsets.UTF_8) : null;
+        return ServerResponse.status(response.status()).build((servletRequest, servletResponse) -> {
+            // set, not added: Spring MVC may have written Access-Control-Allow-Origin for
+            // a request with an Origin already
             response.headers().forEach(servletResponse::setHeader);
-            servletResponse.setContentLength(content.length);
-            servletResponse.getOutputStream().write(content);
+            if (content != null) {
+                servletResponse.setContentLength(content.length);
+                servletResponse.getOutputStream().write(content);
+            }
             return null;
         });
     }
