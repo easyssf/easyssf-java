@@ -1127,6 +1127,93 @@ abstract class AbstractJdbcSsfStoresTests {
         assertThat(store.isRevoked(ISSUER, null, null, NOW)).isFalse();
     }
 
+    /**
+     * The operations of the test, with something that happens right after a statement
+     * ran: what another instance does between two statements of a store.
+     */
+    private SsfJdbcOperations interleaving(BiConsumer<String, Integer> afterUpdate) {
+        SsfJdbcOperations real = this.jdbc;
+        return new SsfJdbcOperations() {
+            @Override
+            public int update(String sql, Object... args) {
+                int updated = real.update(sql, args);
+                afterUpdate.accept(sql, updated);
+                return updated;
+            }
+
+            @Override
+            public <T> List<T> query(String sql, SsfJdbcRowMapper<T> mapper, Object... args) {
+                return real.query(sql, mapper, args);
+            }
+
+            @Override
+            public <T> List<T> query(String sql, int maxRows, SsfJdbcRowMapper<T> mapper, Object... args) {
+                return real.query(sql, maxRows, mapper, args);
+            }
+
+            @Override
+            public void execute(String sql) {
+                real.execute(sql);
+            }
+
+            @Override
+            public boolean tableExists(String table) {
+                return real.tableExists(table);
+            }
+
+            @Override
+            public String databaseProductName() {
+                return real.databaseProductName();
+            }
+        };
+    }
+
+    /**
+     * Two instances get a revocation of the same subject at the same moment, the events
+     * of two sessions for instance. The one with the more recent time finds no row yet,
+     * and the other one writes its older row before the first goes on.
+     */
+    @Test
+    void mostRecentOfRevocationsThatArriveAtTheSameMomentIsKept() {
+        JdbcSsfTokenRevocationStore other = revocationStore();
+        Instant older = NOW.minusSeconds(60);
+        String update = SsfReceiverJdbcStatements.of(PREFIX).revocationUpdate();
+        AtomicBoolean interleaved = new AtomicBoolean();
+        JdbcSsfTokenRevocationStore store = new JdbcSsfTokenRevocationStore(interleaving((sql, updated) -> {
+            if (sql.equals(update) && updated == 0 && interleaved.compareAndSet(false, true)) {
+                other.revokeSubject(ISSUER, "alice", older);
+            }
+        }), PREFIX, Duration.ofMinutes(10));
+        store.setClock(this.clock);
+
+        store.revokeSubject(ISSUER, "alice", NOW);
+
+        assertThat(interleaved).isTrue();
+        // a token issued between the two revocations is revoked: the older row alone
+        // would let it through
+        assertThat(store.getSubjectRevokedAt(ISSUER, "alice")).isEqualTo(NOW);
+        assertThat(store.isRevoked(ISSUER, null, "alice", NOW.minusSeconds(30))).isTrue();
+    }
+
+    @Test
+    void revocationThatLosesTheInsertToAMoreRecentOneLeavesThatOne() {
+        JdbcSsfTokenRevocationStore other = revocationStore();
+        Instant later = NOW.plusSeconds(60);
+        String update = SsfReceiverJdbcStatements.of(PREFIX).revocationUpdate();
+        AtomicBoolean interleaved = new AtomicBoolean();
+        JdbcSsfTokenRevocationStore store = new JdbcSsfTokenRevocationStore(interleaving((sql, updated) -> {
+            if (sql.equals(update) && updated == 0 && interleaved.compareAndSet(false, true)) {
+                other.revokeSubject(ISSUER, "alice", later);
+            }
+        }), PREFIX, Duration.ofMinutes(10));
+        store.setClock(this.clock);
+
+        store.revokeSubject(ISSUER, "alice", NOW);
+
+        assertThat(interleaved).isTrue();
+        assertThat(store.getSubjectRevokedAt(ISSUER, "alice")).isEqualTo(later);
+    }
+
     @Test
     void revokedSubjectRevokesTokensIssuedUpToTheRevocation() {
         JdbcSsfTokenRevocationStore store = revocationStore();

@@ -10,6 +10,7 @@ import java.util.HexFormat;
 import java.util.List;
 
 import org.easyssf.core.jdbc.SsfJdbcDuplicateKeyException;
+import org.easyssf.core.jdbc.SsfJdbcException;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.core.support.SsfUnicode;
@@ -31,6 +32,9 @@ import org.easyssf.receiver.revocation.SsfTokenRevocationStore;
  * @see JdbcSsfSchema
  */
 public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, JdbcSsfExpiringStore {
+
+    /** how often a revocation is tried when other instances change the same row */
+    private static final int MAX_ATTEMPTS = 10;
 
     private static final String SESSION = "SESSION";
 
@@ -123,25 +127,44 @@ public class JdbcSsfTokenRevocationStore implements SsfTokenRevocationStore, Jdb
         Instant now = this.clock.instant();
         purgeExpired();
         long expiresAt = now.plus(this.ttl).toEpochMilli();
-        if (update(kind, issuer, id, revokedAt.toEpochMilli(), expiresAt)) {
-            return;
+        // Another instance may revoke the same session or subject at this moment, or
+        // remove an expired row: a row that turns up between two of the statements, or
+        // goes away, is seen by the next round, as each statement says what the row has
+        // to be like for it to count
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            if (update(kind, issuer, id, revokedAt.toEpochMilli(), expiresAt)) {
+                return;
+            }
+            try {
+                this.jdbc.update(this.sql.revocationInsert(), kind, issuer, id, revokedAt.toEpochMilli(), expiresAt);
+                return;
+            }
+            catch (SsfJdbcDuplicateKeyException ex) {
+                // revoked by another instance in between: the next round sees its row
+            }
         }
-        try {
-            this.jdbc.update(this.sql.revocationInsert(), kind, issuer, id, revokedAt.toEpochMilli(), expiresAt);
-        }
-        catch (SsfJdbcDuplicateKeyException ex) {
-            // revoked by another instance at the same time
-            update(kind, issuer, id, revokedAt.toEpochMilli(), expiresAt);
-        }
+        // not recorded: the handler fails and the SET is delivered again
+        throw new SsfJdbcException(
+                "The revocation could not be recorded, as other instances kept changing it; it is tried again "
+                        + "when the SET is delivered again",
+                null, null);
     }
 
+    /**
+     * Records the revocation in a row that is there.
+     * @return whether the row has the revocation now, or a more recent one; {@code false}
+     * if there is no row
+     */
     private boolean update(String kind, String issuer, String id, long revokedAt, long expiresAt) {
-        int updated = this.jdbc.update(this.sql.revocationUpdate(), revokedAt, expiresAt, kind, issuer, id, revokedAt);
-        if (updated == 0) {
-            // an event delivered late must not shorten a more recent revocation
-            updated = this.jdbc.update(this.sql.revocationExtend(), expiresAt, kind, issuer, id);
+        // an older revocation, or one of the same time, moves to this one
+        if (this.jdbc.update(this.sql.revocationUpdate(), revokedAt, expiresAt, kind, issuer, id, revokedAt) > 0) {
+            return true;
         }
-        return updated > 0;
+        // an event delivered late does not shorten a more recent revocation, which is
+        // only kept for longer. The statement asks for a more recent one: a row another
+        // instance wrote since the statement above may be an older one, and this
+        // revocation would be lost if that row counted as recorded
+        return this.jdbc.update(this.sql.revocationExtend(), expiresAt, kind, issuer, id, revokedAt) > 0;
     }
 
     @Override

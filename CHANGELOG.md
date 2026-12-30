@@ -432,6 +432,12 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Fixed
 
+- `JdbcSsfTokenRevocationStore` kept the older of two revocations of the same session or subject
+  that two instances recorded at the same moment: the instance with the more recent time found no
+  row, the other one wrote its row, and the first then took that row for a more recent
+  revocation and left it. A token issued between the two times was not rejected. The store now
+  asks for a more recent row where it means one, and goes through update and insert again when
+  another instance got in between, ten times at most.
 - A SET whose ECDSA algorithm does not go with the curve of its key (RFC 7518, section 3.4), ES512
   with a key of the curve P-384 for instance, is refused with `invalid_key` and no longer with
   `invalid_request`: the key is no key for that SET, which is what RFC 8935, section 2.4 has the
