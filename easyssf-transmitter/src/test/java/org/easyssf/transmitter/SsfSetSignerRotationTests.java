@@ -2,6 +2,7 @@ package org.easyssf.transmitter;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.easyssf.transmitter.set.NimbusSsfSetSigner;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.KeyOperation;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -41,6 +43,27 @@ class SsfSetSignerRotationTests {
         }
         return (key instanceof ECKey ecKey) ? set.verify(new ECDSAVerifier(ecKey))
                 : set.verify(new RSASSAVerifier((RSAKey) key));
+    }
+
+    @Test
+    void refusesAKeyWhoseOperationsExcludeSigning() throws Exception {
+        RSAKey decrypt = new RSAKey.Builder(NimbusSsfSetSigner.generateKey())
+            .keyOperations(Set.of(KeyOperation.DECRYPT))
+            .build();
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk(decrypt.toJSONString()));
+    }
+
+    @Test
+    void refusesRotationToAVerificationOnlyKey() throws Exception {
+        ECKey signing = new ECKeyGenerator(Curve.P_256).keyID("signing")
+            .keyOperations(Set.of(KeyOperation.SIGN))
+            .generate();
+        NimbusSsfSetSigner signer = NimbusSsfSetSigner.ofJwk(signing.toJSONString());
+        ECKey verify = new ECKeyGenerator(Curve.P_256).keyID("verify")
+            .keyOperations(Set.of(KeyOperation.VERIFY))
+            .generate();
+        assertThatIllegalArgumentException().isThrownBy(() -> signer.rotate(verify));
+        assertThat(signer.keyId()).isEqualTo("signing");
     }
 
     @Test

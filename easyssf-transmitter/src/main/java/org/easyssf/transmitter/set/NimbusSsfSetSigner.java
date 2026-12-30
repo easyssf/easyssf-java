@@ -24,6 +24,7 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.KeyOperation;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
@@ -304,6 +305,10 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
         // RFC 7517, section 4.2: a key that says it is for encryption does not sign
         SsfAssert.isTrue(key.getKeyUse() == null || KeyUse.SIGNATURE.equals(key.getKeyUse()),
                 "A SET is signed with a key whose use is sig or not said, not " + key.getKeyUse());
+        // RFC 7517, section 4.3: what key_ops lists is all the key is for, also
+        // where it has no use
+        SsfAssert.isTrue(key.getKeyOperations() == null || key.getKeyOperations().contains(KeyOperation.SIGN),
+                "A SET is signed with a key whose key_ops have sign or are not said, not " + key.getKeyOperations());
         JWSSigner signer = signer(key, algorithm);
         // by key id: a receiver finds the key of a SET by it, so it has to name one key
         Map<String, JWK> others = new LinkedHashMap<>();
