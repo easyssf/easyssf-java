@@ -13,6 +13,7 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jwt.SignedJWT;
@@ -40,6 +41,20 @@ class SsfSetSignerRotationTests {
         }
         return (key instanceof ECKey ecKey) ? set.verify(new ECDSAVerifier(ecKey))
                 : set.verify(new RSASSAVerifier((RSAKey) key));
+    }
+
+    @Test
+    void refusesEncryptionKeysWhenLoadingAndRotatingTheSigningKey() throws Exception {
+        ECKey signing = new ECKeyGenerator(Curve.P_256).keyID("signing").keyUse(KeyUse.SIGNATURE).generate();
+        NimbusSsfSetSigner signer = NimbusSsfSetSigner.ofJwk(signing.toJSONString());
+        ECKey ec = new ECKeyGenerator(Curve.P_256).keyID("ec").keyUse(KeyUse.ENCRYPTION).generate();
+        RSAKey rsa = new RSAKey.Builder(NimbusSsfSetSigner.generateKey()).keyUse(KeyUse.ENCRYPTION).build();
+        for (JWK key : List.of(ec, rsa)) {
+            assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk(key.toJSONString()))
+                .withMessageContaining("sig");
+            assertThatIllegalArgumentException().isThrownBy(() -> signer.rotate(key)).withMessageContaining("sig");
+            assertThat(signer.keyId()).isEqualTo("signing");
+        }
     }
 
     @Test
