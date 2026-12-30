@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.Locale;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 
 /**
  * Patterns for the URLs a transmitter may push to. The {@code endpoint_url} of a stream
@@ -46,23 +47,25 @@ public final class SsfPushEndpointPatterns {
                 uri = URI.create(url);
             }
             catch (IllegalArgumentException ex) {
-                throw new IllegalArgumentException("The push endpoint pattern is no URL: " + pattern, ex);
+                throw new IllegalArgumentException(
+                        "The push endpoint pattern is no URL: " + SsfUris.forMessage(pattern), ex);
             }
             SsfAssert.isTrue(
                     !url.contains("*") && uri.getScheme() != null && uri.getHost() != null
                             && uri.getRawUserInfo() == null && uri.getRawFragment() == null && uri.getRawPath() != null
                             && uri.getRawPath().startsWith("/"),
                     "A push endpoint pattern is a URL with scheme, host and path, with * at its end at most, or a "
-                            + "scheme followed by ://*: " + pattern);
+                            + "scheme followed by ://*: " + SsfUris.forMessage(pattern));
             // what a prefix is compared with is the path of an endpoint, which has no
             // query: a prefix with one would fit no endpoint
             SsfAssert.isTrue(!pattern.endsWith("*") || uri.getRawQuery() == null,
                     "A push endpoint pattern that ends with * has no query, as it is the path an endpoint has to "
-                            + "begin with: " + pattern);
+                            + "begin with: " + SsfUris.forMessage(pattern));
             // A prefix ending in a dot can still match a name such as .well-known.
             String path = uri.getRawPath();
             SsfAssert.isTrue(!namesAnotherPlace(pattern.endsWith("*") ? path + "x" : path),
-                    "The push endpoint pattern has a path that no push endpoint may use: " + pattern);
+                    "The push endpoint pattern has a path that no push endpoint may use: "
+                            + SsfUris.forMessage(pattern));
         }
     }
 

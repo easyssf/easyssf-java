@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.Executor;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.SsfTransmitter;
 import org.easyssf.transmitter.SsfTransmitterCustomizer;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
@@ -212,7 +214,7 @@ public final class SsfTransmitterAutoConfiguration {
         }
         catch (IllegalArgumentException ex) {
             throw new InvalidConfigurationPropertyValueException(property + ".push-endpoint-urls",
-                    receiver.getPushEndpointUrls(), ex.getMessage());
+                    shown(receiver.getPushEndpointUrls()), ex.getMessage());
         }
         return SsfReceiverSettings.builder(registration.build())
             .accessToken(receiver.getAccessToken())
@@ -225,6 +227,17 @@ public final class SsfTransmitterAutoConfiguration {
      * client registration and no issuer has it from the provider of that registration,
      * which is said then: the property of the receiver that is named is not set.
      */
+    /**
+     * A value of the configuration as a message may have it: a URL, or several, without
+     * query, fragment and user information, which may hold a secret.
+     */
+    static Object shown(Object value) {
+        if (value instanceof Collection<?> values) {
+            return values.stream().map(SsfTransmitterAutoConfiguration::shown).toList();
+        }
+        return (value != null) ? SsfUris.forMessage(String.valueOf(value)) : null;
+    }
+
     private static String whereTheIssuerIsFrom(SsfTransmitterProperties.Receiver receiver,
             SsfReceiverSettingsException ex) {
         if (ex.value() == null || ex.value().equals(receiver.getIssuerUri())) {
@@ -258,18 +271,18 @@ public final class SsfTransmitterAutoConfiguration {
                 // not named, or named and no URL of an authorization server
                 (ex.value() == null)
                         ? new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
-                                receiver.getIssuerUri(),
+                                shown(receiver.getIssuerUri()),
                                 ex.getMessage()
                                         + ": set it, or the issuer-uri of the provider of its client registration")
-                        : new InvalidConfigurationPropertyValueException(property + ".issuer-uri", ex.value(),
+                        : new InvalidConfigurationPropertyValueException(property + ".issuer-uri", shown(ex.value()),
                                 ex.getMessage() + whereTheIssuerIsFrom(receiver, ex));
             case METADATA_URI -> new InvalidConfigurationPropertyValueException(property + ".issuer-uri",
-                    (ex.value() != null) ? ex.value() : receiver.getIssuerUri(), ex.getMessage()
+                    shown((ex.value() != null) ? ex.value() : receiver.getIssuerUri()), ex.getMessage()
                             + " (easyssf.transmitter.oauth2.insecure-urls)" + whereTheIssuerIsFrom(receiver, ex));
             case JWK_SET_URI -> new InvalidConfigurationPropertyValueException(property + ".jwk-set-uri",
-                    receiver.getJwkSetUri(), ex.getMessage() + " (easyssf.transmitter.oauth2.insecure-urls)");
+                    shown(receiver.getJwkSetUri()), ex.getMessage() + " (easyssf.transmitter.oauth2.insecure-urls)");
             case INTROSPECTION, INTROSPECTION_URI -> new InvalidConfigurationPropertyValueException(
-                    property + ".introspection.uri", introspection.getUri(), ex.getMessage());
+                    property + ".introspection.uri", shown(introspection.getUri()), ex.getMessage());
             case INTROSPECTION_CLIENT_ID ->
                 new InvalidConfigurationPropertyValueException(property + ".introspection.client-id",
                         introspection.getClientId(), ex.getMessage() + ": name it, or a client-registration");
@@ -427,11 +440,12 @@ public final class SsfTransmitterAutoConfiguration {
         }
         catch (IllegalArgumentException ex) {
             throw new InvalidConfigurationPropertyValueException("easyssf.transmitter.insecure-push-endpoint-urls",
-                    properties.getInsecurePushEndpointUrls(), ex.getMessage());
+                    shown(properties.getInsecurePushEndpointUrls()), ex.getMessage());
         }
         if (!properties.getInsecurePushEndpointUrls().isEmpty()) {
-            logger.warn("The SSF transmitter pushes SETs without TLS to " + properties.getInsecurePushEndpointUrls()
-                    + " (easyssf.transmitter.insecure-push-endpoint-urls), which is for development only");
+            logger.warn(
+                    "The SSF transmitter pushes SETs without TLS to " + shown(properties.getInsecurePushEndpointUrls())
+                            + " (easyssf.transmitter.insecure-push-endpoint-urls), which is for development only");
         }
         if (!properties.isSubjectManagementEnabled()
                 && properties.getDefaultSubjects() != SsfTransmitterProperties.DefaultSubjects.ALL) {

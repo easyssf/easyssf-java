@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 
 /**
@@ -97,9 +98,10 @@ public record SsfEndpointRequest(
 
     @Override
     public String toString() {
-        // never the credentials, nor the body
-        return "SsfEndpointRequest[method=" + this.method + ", uri=" + this.uri + ", headers=" + this.headers.keySet()
-                + "]";
+        // never the credentials, nor the body, nor the query of the URL, where a token
+        // may be
+        return "SsfEndpointRequest[method=" + this.method + ", uri=" + SsfUris.forMessage(this.uri) + ", headers="
+                + this.headers.keySet() + "]";
     }
 
 }

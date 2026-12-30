@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.slf4j.Logger;
@@ -182,7 +183,7 @@ public class IssuerSsfReceiverAuthenticator extends AccessTokenSsfReceiverAuthen
         catch (RuntimeException ex) {
             // this token is refused and no other: a token is what anybody can send, and
             // what one of them brings about must not keep the receivers of its issuer out
-            logger.warn("Could not verify an access token of " + issuer + ": " + ex.getMessage());
+            logger.warn("Could not verify an access token of " + SsfUris.forMessage(issuer) + ": " + ex.getMessage());
             return null;
         }
         // the issuer is checked here as well, whatever the verifier made of it

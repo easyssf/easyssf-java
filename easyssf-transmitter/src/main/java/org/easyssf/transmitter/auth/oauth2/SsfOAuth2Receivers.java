@@ -10,6 +10,7 @@ import java.util.Map;
 
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.oauth2.HttpSsfTokenIntrospector.ClientAuthentication;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistrationStore;
@@ -88,7 +89,8 @@ public final class SsfOAuth2Receivers {
             if (clients.putIfAbsent(new IssuerSsfReceiverAuthenticator.Client(issuer, clientId),
                     receiver.name()) != null) {
                 throw new SsfReceiverSettingsException(receiver.name(), Setting.CLIENT_ID,
-                        "Another receiver is the client " + clientId + " of " + issuer + " already");
+                        "Another receiver is the client " + clientId + " of " + SsfUris.forMessage(issuer)
+                                + " already");
             }
             if (receiver.jwkSetUri().isPresent()) {
                 String jwkSetUri = receiver.jwkSetUri().get();
@@ -102,8 +104,9 @@ public final class SsfOAuth2Receivers {
                 String other = jwkSetUris.putIfAbsent(issuer, jwkSetUri);
                 // one authorization server has its keys in one place
                 if (other != null && !other.equals(jwkSetUri)) {
-                    throw new SsfReceiverSettingsException(receiver.name(), Setting.JWK_SET_URI, "Another receiver of "
-                            + issuer + " names another JWK Set URI for it: say it at one " + "of them");
+                    throw new SsfReceiverSettingsException(receiver.name(), Setting.JWK_SET_URI,
+                            "Another receiver of " + SsfUris.forMessage(issuer)
+                                    + " names another JWK Set URI for it: say it at one " + "of them");
                 }
             }
             if (receiver.introspection().isPresent()) {
@@ -112,7 +115,8 @@ public final class SsfOAuth2Receivers {
                 // one authorization server is asked in one way
                 if (other != null && !other.equals(introspection)) {
                     throw new SsfReceiverSettingsException(receiver.name(), Setting.INTROSPECTION_URI,
-                            "Another receiver of " + issuer + " names another introspection endpoint or client "
+                            "Another receiver of " + SsfUris.forMessage(issuer)
+                                    + " names another introspection endpoint or client "
                                     + "for it: say it at one of them");
                 }
             }
@@ -189,7 +193,8 @@ public final class SsfOAuth2Receivers {
             authenticator.setClientTokenClaims(settings.clientTokenClaims());
             authenticator.setCacheDuration(settings.introspectionCacheDuration());
             authenticators.add(authenticator);
-            logger.info("The access tokens of " + issuer + " are introspected at " + introspection.uri());
+            logger.info("The access tokens of " + SsfUris.forMessage(issuer) + " are introspected at "
+                    + SsfUris.forMessage(String.valueOf(introspection.uri())));
         });
         logger.info("SSF receivers that are clients of other authorization servers: " + clients.values());
         return authenticators;

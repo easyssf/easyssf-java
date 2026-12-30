@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 
 /**
  * A request to a transmitter, as far as it tells who is calling: the credentials in its
@@ -110,10 +111,10 @@ public final class SsfAuthenticationRequest {
 
     @Override
     public String toString() {
-        // never the credentials
-        return "SsfAuthenticationRequest[issuer=" + this.issuer + ", method=" + this.method + ", uri=" + this.uri
-                + ", headers=" + this.headers.keySet() + ", clientCertificate=" + (this.clientCertificate != null)
-                + "]";
+        // never the credentials, nor the query of the URL, where a token may be
+        return "SsfAuthenticationRequest[issuer=" + this.issuer + ", method=" + this.method + ", uri="
+                + SsfUris.forMessage(this.uri) + ", headers=" + this.headers.keySet() + ", clientCertificate="
+                + (this.clientCertificate != null) + "]";
     }
 
     public static final class Builder {

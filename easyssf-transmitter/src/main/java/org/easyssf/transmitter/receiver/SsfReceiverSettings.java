@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.auth.FixedTokenSsfReceiverAuthenticator;
 import org.easyssf.transmitter.auth.SsfReceiverAccess;
 import org.easyssf.transmitter.auth.SsfReceiverAuthenticator;
@@ -267,8 +268,8 @@ public final class SsfReceiverSettings {
          */
         @Override
         public String toString() {
-            return "Introspection[uri=" + this.uri + ", clientId=" + this.clientId + ", authentication="
-                    + this.authentication + "]";
+            return "Introspection[uri=" + SsfUris.forMessage(String.valueOf(this.uri)) + ", clientId=" + this.clientId
+                    + ", authentication=" + this.authentication + "]";
         }
 
     }

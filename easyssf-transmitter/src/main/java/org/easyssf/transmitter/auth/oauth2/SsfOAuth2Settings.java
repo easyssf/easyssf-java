@@ -254,7 +254,7 @@ public final class SsfOAuth2Settings {
             SsfPushEndpointPatterns.validate(insecureUrlPatterns);
             for (String pattern : insecureUrlPatterns) {
                 SsfAssert.isTrue("http".equals(SsfPushEndpointPatterns.schemeOf(pattern)),
-                        "A pattern for insecure URLs is one for http URLs: " + pattern);
+                        "A pattern for insecure URLs is one for http URLs: " + SsfUris.forMessage(pattern));
             }
             this.insecureUrlPatterns = List.copyOf(insecureUrlPatterns);
             return this;
