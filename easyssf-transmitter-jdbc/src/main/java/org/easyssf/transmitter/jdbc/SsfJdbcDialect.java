@@ -63,30 +63,59 @@ public interface SsfJdbcDialect {
     };
 
     /**
+     * Microsoft SQL Server, see {@link #sqlServer(boolean)}: with queries that pass over
+     * locked rows.
+     */
+    SsfJdbcDialect SQLSERVER = sqlServer(true);
+
+    /**
      * Microsoft SQL Server. A plain {@code INSERT}; a refused duplicate does not end the
      * transaction of the caller. Claims with the hints of a queue: the rows to take are
      * locked for the update and rows another claim has locked are passed over
      * ({@code UPDLOCK, READPAST}).
+     *
+     * <p>
+     * With its default isolation a query on SQL Server waits for every row another
+     * transaction has written and not committed. A SET that an application queued in a
+     * transaction of its own is such a row, and the drainer, a poll and the counts would
+     * wait until that transaction ends. So the queries that look through the outbox pass
+     * over locked rows ({@code READCOMMITTEDLOCK, READPAST}), which also holds for a row
+     * another statement of the stores is changing at that instant: an entry that is being
+     * claimed or settled is found with the next look. A database with
+     * {@code READ_COMMITTED_SNAPSHOT} on does not wait in the first place; the hints are
+     * allowed there and do no harm, and are not needed.
+     * @param passOverLockedRows whether the queries that look through the outbox pass
+     * over locked rows; {@code false} for queries without a hint, which wait, or read a
+     * snapshot where the database has that turned on
      */
-    SsfJdbcDialect SQLSERVER = new SsfJdbcDialect() {
+    static SsfJdbcDialect sqlServer(boolean passOverLockedRows) {
+        return new SsfJdbcDialect() {
 
-        @Override
-        public String insertIgnoringDuplicates(String table, List<String> columns, List<String> keyColumns) {
-            return insert(table, columns, "");
-        }
-
-        @Override
-        public String claimSkippingLocked(String table, String candidates, int limit) {
-            String from = "SELECT o.ID FROM " + table + " o";
-            if (!candidates.startsWith(from)) {
-                return null;
+            @Override
+            public String insertIgnoringDuplicates(String table, List<String> columns, List<String> keyColumns) {
+                return insert(table, columns, "");
             }
-            return "UPDATE " + table + " WITH (READPAST) SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN ("
-                    + "SELECT TOP (" + limit + ") o.ID FROM " + table + " o WITH (UPDLOCK, READPAST, ROWLOCK)"
-                    + candidates.substring(from.length()) + ")";
-        }
 
-    };
+            @Override
+            public String claimSkippingLocked(String table, String candidates, int limit) {
+                String from = "SELECT o.ID FROM " + table + " o";
+                if (!candidates.startsWith(from)) {
+                    return null;
+                }
+                return "UPDATE " + table + " WITH (READPAST) SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN ("
+                        + "SELECT TOP (" + limit + ") o.ID FROM " + table + " o WITH (UPDLOCK, READPAST, ROWLOCK)"
+                        + candidates.substring(from.length()) + ")";
+            }
+
+            @Override
+            public String passingOverLockedRows() {
+                // READCOMMITTEDLOCK: READPAST alone is refused where the database reads
+                // a snapshot (READ_COMMITTED_SNAPSHOT)
+                return passOverLockedRows ? " WITH (READCOMMITTEDLOCK, READPAST)" : "";
+            }
+
+        };
+    }
 
     /**
      * @param table the table
@@ -112,6 +141,17 @@ public interface SsfJdbcDialect {
      */
     default String claimSkippingLocked(String table, String candidates, int limit) {
         return null;
+    }
+
+    /**
+     * What follows the name of a table in a query that passes over the rows another
+     * transaction has locked instead of waiting for them, with the blank before it. For a
+     * database on which a query waits for a row that was written and not committed; most
+     * read what was committed and need nothing, which is this default.
+     * @return the hint, or an empty text
+     */
+    default String passingOverLockedRows() {
+        return "";
     }
 
     /**

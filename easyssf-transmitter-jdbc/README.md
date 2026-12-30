@@ -170,6 +170,36 @@ the outbox rows in it, and the push happens after the commit, when the next tick
 
 Only queueing is meant to take part in such a transaction. The drainer runs on threads of its own.
 
+While such a transaction is open, the SET it queued is a row other statements may have to wait
+for. What waits depends on the database, and it goes on when the transaction ends:
+
+| Database | The drainer, a poll, the counts | Changing the status of a stream |
+|---|---|---|
+| PostgreSQL, Oracle Database | do not wait | does not wait |
+| MySQL, MariaDB | do not wait | waits, if the SET is for that stream |
+| SQL Server | do not wait, but for nodes that deliver at the same time | waits, for any stream |
+
+- **SQL Server** has, with its default isolation, a query wait for every row another transaction
+  has written and not committed, so one open transaction that queued a SET would stop the delivery
+  of all streams. The queries that look through the outbox therefore pass over locked rows there
+  (`WITH (READCOMMITTEDLOCK, READPAST)`): the entries a drainer takes, what a poll hands out and
+  the counts. A row another statement of the stores is changing at that instant is passed over
+  too, and is found with the next look. `SsfJdbcDialect.sqlServer(false)` is the dialect without
+  the hints.
+- **Nodes that deliver at the same time** on SQL Server (`parallel(true)`) still wait, if the SET
+  is for a stream that has other SETs waiting. To claim, a node has to know whether a stream has
+  an older SET or one under way, and passing over a row there would take a stream for free while
+  its SET is being claimed. Turn `READ_COMMITTED_SNAPSHOT` on for the database to have that not
+  wait either (`ALTER DATABASE ... SET READ_COMMITTED_SNAPSHOT ON`; Azure SQL has it on). The
+  hints do no harm then.
+- **Changing the status of a stream** holds, releases or drops what waits for it, with a statement
+  that goes through the entries of the stream. That is the one statement that waits on MySQL and
+  MariaDB too.
+- **Keep the transaction that publishes short.** A statement that waits longer than the database
+  allows (`innodb_lock_wait_timeout`, 50 seconds by default; the lock timeout of the connection on
+  SQL Server) fails: a tick of the drainer is then tried again with the next one, and a request
+  that changes a stream is answered with an error.
+
 ### Other databases
 
 `SsfJdbcDialect` has the two statements that differ between databases. The claim with `SKIP LOCKED` above is optional: a dialect

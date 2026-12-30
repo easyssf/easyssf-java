@@ -1,10 +1,19 @@
 package org.easyssf.transmitter.jdbc;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.sql.DataSource;
 
+import org.easyssf.core.jdbc.DataSourceSsfJdbcOperations;
 import org.easyssf.core.jdbc.SsfJdbcException;
 import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.jdbc.SsfJdbcRowMapper;
@@ -38,6 +47,66 @@ class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
         this.jdbc = database().withTables();
         return new JdbcSsfOutboxStore(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
                 JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, clock);
+    }
+
+    /**
+     * A SET an application queues in a transaction of its own is a row that is written
+     * and not committed until that transaction ends. With its default isolation SQL
+     * Server has a query wait for such a row, which stopped the delivery of every stream.
+     */
+    @Test
+    void lookThroughTheOutboxDoesNotWaitForATransactionThatQueuedASet() throws Exception {
+        SsfOutboxEntry committed = enqueue(ALICE, "committed");
+        enqueue(BOB, "of-bob");
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        try (Connection connection = database().current().getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                // the store of the application, on the connection of its transaction
+                Connection kept = (Connection) Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] { Connection.class }, (proxy, method, args) -> {
+                            if (method.getName().equals("close")) {
+                                return null;
+                            }
+                            try {
+                                return method.invoke(connection, args);
+                            }
+                            catch (InvocationTargetException ex) {
+                                throw ex.getCause();
+                            }
+                        });
+                DataSource transaction = (DataSource) Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] { DataSource.class },
+                        (proxy, method, args) -> method.getName().equals("getConnection") ? kept : null);
+                SsfJdbcOperations inTransaction = new DataSourceSsfJdbcOperations(transaction);
+                new JdbcSsfOutboxStore(inTransaction, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+                        JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock)
+                    .enqueue(SsfOutboxEntry.builder(ALICE, "not-committed", "urn:example:event", "set").build());
+
+                Future<List<Object>> looked = other.submit(() -> {
+                    List<SsfOutboxEntry> claimed = claim("t1", 10);
+                    this.store.releaseClaims(claimed.stream().map(SsfOutboxEntry::id).toList(), "t1");
+                    return List.of(claimed.stream().map(SsfOutboxEntry::correlationId).toList(),
+                            this.store.findPending(ALICE, 10).stream().map(SsfOutboxEntry::id).toList(),
+                            this.store.count(ALICE, SsfOutboxStatus.PENDING),
+                            this.store.countByStatus(SsfOutboxKinds.PUSH, null).get(SsfOutboxStatus.PENDING),
+                            this.store
+                                .expireQueued(SsfOutboxKinds.PUSH, null, this.clock.instant().minusSeconds(3600), 10,
+                                        "too old")
+                                .size());
+                });
+                // what is committed, and nothing of the transaction that is open
+                assertThat(looked.get(10, TimeUnit.SECONDS)).containsExactly(List.of("committed", "of-bob"),
+                        List.of(committed.id()), 1L, 2L, 0);
+            }
+            finally {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            }
+        }
+        finally {
+            other.shutdownNow();
+        }
     }
 
     @Test

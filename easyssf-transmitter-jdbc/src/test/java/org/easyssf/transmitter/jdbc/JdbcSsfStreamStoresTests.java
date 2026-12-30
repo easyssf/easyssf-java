@@ -557,6 +557,23 @@ class JdbcSsfStreamStoresTests {
             .isEqualTo(
                     "UPDATE T WITH (READPAST) SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID IN (SELECT TOP (5) o.ID"
                             + " FROM T o WITH (UPDLOCK, READPAST, ROWLOCK) WHERE o.KIND = ?)");
+        // SQL Server has a query wait for a row that is written and not committed: the
+        // queries that look through the outbox pass over it, unless told otherwise
+        SsfTransmitterJdbcStatements sqlServer = SsfJdbcDialect.SQLSERVER.statements("T_");
+        String hint = " FROM T_OUTBOX WITH (READCOMMITTEDLOCK, READPAST) WHERE";
+        assertThat(List.of(sqlServer.outboxSelectDue(false), sqlServer.outboxSelectPending(), sqlServer.outboxCount(),
+                sqlServer.outboxCountByStatus(true), sqlServer.outboxSelectBusyOwners(),
+                sqlServer.outboxSelectExpired(false), sqlServer.outboxSelectByStatus(false)))
+            .allSatisfy((statement) -> assertThat(statement).contains(hint));
+        // whether a stream has an older entry, or one under way, is not asked that way
+        assertThat(sqlServer.outboxSelectHeads(false, 0)).doesNotContain("READCOMMITTEDLOCK");
+        for (SsfJdbcDialect plain : List.of(SsfJdbcDialect.sqlServer(false), SsfJdbcDialect.STANDARD,
+                SsfJdbcDialect.POSTGRESQL)) {
+            assertThat(plain.passingOverLockedRows()).isEmpty();
+            assertThat(plain.statements("T_").outboxSelectDue(false)).contains(" FROM T_OUTBOX WHERE");
+        }
+        assertThat(SsfJdbcDialect.sqlServer(false).claimSkippingLocked("T", "SELECT o.ID FROM T o", 5))
+            .isEqualTo(SsfJdbcDialect.SQLSERVER.claimSkippingLocked("T", "SELECT o.ID FROM T o", 5));
         // a script for each family of types
         assertThat(JdbcSsfTransmitterSchema.schemaResource("Oracle")).endsWith("schema-oracle.sql");
         assertThat(JdbcSsfTransmitterSchema.schemaResource("Microsoft SQL Server")).endsWith("schema-sqlserver.sql");

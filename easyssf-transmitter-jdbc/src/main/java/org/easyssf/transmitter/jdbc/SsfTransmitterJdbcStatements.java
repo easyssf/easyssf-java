@@ -200,6 +200,23 @@ public interface SsfTransmitterJdbcStatements {
         return String.join(", ", Collections.nCopies(count, "?"));
     }
 
+    /**
+     * The table of the outbox in a query that looks through it for the entries of a kind,
+     * a stream or a status: the table, and what the dialect has a query pass over locked
+     * rows with ({@link SsfJdbcDialect#passingOverLockedRows()}). A SET that was queued
+     * in a transaction that is still open is such a row, and it is none of the entries
+     * that wait until that transaction ends.
+     *
+     * <p>
+     * Not for a query that has to see every entry there is: the one that says whether a
+     * stream has an older entry or one under way ({@link #outboxSelectHeads}) waits for a
+     * row another statement is changing, as passing over it would take a stream for free
+     * while its entry is being claimed.
+     */
+    default String outboxRead() {
+        return outboxTable() + dialect().passingOverLockedRows();
+    }
+
     // ---- the outbox
 
     /**
@@ -240,7 +257,7 @@ public interface SsfTransmitterJdbcStatements {
      * Parameters: KIND, the token of the tick that asks, now.
      */
     default String outboxSelectBusyOwners() {
-        return "SELECT DISTINCT OWNER_KEY FROM " + outboxTable()
+        return "SELECT DISTINCT OWNER_KEY FROM " + outboxRead()
         // only an entry that waits is claimed, and every statement that changes the
         // status takes the claim away: saying so lets the database look at the
         // entries that wait alone, and not at every delivered one of the kind
@@ -255,7 +272,7 @@ public interface SsfTransmitterJdbcStatements {
      * Parameters: KIND, now, now, and ISSUER_KEY if for an issuer.
      */
     default String outboxSelectDue(boolean forIssuer) {
-        return OUTBOX_SELECT + outboxTable() + " WHERE KIND = ? AND STATUS = 'PENDING' AND NEXT_ATTEMPT_AT <= ?"
+        return OUTBOX_SELECT + outboxRead() + " WHERE KIND = ? AND STATUS = 'PENDING' AND NEXT_ATTEMPT_AT <= ?"
                 + " AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)" + (forIssuer ? " AND ISSUER_KEY = ?" : "")
                 + " ORDER BY CREATED_AT, ID";
     }
@@ -444,7 +461,7 @@ public interface SsfTransmitterJdbcStatements {
      * Parameters: KIND, OWNER_KEY.
      */
     default String outboxSelectPending() {
-        return OUTBOX_SELECT + outboxTable()
+        return OUTBOX_SELECT + outboxRead()
                 + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'PENDING' ORDER BY CREATED_AT, ID";
     }
 
@@ -455,7 +472,7 @@ public interface SsfTransmitterJdbcStatements {
      * Parameters: KIND, OWNER_KEY, STATUS.
      */
     default String outboxCount() {
-        return "SELECT COUNT(*) FROM " + outboxTable() + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = ?";
+        return "SELECT COUNT(*) FROM " + outboxRead() + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = ?";
     }
 
     /**
@@ -491,7 +508,7 @@ public interface SsfTransmitterJdbcStatements {
      * for an issuer.
      */
     default String outboxSelectExpired(boolean forIssuer) {
-        return "SELECT ID FROM " + outboxTable() + " WHERE KIND = ?" + OUTBOX_EXPIRED
+        return "SELECT ID FROM " + outboxRead() + " WHERE KIND = ?" + OUTBOX_EXPIRED
                 + (forIssuer ? " AND ISSUER_KEY = ?" : "") + " ORDER BY CREATED_AT, ID";
     }
 
@@ -539,7 +556,7 @@ public interface SsfTransmitterJdbcStatements {
      * Parameters: KIND, STATUS, and ISSUER_KEY if for an issuer.
      */
     default String outboxSelectByStatus(boolean forIssuer) {
-        return OUTBOX_SELECT + outboxTable() + " WHERE KIND = ? AND STATUS = ?"
+        return OUTBOX_SELECT + outboxRead() + " WHERE KIND = ? AND STATUS = ?"
                 + (forIssuer ? " AND ISSUER_KEY = ?" : "") + " ORDER BY CREATED_AT, ID";
     }
 
@@ -561,7 +578,7 @@ public interface SsfTransmitterJdbcStatements {
      * Parameters: KIND, and ISSUER_KEY if for an issuer.
      */
     default String outboxCountByStatus(boolean forIssuer) {
-        return "SELECT STATUS, COUNT(*) FROM " + outboxTable() + " WHERE KIND = ?"
+        return "SELECT STATUS, COUNT(*) FROM " + outboxRead() + " WHERE KIND = ?"
                 + (forIssuer ? " AND ISSUER_KEY = ?" : "") + " GROUP BY STATUS";
     }
 
