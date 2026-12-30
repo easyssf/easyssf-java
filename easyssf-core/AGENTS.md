@@ -24,6 +24,10 @@ keep it that way.
   core is the module both sides share. It is the
   only package that needs `java.sql`, which the module names as `requires static transitive`.
   Nothing else in core may use it, and no store or SQL belongs here.
+- `SsfSettings` is what an application settles once for the receiver and the transmitter in it
+  (event families and aliases so far). A setting both sides share goes there, with a value of
+  `SsfSettingsException.Setting` when it can be refused; the `SsfProperties` of both Spring Boot
+  autoconfigure modules map onto it and need the same property each.
 - Tests: `SsfValueObjectsTests` checks immutability of the records, each type has `<Type>Tests`.
 - An event of any family implements `SsfEvent` (type, alias, payload, `initiator()`). The
   families are packages next to `org.easyssf.core.event`, as in the receiver: `caep`, `risc`
