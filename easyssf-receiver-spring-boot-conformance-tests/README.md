@@ -12,20 +12,20 @@ The module consists of
   `easyssf-receiver` (see `ConformanceRun`): token, verifier, de-duplication and stream are per run.
 - the **automated conformance tests**: four classes of a few lines that run the plans of
   [`easyssf-test-conformance-receiver`](../easyssf-test-conformance-receiver) against that application. The library
-  starts the suite, creates the test plans, runs every module and asserts the result the suite reports,
-  and holds the scenarios the receiver plays, so a receiver in another framework runs the same plans
-  by extending the same test, see [Automated tests](#automated-tests). The receiver can also be run by hand against a suite, see
-  [Manual runs](#manual-runs).
+  starts the suite, creates the test plans, runs every module and asserts the result the suite reports.
+  It also holds the scenarios the receiver plays, so a receiver in another framework runs the same
+  plans by extending the same test, see [Automated tests](#automated-tests). The receiver can also
+  be run by hand against a suite, see [Manual runs](#manual-runs).
 
 ## Automated tests
 
 The tests are tagged `conformance` and skipped by the normal build. The `conformance` profile runs
-only them; a plan takes a few minutes, as each module waits for the receiver to deliver, verify and
+only them. A plan takes a few minutes, as each module waits for the receiver to deliver, verify and
 fall idle.
 
-[`run-conformance-tests.sh`](run-conformance-tests.sh) runs them: it checks that Docker runs and the
-ports are free, builds the modules the tests depend on from the sources, so that the receiver under
-test is the one of the working tree, and lists the result of every plan at the end.
+[`run-conformance-tests.sh`](run-conformance-tests.sh) runs them. It checks that Docker runs and the
+ports are free. It builds the modules the tests depend on from the sources, so that the receiver
+under test is the one of the working tree. At the end it lists the result of every plan.
 
 ```sh
 ./run-conformance-tests.sh                    # all four plans, about 20 minutes
@@ -51,18 +51,19 @@ The output of Maven is kept in `target/conformance-tests.log`. The script runs M
 | `CaepInterop10PushReceiverConformanceTest` | `openid-ssf-receiver-caep-test-plan` | `ssf_delivery_mode=push` | `easyssf-test-conformance-receiver/src/main/resources/suite-config/receiver-ssf1.0-caepiop1.0-push.json` |
 | `CaepInterop10PollReceiverConformanceTest` | `openid-ssf-receiver-caep-test-plan` | `ssf_delivery_mode=poll` | `easyssf-test-conformance-receiver/src/main/resources/suite-config/receiver-ssf1.0-caepiop1.0-poll.json` |
 
-All plans use `ssf_auth_mode=dynamic` and `client_auth_type=client_secret_basic`. A test class names its `ConformancePlan`, the library
-creates it in the suite and runs one parameterized test per module of the plan, so the modules
-follow the suite version in use. `ReceiverModules` maps a module to the scenario the receiver plays
-(see [Scenarios](#scenarios)) and the status its run has to end with; a failed module fails with the
-failures and warnings the suite logged, the receiver's log and the link to the suite's log page.
+All plans use `ssf_auth_mode=dynamic` and `client_auth_type=client_secret_basic`. A test class names
+its `ConformancePlan`. The library creates the plan in the suite and runs one parameterized test per
+module of the plan, so the modules follow the suite version in use. `ReceiverModules` maps a module
+to the scenario the receiver plays (see [Scenarios](#scenarios)) and the status its run has to end
+with. A failed module fails its test with the failures and warnings the suite logged, the receiver's
+log and the link to the suite's log page.
 
 ### The suite
 
 The suite is started with [Testcontainers](https://testcontainers.com) (MongoDB, the suite and its
 nginx, like `docker-compose-prebuilt.yml` of the suite's repository), so Docker is all that is
 needed. The suite has to know its own URL before it starts, so nginx is bound to a fixed host port
-(`https://localhost:18443`, where the suite's UI shows the plans while the tests run), and the suite
+(`https://localhost:18443`, where the suite's UI shows the plans while the tests run). The suite
 reaches the receiver on the Docker host as `host.testcontainers.internal`.
 
 | System property / environment variable | Default | |
@@ -76,14 +77,14 @@ reaches the receiver on the Docker host as `host.testcontainers.internal`.
 
 The properties can be given to Maven (`-Dcts.suite.image=...`), which passes them on to the tests.
 
-**Which suite.** The tests run the suite's last release, `release-v5.3.5`, which
-`ConformanceSettings` of `easyssf-test-conformance` pins by digest, the single place to change the
-images. (Not older than `release-v5.3.2`: `release-v5.3.1` had fewer modules and a race in its
-emulated transmitter that failed most poll modules.) To try the suite's master
+**Which suite.** The tests run the suite's last release, `release-v5.3.5`.
+`ConformanceSettings` of `easyssf-test-conformance` pins it by digest and is the single place to
+change the images. (Not older than `release-v5.3.2`: `release-v5.3.1` had fewer modules and a race
+in its emulated transmitter that failed most poll modules.) To try the suite's master
 ahead of a release, name the registry's `latest` tag, a moving build of master
 (`-Dcts.suite.image=registry.gitlab.com/openid/conformance-suite:latest`). To run a build of your
 own, build the image from a checkout like the suite's CI does (`.gitlab-ci.yml`, job
-`build-image`: `mvn package`, then `docker build -t conformance-suite .`) and name it;
+`build-image`: `mvn package`, then `docker build -t conformance-suite .`) and name it.
 Testcontainers uses images of the local Docker daemon as they are:
 
 ```sh
@@ -129,8 +130,8 @@ suite. The run configuration `Conformance tests (master image)` expects such an 
 
    All of them use `ssf_auth_mode=dynamic` and `client_auth_type=client_secret_basic`, the defaults
    of the application. The alias of a configuration (`easyssf-receiver-ssf1_0-push` etc.; the suite
-   allows no dots in aliases) makes the transmitter issuer
-   `https://localhost.emobix.co.uk:8443/test/a/<alias>`; the run configuration sets it as
+   allows no dots in aliases) determines the transmitter issuer,
+   `https://localhost.emobix.co.uk:8443/test/a/<alias>`. The run configuration sets it as
    `CTS_TRANSMITTER_ISSUER`. (`easyssf-receiver.json` with the generic `CtsApplication (push)` /
    `(poll)` run configurations is the same thing with a single alias.) Instead of a run configuration
    per variant, a run can also name its issuer and delivery method, see
@@ -159,29 +160,29 @@ above.
    receiver, and starts the scenario of that module (see [Scenarios](#scenarios)) against the
    module's test instance with the delivery method of its variant. Modules running under the
    configured alias come first; without one, any waiting module of the suite is taken. The
-   response names the module and the run; with no waiting module it is a `404`, with several a
+   response names the module and the run. With no waiting module it is a `404`, with several a
    `409` that lists them (`?issuer=https://localhost.emobix.co.uk:8443/test/a/<alias>` picks one).
    `curl -sk https://localhost:9443/cts/suite/modules | jq` shows what runs in the suite and the
    scenario each module would get.
 
    To choose the scenario yourself:
-   `curl -sk -X POST 'https://localhost:9443/cts/runs?scenario=caep-interop'` — with
-   `&issuer=https://localhost.emobix.co.uk:8443/test/a/<alias>&delivery=poll` the run targets another
-   test instance or delivery method than configured.
-3. Watch it: `curl -sk https://localhost:9443/cts/runs/current | jq` — the run logs every step and
-   every SET, and ends by deleting the stream once no SET arrived for `cts.run.idle-timeout`
+   `curl -sk -X POST 'https://localhost:9443/cts/runs?scenario=caep-interop'`. With
+   `&issuer=https://localhost.emobix.co.uk:8443/test/a/<alias>&delivery=poll` the run targets a
+   test instance or delivery method other than the configured one.
+3. Watch it: `curl -sk https://localhost:9443/cts/runs/current | jq`. The run logs every step and
+   every SET. It ends by deleting the stream once no SET has arrived for `cts.run.idle-timeout`
    (30 seconds, long enough for the pauses the tests make).
 
 Starting a run stops the previous one. `POST /cts/runs/current/stop` ends a run early.
 
 ### Running a plan module by module
 
-[`run-plan.sh`](run-plan.sh) does steps 1 to 3 for every module of a plan, waiting for a key press
-before each (Enter runs the module, `s` skips it, `q` quits, `a` continues automatically from here
-on with a pause of a few seconds between the modules, during which a key press still counts): it
-starts the module in the suite,
-calls `POST /cts/runs/auto` on the receiver, waits for the module to end and prints its result with
-the failures and warnings the suite logged, and a summary at the end. It needs `curl` and `jq`.
+[`run-plan.sh`](run-plan.sh) does steps 1 to 3 for every module of a plan: it starts the module in
+the suite, calls `POST /cts/runs/auto` on the receiver, waits for the module to end and prints its
+result with the failures and warnings the suite logged. At the end it prints a summary. Before each
+module it waits for a key press: Enter runs the module, `s` skips it, `q` quits, and `a` continues
+automatically from here on, with a pause of a few seconds between the modules during which a key
+press still counts. It needs `curl` and `jq`.
 
 ```sh
 ./run-plan.sh                                   # the plan of the module running in the suite
@@ -205,9 +206,9 @@ The suite defaults to `https://localhost.emobix.co.uk:8443` and the receiver to
 | `remove-subject` | as `caep-interop`, plus remove `cts.stream.subject-to-remove` after the verification | `removed-subject-event` (default plan) |
 
 The `stream-issuer-mismatch` module passes with any scenario: the receiver refuses the stream the
-suite created with a foreign `iss`, deletes it and ends the run as `REFUSED_STREAM`. Which module
-gets which scenario is defined in `ConformanceScenario.forModule`, used by `POST /cts/runs/auto` and
-by the automated tests alike.
+suite created with a foreign `iss`, deletes it and ends the run as `REFUSED_STREAM`.
+`ConformanceScenario.forModule` defines which module gets which scenario. `POST /cts/runs/auto` and
+the automated tests both use it.
 
 ## Endpoints
 

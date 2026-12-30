@@ -9,7 +9,7 @@
     </parent>
     <artifactId>easyssf-transmitter</artifactId>
     <name>easyssf-transmitter</name>
-    <description>A minimal, in-memory Shared Signals Framework transmitter; a proof of concept, not published</description>
+    <description>A Shared Signals Framework transmitter without a framework, in memory unless it is given other stores; a proof of concept, not published</description>
 
     <properties>
         <automatic.module.name>org.easyssf.transmitter</automatic.module.name>

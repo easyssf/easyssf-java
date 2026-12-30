@@ -1,12 +1,18 @@
 # Examples
 
-An application that is an SSF transmitter and nothing else; a
-[Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/overview.html)
-that is an SSF transmitter, and a web application that logs users in with it and ends their
-sessions when it says so; a web application that does the same and passes the events on to the
-services behind it, as a transmitter of its own; and an application with a transmitter for each
-of its tenants; and a trust domain authority that tells its relying parties what happens to its
-workloads, with the events of the OpenID WISE profile. No Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
+The examples:
+
+- an application that is an SSF transmitter and nothing else;
+- a [Spring Authorization Server](https://docs.spring.io/spring-authorization-server/reference/overview.html)
+  that is an SSF transmitter, and a web application that logs users in with it and ends their
+  sessions when it says so;
+- a web application that does the same and passes the events on to the services behind it, as a
+  transmitter of its own;
+- an application with a transmitter for each of its tenants;
+- a trust domain authority that tells its relying parties what happens to its workloads, with the
+  events of the OpenID WISE profile.
+
+No Docker, no Keycloak: Spring Boot applications on one machine. Not published, like the transmitter
 they show.
 
 | | Port | |
@@ -27,14 +33,14 @@ they show.
 
 ## Just a transmitter
 
-`example-transmitter` is what the starter makes of an application without anything else: an issuer,
-the events it supports and one receiver under `easyssf.transmitter` in
-[`application.yaml`](example-transmitter/src/main/resources/application.yaml), and one class,
+`example-transmitter` shows what the starter makes of an application that has nothing else. Its
+[`application.yaml`](example-transmitter/src/main/resources/application.yaml) names an issuer, the
+events it supports and one receiver under `easyssf.transmitter`. Its one class,
 [`EventController`](example-transmitter/src/main/java/org/easyssf/examples/transmitter/EventController.java),
-which stands for whatever in an application knows that something happened to a user and calls
-`SsfTransmitter.publish`. Because the application has a `JdbcTemplate`, streams and SETs that were
-not delivered are kept in its database, a file of H2 under `target`; because it has the actuator,
-the transmitter has a health indicator and metrics.
+stands for whatever part of an application knows that something happened to a user and calls
+`SsfTransmitter.publish`. The application has a `JdbcTemplate`, so streams and SETs that were not
+delivered are kept in its database, an H2 file under `target`. It also has the actuator, so the
+transmitter has a health indicator and metrics.
 
 ```sh
 cd easyssf && ./mvnw -q -o -pl easyssf-transmitter-spring-boot-examples/example-transmitter -am install -DskipTests
@@ -76,9 +82,9 @@ curl -s "$T/actuator/metrics/easyssf.transmitter.outbox.entries?tag=delivery:pol
 Stop the application and start it again: the stream is still there
 (`curl -s $T/streams -H 'Authorization: Bearer demo-token' | jq`), and so is a SET that was not
 fetched yet. For a stream that is pushed to, give `delivery` the method `urn:ietf:rfc:8935` and an
-`endpoint_url`. A transmitter pushes over https only; this example lets it push to any `http` URL
+`endpoint_url`. A transmitter pushes over https only. This example lets it push to any `http` URL
 (`insecure-push-endpoint-urls: http://*`), which is for trying things out. A push that failed is
-tried again after 2 s, 10 s and a minute, as `outbox.*` says.
+tried again after 2 s, 10 s and a minute, as configured under `outbox.*`.
 
 ## Authorization server and client
 
@@ -115,12 +121,13 @@ memory, so restart the client after you restarted the authorization server.
    ```
 
 Logging out at the client logs out at the authorization server as well (OpenID Connect
-RP-Initiated Logout), which again sends `session-revoked`, for every other client of that session.
+RP-Initiated Logout). The authorization server again sends `session-revoked`, for every other
+client of that session.
 
 ## Receiver and transmitter in one
 
 `example-relay` is an application between an identity provider and the services it calls. Towards
-the identity provider it is what `example-oauth2-client` is: it logs users in, has a stream there
+the identity provider it behaves like `example-oauth2-client`: it logs users in, has a stream there
 and ends its sessions when it is told. Towards its services it is a transmitter with an issuer of
 its own, and they are its receivers:
 
@@ -129,12 +136,12 @@ its own, and they are its receivers:
    (or Keycloak)            iss: :9000      receiver and transmitter     iss: :9004
 ```
 
-That is for services the identity provider does not know as clients, cannot reach, or is not to
-be asked for a stream each: the application has the one stream at the identity provider, and
-decides what the services behind it hear. Both starters are on the class path, and each has its
-half of [`application.yaml`](example-relay/src/main/resources/application.yaml):
-`easyssf.receiver` for upstream, `easyssf.transmitter` for downstream. The one class of SSF code is
-[`EventRelay`](example-relay/src/main/java/org/easyssf/examples/relay/EventRelay.java), an
+This suits services that the identity provider does not know as clients or cannot reach, or for
+which it is not to be asked for a stream each. The application has the one stream at the identity
+provider and decides what the services behind it hear. Both starters are on the class path, and
+each has its half of [`application.yaml`](example-relay/src/main/resources/application.yaml):
+`easyssf.receiver` for upstream, `easyssf.transmitter` for downstream. The only class with SSF code
+is [`EventRelay`](example-relay/src/main/java/org/easyssf/examples/relay/EventRelay.java), an
 `SsfEventHandler` that publishes every event of a verified SET again:
 
 ```java
@@ -142,17 +149,18 @@ this.transmitter.publish(eventType, eventContext.subjectFor(eventType), eventCon
         eventContext.idempotencyKey());
 ```
 
-A service gets a new SET: issued and signed by the application, with a `jti` of its own, about the
-subject the identity provider named. That subject is the `iss` and `sub` of the access tokens the
-application calls its services with, so they know whom it is about. An application whose services
-know users in another way maps the subject in the handler or with an `SsfSubjectMapper`.
+A service gets a new SET. The application issues and signs it and gives it a `jti` of its own, and
+it is about the subject the identity provider named. That subject is the `iss` and `sub` of the
+access tokens the application calls its services with, so the services know whom the SET is about.
+An application whose services know users in another way maps the subject in the handler or with an
+`SsfSubjectMapper`.
 
 ```sh
 ./mvnw -pl easyssf-transmitter-spring-boot-examples/example-authorization-server spring-boot:run
 ./mvnw -pl easyssf-transmitter-spring-boot-examples/example-relay spring-boot:run   # second terminal
 ```
 
-A service behind the application, played with `curl`, creates a stream at the application and
+Here `curl` plays a service behind the application. It creates a stream at the application and
 polls it:
 
 ```sh
@@ -185,8 +193,8 @@ service that is a Spring Boot application is a receiver with
 
 **Behind Keycloak.** The profile `keycloak` puts the application behind the Keycloak of
 [the receiver examples](../easyssf-receiver-spring-boot-examples) (`docker compose up` in its
-`keycloak` folder). It takes the place of `example-oidc-client` there, as that client and on its
-port 8082, so that the realm needs no change; do not run the two at the same time.
+`keycloak` folder). There it takes the place of `example-oidc-client`: it runs as that client and on
+its port 8082, so that the realm needs no change. Do not run the two at the same time.
 
 ```sh
 ./mvnw -pl easyssf-transmitter-spring-boot-examples/example-relay spring-boot:run -Dspring-boot.run.profiles=keycloak
@@ -233,17 +241,17 @@ The starter sees the authorization server and does the rest:
   `/.well-known/ssf-configuration` next to `/.well-known/openid-configuration`, and SETs are
   signed with the key of the ID tokens. `/jwks` and `/oauth2/jwks` publish the same key.
 - **The receivers are the clients that are named.** `example-audit-client` is a second client
-  without users, a service that only wants to know about password changes: its stream can deliver
-  that one event, and only polled, whatever it asks for.
+  without users, a service that only wants to know about password changes. Whatever it asks for,
+  its stream can deliver only that one event, and only by poll.
 - **A receiver calls with a token of its own.** A client gets an access token with the client credentials
-  grant and manages its stream with it: `ssf.manage` allows everything, `ssf.read` only to read
-  the configuration and the status of its streams and to poll. A token with neither scope is
+  grant and manages its stream with it. `ssf.manage` allows everything; `ssf.read` allows only
+  reading the configuration and the status of its streams, and polling. A token with neither scope is
   answered with 403, and a token a user got for the client is refused whatever its scopes. The
   receiver is named by its client identifier, which is also the `aud` of its SETs.
 - **The endpoints are let through** by a security filter chain of their own; the filter chains
   of the authorization server do not know them.
 
-What stays with the application is to say when something happened, in
+The remaining job of the application is to say when something happened, in
 [`SecurityEvents`](example-authorization-server/src/main/java/org/easyssf/examples/authorizationserver/SecurityEvents.java):
 
 ```java
@@ -298,15 +306,15 @@ party would be
 - access tokens live five minutes, refresh tokens are not reused.
 
 The same client logs users in and is the receiver, on purpose: the events are about the sessions
-this client has, and its client identifier is what the SETs are addressed to. The price is that a
-login could ask for `ssf.manage` as well; the transmitter refuses such a token, as it is the
-user's and not the client's.
+this client has, and the SETs are addressed to its client identifier. The price is that a login
+could ask for `ssf.manage` as well. The transmitter refuses such a token, because it is the user's
+and not the client's.
 
 ## The client
 
 It contains no SSF code. `spring.security.oauth2.client.*` logs users in, with the registration
 spelled out (authentication method, grant type, redirect URI, the scopes `openid` and `profile`)
-and everything about the provider read from its OpenID Connect metadata;
+and everything about the provider read from its OpenID Connect metadata.
 `easyssf.receiver.*` names the authorization server as the transmitter, lets the application
 create a PUSH stream with a token of the same client, and says which events end sessions. See
 [`application.yaml`](example-oauth2-client/src/main/resources/application.yaml).
@@ -317,7 +325,7 @@ create a PUSH stream with a token of the same client, and says which events end 
 issuer below a path of its own, a signing key of its own, receivers of its own. The tenants are
 neither beans nor configuration. They are kept in the
 [`TenantDirectory`](example-multi-tenant-transmitter/src/main/java/org/easyssf/examples/multitenant/TenantDirectory.java),
-which is the two things the starter asks with the issuer of a request:
+which implements the two interfaces the starter asks with the issuer of a request:
 
 - `SsfTransmitterResolver`: which transmitter is that? A tenant is served from the moment it is
   in the directory, and no longer when it is gone. No route and no security rule is added for it.
@@ -373,12 +381,12 @@ parties what happens to the workloads of the trust domain `trust.example.com` wi
 the [Workload Identity Shared Events profile](https://github.com/openid/ssf-wise-profile)
 (OpenID WISE). The profile is a **draft**: easyssf has no constants for its event types, as their
 names and their namespace may still change, and this example shows that none are needed. What is
-of the profile is in three places, which are what changes when the draft does:
+specific to the profile is in three places, and these are what changes when the draft does:
 
 - [`application.yaml`](example-wise-transmitter/src/main/resources/application.yaml) names the
   family with its namespace and its 26 event types (`easyssf.event-families.wise`), each by what
   follows the namespace, and the transmitter supports the family (`events-supported: wise`).
-  Every event type has an alias from that, `WiseWorkloadDisabled`.
+  Every event type gets an alias from that, such as `WiseWorkloadDisabled`.
 - [`WiseEventType`](example-wise-transmitter/src/main/java/org/easyssf/examples/wise/WiseEventType.java)
   says of each event type whether it is about a workload or about a trust domain, and which
   members its payload has to have.
@@ -437,8 +445,9 @@ curl -s -X POST "$POLL" -H "$AUTH" -H 'Content-Type: application/json' -d '{}' \
 request for each of the 26 event types, with the payloads of the examples in the profile, for the
 HTTP client of IntelliJ IDEA.
 
-A receiver with `easyssf-receiver-spring-boot-starter` names the family the same way and holds the
-SETs to an age, as the profile has a receiver refuse events that are unreasonably old:
+A receiver with `easyssf-receiver-spring-boot-starter` names the family the same way and sets a
+maximum age for its events, because the profile has a receiver refuse events that are unreasonably
+old:
 
 ```yaml
 easyssf:
@@ -465,9 +474,10 @@ receiver registration for each and an `SsfStreamEventFilter`, see
 
 All applications use `http://localhost`. SSF requires https; easyssf makes the one exception a
 developer needs: a transmitter whose issuer is an `http` URL of a loopback address, and a receiver
-that accepts such a transmitter. A transmitter still pushes over https only: the examples name the
-`http` URLs they push to with `easyssf.transmitter.insecure-push-endpoint-urls`, the authorization
-server the push endpoints of its two clients. For anything but `localhost` all of this needs https.
+that accepts such a transmitter. A transmitter still pushes over https only, so the examples name
+the `http` URLs they push to with `easyssf.transmitter.insecure-push-endpoint-urls`. The
+authorization server names the push endpoints of its two clients. For anything but `localhost` all
+of this needs https.
 
-Both run on `localhost`, where cookies do not tell ports apart: each application names its
-session cookie (`server.servlet.session.cookie.name`), or one login would end the other.
+Both run on `localhost`, where cookies do not tell ports apart. Each application therefore names
+its session cookie (`server.servlet.session.cookie.name`); otherwise one login would end the other.

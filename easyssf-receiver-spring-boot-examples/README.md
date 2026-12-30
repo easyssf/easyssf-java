@@ -11,9 +11,9 @@ the users of a SCIM service provider from its SCIM Events, with a demo transmitt
 | [`example-scim-provisioning/`](example-scim-provisioning) | 8083 | Mirrors SCIM `Users` into a local directory from SCIM Events (RFC 9967). Runs without Keycloak, see [5.](#5-scim-provisioning) |
 
 Neither application contains SSF specific code apart from configuration (and an optional
-`SsfEventHandler` in the resource server that logs the events). Both manage their own stream: on
+`SsfEventHandler` in the resource server that logs the events). Both manage their own stream. On
 startup they authenticate with the service account of their Keycloak client and register a PUSH
-stream for it (`Created SSF stream …`), after a restart they find it again (`Using existing SSF
+stream for it (`Created SSF stream …`). After a restart they find it again (`Using existing SSF
 stream …`). If you delete a stream in the admin console, the application creates a new one on its
 next start.
 
@@ -73,7 +73,7 @@ CaepSessionRevoked: revoked access tokens of session hPB29fvO…
 
 ### Metrics
 
-The resource server has Spring Boot Actuator on the classpath, the receiver records what it does
+The resource server has Spring Boot Actuator on the classpath, and the receiver records what it does
 (`easyssf.receiver.*`). It also has `spring-boot-starter-restclient`, so the receiver calls Keycloak
 with the `RestClient` of the application and these calls show up in `http.client.requests`:
 
@@ -100,9 +100,9 @@ Created SSF stream ef50c4f3-… (delivery urn:ietf:rfc:8936 http://localhost:808
 Received SET 52e22461-… (POLL) with events [CaepSessionRevoked]
 ```
 
-The `curl` commands and the `.http` file work the same way. Keycloak keeps pushing to the PUSH
-stream of `example-resource-server` in the meantime (streams survive a restart of the application),
-which the application rejects in this profile.
+The `curl` commands and the `.http` file work the same way. Streams survive a restart of the
+application, so Keycloak keeps pushing to the PUSH stream of `example-resource-server` in the
+meantime. The application rejects these pushes in this profile.
 
 ## 4. OIDC client
 
@@ -118,7 +118,7 @@ which the application rejects in this profile.
    redirects to the login.
 
 The page polls `GET /auth/check` every five seconds and whenever its tab becomes visible. The endpoint
-does not call Keycloak (no token introspection): the receiver invalidates the local session when the
+does not call Keycloak (no token introspection). The receiver invalidates the local session when the
 `session-revoked` event arrives, so the check simply answers 200 while the session exists and 401
 once it is gone (see `AuthController` and `SecurityConfiguration`).
 
@@ -135,29 +135,29 @@ Other things to try:
 
 - In the admin console, sign the user out of all sessions or reset the password: all local sessions
   of the user end (`session-revoked` for the user, `credential-change`).
-- *Log out* in the application logs the user out of Keycloak as well (RP-initiated logout), Keycloak
+- *Log out* in the application logs the user out of Keycloak as well (RP-initiated logout). Keycloak
   then sends a `session-revoked` event for that session to both applications.
-- What an event does to the local sessions is configured with `easyssf.receiver.event-actions`,
-  an action for each event type, see the `application.yaml` of the application.
+- `easyssf.receiver.event-actions` configures what an event does to the local sessions, with an
+  action for each event type. See the `application.yaml` of the application.
 - If the login fails, the login page only says "Invalid credentials". The reason is in the log of the
   application (`Login with Keycloak failed: [invalid_request] …`).
 
 ## 5. SCIM provisioning
 
 [RFC 9967](https://www.rfc-editor.org/rfc/rfc9967) lets a SCIM service provider report the changes
-of its resources as SETs. The example mirrors the `Users` into an in-memory directory:
-`ScimProvisioningHandler` extends `SsfScimEventHandler` of the receiver and applies `create`, `put`
+of its resources as SETs. The example mirrors the `Users` into an in-memory directory.
+`ScimProvisioningHandler` extends `SsfScimEventHandler` of the receiver. It applies `create`, `put`
 and `patch` events in `full` mode (the `data` is the resource, or the `PatchOp`), flips `active` on
-`activate` and `deactivate`, removes the user on `delete`, and logs `notice` events, which carry no
-data; `GET /users` shows the directory.
+`activate` and `deactivate`, and removes the user on `delete`. It logs `notice` events, which carry
+no data. `GET /users` shows the directory.
 
-Keycloak does not emit SCIM Events, so the example brings its own transmitter: the in-process
-`TestTransmitter` of `easyssf-test`, which `ExampleScimProvisioningApplication.main` starts before
-the application and whose issuer it sets as `easyssf.receiver.transmitter-issuer`. The receiver
+Keycloak does not emit SCIM Events, so the example brings its own transmitter, the in-process
+`TestTransmitter` of `easyssf-test`. `ExampleScimProvisioningApplication.main` starts it before
+the application and sets its issuer as `easyssf.receiver.transmitter-issuer`. The receiver
 registers a POLL stream for the SCIM event types and polls every two seconds, exactly as it would
-with a real transmitter. The `demo` profile that `main` activates adds the demo SCIM service
-provider, `DemoScimProvider`: it plays the life of two users on startup, one SET every four seconds,
-and takes requests under `/demo/scim`.
+with a real transmitter. `main` also activates the `demo` profile, which adds the demo SCIM service
+provider, `DemoScimProvider`. On startup it plays the life of two users, one SET every four seconds,
+and it takes requests under `/demo/scim`.
 
 ```sh
 ./mvnw -pl easyssf-receiver-spring-boot-examples/example-scim-provisioning spring-boot:run
@@ -210,12 +210,14 @@ directory after each step. Start the application with `--demo.autoplay=false`
 ### What a SCIM Event looks like
 
 A SCIM Event is a SET like the CAEP events of Keycloak: the same JWT claims, verified the same
-way. What is specific is the subject, a `scim` identifier with the relative `uri` of the resource and
-its `externalId`, and the event types under `urn:ietf:params:scim:event:`. The demo logs every SET it
-transmits decoded, and `GET /demo/scim/events` lists them; these are the claims of three of them.
+way. Two things are specific: the subject, a `scim` identifier with the relative `uri` of the
+resource and its `externalId`, and the event types under `urn:ietf:params:scim:event:`. The demo
+logs every SET it transmits in decoded form, and `GET /demo/scim/events` lists them. These are the
+claims of three of them.
 
-A user is created and joins the feed. Two events in one SET, which RFC 9967 allows when they arise
-from the same change of the same resource; `full` means the payload carries the resource as `data`:
+A user is created and joins the feed. The SET carries two events, which RFC 9967 allows when they
+arise from the same change of the same resource. `full` means the payload carries the resource as
+`data`:
 
 ```json
 {
@@ -245,8 +247,8 @@ from the same change of the same resource; `full` means the payload carries the 
 }
 ```
 
-The user is modified with SCIM PATCH. The `data` is the `PatchOp` the service provider applied, the
-`version` the ETag of the resource afterwards:
+The user is modified with SCIM PATCH. The `data` is the `PatchOp` the service provider applied, and
+the `version` is the ETag of the resource afterwards:
 
 ```json
 {
@@ -278,9 +280,9 @@ The user is modified with SCIM PATCH. The `data` is the `PatchOp` the service pr
 }
 ```
 
-The same change as a `notice`: the payload names the attributes that changed and nothing else, a
+The same change as a `notice`: the payload names the attributes that changed and nothing else. A
 receiver that needs the values fetches the resource from the service provider with a GET of the
-`uri`. Events without payload attributes, `prov:delete`, `prov:activate` and `prov:deactivate`, have
+`uri`. Events without payload attributes (`prov:delete`, `prov:activate` and `prov:deactivate`) have
 an empty object:
 
 ```json
@@ -305,16 +307,16 @@ an empty object:
 ```
 
 On the wire each of these is a signed JWT with `typ: secevent+jwt` (the `set` member of
-`GET /demo/scim/events`), delivered by poll here, by push with a real transmitter that can reach the
-application. The receiver verifies the signature against the transmitter's keys, `iss`, `aud`,
-`iat` and `jti`, requires the top-level `sub_id` (which RFC 9967 mandates), skips a `jti` it has
-seen, and hands the events to the handler.
+`GET /demo/scim/events`). The demo delivers it by poll; a real transmitter that can reach the
+application delivers it by push. The receiver verifies the signature against the transmitter's keys
+and checks `iss`, `aud`, `iat` and `jti`. It requires the top-level `sub_id` (which RFC 9967
+mandates), skips a `jti` it has seen, and hands the events to the handler.
 
-Against a real SCIM service provider: use `SpringApplication.run` and put its issuer, token and
-delivery method into `application.yaml`; the handler and the directory stay as they are. The tests
-run the application against the transmitter: `ExampleScimProvisioningApplicationTests` plays a user
-through create, patch, activate and delete without the `demo` profile,
-`DemoScimProviderTests` the walk-through of the `.http` file.
+To run against a real SCIM service provider, use `SpringApplication.run` and put its issuer, token
+and delivery method into `application.yaml`. The handler and the directory stay as they are. The
+tests run the application against the transmitter: `ExampleScimProvisioningApplicationTests` plays a
+user through create, patch, activate and delete without the `demo` profile, and
+`DemoScimProviderTests` plays the walk-through of the `.http` file.
 
 ## What triggers an event in Keycloak
 
@@ -345,7 +347,7 @@ Everything is in [`keycloak/ssf-demo-realm.json`](keycloak/ssf-demo-realm.json) 
 | Client `example-cli` | Public client to obtain access tokens with `curl`. |
 | `allow-insecure-push-targets=true` | Keycloak only pushes to public `https` URLs by default. |
 | `outbox-drainer-interval=2s` | Keycloak delivers events every 30 seconds by default. |
-| `KC_HOSTNAME=http://localhost:8080` | Fixes the issuer, events are created outside of a request. |
+| `KC_HOSTNAME=http://localhost:8080` | Fixes the issuer, because events are created outside of a request. |
 
 Keycloak stores its database in `keycloak/data`, so streams, users and changes made in the admin
 console survive `docker compose down`. The realm is only imported into an empty database: to pick up
@@ -354,9 +356,10 @@ changes to `ssf-demo-realm.json`, stop Keycloak and delete `keycloak/data`.
 ## Using another Keycloak
 
 Both applications read the issuer from `KEYCLOAK_ISSUER` (default
-`http://localhost:8080/realms/ssf-demo`), the secret of their own client from `KEYCLOAK_CLIENT_SECRET`
-(the `poll` profile reads the secret of `example-poll-receiver` from `KEYCLOAK_POLL_CLIENT_SECRET`) and
-the URL under which Keycloak reaches their push endpoint from `SSF_PUSH_URL` (default
-`http://host.docker.internal:<port>/ssf/push`). The clients need a service account with the client
-scopes `ssf.read` and `ssf.manage`, and the push URL has to be allowed in `ssf.validPushUrls` of
-the client. The push authorization header is set in the `application.yaml` of each application.
+`http://localhost:8080/realms/ssf-demo`) and the secret of their own client from
+`KEYCLOAK_CLIENT_SECRET`. The `poll` profile reads the secret of `example-poll-receiver` from
+`KEYCLOAK_POLL_CLIENT_SECRET`. Both read the URL under which Keycloak reaches their push endpoint
+from `SSF_PUSH_URL` (default `http://host.docker.internal:<port>/ssf/push`). The clients need a
+service account with the client scopes `ssf.read` and `ssf.manage`, and the push URL has to be
+allowed in `ssf.validPushUrls` of the client. The push authorization header is set in the
+`application.yaml` of each application.

@@ -1,9 +1,10 @@
 # easyssf-transmitter
 
-A minimal SSF transmitter, for [#55](https://github.com/easyssf/easyssf-java/issues/55). It is a
+An SSF transmitter without a web framework, for [#55](https://github.com/easyssf/easyssf-java/issues/55). It is a
 proof of concept and **not published**: its purpose is to use the types of `easyssf-core` from the
 producing side before easyssf 1.0 fixes them, and to be something the receiver can be tested
-against without Keycloak. Transmitter support proper comes after 1.0.
+against without Keycloak. It is planned for release 0.11.0; until then its API changes without
+notice. [doc/transmitter.md](../doc/transmitter.md) is the short tour, this README the reference.
 
 What it does:
 
@@ -16,9 +17,9 @@ What it does:
   `SsfGenericEvent` the application's own (`publish(SsfEvent, SsfSubject)`).
 
 What it leaves out on purpose: a web framework, which an integration brings (the Spring Boot
-starter is one), and whatever [Limits](#limits) lists. A receiver has one stream by default, and
-one that is pushed to and one it polls if the transmitter is told so, see
-[Streams of a receiver](#streams-of-a-receiver); receivers are known by a fixed token or as OAuth
+starter is one), and whatever [Limits](#limits) lists. A receiver has one stream by default. A
+setting of the transmitter gives it two instead, one that is pushed to and one it polls, see
+[Streams of a receiver](#streams-of-a-receiver). Receivers are known by a fixed token or as OAuth
 2.0 clients, see [Receivers that are OAuth 2.0 clients](#receivers-that-are-oauth-20-clients).
 
 ## Using it
@@ -37,18 +38,18 @@ transmitter.publish(
         SsfSubject.issSub("https://idp.example", userId));
 ```
 
-`SsfTransmitterSettings` is what makes one transmitter differ from another: its issuer, the events
-it supports, the delivery methods it offers, which subjects a stream gets by default, the audience
-of its SETs. Both the metadata it publishes and how it behaves follow from them. What a transmitter
-works with (stores, outbox, pusher, executor, clock) is given to its builder; a transmitter does not
-change once it is built.
+`SsfTransmitterSettings` holds what makes one transmitter differ from another: its issuer, the
+events it supports, the delivery methods it offers, which subjects a stream gets by default, the
+audience of its SETs. The metadata a transmitter publishes and the way it behaves both follow from
+the settings. The things a transmitter works with (stores, outbox, pusher, executor, clock) go to
+its builder; a transmitter does not change once it is built.
 
 `SsfTransmitterEndpoints.handle` takes a request (method, URL, `Authorization`, body) and
-returns status, headers and body; whatever serves HTTP hands it every request below the issuer and
+returns status, headers and body. Whatever serves HTTP hands it every request below the issuer and
 the one for `/.well-known/ssf-configuration`, or asks `handles(url)` whether a request is one for
 a transmitter at all. `TestTransmitterServer` in the tests does that with the HTTP server of the
 JDK, and [`easyssf-transmitter-spring-boot-starter`](../easyssf-transmitter-spring-boot-starter)
-with Spring MVC, from properties.
+does it with Spring MVC, from properties.
 
 | Endpoint, below the issuer | |
 |---|---|
@@ -94,8 +95,9 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
   searched for.
 - `SsfTransmitters` is the one object to find and to register transmitters. It holds them in
   memory unless it is given the application's own `SsfTransmitterResolver` and
-  `SsfTransmitterRegistrar`: for many tenants, or tenants that come and go, a resolver that finds
-  the transmitter with an issuer when it is asked for, from a database for example.
+  `SsfTransmitterRegistrar`. For many tenants, or tenants that come and go, the application
+  supplies a resolver that finds the transmitter with an issuer when it is asked for, from a
+  database for example.
 - The transmitters may share one stream store, one outbox and one pusher. Every operation of
   `SsfStreamStore` and `SsfOutboxStore` names the issuer, and a stream identifier is unique for
   its issuer only: an event published for one tenant does not reach the streams of another, and a
@@ -103,8 +105,8 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 - `SsfReceiverAuthenticator` is asked with the issuer that is called: a token for one tenant is
   not a token for another, and a receiver name is unique for one transmitter only.
 - Transmitters are registered and unregistered while the application runs. One that leaves
-  deletes its streams first, `streamManagementService().deleteStreams()`, so that nothing of it stays in
-  the shared stores.
+  deletes its streams first with `streamManagementService().deleteStreams()`, so that nothing of
+  it stays in the shared stores.
 
 ## The parts
 
@@ -148,24 +150,25 @@ transmitters.resolve(issuerOf(tenant)).orElseThrow().publish(event, subject);
 
 An authenticator says who is calling and with what access (CAEP Interoperability Profile 1.0,
 section 2.7): `READ` (`ssf.read`) for reading the configuration and the status of its streams and
-for polling them, `MANAGE` (`ssf.manage`) for everything. A request that needs more is answered
-with 403 and `insufficient_scope` (RFC 6750, section 3.1), credentials nobody knows with 401. A
-receiver with a fixed token may do everything unless it is given `READ`. The profile does not
-name the poll endpoint; it is open to `READ`.
+for polling them, `MANAGE` (`ssf.manage`) for everything. A request that needs more access than
+its caller has is answered with 403 and `insufficient_scope` (RFC 6750, section 3.1), and
+credentials nobody knows are answered with 401. A receiver with a fixed token may do everything
+unless it is given `READ`. The profile does not name the poll endpoint; this transmitter opens it
+to `READ`.
 
 ## For an integration with a framework
 
-What a framework's integration needs besides the parts above, so that a second one does not
-write it again; the Spring Boot starter uses all of it:
+Besides the parts above, the library has what an integration with a framework needs, so that a
+second integration does not write it again. The Spring Boot starter uses all of it:
 
 - `SsfTransmitterEndpoints.mayHandle(path)` tells by the path alone whether a request may be one
   for a transmitter. `handles(uri)` asks the `SsfTransmitterResolver`, which may look into a
-  database: where a thread must not block, the event loop of a server, ask `mayHandle` there and
-  `handles` on a thread that may.
-- `SsfTransmitterEndpoints.setMaxRequestSize` is the largest request body, 256 KiB by default; a
+  database. Where a thread must not block, such as the event loop of a server, call `mayHandle`
+  there and `handles` on a thread that may block.
+- `SsfTransmitterEndpoints.setMaxRequestSize` sets the largest request body, 256 KiB by default; a
   larger one is answered with 413. The adapter reads one byte more than `getMaxRequestSize()` at
   most and hands over what it has. An integration sets the limit of its configuration with
-  `setDefaultMaxRequestSize`, which leaves a limit an application set itself.
+  `setDefaultMaxRequestSize`, which does not replace a limit an application set itself.
 - `NimbusSsfSetSigner.ofJwk(json)` and `ofJwkSet(json)` read the signing keys as a file or a secret
   holds them.
 - `SsfOutboxHealth` tells whether the outbox can be reached, for a health check, and keeps its
@@ -174,30 +177,31 @@ write it again; the Spring Boot starter uses all of it:
   application stops.
 - `SsfReceiverSettings` (`receiver`) is a receiver as a configuration names it: its registration,
   and its fixed access token or the client it is. `SsfReceiverSettings.register` writes them to the
-  store for a transmitter and `fixedTokenAuthenticators` knows the ones with a token; what is
+  store for a transmitter and `fixedTokenAuthenticators` knows the ones with a token. What is
   refused is refused there, with a `SsfReceiverSettingsException` that names the receiver and the
-  setting, which the integration says with the name of its property.
-- `SsfOAuth2Receivers.authenticators` (`auth.oauth2`) puts together what knows the receivers that
-  are clients of other authorization servers, from their `SsfReceiverSettings` (issuer, JWK Set
-  URI, introspection) and the `SsfOAuth2Settings` that hold for all of them: which receiver is
-  verified here and which is asked about, with the refusals that go with it (the same client
-  twice, an introspection endpoint without TLS, two authorization servers to ask). A framework
-  resolves what is its own first, a client registration for instance, and hands over the rest.
+  setting. The integration reports the setting by the name of its property.
+- `SsfOAuth2Receivers.authenticators` (`auth.oauth2`) builds the authenticators for the receivers
+  that are clients of other authorization servers. It builds them from their `SsfReceiverSettings`
+  (issuer, JWK Set URI, introspection) and the `SsfOAuth2Settings` that hold for all of them. It
+  settles which receiver is verified here and which is asked about, and makes the refusals that go
+  with it (the same client twice, an introspection endpoint without TLS, two authorization servers
+  to ask). A framework resolves what is its own first, a client registration for instance, and
+  hands over the rest.
 - `SsfTransmitterCustomizer` and `SsfReceiverAuthenticatorContribution` (`auth`) are the two
   callbacks an application gives an integration: to change the transmitter before it is built, and
   to add a way to know receivers.
 - `JdbcSsfTransmitterSchema.prepare(jdbc, tablePrefix, createTables)` in `easyssf-transmitter-jdbc`
-  has the tables in place before the stores are used: created and migrated, or required to be there
-  and at the schema of this release. What it refuses names the script to apply; an integration adds
-  the name of its setting.
+  puts the tables in place before the stores are used: it creates and migrates them, or requires
+  them to be there and at the schema of this release. A refusal names the script to apply; an
+  integration adds the name of its setting.
 - `SsfAccessTokenVerifierFactory.nimbus(httpClient)` is the factory of verifiers an integration
   without JWT verification of its own hands to `SsfOAuth2Receivers.authenticators`.
 
 ## Receivers that are OAuth 2.0 clients
 
 A receiver that calls with an access token of an authorization server is authenticated by one
-of the authenticators of `org.easyssf.transmitter.auth.oauth2`. They know no framework; what a
-framework has already is handed to them:
+of the authenticators of `org.easyssf.transmitter.auth.oauth2`. They know no framework; an
+integration hands them what its framework already has:
 
 | Authenticator | For | What the framework hands over |
 |---|---|---|
@@ -205,10 +209,10 @@ framework has already is handed to them:
 | `IntrospectionSsfReceiverAuthenticator` | Opaque tokens, and tokens whose revocation has to be seen at once | An `SsfTokenIntrospector`; `HttpSsfTokenIntrospector` calls the introspection endpoint (RFC 7662) with the `SsfHttpClient` |
 | `AccessTokenSsfReceiverAuthenticator` | The base of both, and of an authenticator for another source of tokens | The token as an `AccessToken`: client, scopes, whether the client got it for itself, and `cnf` |
 
-What is the same for all of them is in the base: the scopes decide the access (`ssf.manage`,
-`ssf.read`), only a token the client got for itself is accepted unless that is switched off, a
-client that is registered as a receiver has the name and at most the access of its registration,
-and a token that is bound to its holder is accepted from that holder only. A token bound to a
+The base holds what is the same for all of them. The scopes decide the access (`ssf.manage`,
+`ssf.read`). Only a token the client got for itself is accepted unless that is switched off. A
+client that is registered as a receiver has the name and at most the access of its registration.
+A token that is bound to its holder is accepted from that holder only. A token bound to a
 client certificate (RFC 8705) is compared with the certificate of the request. A token bound to
 a key (DPoP, RFC 9449) needs an `SsfDpopProofVerifier`, which verifies the proof of the request;
 without one such a token is refused.
@@ -221,35 +225,36 @@ authenticator.setReceiverRegistrations(receiverRegistrations);
 ```
 
 `NimbusSsfAccessTokenVerifier` is such a verifier for an application or an integration that has
-none: it verifies the signature with the keys of the issuer, read from its `jwk-set-uri` or found
-through its metadata (OpenID Connect Discovery, then RFC 8414) with the `SsfHttpClient`, accepts
-RSA and EC algorithms and the types `at+jwt`, `application/at+jwt` and `JWT`, and requires `iss` and an `exp` that has
-not passed.
+none. It verifies the signature with the keys of the issuer, which it reads from the issuer's
+`jwk-set-uri` or finds through its metadata (OpenID Connect Discovery, then RFC 8414) with the
+`SsfHttpClient`. It accepts RSA and EC algorithms and the types `at+jwt`, `application/at+jwt` and
+`JWT`, and requires `iss` and an `exp` that has not passed.
 
 An integration that verifies JWTs with what its framework has, and is given no `jwk-set-uri`,
 finds the keys with `SsfAuthorizationServerMetadata.jwkSetUri(issuer, httpClient, settings)` and
-not with the discovery of the framework: every URL that is called for the metadata, and the
-`jwks_uri` it names, has to be https, of this machine, or allowed by
+not with the discovery of the framework. That way every URL that is called for the metadata, and
+the `jwks_uri` it names, has to be https, of this machine, or allowed by
 `SsfOAuth2Settings.insecureUrlPatterns`. The Spring Boot starter does it that way.
 
 `NimbusSsfDpopProofVerifier` verifies the DPoP proof of a request by the rules of RFC 9449,
 section 4.3: a signed JWT of the type `dpop+jwt` with an RSA or EC algorithm, signed with the
 public key in its header, made for the method and the URL of the request within the last minute,
-and not used before. What was used is remembered by an `SsfDpopProofStore`, in memory by default
-(`InMemorySsfDpopProofStore`, 100,000 proofs, refusing further ones while it is full); several
-instances of an application need a store they share to refuse a proof one of them has seen.
+and not used before. An `SsfDpopProofStore` remembers the proofs that were used, in memory by
+default (`InMemorySsfDpopProofStore`, 100,000 proofs, refusing further ones while it is full).
+Several instances of an application need a store they share to refuse a proof one of them has
+seen.
 
 The Spring Boot starter hands over the `JwtDecoder` and the DPoP proof decoder of Spring
 Security instead (`JwtDecoderSsfAccessTokenVerifier`, `SpringSsfDpopProofVerifier`).
 
 ## Receiver registrations
 
-A receiver need not be registered: one that is not gets what the transmitter offers to everybody.
-An `SsfReceiverRegistration` limits and describes one receiver of one transmitter:
+A receiver need not be registered. An unregistered receiver gets what the transmitter offers to
+everybody. An `SsfReceiverRegistration` limits and describes one receiver of one transmitter:
 
 | | |
 |---|---|
-| `clientId` | The OAuth 2.0 client the receiver is. What authenticates a request finds the registration from the client of an access token, `findByClientId`. |
+| `clientId` | The OAuth 2.0 client the receiver is. The code that authenticates a request finds the registration by the client of an access token, with `findByClientId`. |
 | `events` | The event types it may get, out of the ones the transmitter supports: the `events_supported` of its streams. |
 | `deliveryMethods` | The delivery methods it may ask for. |
 | `pushEndpointPatterns` | Where the transmitter may push its SETs: exact URLs, or URLs with `*` at the end. Without them the transmitter pushes wherever the receiver says, to any https URL. |
@@ -321,8 +326,8 @@ registration of the receiver says it gets those whatever the status
 
 A drainer pushes one SET per request, the SETs of one stream in the order they were queued. It
 runs when a SET is queued and every five seconds. One tick claims the entries that are due, which
-marks them as its own for five minutes without locking anything, pushes them, and records each
-result if the entry is still its own:
+marks them as its own for five minutes without locking anything. It then pushes them and records
+each result if the entry is still its own:
 
 | The receiver | The entry |
 |---|---|
@@ -330,7 +335,7 @@ result if the entry is still its own:
 | refuses it with 400 (RFC 8935, section 2.3) | is given up, as it would be refused again |
 | answers with more than `JdkSsfSetPusher` reads, 64 KiB by default (`setMaxResponseSize`), or takes longer than its timeout, body included | is tried again like any failed push; the body is not read to its end |
 | answers 429 or 503 with `Retry-After` | is put off until then; no attempt is counted |
-| fails in another way, or cannot be reached | is tried again after 1 s, 5 s, 30 s, 2 min, 10 min, 1 h and 6 h, and given up after the eighth attempt |
+| fails in another way, or cannot be reached | is tried again after 1 s, 5 s, 30 s, 2 min, 10 min, 1 h, 6 h and 24 h, and given up after the ninth attempt |
 
 After a failure the drainer leaves the other SETs of that stream for the next tick: a receiver
 that is down is tried once per tick, not once per SET. A SET whose stream is gone or no
@@ -340,18 +345,18 @@ entry to be pushed again when its claim has run out, and receivers ignore a `jti
 
 `SsfOutboxSettings` changes the numbers, per kind of entry (`ssf-push`, `ssf-poll`): batch size,
 backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch
-so that one stream cannot fill it, to how many streams a tick pushes at the same time, and how
-long entries may wait and are kept. A polled SET nobody fetched is given up after a week. How long
-a settled entry is kept counts from when it was settled: delivered, or given up.
+so that one stream cannot fill it, the number of streams a tick pushes to at the same time, and
+how long entries may wait and are kept. A polled SET nobody fetched is given up after a week. The
+time a settled entry is kept counts from when it was settled, that is delivered or given up.
 
 ### Another store, another transport
 
-- **A database.** An `SsfOutboxStore` on a database keeps the SETs across restarts, and, with
-  `enqueue` taking part in the transaction of the application, queues an event if and only if what
-  caused it was stored. Several nodes then drain one outbox: one at a time under an `SsfTransmitterLock`
-  they share, or all at once with `SsfOutboxSettings.parallel`, each claiming the oldest due SET
-  of streams that have nothing under way.
-  `SsfOutboxStoreContract` in the tests is what a store has to pass.
+- **A database.** An `SsfOutboxStore` on a database keeps the SETs across restarts. When `enqueue`
+  takes part in the transaction of the application, it queues an event if and only if what caused
+  it was stored. Several nodes then drain one outbox: one at a time under an
+  `SsfTransmitterLock` they share, or all at once with `SsfOutboxSettings.parallel`, each claiming
+  the oldest due SET of streams that have nothing under way. A store has to pass
+  `SsfOutboxStoreContract` in the tests.
   [`easyssf-transmitter-jdbc`](../easyssf-transmitter-jdbc) is that store, for PostgreSQL, MySQL,
   MariaDB, Oracle Database and Microsoft SQL Server.
 - **A message broker.** A log such as Kafka cannot be an outbox store, which needs entries that
@@ -366,7 +371,7 @@ a settled entry is kept counts from when it was settled: delivered, or given up.
 ### Where the transmitter pushes
 
 A receiver names the URL of its stream and the transmitter calls it, from inside the network it
-runs in. An `SsfPushEndpointPolicy` says whether it does:
+runs in. An `SsfPushEndpointPolicy` decides whether the transmitter makes that call:
 
 ```java
 SsfTransmitter.builder(settings, signer)
@@ -383,15 +388,16 @@ SsfTransmitter.builder(settings, signer)
   (the metadata services of cloud providers), shared or multicast address. It is not part of the
   default, as a transmitter may push to receivers next to it. A host that cannot be looked up is
   not refused; the push to it fails by itself.
-- A policy is asked with the URL, the name of the receiver and its registration, and answers with
-  why not. The receiver is told that with `invalid_request`.
+- A policy gets the URL, the name of the receiver and its registration, and answers with the
+  reason when it refuses. The receiver gets that reason with `invalid_request`.
 
-It is asked when a stream is created or its delivery changed, and again right before every push:
-a host name may lead somewhere else by then. A SET for an endpoint that is refused at that point
-is given up at once (`the push endpoint is not allowed: ...` among the dead letters, outcome
-`not_allowed` of `easyssf.transmitter.push`) and can be queued anew. What stays open is a name
-that changes between that look and the connection, which looks it up once more. An
-`SsfSetDelivery` of the application is not asked; it pushes by its own rules.
+The policy is asked when a stream is created or its delivery changed, and again right before every
+push, because a host name may lead somewhere else by then. A SET for an endpoint that is refused
+at that point is given up at once (`the push endpoint is not allowed: ...` among the dead letters,
+outcome `not_allowed` of `easyssf.transmitter.push`) and can be queued anew. One gap stays open:
+the connection looks the name up once more, and the name may change between the check and that
+look-up. The policy is not asked for an `SsfSetDelivery` of the application, which pushes by its
+own rules.
 
 ### The header of a push
 
@@ -417,9 +423,9 @@ SsfTransmitter.builder(settings, signer).secretStore(new SsfSecretStore() {
 ```
 
 The stream holds the reference only, in memory and wherever it is stored, and
-`SsfEventStream.pushAuthorizationHeader()` returns it. A push whose header cannot be had is tried
-again like a push that failed, and is never sent without the header. A receiver that reads its
-stream is shown neither the header nor the reference, as before. An `SsfSetDelivery` of the
+`SsfEventStream.pushAuthorizationHeader()` returns it. A push whose header cannot be resolved is
+tried again like a push that failed, and is never sent without the header. A receiver that reads
+its stream is shown neither the header nor the reference, as before. An `SsfSetDelivery` of the
 application that pushes by itself resolves the reference with the same store.
 
 ### Authorizing a push
@@ -443,14 +449,14 @@ pusher.setAuthorizer((request, context, client) -> {
 SsfTransmitter.builder(settings, signer).pusher(pusher)
 ```
 
-It may add headers, send again when the first answer asks for something, or send with another
-client, one that presents a client certificate for this receiver. A certificate for all receivers
-needs no authorizer: `new JdkSsfSetPusher(httpClient)` takes a client with that `SSLContext`. The
-answer it returns is the one the push is judged by, and an `IOException` it throws is a push that
-failed and is tried again. `SsfPushAuthorizer.header()` is the default and sends the header of the
-stream. A pusher of the application gets the same context with
-`push(endpoint, encodedSet, context)`; one that implements the method with three arguments only
-is handed the header as before. The library ships no DPoP and no certificate per receiver.
+The authorizer may add headers, send again when the first answer asks for something, or send with
+another client, one that presents a client certificate for this receiver. A certificate for all
+receivers needs no authorizer: `new JdkSsfSetPusher(httpClient)` takes a client with that
+`SSLContext`. The transmitter judges the push by the answer the authorizer returns, and an
+`IOException` it throws is a push that failed and is tried again. `SsfPushAuthorizer.header()` is
+the default and sends the header of the stream. A pusher of the application gets the same context
+with `push(endpoint, encodedSet, context)`; one that implements the method with three arguments
+only is handed the header as before. The library ships no DPoP and no certificate per receiver.
 
 ## Streams of a receiver
 
@@ -482,10 +488,10 @@ are asked for a stream of one receiver at the same instant create one, and the o
 answered with 409.
 
 A receiver may ask for a verification of a stream once in `minVerificationInterval`, a minute by
-default, which the stream configuration tells it as `min_verification_interval`. A request that
-comes sooner is answered with 429 and `Retry-After` (SSF 1.0, sections 8.1.1 and 8.1.4.2). A
-verification the application sends by itself is not counted. `Duration.ZERO` takes the limit
-away, and the registration of a receiver may give it an interval of its own.
+default. The stream configuration shows the receiver that interval as `min_verification_interval`.
+A request that comes sooner is answered with 429 and `Retry-After` (SSF 1.0, sections 8.1.1 and
+8.1.4.2). A verification the application sends by itself is not counted. `Duration.ZERO` takes the
+limit away, and the registration of a receiver may give it an interval of its own.
 
 A stream is enabled when it was created, so it delivers from the start. `defaultStreamStatus` in
 the registration of a receiver says otherwise for that receiver: `PAUSED` where a new stream is
@@ -509,24 +515,25 @@ suite tests exactly that with a verification event. The one for a paused stream 
 stream is enabled; a request for a disabled stream is answered 204, does nothing and is not
 counted for the interval.
 
-A transmitter and a receiver may agree otherwise before the receiver creates its stream: with
+A transmitter and a receiver may agree otherwise before the receiver creates its stream. With
 `verificationRegardlessOfStatus(true)` in the registration of that receiver, a verification event
-is sent to its paused and its disabled stream too, as Keycloak does, going by section 8.1.4,
-which lets a transmitter send one at any time. It is said per receiver and not for the
-transmitter, so that the others are served to the letter; the suite's tests of paused and
+is sent to its paused and its disabled stream too. Keycloak does the same, going by section 8.1.4,
+which lets a transmitter send one at any time. The setting is per receiver and not for the
+transmitter, so that the others are served to the letter. The suite's tests of paused and
 disabled streams do not pass for a receiver that has it.
 
 ### Receivers that went quiet
 
 With `inactivityTimeout` in the settings a stream tells its receiver how long it may stay away
-(`inactivity_timeout`, SSF 1.0, section 8.1.1), and the transmitter acts when it does: it pauses
-the stream, which is the default, disables or deletes it (`inactivityAction`). Activity is a
-request of the receiver for the stream: a poll, or a call to the stream management API, which is
-what a receiver of a pushed stream has. A receiver whose stream was paused or disabled is told
-with a stream updated event, and enables the stream again itself; there is no event for a deleted
-stream. The registration of a receiver may name a timeout of its own (`inactivityTimeout` there,
-`Duration.ZERO` for none), also for a transmitter that has none for all receivers; what becomes
-of the stream is the transmitter's `inactivityAction` in either case.
+(`inactivity_timeout`, SSF 1.0, section 8.1.1), and the transmitter acts when the receiver stays
+away that long: it pauses the stream, which is the default, or disables or deletes it
+(`inactivityAction`). Activity is a request of the receiver for the stream: a poll, or a call to
+the stream management API, which is what a receiver of a pushed stream has. A receiver whose
+stream was paused or disabled learns of it through a stream updated event, and enables the stream
+again itself; there is no event for a deleted stream. The registration of a receiver may name a
+timeout of its own (`inactivityTimeout` there, `Duration.ZERO` for none), also for a transmitter
+that has none for all receivers. In either case the transmitter's `inactivityAction` decides what
+happens to the stream.
 
 When a receiver was last seen is kept at the stream (`SsfStreamMetadata.lastActivityAt`), written
 at most once in a tenth of the timeout, so that a receiver that polls every second does not make
@@ -556,21 +563,22 @@ SsfTransmitter transmitter = SsfTransmitter.builder(settings, signer).subjectMap
 
 That is the place for pairwise subject identifiers (OpenID Connect Core 1.0, section 8.1), for a
 receiver that knows users by email address while the application knows them by id, and for
-leaving a member of a complex subject out. `toReceiver` that returns nothing means the receiver
-gets no SET for the event. `fromReceiver` is the way back for the subjects a receiver adds to and
-removes from its stream (SSF 1.0, section 8.1.3): they are stored as the application knows them,
-which is how they are matched with what it publishes; a subject it does not map is answered with
-404. The default hands every subject on as it is.
+leaving a member of a complex subject out. When `toReceiver` returns nothing, the receiver gets no
+SET for the event. `fromReceiver` is the way back for the subjects a receiver adds to and removes
+from its stream (SSF 1.0, section 8.1.3). They are stored as the application knows them, which is
+how they are matched with what it publishes. A subject `fromReceiver` does not map is answered
+with 404. The default hands every subject on as it is.
 
-The `SsfEventMappingContext` says for whom: the stream, the name of the receiver, its
-registration with the attributes the application keeps there, and the event type. An identity
-provider that gives its clients pairwise identifiers takes `clientId()`, the OAuth 2.0 client the
-receiver is, and computes the identifier as it does for the ID tokens of that client. The
-receiver then finds in its SETs the `sub` it knows from signing in.
+The `SsfEventMappingContext` tells a mapper for whom it maps: the stream, the name of the
+receiver, its registration with the attributes the application keeps there, and the event type.
+An identity provider that gives its clients pairwise identifiers takes `clientId()`, the OAuth 2.0
+client the receiver is, and computes the identifier as it does for the ID tokens of that client.
+The receiver then finds in its SETs the `sub` it knows from signing in.
 
-The mapper is asked for the subject of the SET. What the payload of an event says besides is the
-`SsfEventMapper`'s, which gets the same context and maps a subject in the payload with
-`context.toReceiver(...)`, so that it comes out as the identifier the receiver finds in `sub_id`:
+The subject mapper is asked for the subject of the SET. The rest of what the payload of an event
+says belongs to the `SsfEventMapper`. It gets the same context and maps a subject in the payload
+with `context.toReceiver(...)`, so that it comes out as the identifier the receiver finds in
+`sub_id`:
 
 ```java
 SsfEventMapper actor = (context, payload) -> {
@@ -584,7 +592,7 @@ SsfEventMapper actor = (context, payload) -> {
 SsfTransmitter.builder(settings, signer).subjectMapper(pairwise).eventMapper(actor).build();
 ```
 
-Which members of which event name a subject only the application knows, and events of the
+Only the application knows which members of which event name a subject, and events of the
 application may carry anything. So nothing in a payload is mapped unless an event mapper does it.
 
 A SCIM Event is the case to think of: it carries the resource in `data` (RFC 9967, section 2.2),
@@ -610,17 +618,17 @@ SsfTransmitter.builder(settings, signer)
     .build();
 ```
 
-Mappers are chained with `andThen`: each gets what the one before made of the payload, and a
-receiver that one of them keeps an event from does not get it.
+Mappers are chained with `andThen`: each gets what the one before made of the payload, and when
+one of them keeps an event from a receiver, that receiver does not get it.
 
-A mapper returns another map
-and leaves the one it was given alone, as every stream gets the same; `null` means no SET for
-that receiver. The events about a stream itself, verification and stream updated, are not mapped.
+A mapper returns another map and leaves the one it was given alone, as every stream gets the
+same; `null` means no SET for that receiver. The events about a stream itself, verification and
+stream updated, are not mapped.
 
 ## Publishing an event more than once
 
-`publish(event, subject)` makes a new SET every time. What publishes may run twice: a handler
-that is called again, a job that is repeated, an application that passes on the events it
+`publish(event, subject)` makes a new SET every time. The code that publishes may run twice: a
+handler that is called again, a job that is repeated, an application that passes on the events it
 receives. `publish(event, subject, idempotencyKey)` takes a key that names what happened:
 
 ```java
@@ -631,20 +639,20 @@ transmitter.publish(event, subject, "logout-" + sessionId);
 The SET of a stream gets a `jti` made of the key, the event type and the stream, so the same event
 is the same SET every time. The outbox takes it once for as long as it keeps the entry, an hour
 after delivery by default (`deliveredRetention`). A receiver that is handed it again after that
-is handed a SET it had before, which a transmitter may do (RFC 8935, section 2) and a receiver
-tells by the `jti`. A stream that has the SET is passed over
-by the second call: nothing is signed for it, and it counts in `easyssf.transmitter.events.suppressed`
-with the reason `duplicate`, not in `easyssf.transmitter.events` again. Only two calls at the very
-same moment both sign; the outbox keeps one of the two and the other counts as `duplicate` all the
-same. An `SsfSetDelivery` that is no outbox
-says whether it has a SET with `hasTaken(stream, jti)`, and whether it took one with what `deliver`
-returns; one that does not remember is handed the SET again. A stream that is created between the two calls gets the SET with the second.
-The `jti` is the SHA-256 of the three in hexadecimal and tells nothing of the key.
+is handed a SET it had before, which a transmitter may do (RFC 8935, section 2) and which the
+receiver recognises by the `jti`. A stream that has the SET is passed over by the second call:
+nothing is signed for it, and it counts in `easyssf.transmitter.events.suppressed` with the reason
+`duplicate`, not in `easyssf.transmitter.events` again. Only two calls at the very same moment
+both sign; the outbox keeps one of the two and the other counts as `duplicate` all the same. An
+`SsfSetDelivery` that is no outbox reports whether it has a SET through `hasTaken(stream, jti)`,
+and whether it took one through what `deliver` returns; one that does not remember is handed the
+SET again. A stream that is created between the two calls gets the SET with the second. The `jti`
+is the SHA-256 of the three in hexadecimal and reveals nothing of the key.
 
-An occurrence that causes events of several types, a workload that is disabled and its credentials
-that are revoked with it, gives their SETs one `txn` (RFC 8417, section 2.2), so that a receiver
-sees that they belong together. `publish` makes a `txn` for each event; a `SsfPublication` says
-which one it is, and may carry the idempotency key as well:
+One occurrence may cause events of several types: a workload is disabled and its credentials are
+revoked with it. Such an occurrence gives their SETs one `txn` (RFC 8417, section 2.2), so that a
+receiver sees that they belong together. `publish` makes a `txn` for each event; a
+`SsfPublication` names the `txn` to use, and may carry the idempotency key as well:
 
 ```java
 transmitter.publish(SsfPublication.builder(event, subject).transactionId(txn).idempotencyKey(key).build());
@@ -663,20 +671,20 @@ stream again under the lock the streams are changed under and has the delivery p
 waits. If it cannot have that lock within two seconds, cannot read the stream, or is interrupted,
 it returns all the same and a thread of the dispatcher (`SsfTransmitterThreads.streamReconciler`)
 tries until it has done it. A transmitter that starts does the same for all its streams
-(`SsfEventDispatcher.reconcileStreams`), for what a node that stopped in between left. Until then
-a SET may wait as the stream was: held though the stream is enabled, or queued though it is
-disabled.
+(`SsfEventDispatcher.reconcileStreams`), to cover what a node left behind that stopped in between.
+Until then a SET may wait as the stream was: held though the stream is enabled, or queued though
+it is disabled.
 
-A disabled stream keeps nothing for later (SSF 1.0, section 8.1.2), also not what a publisher
-queues that read the stream before it was disabled. A stream counts how often it was disabled
+A disabled stream keeps nothing for later (SSF 1.0, section 8.1.2), not even a SET queued by a
+publisher that read the stream before it was disabled. A stream counts how often it was disabled
 (`SsfStreamMetadata.generation()`), and a SET is queued with the generation of the stream its
 publisher read. A stream that leaves the status disabled drops what waits for it, and a SET of an
 earlier generation that turns up after that is not pushed and not handed out to a poll, but
-dropped. The events that go out whatever the status is, see below, are not held to that. A
-`SsfSetDelivery` of the application is not told the generation.
+dropped. That does not apply to the events that go out whatever the status is, see below. A
+`SsfSetDelivery` of the application is not given the generation.
 
 An event that is published in a transaction is there for others when the transaction has
-committed, and its stream is looked at again then, by that thread: give the transmitter
+committed, and its stream is looked at again then, by that thread. For that, give the transmitter
 `afterCommit(...)`, an `Executor` that runs a task after the commit of the calling thread's
 transaction and at once where there is none. The Spring Boot starter does. Without it the look
 happens inside the transaction, where a change of the stream that another transaction made may
@@ -685,15 +693,16 @@ transmitter starts.
 
 ## Administering streams
 
-`streamManagementService()` is what a receiver does with its own stream, behind the endpoints.
-`streamAdministrationService()` is what the application does with the streams of all receivers:
+`streamManagementService()` has what a receiver does with its own stream, behind the endpoints.
+`streamAdministrationService()` has what the application does with the streams of all receivers:
 `getEventStreams()`, `updateStatus(streamId, status, reason)`, `deleteStream(streamId)` and
-`sendVerification(streamId)`. A status the transmitter changes by itself is told to the receiver
-with a stream updated event (SSF 1.0, section 8.1.5). That event goes out whatever the status is:
-a paused stream gets it while everything else is held, a disabled stream gets it and nothing
-else, pushed or with its next poll. A receiver that changes its status itself is not told.
+`sendVerification(streamId)`. When the transmitter changes a status by itself, it tells the
+receiver with a stream updated event (SSF 1.0, section 8.1.5). That event goes out whatever the
+status is: a paused stream gets it while everything else is held, a disabled stream gets it and
+nothing else, pushed or with its next poll. A receiver that changes its status itself gets no
+such event.
 
-The status is the receiver's to change as well (SSF 1.0, section 8.1.2.2): a stream the
+The receiver may change the status as well (SSF 1.0, section 8.1.2.2): a stream the
 application paused or disabled can be enabled by its receiver. An application that has to keep a
 receiver out takes its access away or deletes its registration.
 
@@ -701,14 +710,14 @@ receiver out takes its access away or deletes its registration.
 
 `outboxAdministration()` shows the outbox of the transmitter: `counts(kind)`, `deadLetters(kind,
 limit)` with the error of the last attempt of each, `retry(kind, ids)` to queue entries anew with
-all their attempts (what is pushed goes out at once), and `delete(kind, ids)`. An entry is a signed SET and may hold personal data;
-`toString()` of an entry leaves the SET out.
+all their attempts (what is pushed goes out at once), and `delete(kind, ids)`. An entry is a
+signed SET and may hold personal data; `toString()` of an entry leaves the SET out.
 
 ## Who may operate the transmitter
 
-What a receiver may do with its stream is decided by its `SsfReceiverAuthenticator`. What the
-application operates the transmitter with, `streamAdministrationService()` and
-`outboxAdministration()`, asks an `SsfTransmitterAuthorizer` before anything is done or returned:
+What a receiver may do with its stream is decided by its `SsfReceiverAuthenticator`. The services
+the application operates the transmitter with, `streamAdministrationService()` and
+`outboxAdministration()`, ask an `SsfTransmitterAuthorizer` before they do or return anything:
 
 ```java
 SsfTransmitter.builder(settings, signer)
@@ -732,14 +741,15 @@ SsfTransmitter.builder(settings, signer)
 | `OUTBOX_RETRY` | `outbox:retry` | `retry` |
 | `OUTBOX_DELETE` | `outbox:delete` | `delete` |
 
-The caller is not handed over: a security framework knows who calls, and an authorizer for it
-reads the caller from where the framework keeps it and maps the operation to what the framework
-checks, an authority or a permission. It may throw what its framework throws, so that a request
-is answered as for every other check of the application. By default everything is allowed.
+The authorizer is not handed the caller. A security framework knows who calls, and an authorizer
+for it reads the caller from where the framework keeps it and maps the operation to what the
+framework checks, an authority or a permission. It may throw what its framework throws, so that
+a request is answered as for every other check of the application. By default everything is
+allowed.
 
 Not asked: what a receiver does through the endpoints, publishing an event, and what the
 transmitter does by itself, such as the check for receivers that went quiet. Code of the
-application that runs without a user, a scheduled job, says so:
+application that runs without a user, such as a scheduled job, declares that with `asSystem`:
 
 ```java
 SsfTransmitterAuthorizer.asSystem(() -> transmitter.streamAdministrationService().deleteStream(streamId));
@@ -751,8 +761,8 @@ That holds for the thread it runs on. The stores are not behind the authorizer: 
 ## Tracing
 
 An event leaves the thread that publishes it: its SETs wait in the outbox and are pushed later,
-perhaps by another node. `SsfTransmitterObservations` lets a tracer follow it all the same. It is
-told of three things and knows no tracing library:
+perhaps by another node. `SsfTransmitterObservations` lets a tracer follow it all the same. The
+transmitter calls it at three points, and it knows no tracing library:
 
 | Method | When | What a tracer makes of it |
 |---|---|---|
@@ -775,13 +785,13 @@ observations `easyssf.transmitter.publish`, `easyssf.transmitter.enqueue` and
 low cardinality, and the issuer, the stream and the `jti` as ones of high cardinality. An
 integration that traces with OpenTelemetry directly implements the three methods itself.
 
-A receiver is told nothing of a trace unless its registration says `tracePropagation(true)`. Then
-`send(set, exchange)` is called around the request of each push, which a tracer makes a span of
-kind client of (`easyssf.transmitter.send`), and the headers it hands out are on the request:
-`traceparent` and `tracestate`, so that what the receiver does with the SET shows in the trace of
-its publication. It is for receivers of the same organisation; anyone else learns the trace
-identifiers of the transmitter by it. A pusher of the application finds the headers in
-`SsfPushAuthorizer.Context.traceHeaders()`.
+A receiver learns nothing of a trace unless its registration says `tracePropagation(true)`. Then
+the transmitter calls `send(set, exchange)` around the request of each push. A tracer makes a span
+of kind client of it (`easyssf.transmitter.send`), and the headers it hands out are on the
+request: `traceparent` and `tracestate`, so that what the receiver does with the SET shows in the
+trace of its publication. The setting is for receivers of the same organisation; anyone else
+learns the trace identifiers of the transmitter by it. A pusher of the application finds the
+headers in `SsfPushAuthorizer.Context.traceHeaders()`.
 
 Not traced: a poll request, the requests of stream management, and a SET that is fetched by poll
 after it was queued.
@@ -798,8 +808,8 @@ signer.rotate(next);            // next signs; current stays in the JWK Set
 signer.retire(current.getKeyID());   // when its SETs are gone
 ```
 
-`NimbusSsfSetSigner.of(jwkSet)` takes a set of keys in which the first private key signs: the form
-in which several instances get the same keys, and change them together.
+`NimbusSsfSetSigner.of(jwkSet)` takes a set of keys in which the first private key signs. In that
+form several instances get the same keys and change them together.
 
 ## Limits
 
@@ -816,7 +826,7 @@ in which several instances get the same keys, and change them together.
   its backoff while later SETs of the same stream are pushed, so SETs may arrive out of order
   after a failure. SSF gives no order to rely on; receivers go by `toe` and `iat`.
 - **The push endpoint is a URL the receiver chooses** and the transmitter calls. Only https URLs
-  are accepted. Unless the receiver is registered with `pushEndpointPatterns`, or the application
+  are accepted, apart from the `http` URLs the next point is about. Unless the receiver is registered with `pushEndpointPatterns`, or the application
   sets an `SsfPushEndpointPolicy`, a receiver can make the transmitter send a request to any https
   host it can reach, see [Where the transmitter pushes](#where-the-transmitter-pushes).
 - **No push without TLS, unless the settings name where.** `insecurePushEndpointPatterns` lists
@@ -825,8 +835,8 @@ in which several instances get the same keys, and change them together.
   receiver's own patterns still decide which of them that receiver may name.
 - **https, but for a transmitter on the machine of a developer.** An issuer may be an `http` URL
   of a loopback address (`http://localhost:9000`). Such a transmitter publishes its endpoints
-  with `http`. Where it pushes without TLS is said apart, as above; its issuer does not decide
-  that.
+  with `http`. Where it pushes without TLS is a setting of its own, as above; its issuer does not
+  decide that.
 - **`authorization_header` of a push stream is write-only:** it is used for the pushes and not
   returned when the stream is read.
 - Members the transmitter supplies (`iss`, `aud`, `events_supported`, `events_delivered`) are
@@ -837,7 +847,7 @@ in which several instances get the same keys, and change them together.
   some of its members. With `default_subjects` `NONE` a stream gets the events of the subjects
   its receiver added; with `ALL` it gets all but the ones its receiver removed (SSF 1.0, section
   7.1). The transmitter asks the subject store for exactly those subjects, so the store compares
-  whole subjects and never matches.
+  whole subjects and does no matching of its own.
   A transmitter that delivers the events of all subjects and has no use for the two endpoints
   leaves them out with `SsfTransmitterSettings.builder(issuer).subjectManagementEnabled(false)`: its
   metadata names neither, which the specification allows as both are optional, and a request to
@@ -845,7 +855,7 @@ in which several instances get the same keys, and change them together.
   application still adds and removes them itself, see
   [Administering streams](#administering-streams): with `default_subjects` `NONE` it is then the
   only one that says whose events a stream gets.
-  What else stands for a subject is said by a `SsfSubjectMatcher`: it names the subjects a
+  A `SsfSubjectMatcher` says what else stands for a subject: it names the subjects a
   receiver may have registered that count for the subject of an event, and the transmitter asks
   the store for those as well, so a rule costs a look-up key and no comparison.
   `SsfSubjectMatcher.uriOrigin()` is the one for trust domains: a `uri` subject without a path

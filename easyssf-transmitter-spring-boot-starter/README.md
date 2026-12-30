@@ -45,21 +45,22 @@ class Sessions {
 ```
 
 The receiver `acme` can now read `https://idp.example/.well-known/ssf-configuration`, create its
-stream with its token and gets the events, polled or pushed. What a transmitter does and leaves
-out is described in the [README of `easyssf-transmitter`](../easyssf-transmitter/README.md).
+stream with its token and get the events, polled or pushed. The
+[README of `easyssf-transmitter`](../easyssf-transmitter/README.md) describes what a transmitter
+does and what it leaves out.
 
 ## Endpoints
 
 In a Spring MVC application the endpoints of the transmitter are served below its issuer, and its
 metadata at `/.well-known/ssf-configuration` before the path of the issuer (SSF 1.0, section 7.2).
-No path is configured: a request is one for the transmitter when its URL names one of its
-endpoints, and every other request is left to the application. With the issuer
+No path is configured. A request is one for the transmitter when its URL names one of the
+transmitter's endpoints; every other request is left to the application. With the issuer
 `https://idp.example/tenants/acme`, `/tenants/acme/status` is the stream status endpoint and
 `/status` is the application's.
 
-- **The URL has to be the one the receiver called.** Behind a reverse proxy set
-  `server.forward-headers-strategy`, or the host the application sees is not the one of the
-  issuer and every request is answered by the application, with 404.
+- **The URL has to be the one the receiver called.** Behind a reverse proxy, set
+  `server.forward-headers-strategy`. Otherwise the host the application sees is not the one of
+  the issuer, and the application answers every request with 404.
 - **A servlet context path** is part of the issuer path. The metadata is then expected at
   `/.well-known/ssf-configuration/<context path>`, outside the application: the proxy has to
   route it, to `/<context path>/.well-known/ssf-configuration` it cannot be, as the endpoints read
@@ -74,9 +75,9 @@ endpoints, and every other request is left to the application. With the issuer
   delivery need a token and permit no request of another origin, as the draft says. The
   endpoints have a handler mapping of their own, so the CORS configuration of the
   application (`addCorsMappings`, a `CorsConfigurationSource`) does not apply to them. Its MVC
-  interceptors do: the ones a `WebMvcConfigurer` registers and `MappedInterceptor` beans see the
-  requests of receivers like every other request, as the same objects, so one that keeps state
-  keeps it once.
+  interceptors do. The ones a `WebMvcConfigurer` registers and `MappedInterceptor` beans see the
+  requests of receivers like every other request. They are the same objects, so an interceptor
+  that keeps state keeps it once.
 
 ## Configuration
 
@@ -88,9 +89,9 @@ start and every instance then has another key, which is fine for development onl
 
 ## Delivery, the database and metrics
 
-A SET is written into an outbox and pushed from there, at once and again after a failure, see
-[Delivery](../easyssf-transmitter/README.md#delivery) for what happens to it. `outbox.*` sets how
-often and for how long.
+A SET is written into an outbox and pushed from there, at once and again after a failure.
+[Delivery](../easyssf-transmitter/README.md#delivery) describes what happens to it. `outbox.*`
+sets how often and for how long.
 
 **In memory** by default: streams and SETs that were not delivered are gone with the process.
 
@@ -118,11 +119,11 @@ the starter gives the transmitter a hook into Spring's transactions for that
 (`SsfAfterCommitExecutor`). After a rollback there is nothing to push.
 
 A `SsfJdbcDialect` bean replaces the SQL that differs between databases, and a bean of a store
-replaces that store. The receivers stay in memory unless `jdbc.store-receivers=true`: then the
-`SsfReceiverRegistrationStore` bean is on the database, receivers that are registered there while
-the application runs are known to all instances, and the receivers of `receivers.*` are written
-to it on startup. A receiver that is taken out of the configuration stays in the table until it is
-deleted there; it cannot authenticate any more, as its token was in the configuration.
+replaces that store. The receivers stay in memory unless `jdbc.store-receivers=true`. With that
+setting the `SsfReceiverRegistrationStore` bean is on the database, receivers that are registered
+there while the application runs are known to all instances, and the receivers of `receivers.*`
+are written to it on startup. A receiver that is taken out of the configuration stays in the table
+until it is deleted there. It cannot authenticate any more, as its token was in the configuration.
 
 **Metrics** are recorded as soon as the application has a `MeterRegistry` (the actuator):
 
@@ -137,13 +138,13 @@ deleted there; it cannot authenticate any more, as its token was in the configur
 | `easyssf.transmitter.outbox.entries` (gauge) | entries of the outbox right now | `delivery`, `status`: `pending`, `held`, `delivered`, `dead_letter` |
 
 `transmitter` is the issuer and `receiver` the name of the receiver, so the number of series grows
-with the receivers. A rising `outbox.entries{status="pending"}` or any `dead.letters` is what to
-put an alarm on. The gauge reads the outbox at most every `metrics.outbox-counts-max-age`.
+with the receivers. Put an alarm on a rising `outbox.entries{status="pending"}` and on any
+`dead.letters`. The gauge reads the outbox at most every `metrics.outbox-counts-max-age`.
 
-**Health**: with the actuator there is an `easyssfTransmitter` health indicator. It says whether
-the outbox can be read, which is what a transmitter cannot work without, with one cheap lookup
-whose answer is kept for ten seconds. How much waits in the outbox is not health and is in the
-metrics. `management.health.easyssf-transmitter.enabled=false` switches it off.
+**Health**: with the actuator there is an `easyssfTransmitter` health indicator. It reports
+whether the outbox can be read, as a transmitter cannot work without that. The check is one cheap
+lookup whose answer is kept for ten seconds. How much waits in the outbox is not health; the
+metrics show it. `management.health.easyssf-transmitter.enabled=false` switches the indicator off.
 
 **The outbox for operators**: with the Actuator there is an endpoint `easyssfoutbox`, which nobody
 reaches unless the application exposes it (`management.endpoints.web.exposure.include`):
@@ -156,11 +157,12 @@ curl -s -X DELETE localhost:8080/actuator/easyssfoutbox/{id}
 ```
 
 An entry is shown with its receiver, stream, `jti`, event type, attempts and the error of its last
-attempt as the receiver sent it, never with the SET itself. Trying again and removing change the
-outbox: expose the endpoint to operators only. `management.endpoint.easyssfoutbox.enabled=false`
-takes it away. In code the same is `SsfTransmitter.outboxAdministration()`.
+attempt as the receiver sent it, never with the SET itself. Trying an entry again and removing
+one change the outbox, so expose the endpoint to operators only.
+`management.endpoint.easyssfoutbox.enabled=false` takes it away. In code,
+`SsfTransmitter.outboxAdministration()` does the same.
 
-**Several instances**: with the outbox in the database one instance at a time delivers, in turns.
+**Several instances**: with the outbox in the database, one instance delivers at a time, in turns.
 `outbox.parallel=true` lets all of them deliver at once, each to streams of its own; see
 [Several nodes that deliver at the same time](../easyssf-transmitter-jdbc/README.md#several-nodes-that-deliver-at-the-same-time).
 
@@ -168,10 +170,10 @@ takes it away. In code the same is `SsfTransmitter.outboxAdministration()`.
 
 A receiver manages its stream through the endpoints. The application manages the streams of all
 receivers through `SsfTransmitter.streamAdministrationService()`: look at them, pause, disable and
-enable one, delete one, send a verification event. A status the application changes is told to
-the receiver with a stream updated event (SSF 1.0, section 8.1.5), also to a stream that was just
-paused or disabled. The receiver may change that status again, as the specification lets it.
-Pausing a stream:
+enable one, delete one, send a verification event. When the application changes a status, the
+transmitter sends the receiver a stream updated event (SSF 1.0, section 8.1.5). It sends that
+event to a stream that was just paused or disabled as well. The receiver may change that status
+again, as the specification lets it. Pausing a stream:
 
 ```java
 transmitter.streamAdministrationService()
@@ -181,9 +183,9 @@ transmitter.streamAdministrationService()
 ## Who may operate the transmitter
 
 `streamAdministrationService()`, `outboxAdministration()` and the Actuator endpoint `easyssfoutbox`
-ask an `SsfTransmitterAuthorizer` before they do or return anything. Without one everything is
-allowed to whoever reaches the beans, which is the default. With Spring Security two properties
-name who may:
+ask an `SsfTransmitterAuthorizer` before they do or return anything. Without one, which is the
+default, whoever reaches the beans is allowed everything. With Spring Security, two properties
+name who is allowed:
 
 ```yaml
 easyssf:
@@ -193,19 +195,20 @@ easyssf:
       read-authority: ROLE_SSF_VIEWER      # look only; optional
 ```
 
-The caller is the one of the security context. One that is not authenticated gets an
-`AuthenticationCredentialsNotFoundException` and one without the authority an
+The caller is the one of the security context. A caller that is not authenticated gets an
+`AuthenticationCredentialsNotFoundException`, and one without the authority gets an
 `AccessDeniedException`, so a request is answered with 401 or 403 as for every other check of the
-application. Code that runs without a user, a `@Scheduled` job, wraps what it calls:
+application. Code that runs without a user, such as a `@Scheduled` job, wraps what it calls:
 
 ```java
 SsfTransmitterAuthorizer.asSystem(() -> transmitter.streamAdministrationService().expireInactiveStreams());
 ```
 
 To decide by more than two authorities, by the tenant or the receiver for instance, declare an
-`SsfTransmitterAuthorizer` bean; it takes the place of the properties and is asked with the
-operation (`stream:delete`) and the issuer, receiver and stream it is about. The endpoints of the
-receivers and `publish` are not asked, nor are the health indicator and the metrics.
+`SsfTransmitterAuthorizer` bean. It takes the place of the properties and is asked with the
+operation (`stream:delete`) and the issuer, receiver and stream the operation is about. The
+authorizer is not asked for the endpoints of the receivers and `publish`, nor for the health
+indicator and the metrics.
 
 ## Changing the signing key
 
@@ -217,13 +220,14 @@ in three deployments:
 
 1. Add the new key to the set, after the current one: it is published and does not sign yet, so
    receivers that keep the JWK Set for a while have it in time. Only its public part is needed.
-2. Put the new key first, with its private part: it signs. Leave the key before in the set; its
+2. Put the new key first, with its private part: it signs. Leave the previous key in the set; its
    public part is enough.
-3. When the SETs of the key before are gone, take it out.
+3. When the SETs of the previous key are gone, take that key out.
 
 An application that holds its key elsewhere declares a `SsfSetSigner` bean; `NimbusSsfSetSigner`
 has `rotate` and `retire` for changing the key of one instance while it runs. With Spring
-Authorization Server the key of the authorization server signs, and changing it is its business.
+Authorization Server the key of the authorization server signs, and changing it is the business
+of the authorization server.
 
 ## With Spring Authorization Server
 
@@ -238,8 +242,8 @@ easyssf:
 ```
 
 - **Its clients are the receivers.** A receiver calls the transmitter with an access token the
-  authorization server issued to it. A client becomes a receiver with settings of its own by
-  being named under `receivers.*`, without an access token:
+  authorization server issued to it. To give a client settings of its own as a receiver, name
+  it under `receivers.*`, without an access token:
 
   ```yaml
   easyssf:
@@ -265,18 +269,18 @@ easyssf:
 - **The token has to be the client's own**, from the client credentials grant. A token a user
   got for the client, with the authorization code grant, is refused even with the scope
   (`oauth2.client-credentials-only`).
-- **A token bound to its holder is accepted from that holder only.** One bound to a client
+- **A token bound to its holder is accepted from that holder only.** A token bound to a client
   certificate (RFC 8705, `cnf.x5t#S256`) needs that certificate in the TLS handshake of the
-  request; one bound to a key (DPoP, RFC 9449, `cnf.jkt`) needs the `DPoP` authorization scheme
-  and a proof for the method, the URL and the token, which is accepted once. A token bound in
-  another way is refused: by another confirmation method (`jwk`, `jwe`, `kid`, `jku`, `osc`), or
-  by none of the two. What else `cnf` holds is left aside, the `kc-jkt-type` Keycloak adds for
-  instance. The certificate is the one the servlet container saw: where a proxy
-  ends TLS, a certificate-bound token is refused.
+  request. A token bound to a key (DPoP, RFC 9449, `cnf.jkt`) needs the `DPoP` authorization
+  scheme and a proof for the method, the URL and the token; a proof is accepted once. A token
+  bound in another way is refused: by another confirmation method (`jwk`, `jwe`, `kid`, `jku`,
+  `osc`), or by none of the two. What else `cnf` holds is ignored, the `kc-jkt-type` Keycloak
+  adds for instance. The certificate is the one the servlet container saw: where a proxy ends
+  TLS, a certificate-bound token is refused.
 - **Tokens are looked up** in the `OAuth2AuthorizationService` if the application declares one
-  as a bean, which knows opaque and revoked tokens. Without that bean, as with the defaults of
-  Spring Boot, access tokens have to be JWTs and are verified with the `JwtDecoder` of the
-  authorization server; a revoked JWT is then accepted until it expires.
+  as a bean; that service knows opaque and revoked tokens. Without that bean, as with the
+  defaults of Spring Boot, access tokens have to be JWTs and are verified with the `JwtDecoder`
+  of the authorization server; a revoked JWT is then accepted until it expires.
 - **SETs are signed with the first RSA or EC key** of the `JWKSource` of the authorization
   server, so a receiver that trusts its ID tokens has one key to trust.
   `signing.jwk-location` names another.
@@ -287,9 +291,9 @@ an authorization server and a client that receives its events.
 
 ## Receivers of other authorization servers
 
-The application need not be an authorization server. A receiver that is a client of another one
-calls with an access token of that one. By default that is a JWT, and the transmitter verifies
-it as a resource server does; for opaque tokens see
+The application need not be an authorization server. A receiver that is a client of another
+authorization server calls with an access token of that server. By default that is a JWT, and the
+transmitter verifies it as a resource server does; for opaque tokens see
 [token introspection](#opaque-tokens-and-revoked-ones-token-introspection). The receiver names the issuer of its tokens and its client:
 
 ```yaml
@@ -303,8 +307,8 @@ easyssf:
         events: CaepSessionRevoked
 ```
 
-or, where the application has that client as a Spring Security client registration of its own,
-the registration, which stands for all three:
+Where the application has that client as a Spring Security client registration of its own, the
+receiver names the registration instead, which stands for all three:
 
 ```yaml
 spring.security.oauth2.client:
@@ -320,14 +324,14 @@ easyssf.transmitter.receivers.acme.client-registration: acme
 - **The token has to be for the transmitter.** Its `aud` has to name the issuer of the
   transmitter, or one of `oauth2.audiences`. Without that, every token the client ever got from
   its authorization server would open the transmitter. Many authorization servers put no
-  audience into a token unless they are told to; Keycloak needs an audience mapper.
+  audience into a token unless they are configured to; Keycloak needs an audience mapper.
 - **The client is read from `client_id` or `azp`** (`oauth2.client-id-claims`); authorization
   servers do not agree on the claim.
-- **Whether the client got the token for itself** is told by `sub`, which is the client then
-  (RFC 9068, section 2.2). Authorization servers that show it in another way are named with
-  `oauth2.client-token-claims`, the value a claim has to have; what is set takes the place of
-  `sub`, so name it again if it is to hold too. For Keycloak, whose `sub` is the service account
-  of the client:
+- **Whether the client got the token for itself** shows in `sub`, which is the client then
+  (RFC 9068, section 2.2). For an authorization server that shows it in another way,
+  `oauth2.client-token-claims` names the value a claim has to have. What is set there takes the
+  place of `sub`, so name `sub` again if it is to hold too. For Keycloak, whose `sub` is the
+  service account of the client:
 
   ```yaml
   easyssf.transmitter.oauth2.client-token-claims:
@@ -335,20 +339,20 @@ easyssf.transmitter.receivers.acme.client-registration: acme
     username: "service-account-{client_id:lowercase}"             # in an introspection response
   ```
 
-  For one that has `gty`, `gty: client-credentials`. For an authorization
-  server that shows it in another way, switch `oauth2.client-credentials-only` off.
-- Scopes, and tokens bound to a certificate or a key, are checked as for the clients of an
-  authorization server the application is itself.
+  For an authorization server that has `gty`, set `gty: client-credentials`. For one that shows
+  it in yet another way, switch `oauth2.client-credentials-only` off.
+- Scopes, and tokens bound to a certificate or a key, are checked as they are for the clients
+  of the application when it is itself the authorization server.
 - The metadata of the issuer is read when its first token comes, so the application starts
   without it. Tokens are verified offline: a revoked JWT is accepted until it expires, and an
   opaque token is not known. Both need the authorization server to be asked, see below.
 
 ### Opaque tokens and revoked ones: token introspection
 
-A receiver that names the introspection endpoint of its authorization server (RFC 7662) has its
-access tokens asked about there, with every request, in place of the verification of a JWT. The
-transmitter calls the endpoint as a client of that authorization server, with its identifier and
-secret in the `Authorization` header:
+When a receiver names the introspection endpoint of its authorization server (RFC 7662), the
+transmitter asks that endpoint about the receiver's access token with every request, in place of
+verifying a JWT. The transmitter calls the endpoint as a client of that authorization server, with
+its identifier and secret in the `Authorization` header:
 
 ```yaml
 easyssf:
@@ -363,16 +367,18 @@ easyssf:
           client-secret: ${ACME_INTROSPECTION_SECRET}
 ```
 
-Where the application has a Spring Security client registration at that authorization server, it
-can be the client that asks, with the `client-authentication-method` of the registration:
-`client_secret_basic`, `client_secret_post` or `client_secret_jwt` (an assertion signed with the
-secret, which needs 32 bytes or more and is not sent then). The endpoint is the
-`introspection_endpoint` of the metadata of its provider, which is there when the provider is
-configured with `issuer-uri`; otherwise set `introspection.uri` as well. The assertion of
-`client_secret_jwt` names the issuer of the authorization server as its audience, which newer
-authorization servers expect; for one that expects the URL of its token endpoint or of its
-introspection endpoint, as RFC 7523 was read before, set `introspection.client-assertion-audience`
-to that URL.
+Where the application has a Spring Security client registration at that authorization server,
+that registration can be the client that asks. It authenticates with the
+`client-authentication-method` of the registration: `client_secret_basic`, `client_secret_post`
+or `client_secret_jwt` (an assertion signed with the secret; the secret needs 32 bytes or more
+and is not sent then). The endpoint is the `introspection_endpoint` of the metadata of its
+provider, which is there when the provider is configured with `issuer-uri`; otherwise set
+`introspection.uri` as well.
+
+The assertion of `client_secret_jwt` names the issuer of the authorization server as its audience,
+which newer authorization servers expect. For one that expects the URL of its token endpoint or
+of its introspection endpoint, as RFC 7523 was read before, set
+`introspection.client-assertion-audience` to that URL.
 
 ```yaml
 spring.security.oauth2.client:
@@ -394,11 +400,11 @@ This registration is the transmitter at the authorization server of the receiver
 `receivers.<name>.client-registration`, which is the receiver. A registration of another
 authorization server than the `issuer-uri` of the receiver is refused at startup.
 
-- **It holds for the authorization server**, not for one receiver: every receiver of that
-  `issuer-uri` is asked about, and it is enough to say it at one of them.
+- **It holds for the authorization server**, not for one receiver: the tokens of every receiver
+  of that `issuer-uri` are asked about, and it is enough to configure it at one of them.
 - **The token has to be active**, for a client that is a receiver, and for the transmitter: the
-  rules above hold for the response as they do for a JWT, `aud` included. An authorization server
-  that leaves `aud` out of its introspection response gets no receiver in.
+  rules above hold for the response as they do for a JWT, `aud` included. If an authorization
+  server leaves `aud` out of its introspection response, none of its receivers gets in.
 - **Every request is a call** to the authorization server, a poll every few seconds as well.
   `oauth2.introspection-cache-duration` keeps the answer for an active token for that long; a
   revoked token is accepted for that long at most. A refusal is never kept.
@@ -420,18 +426,18 @@ beans, which are asked next to the ones above.
 
 ## What a receiver may do
 
-The CAEP Interoperability Profile 1.0, section 2.7 has two scopes, and the transmitter two levels
-of access for them:
+The CAEP Interoperability Profile 1.0, section 2.7 has two scopes, and the transmitter has two
+levels of access for them:
 
 | Access | Scope | Allows |
 |---|---|---|
 | `read` | `ssf.read` | Read the configuration and the status of its streams, and poll them. |
 | `manage` | `ssf.manage` | Everything: also create, change and delete streams, change their status, add and remove subjects, ask for verification. |
 
-A request that needs more than the receiver has is answered with 403 and
-`WWW-Authenticate: Bearer error="insufficient_scope"` (RFC 6750, section 3.1); credentials nobody
-knows with 401. The profile does not name the poll endpoint; it is open to `read`, as getting the
-events of its stream is what a receiver that may read is there for.
+A request that needs more access than the receiver has is answered with 403 and
+`WWW-Authenticate: Bearer error="insufficient_scope"` (RFC 6750, section 3.1). Credentials nobody
+knows are answered with 401. The profile does not name the poll endpoint. It is open to `read`,
+because a receiver that may read is there to get the events of its stream.
 
 A receiver of the properties may do everything unless `receivers.<name>.access` is `read`. An
 `SsfReceiverAuthenticator` of the application returns the access with the receiver,
@@ -444,8 +450,9 @@ SSF requires https (SSF 1.0, section 7.2). A transmitter whose issuer is an `htt
 loopback address (`http://localhost:9000`) is accepted all the same, for a developer's machine:
 its endpoints are published with `http`.
 
-SETs are pushed over https and nothing else (RFC 8935, section 5.1), whatever the issuer is. Where
-the transmitter pushes without TLS has to be named, and a warning is logged at startup when it is:
+SETs are pushed over https and nothing else (RFC 8935, section 5.1), whatever the issuer is. The
+endpoints the transmitter pushes to without TLS have to be named, and a warning is logged at
+startup when they are:
 
 ```yaml
 easyssf:
@@ -457,9 +464,10 @@ easyssf:
     # insecure-push-endpoint-urls: http://*
 ```
 
-A pattern is an `http` URL the push endpoint has to be, such a URL with `*` at its end that it has
-to begin with, or `http://*` for all of them; scheme, host and port are always the ones of the
-pattern. What a single receiver may name of these is `receivers.<name>.push-endpoint-urls`.
+A pattern has one of three forms: an `http` URL that the push endpoint has to be, such a URL with
+`*` at its end that the push endpoint has to begin with, or `http://*` for all of them. Scheme,
+host and port are always the ones of the pattern. `receivers.<name>.push-endpoint-urls` sets which
+of these a single receiver may name.
 
 The same holds for the authorization servers of receivers: their metadata, their keys
 (`jwk-set-uri`) and their introspection endpoint are read over https, or over http on this machine.
@@ -474,8 +482,8 @@ easyssf:
         - http://keycloak:8080/*
 ```
 
-What is read over http can be changed by whoever is on the way, and with the keys of an
-authorization server so can every access token: not for production.
+Whoever is on the way can change what is read over http and, with the keys of an authorization
+server, every access token as well. This is not for production.
 
 ## Beans
 
@@ -538,11 +546,11 @@ Either way the application declares its **`SsfReceiverAuthenticator`**, which is
 issuer that is called and answers for the receivers of that tenant.
 `SsfReceiverAuthenticator.forIssuer` binds an authenticator to one issuer and `anyOf` puts
 several together. The receivers of the properties, and the clients of an authorization server,
-are the receivers of the transmitter of the properties only: where the application has several
-transmitters and no authenticator of its own, nobody is authenticated, as a receiver of one tenant
-must not become a receiver of all.
+are the receivers of the transmitter of the properties only. Where the application has several
+transmitters and no authenticator of its own, nobody is authenticated, because a receiver of one
+tenant must not become a receiver of all.
 
-A tenant that leaves takes its streams along with `transmitter.streamManagementService().deleteStreams()`
+When a tenant leaves, its streams are deleted with `transmitter.streamManagementService().deleteStreams()`
 before it is unregistered and closed.
 
 No path and no security rule is added per tenant: a request is one for a transmitter when its URL
@@ -552,8 +560,8 @@ shows tenants that are added and removed while the application runs.
 
 ## In an application that is a receiver as well
 
-The starter stands next to [`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter):
-an application that hears from its identity provider under `easyssf.receiver` and tells the
+The starter stands next to [`easyssf-receiver-spring-boot-starter`](../easyssf-receiver-spring-boot-starter).
+Such an application hears from its identity provider under `easyssf.receiver` and tells the
 services behind it under `easyssf.transmitter`. The two share no property, bean or path; an
 `SsfEventHandler` of the application publishes what it wants to pass on. See
 [`example-relay`](../easyssf-transmitter-spring-boot-examples/README.md#receiver-and-transmitter-in-one).
