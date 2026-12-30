@@ -102,7 +102,8 @@ public final class SsfTransmitterSettings {
 
     /**
      * @param issuer the issuer of the transmitter, an https URL without query and
-     * fragment (SSF 1.0, section 7.1); its endpoints are below it
+     * fragment (SSF 1.0, section 7.1) and without user information; its endpoints are
+     * below it
      */
     public static Builder builder(String issuer) {
         SsfAssert.hasText(issuer, "issuer must not be empty");
@@ -113,6 +114,9 @@ public final class SsfTransmitterSettings {
                 "issuer must be an https URL, or an http URL of a loopback address");
         SsfAssert.isTrue(uri.getQuery() == null && uri.getFragment() == null,
                 "issuer must not have a query or fragment");
+        // it is the iss of every SET and the address of the metadata: nothing to log in
+        // with
+        SsfAssert.isTrue(uri.getRawUserInfo() == null, "issuer must not have user information");
         return new Builder(issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer);
     }
 

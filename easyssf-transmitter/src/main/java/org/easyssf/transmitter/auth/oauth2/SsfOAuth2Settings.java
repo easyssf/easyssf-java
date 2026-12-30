@@ -120,11 +120,14 @@ public final class SsfOAuth2Settings {
      * the keys tokens are trusted by go there or come from there (RFC 7662, section 4;
      * RFC 8414, section 6.1), so it has to be an {@code https} URL. An {@code http} URL
      * is called if it is one of a loopback address, or fits one of the
-     * {@link #insecureUrlPatterns()}, which is for development.
+     * {@link #insecureUrlPatterns()}, which is for development. A URL with user
+     * information is never called.
      * @param url the URL, may be {@code null}
      */
     public boolean allowsUrl(URI url) {
-        if (url == null || url.getHost() == null) {
+        // no user information: a client authenticates to an authorization server with
+        // its credentials, not with a password in a URL
+        if (url == null || url.getHost() == null || url.getRawUserInfo() != null) {
             return false;
         }
         if ("https".equalsIgnoreCase(url.getScheme())) {

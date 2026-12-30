@@ -25,7 +25,7 @@ Who sends the events, and how they are delivered.
 | Property | Default | |
 |---|---|---|
 | `easyssf.receiver.enabled` | `true` | Switches the receiver off entirely when `false`. |
-| `easyssf.receiver.transmitter-issuer` | (none) | Issuer of the transmitter, must match `iss` of every SET. An `https` URL without query or fragment; `http` only on loopback addresses or with `allow-insecure-http`. Required unless transmitters are configured by name. |
+| `easyssf.receiver.transmitter-issuer` | (none) | Issuer of the transmitter, must match `iss` of every SET. An `https` URL without query, fragment or user information; `http` only on loopback addresses or with `allow-insecure-http`. Required unless transmitters are configured by name. |
 | `easyssf.receiver.transmitters.<name>.*` | (none) | Further transmitters, see [Several transmitters](../easyssf-receiver-spring-boot-starter/README.md#several-transmitters): every property of a transmitter, from `transmitter-issuer` to `set-validation.*`, under its name. |
 | `easyssf.receiver.transmitter-metadata-url` | derived | By default `<host>/.well-known/ssf-configuration<issuer-path>` (SSF 1.0, section 7.2), falling back to `<issuer>/.well-known/ssf-configuration`. |
 | `easyssf.receiver.transmitter-jwks-url` | from metadata | Skips metadata discovery when set. Without stream management nothing else retrieves the metadata then, so the `critical_subject_members` of the transmitter are not known and not checked. |

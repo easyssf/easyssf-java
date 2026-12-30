@@ -390,4 +390,22 @@ class SsfStreamRequestTests {
                 SsfEventTypes.CAEP_SESSION_REVOKED);
     }
 
+    /**
+     * A push is authorized with the authorization_header of the stream (SSF 1.0, section
+     * 6.1.1). A password in the URL of the push endpoint is refused, from a receiver and
+     * where an application builds the request.
+     */
+    @Test
+    void pushEndpointWithUserInformationIsRefused() {
+        assertThatExceptionOfType(SsfStreamRequestException.class)
+            .isThrownBy(() -> SsfStreamDelivery.parse(java.util.Map.of("method", SsfDeliveryMethod.PUSH.uri(),
+                    "endpoint_url", "https://user:pw0rd@receiver.example/push")))
+            .withMessageContaining("user information")
+            .withMessageNotContaining("pw0rd");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfStreamDelivery.push(java.net.URI.create("https://user:pw0rd@receiver.example/push")))
+            .withMessageContaining("user information")
+            .withMessageNotContaining("pw0rd");
+    }
+
 }

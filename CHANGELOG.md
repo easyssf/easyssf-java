@@ -28,8 +28,11 @@ The notable changes of every release. The section of a version is the text of it
     is named by its type where a message is stored or shown, as its message may quote the URL it
     called; Spring's `RestClient` does. Of an error response of the transmitter the error code is
     taken and not the description.
-  - An endpoint of the transmitter with user information (`https://user:password@host/`) is
-    refused. Nothing of SSF needs it and RFC 9110, section 4.2.4 deprecates it.
+  - The issuer of a transmitter, its endpoints and the push endpoint of a stream
+    (`SsfStreamDelivery.push`, `easyssf.receiver.push.delivery-endpoint-url`) are refused with user
+    information (`https://user:password@host/`). An issuer names a transmitter, a push is
+    authorized with the `authorization_header` of the stream and a poll with an access token:
+    nothing of SSF needs a password in a URL, and RFC 9110, section 4.2.4 deprecates it.
   The Quarkus extension gets this with the library. An `SsfHttpClient` of its own can say what
   went wrong with an `SsfHttpException`, whose message is shown; any other exception is shown by
   its type.

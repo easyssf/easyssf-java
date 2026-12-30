@@ -44,6 +44,11 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
             throw new IllegalArgumentException("Transmitter issuer must not have a query or fragment");
         }
+        if (uri.getRawUserInfo() != null) {
+            // an issuer names a transmitter, it is the iss of its SETs: nothing to log
+            // in with
+            throw new IllegalArgumentException("Transmitter issuer must not have user information");
+        }
         checkScheme(uri, "Transmitter issuer");
         return uri;
     }

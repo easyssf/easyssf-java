@@ -107,11 +107,14 @@ class SsfTransmitterAutoConfigurationTests {
 
     @Test
     @ExtendWith(OutputCaptureExtension.class)
-    void startupLogHidesIssuerCredentials(CapturedOutput output) {
+    void issuerWithUserInformationIsRefusedWithoutShowingIt(CapturedOutput output) {
         this.runner.withPropertyValues("easyssf.transmitter.issuer=https://user:issuer-secret@idp.example")
             .run((context) -> {
-                assertThat(context).hasNotFailed();
-                assertThat(output).contains("delivers by").doesNotContain("issuer-secret");
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("must not have user information")
+                    .hasMessageNotContaining("issuer-secret");
+                assertThat(output).doesNotContain("issuer-secret");
             });
     }
 
