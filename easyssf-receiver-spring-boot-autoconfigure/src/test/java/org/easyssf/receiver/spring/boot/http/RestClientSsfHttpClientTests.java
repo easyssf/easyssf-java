@@ -49,6 +49,20 @@ class RestClientSsfHttpClientTests {
     }
 
     @Test
+    void failedRequestWithUrlInTransportCauseDoesNotExposeIt() {
+        RestClient rest = RestClient.builder().requestInterceptor((request, body, execution) -> {
+            throw new IOException("Timeout calling " + request.getURI());
+        }).build();
+        URI url = URI.create("https://idp.example/poll?token=transport-secret");
+        assertThatIOException().isThrownBy(() -> new RestClientSsfHttpClient(rest).execute(SsfHttpRequest.get(url)))
+            .satisfies((ex) -> {
+                for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+                    assertThat(cause.getMessage()).doesNotContain("transport-secret");
+                }
+            });
+    }
+
+    @Test
     @ExtendWith(OutputCaptureExtension.class)
     void registrationKeepsEndpointQueriesOutOfLogs(CapturedOutput output) {
         URI metadata = URI.create("https://idp.example/metadata?token=metadata-secret");
