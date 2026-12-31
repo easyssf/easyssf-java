@@ -5,6 +5,8 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Locale;
 
+import org.easyssf.core.http.SsfHttpException;
+
 /**
  * What both sides of SSF ask of a URL. Not part of the public API.
  */
@@ -87,6 +89,14 @@ public final class SsfUris {
      * a secret. Any other one is named by its type and no more: the message of an HTTP
      * client, a parser or a handler of the application is text of somebody else, which
      * may quote a URL as it is, and what such a text holds cannot be told for certain.
+     *
+     * <p>
+     * An exception is one of easyssf if its type is and easyssf made it: where it was
+     * made is the first frame of its stack trace. An application can make an exception of
+     * easyssf as well, a store or a token provider of its own for instance, and what it
+     * says there are its words; so is what an exception without a stack trace says. The
+     * one type an integration is meant to say something with is {@link SsfHttpException},
+     * whose message is shown wherever it was made.
      * @param ex the exception, may be {@code null}
      * @return its message if it is one of easyssf, otherwise the name of its type
      */
@@ -98,8 +108,14 @@ public final class SsfUris {
         // not the exceptions of the JDBC stores, which quote what the database said: a
         // refused duplicate names the key, the poll endpoint of a transmitter for
         // instance
-        boolean ownWords = type.startsWith("org.easyssf.") && !type.startsWith("org.easyssf.core.jdbc.");
+        boolean ownWords = type.startsWith("org.easyssf.") && !type.startsWith("org.easyssf.core.jdbc.")
+                && (ex instanceof SsfHttpException || madeByEasyssf(ex));
         return (ownWords && ex.getMessage() != null) ? ex.getMessage() : type;
+    }
+
+    private static boolean madeByEasyssf(Throwable ex) {
+        StackTraceElement[] frames = ex.getStackTrace();
+        return frames.length > 0 && frames[0].getClassName().startsWith("org.easyssf.");
     }
 
     /**

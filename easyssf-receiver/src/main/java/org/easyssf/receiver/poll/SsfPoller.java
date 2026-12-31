@@ -800,10 +800,10 @@ public class SsfPoller {
         }
         catch (RuntimeException ex) {
             // shown by health checks: what the poller says itself, and the type of
-            // anything
-            // else. A store of the application is asked under a key that may be the poll
-            // endpoint, and may name that key in what it throws
-            this.lastPollError = SsfUris.reasonOf(ex);
+            // anything else, whatever the type. A store of the application is asked
+            // under a key that may be the poll endpoint, and may name that key in what
+            // it throws, also in an exception of easyssf it made itself
+            this.lastPollError = (ex instanceof PollFailedException) ? ex.getMessage() : ex.getClass().getName();
             throw ex;
         }
     }
@@ -872,7 +872,6 @@ public class SsfPoller {
         }
         try {
             this.processor.process(set, SsfDeliveryMethod.POLL);
-            return record(key, SsfPendingAck.ack(jti));
         }
         catch (SsfSetVerificationException ex) {
             logger.warn("Rejecting polled SET " + abbreviate(jti) + ": " + ex.getMessage());
@@ -881,12 +880,16 @@ public class SsfPoller {
         catch (SsfSetInProgressException ex) {
             // another instance is on it, the transmitter delivers the SET again
             logger.debug("Not acknowledging polled SET " + abbreviate(jti) + ": " + ex.getMessage());
+            return false;
         }
         catch (SsfTransmitterUnavailableException | SsfEventHandlingException ex) {
             // not acknowledged, the transmitter delivers the SET again
             logger.warn("Could not process polled SET " + abbreviate(jti) + ": " + ex.getMessage());
+            return false;
         }
-        return false;
+        // not in the try above: what the store of acknowledgements throws is no word of
+        // the processor, whatever its type
+        return record(key, SsfPendingAck.ack(jti));
     }
 
     /**
@@ -1091,7 +1094,7 @@ public class SsfPoller {
             // that
             // is shutting down for instance, keeps the poller from stopping
             logger.debug("Could not acknowledge the pending SETs before stopping, they are sent with the next poll: "
-                    + SsfUris.reasonOf(ex));
+                    + ex.getClass().getName());
         }
         finally {
             if (locked) {

@@ -206,4 +206,83 @@ class TransmitterUrlDiagnosticsTests {
         }
     }
 
+    /**
+     * A store of acknowledgements of the application may throw an exception of easyssf
+     * with words of its own, which name the key it was asked under: the poll endpoint.
+     */
+    @Test
+    void ackStoreThatThrowsAnExceptionOfEasyssfKeepsThePollEndpointOutOfTheLastError(CapturedOutput output) {
+        URI endpoint = URI.create("https://idp.example/poll?token=pending-secret");
+        SsfSetProcessor processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of());
+        SsfPoller poller = new SsfPoller((request) -> {
+            throw new AssertionError();
+        }, () -> "token", () -> endpoint, processor);
+        poller.setAckStore(new org.easyssf.receiver.poll.InMemorySsfPollAckStore() {
+
+            @Override
+            public List<org.easyssf.receiver.poll.SsfPendingAck> pending(String key, int limit) {
+                throw new SsfTransmitterUnavailableException("Cannot read for " + key, null);
+            }
+
+        });
+        assertThatExceptionOfType(SsfTransmitterUnavailableException.class).isThrownBy(poller::pollNow);
+        assertThat(poller.getLastPollError()).isEqualTo(SsfTransmitterUnavailableException.class.getName());
+        assertThat(output).doesNotContain("pending-secret");
+    }
+
+    @Test
+    void ackStoreThatFailsAfterASetWasHandledKeepsThePollEndpointOutOfLogs(CapturedOutput output) {
+        URI endpoint = URI.create("https://idp.example/poll?token=record-secret");
+        SsfHttpClient client = (request) -> new SsfHttpResponse(200, Map.of(), "{\"sets\":{\"jti-3\":\"set\"}}");
+        SsfSetProcessor processor = new SsfSetProcessor((encoded) -> new SsfEventToken("jti-3", "https://idp.example",
+                Instant.now(), List.of(), Map.of(SsfEventTypes.CAEP_SESSION_REVOKED, Map.of()), null, null, Map.of()),
+                null, List.of());
+        SsfPoller poller = new SsfPoller(client, () -> "token", () -> endpoint, processor);
+        poller.setAckStore(new org.easyssf.receiver.poll.InMemorySsfPollAckStore() {
+
+            @Override
+            public void record(String key, org.easyssf.receiver.poll.SsfPendingAck ack) {
+                throw new SsfEventHandlingException("Cannot record for " + key, null);
+            }
+
+        });
+        poller.pollNow();
+        assertThat(poller.getLastPollError()).contains(SsfEventHandlingException.class.getName())
+            .doesNotContain("record-secret");
+        assertThat(output).doesNotContain("record-secret");
+    }
+
+    @Test
+    void ackStoreThatThrowsAnExceptionOfEasyssfOnStopKeepsThePollEndpointOutOfLogs(CapturedOutput output) {
+        URI endpoint = URI.create("https://idp.example/poll?token=size-secret");
+        SsfSetProcessor processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of());
+        SsfPoller poller = new SsfPoller((request) -> {
+            throw new AssertionError();
+        }, () -> "token", () -> endpoint, processor);
+        poller.setInitialDelay(java.time.Duration.ofHours(1));
+        poller.setAckStore(new org.easyssf.receiver.poll.InMemorySsfPollAckStore() {
+
+            @Override
+            public int size(String key) {
+                throw new SsfTransmitterUnavailableException("Cannot count for " + key, null);
+            }
+
+        });
+        Logger logger = (Logger) LoggerFactory.getLogger(SsfPoller.class);
+        Level original = logger.getLevel();
+        try {
+            logger.setLevel(Level.DEBUG);
+            poller.start();
+            poller.stop();
+            assertThat(output).contains("Could not acknowledge the pending SETs").doesNotContain("size-secret");
+        }
+        finally {
+            logger.setLevel(original);
+        }
+    }
+
 }
