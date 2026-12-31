@@ -188,4 +188,22 @@ class TransmitterUrlDiagnosticsTests {
         }
     }
 
+    /**
+     * A handler may throw the exception of easyssf with words of its own. They are not
+     * the words of easyssf, and are not logged either.
+     */
+    @Test
+    void handlerFailureWithAnExceptionOfEasyssfKeepsItsWordsOutOfLogs(CapturedOutput output) {
+        try (SsfSetProcessor processor = new SsfSetProcessor(
+                (encoded) -> new SsfEventToken(encoded, "https://idp.example", Instant.now(), List.of(),
+                        Map.of(SsfEventTypes.CAEP_SESSION_REVOKED, Map.of()), null, null, Map.of()),
+                null, List.of((context) -> {
+                    throw new SsfEventHandlingException("GET https://store.example/users?token=handler-secret failed",
+                            null);
+                }))) {
+            assertThatExceptionOfType(SsfEventHandlingException.class).isThrownBy(() -> processor.process("jti-2"));
+            assertThat(output).contains("failed for SET jti-2").doesNotContain("handler-secret");
+        }
+    }
+
 }

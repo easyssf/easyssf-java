@@ -576,4 +576,59 @@ class NimbusSsfSetVerifierTests {
         assertThat(statuses).containsExactly(503, 503, 503, 503, 503);
     }
 
+    /**
+     * A transmitter changes its key while its JWK Set cannot be read. A SET of the new
+     * key cannot be verified for now, which says nothing about the SET (503). A SET of
+     * the key that is still kept is verified meanwhile, and that says nothing about the
+     * JWK Set either: the SET of the new key is not to be refused for good (400) when it
+     * comes again and Nimbus does not read the keys again that soon.
+     */
+    @Test
+    void setOfAKeptKeyDoesNotEndAnOutageOfTheJwkSet() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean away = new java.util.concurrent.atomic.AtomicBoolean();
+        JdkSsfHttpClient real = new JdkSsfHttpClient();
+        NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri,
+                (request) -> {
+                    if (away.get()) {
+                        throw new java.io.IOException("away");
+                    }
+                    return real.execute(request);
+                });
+        verifier.setExpectedAudience(TestTransmitter.AUDIENCE);
+        RSAKey rotated = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).keyID("rotated").generate();
+        String ofKeptKey = transmitter.signSet(sessionRevoked().build());
+        String ofNewKey = TestTransmitter.sign(rotated, SECEVENT, sessionRevoked().build());
+        List<Integer> statuses = new ArrayList<>();
+        try (var processor = new SsfSetProcessor(verifier, null, List.of())) {
+            var handler = new SsfPushHandler(processor, (String) null);
+            statuses.add(handler.handle(null, ofKeptKey.getBytes(StandardCharsets.UTF_8)).status());
+            away.set(true);
+            statuses.add(handler.handle(null, ofNewKey.getBytes(StandardCharsets.UTF_8)).status());
+            statuses.add(handler.handle(null, ofKeptKey.getBytes(StandardCharsets.UTF_8)).status());
+            statuses.add(handler.handle(null, ofNewKey.getBytes(StandardCharsets.UTF_8)).status());
+        }
+        assertThat(statuses).containsExactly(202, 503, 202, 503);
+    }
+
+    /**
+     * The other way round: the JWK Set was read and does not have the key. That is the
+     * SET's fault, also when Nimbus does not read the keys again that soon.
+     */
+    @Test
+    void setOfAKeyThatIsNotInAJwkSetThatWasReadIsRefused() throws Exception {
+        NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(), transmitter::jwksUri,
+                new JdkSsfHttpClient());
+        verifier.setExpectedAudience(TestTransmitter.AUDIENCE);
+        RSAKey unknown = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).keyID("unknown").generate();
+        String set = TestTransmitter.sign(unknown, SECEVENT, sessionRevoked().build());
+        List<Integer> statuses = new ArrayList<>();
+        try (var processor = new SsfSetProcessor(verifier, null, List.of())) {
+            var handler = new SsfPushHandler(processor, (String) null);
+            for (int attempt = 0; attempt < 3; attempt++) {
+                statuses.add(handler.handle(null, set.getBytes(StandardCharsets.UTF_8)).status());
+            }
+        }
+        assertThat(statuses).containsExactly(400, 400, 400);
+    }
+
 }
