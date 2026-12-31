@@ -147,19 +147,22 @@ public final class SsfOAuth2Receivers {
                 verified.put(client, name);
             }
         });
+        // what is wrong with an issuer itself, which no setting for development would put
+        // right: of every client, also one whose keys are named or whose tokens are
+        // asked about, for which the metadata of the issuer is not read
+        clients.forEach((client, name) -> {
+            try {
+                SsfAuthorizationServerMetadata.checkIssuer(client.issuer());
+            }
+            catch (IllegalArgumentException ex) {
+                throw new SsfReceiverSettingsException(name, Setting.ISSUER, client.issuer(), ex.getMessage());
+            }
+        });
         verified.forEach((client, name) -> {
             // the metadata is read with the first token: where it may not be read at all
             // is said now, as it is of a JWK Set URI
             if (jwkSetUris.containsKey(client.issuer())) {
                 return;
-            }
-            try {
-                // first what is wrong with the issuer itself, which no setting for
-                // development would put right
-                SsfAuthorizationServerMetadata.checkIssuer(client.issuer());
-            }
-            catch (IllegalArgumentException ex) {
-                throw new SsfReceiverSettingsException(name, Setting.ISSUER, client.issuer(), ex.getMessage());
             }
             if (!SsfAuthorizationServerMetadata.mayBeRead(client.issuer(), settings)) {
                 throw new SsfReceiverSettingsException(name, Setting.METADATA_URI, client.issuer(),
