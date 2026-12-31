@@ -145,7 +145,7 @@ public class SsfTransmitterMetadataResolver {
     }
 
     private SsfTransmitterMetadata fetch(URI metadataUri) throws Exception {
-        SsfHttpResponse response = this.httpClient.execute(SsfHttpRequest.get(metadataUri));
+        SsfHttpResponse response = this.httpClient.send(SsfHttpRequest.get(metadataUri));
         if (!response.isSuccessful()) {
             throw new IllegalStateException("The transmitter answered with status " + response.status());
         }

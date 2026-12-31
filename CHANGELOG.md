@@ -38,6 +38,9 @@ The notable changes of every release. The section of a version is the text of it
     could not be stopped, a listener that failed on the registration of a stream and a claim of
     a SET that could not be renewed, and the push handler logs no stack trace of keys it could
     not retrieve.
+  - The processor names a handler that failed with the type of its exception and logs no
+    stack trace: what a handler throws may quote what it called. The exception is still the
+    cause of the `SsfEventHandlingException`.
   - `SsfStreamRequest.from` and `SsfStreamConfiguration.request()` read a push endpoint with
     user information as one that is not named, rather than failing: what a peer sent is read
     leniently.
@@ -487,6 +490,14 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Fixed
 
+- An HTTP client that fails with an exception that is not checked no longer has a SET refused.
+  The receiver took only an `IOException` for a call that failed. With a client that throws a
+  `RuntimeException` while the keys of the transmitter cannot be retrieved, a push first failed
+  with that exception and was then answered with 400 `invalid_key`, which a transmitter takes
+  for final. The library calls the new `SsfHttpClient.send` now, a default method that hands an
+  unchecked exception of `execute` on as an `SsfHttpException` naming its type; the keys, the
+  metadata, the token endpoint, the stream management and the poll go through it. The Quarkus
+  extension gets this with the library and has nothing to change.
 - `JdbcSsfTokenRevocationStore` kept the older of two revocations of the same session or subject
   that two instances recorded at the same moment: the instance with the more recent time found no
   row, the other one wrote its row, and the first then took that row for a more recent

@@ -21,6 +21,7 @@ import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SubjectCompatibilityMode;
 import org.easyssf.core.http.JdkSsfHttpClient;
 import org.easyssf.core.http.SsfHttpResponse;
+import org.easyssf.receiver.push.SsfPushHandler;
 import org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException;
 import org.easyssf.test.TestTransmitter;
 import org.junit.jupiter.api.AfterAll;
@@ -548,6 +549,31 @@ class NimbusSsfSetVerifierTests {
     private static JWTClaimsSet.Builder sessionRevoked() {
         return transmitter.setClaims("CaepSessionRevoked",
                 complex(issSub(transmitter.issuer(), "alice"), opaque("session-1")));
+    }
+
+    @Test
+    void uncheckedJwksTransportFailureIsReportedAsUnavailable() {
+        NimbusSsfSetVerifier verifier = new NimbusSsfSetVerifier(transmitter.issuer(),
+                () -> transmitter.jwksUri() + "?key=receiver-secret", (request) -> {
+                    throw new IllegalStateException("GET failed for " + request.uri());
+                });
+        verifier.setExpectedAudience(TestTransmitter.AUDIENCE);
+        String set = transmitter.signSet(sessionRevoked().build());
+        List<Integer> statuses = new ArrayList<>();
+        try (var processor = new SsfSetProcessor(verifier, null, List.of())) {
+            var handler = new SsfPushHandler(processor, (String) null);
+            // Keep trying through the JWK source's rate limit. The outage still says
+            // nothing about the SET when the source stops fetching the keys.
+            for (int attempt = 0; attempt < 5; attempt++) {
+                try {
+                    statuses.add(handler.handle(null, set.getBytes(StandardCharsets.UTF_8)).status());
+                }
+                catch (IllegalStateException ex) {
+                    statuses.add(-1); // the transport failure escaped without a response
+                }
+            }
+        }
+        assertThat(statuses).containsExactly(503, 503, 503, 503, 503);
     }
 
 }

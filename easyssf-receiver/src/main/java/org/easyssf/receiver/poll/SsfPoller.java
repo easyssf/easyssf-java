@@ -1037,7 +1037,7 @@ public class SsfPoller {
         else if (!returnImmediately && this.longPollingHold != null) {
             httpRequest = httpRequest.withTimeout(this.longPollingHold.plus(LONG_POLL_MARGIN));
         }
-        return this.httpClient.execute(httpRequest);
+        return this.httpClient.send(httpRequest);
     }
 
     /**

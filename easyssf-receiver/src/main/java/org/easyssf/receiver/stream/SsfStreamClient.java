@@ -337,7 +337,7 @@ public class SsfStreamClient {
         if (body != null) {
             request = request.withJsonBody(JSONObjectUtils.toJSONString(body));
         }
-        return this.httpClient.execute(request);
+        return this.httpClient.send(request);
     }
 
     private static Map<String, Object> parse(String body) {

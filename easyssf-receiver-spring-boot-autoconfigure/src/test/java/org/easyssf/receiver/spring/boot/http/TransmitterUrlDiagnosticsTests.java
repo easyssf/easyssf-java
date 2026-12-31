@@ -2,11 +2,15 @@ package org.easyssf.receiver.spring.boot.http;
 
 import java.io.IOException;
 import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.event.SsfEventToken;
+import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.http.SsfHttpClient;
 import org.easyssf.core.http.SsfHttpResponse;
+import org.easyssf.receiver.event.SsfEventHandlingException;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.SsfSetProcessor;
 import org.easyssf.receiver.spring.boot.SsfTransmitterFactory;
@@ -168,6 +172,19 @@ class TransmitterUrlDiagnosticsTests {
         }
         finally {
             logger.setLevel(original);
+        }
+    }
+
+    @Test
+    void handlerFailureKeepsTheEndpointOutOfLogs(CapturedOutput output) {
+        try (SsfSetProcessor processor = new SsfSetProcessor(
+                (encoded) -> new SsfEventToken(encoded, "https://idp.example", Instant.now(), List.of(),
+                        Map.of(SsfEventTypes.CAEP_SESSION_REVOKED, Map.of()), null, null, Map.of()),
+                null, List.of((context) -> {
+                    throw new IllegalStateException("GET https://store.example/users?token=handler-secret failed");
+                }))) {
+            assertThatExceptionOfType(SsfEventHandlingException.class).isThrownBy(() -> processor.process("jti-1"));
+            assertThat(output).contains("failed for SET jti-1").doesNotContain("handler-secret");
         }
     }
 
