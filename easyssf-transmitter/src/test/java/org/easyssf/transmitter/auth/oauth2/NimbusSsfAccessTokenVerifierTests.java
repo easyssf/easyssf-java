@@ -308,4 +308,16 @@ class NimbusSsfAccessTokenVerifierTests {
         return jwt.serialize();
     }
 
+    @Test
+    void uncheckedJwksTransportFailureKeepsTheEndpointOutOfTheMessage() throws Exception {
+        URI endpoint = URI.create(JWKS + "?key=transmitter-secret");
+        NimbusSsfAccessTokenVerifier verifier = new NimbusSsfAccessTokenVerifier(ISSUER, endpoint, (request) -> {
+            throw new IllegalStateException("GET failed for " + request.uri());
+        });
+        String token = token(key, (claims) -> {
+        });
+        assertThatIllegalStateException().isThrownBy(() -> verifier.verify(token))
+            .withMessageNotContaining("transmitter-secret");
+    }
+
 }

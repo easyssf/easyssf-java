@@ -57,7 +57,7 @@ public final class SsfAuthorizationServerMetadata {
                 continue;
             }
             try {
-                SsfHttpResponse response = httpClient.execute(SsfHttpRequest.get(location));
+                SsfHttpResponse response = httpClient.send(SsfHttpRequest.get(location));
                 if (!response.isSuccessful()) {
                     failures.add(SsfUris.forMessage(location) + ": HTTP " + response.status());
                     continue;

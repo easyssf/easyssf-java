@@ -97,7 +97,7 @@ public final class HttpSsfTokenIntrospector implements SsfTokenIntrospector {
         }
         try {
             SsfHttpResponse response = this.httpClient
-                .execute(request.withBody("application/x-www-form-urlencoded", form.toString()));
+                .send(request.withBody("application/x-www-form-urlencoded", form.toString()));
             // RFC 7662, section 2.2: a token that is not known is answered with 200 as
             // well; everything else is a fault of the call, section 2.3
             if (response.status() != 200) {

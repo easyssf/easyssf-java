@@ -188,7 +188,7 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
 
     private static Resource read(SsfHttpClient httpClient, URL url) throws IOException {
         try {
-            SsfHttpResponse response = httpClient.execute(SsfHttpRequest.get(url.toURI()));
+            SsfHttpResponse response = httpClient.send(SsfHttpRequest.get(url.toURI()));
             if (!response.isSuccessful()) {
                 throw new SsfHttpException("The JWK Set endpoint answered with status " + response.status());
             }
