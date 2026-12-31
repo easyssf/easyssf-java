@@ -468,7 +468,7 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     }
 
     private Resource fetchJwkSet(URI jwkSetUri) throws java.io.IOException {
-        SsfHttpResponse response = this.httpClient.execute(SsfHttpRequest.get(jwkSetUri));
+        SsfHttpResponse response = this.httpClient.send(SsfHttpRequest.get(jwkSetUri));
         if (!response.isSuccessful()) {
             throw new SsfHttpException("The JWK Set endpoint answered with status " + response.status());
         }

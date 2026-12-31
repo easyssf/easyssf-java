@@ -261,9 +261,10 @@ public class SsfSetProcessor implements AutoCloseable {
                 catch (RuntimeException ex) {
                     // a failing handler must not keep the others from reacting to the
                     // event
-                    logger.error(
-                            "SsfEventHandler " + handler.getClass().getName() + " failed for SET " + eventToken.jti(),
-                            ex);
+                    // by its type: what a handler throws may quote what it called. The
+                    // exception itself is the cause of the SsfEventHandlingException
+                    logger.error("SsfEventHandler " + handler.getClass().getName() + " failed for SET "
+                            + eventToken.jti() + ": " + SsfUris.reasonOf(ex));
                     if (failure == null) {
                         failure = ex;
                     }

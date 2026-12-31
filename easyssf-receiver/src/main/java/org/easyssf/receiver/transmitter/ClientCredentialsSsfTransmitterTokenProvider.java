@@ -464,7 +464,7 @@ public class ClientCredentialsSsfTransmitterTokenProvider implements SsfTransmit
         Map<String, Object> response;
         try {
             SsfHttpResponse httpResponse = this.httpClient
-                .execute(request.withBody("application/x-www-form-urlencoded", body));
+                .send(request.withBody("application/x-www-form-urlencoded", body));
             if (!httpResponse.isSuccessful()) {
                 throw new SsfHttpException("the token endpoint answered with status " + httpResponse.status());
             }
