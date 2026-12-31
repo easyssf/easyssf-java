@@ -1,5 +1,7 @@
 package org.easyssf.core;
 
+import java.util.Set;
+
 /**
  * The names the two delivery methods are spoken with: the media type of a SET, the
  * members of a poll request and response (RFC 8936), the members of an error and the
@@ -101,6 +103,42 @@ public final class SsfDeliveryProtocol {
     public static final String ERROR_ACCESS_DENIED = "access_denied";
 
     private SsfDeliveryProtocol() {
+    }
+
+    /**
+     * The error codes easyssf knows: the ones of RFC 8935, section 2.4, the ones an OAuth
+     * 2.0 protected resource or token endpoint answers with (RFC 6749, section 5.2; RFC
+     * 6750, section 3.1), and the ones the transmitter of easyssf has besides for its
+     * stream management, as a receiver of easyssf may well talk to one: SSF 1.0 names no
+     * codes for those answers.
+     */
+    private static final Set<String> KNOWN_ERROR_CODES = Set.of(
+            // RFC 8935, section 2.4: what a receiver answers a SET with, and reports in
+            // setErrs (RFC 8936, section 2.4)
+            ERROR_INVALID_REQUEST, ERROR_INVALID_KEY, ERROR_INVALID_ISSUER, ERROR_INVALID_AUDIENCE,
+            ERROR_AUTHENTICATION_FAILED, ERROR_ACCESS_DENIED,
+            // OAuth 2.0: a protected resource (RFC 6750, section 3.1)
+            "invalid_token", "insufficient_scope",
+            // OAuth 2.0: a token endpoint (RFC 6749, section 5.2)
+            "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope",
+            // OAuth 2.0: an authorization server that cannot answer (RFC 6749, section
+            // 4.1.2.1)
+            "server_error", "temporarily_unavailable",
+            // easyssf: what its transmitter answers a stream management request with,
+            // for which SSF 1.0 names no codes
+            "not_found", "conflict", "too_many_requests");
+
+    /**
+     * The error code of an error response of the other side, for a message that is stored
+     * or shown: the code if it is one easyssf knows, and nothing otherwise. What the
+     * other side puts where a code belongs is text of the other side, and may be anything
+     * it was sent, a credential it echoes for instance. A code that is known is a word of
+     * a specification.
+     * @param code the value of {@code err} or {@code error}, may be anything
+     * @return the code, {@code null} if it is none that is known
+     */
+    public static String knownErrorCode(Object code) {
+        return (code instanceof String known && KNOWN_ERROR_CODES.contains(known)) ? known : null;
     }
 
 }

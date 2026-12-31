@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 
 import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.core.http.SsfHttpClient;
@@ -38,11 +37,6 @@ import com.nimbusds.jose.util.JSONObjectUtils;
 public class SsfStreamClient {
 
     private static final List<String> ERROR_CODE_MEMBERS = List.of(SsfDeliveryProtocol.ERR, "error");
-
-    /**
-     * an error code as RFC 8935, section 2.4 and RFC 6749, section 5.2 have them: a word
-     */
-    private static final Pattern ERROR_CODE = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
 
     private final SsfHttpClient httpClient;
 
@@ -304,16 +298,19 @@ public class SsfStreamClient {
      * What the transmitter says about a failed call, for the message of the exception,
      * which is logged and shown by health checks: its error code and nothing else (SSF
      * 1.0 leaves the body of an error response open, transmitters answer with {@code err}
-     * or with the {@code error} of OAuth 2.0). A code is a word; what is none is left
-     * out. The description is text of the transmitter, which may quote the request with
-     * the {@code authorization_header} of the push endpoint, or a URL with a token in its
+     * or with the {@code error} of OAuth 2.0), if it is one easyssf knows, see
+     * {@link SsfDeliveryProtocol#knownErrorCode(Object)}: a transmitter may put anything
+     * where a code belongs, the {@code authorization_header} it was sent for instance.
+     * The description is text of the transmitter, which may quote the request with the
+     * {@code authorization_header} of the push endpoint, or a URL with a token in its
      * query, and what such a text holds cannot be told for certain: it is not part of the
      * message, and is logged nowhere.
      */
     private static String errorOf(String responseBody) {
         Map<String, Object> error = errorDocument(responseBody);
         for (String member : ERROR_CODE_MEMBERS) {
-            if (error.get(member) instanceof String code && ERROR_CODE.matcher(code).matches()) {
+            String code = SsfDeliveryProtocol.knownErrorCode(error.get(member));
+            if (code != null) {
                 return ": " + code;
             }
         }

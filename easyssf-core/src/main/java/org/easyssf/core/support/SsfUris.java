@@ -95,7 +95,11 @@ public final class SsfUris {
             return "unknown";
         }
         String type = ex.getClass().getName();
-        return (type.startsWith("org.easyssf.") && ex.getMessage() != null) ? ex.getMessage() : type;
+        // not the exceptions of the JDBC stores, which quote what the database said: a
+        // refused duplicate names the key, the poll endpoint of a transmitter for
+        // instance
+        boolean ownWords = type.startsWith("org.easyssf.") && !type.startsWith("org.easyssf.core.jdbc.");
+        return (ownWords && ex.getMessage() != null) ? ex.getMessage() : type;
     }
 
     /**

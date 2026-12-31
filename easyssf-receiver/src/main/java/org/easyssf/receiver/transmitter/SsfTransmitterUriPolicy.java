@@ -42,12 +42,12 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
     public URI checkIssuer(String issuer) {
         URI uri = parse(issuer, "Transmitter issuer");
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new IllegalArgumentException("Transmitter issuer must not have a query or fragment");
+            throw new RefusedUrlException("Transmitter issuer must not have a query or fragment");
         }
         if (uri.getRawUserInfo() != null) {
             // an issuer names a transmitter, it is the iss of its SETs: nothing to log
             // in with
-            throw new IllegalArgumentException("Transmitter issuer must not have user information");
+            throw new RefusedUrlException("Transmitter issuer must not have user information");
         }
         checkScheme(uri, "Transmitter issuer");
         return uri;
@@ -61,16 +61,16 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
      */
     public void checkEndpoint(URI uri, String description) {
         if (uri == null) {
-            throw new IllegalArgumentException(description + " must not be null");
+            throw new RefusedUrlException(description + " must not be null");
         }
         parse(uri.toString(), description);
         if (uri.getRawFragment() != null) {
-            throw new IllegalArgumentException(description + " must not have a fragment");
+            throw new RefusedUrlException(description + " must not have a fragment");
         }
         if (uri.getRawUserInfo() != null) {
             // nothing of SSF needs it, RFC 9110, section 4.2.4 deprecates it, and a
             // password in a URL ends up where URLs do
-            throw new IllegalArgumentException(description + " must not have user information");
+            throw new RefusedUrlException(description + " must not have user information");
         }
         checkScheme(uri, description);
     }
@@ -83,10 +83,10 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
         catch (IllegalArgumentException ex) {
             // without the exception of the parser, whose message quotes the value as it
             // is
-            throw new IllegalArgumentException(description + " is not a valid URI");
+            throw new RefusedUrlException(description + " is not a valid URI");
         }
         if (uri.getScheme() == null || uri.getRawAuthority() == null || uri.getHost() == null) {
-            throw new IllegalArgumentException(description + " must be an absolute URI with a host");
+            throw new RefusedUrlException(description + " must be an absolute URI with a host");
         }
         return uri;
     }
@@ -99,7 +99,7 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
         if ("http".equals(scheme) && (this.allowInsecureHttp || isLoopback(uri))) {
             return;
         }
-        throw new IllegalArgumentException(description + " must use https");
+        throw new RefusedUrlException(description + " must use https");
     }
 
     /**
@@ -111,6 +111,21 @@ public record SsfTransmitterUriPolicy(boolean allowInsecureHttp) {
      */
     public static boolean isLoopback(URI uri) {
         return SsfUris.isLoopback(uri);
+    }
+
+    /**
+     * A URL the policy refuses, said by the policy: an exception of easyssf, so that what
+     * it says is shown where a message is stored, see
+     * {@link SsfUris#reasonOf(Throwable)}. It never names the URL.
+     */
+    private static final class RefusedUrlException extends IllegalArgumentException {
+
+        private static final long serialVersionUID = 1L;
+
+        RefusedUrlException(String message) {
+            super(message);
+        }
+
     }
 
 }
