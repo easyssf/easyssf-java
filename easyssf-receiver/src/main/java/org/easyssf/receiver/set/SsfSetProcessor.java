@@ -17,6 +17,7 @@ import org.easyssf.core.event.SsfEventToken;
 import org.easyssf.core.event.SsfEventTypes;
 import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.event.SsfEventContext;
 import org.easyssf.receiver.event.SsfEventHandler;
 import org.easyssf.receiver.event.SsfEventHandlingException;
@@ -365,7 +366,7 @@ public class SsfSetProcessor implements AutoCloseable {
             }
             catch (RuntimeException ex) {
                 // tried again at the next interval
-                logger.warn("Could not renew the claim of SET " + this.eventToken.jti() + ": " + ex.getMessage());
+                logger.warn("Could not renew the claim of SET " + this.eventToken.jti() + ": " + SsfUris.reasonOf(ex));
             }
             finally {
                 this.lock.unlock();

@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.poll.SsfPoller;
 import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.stream.SsfReceiverStream;
@@ -177,7 +178,7 @@ public final class SsfTransmitter {
                 this.poller.stop();
             }
             catch (RuntimeException ex) {
-                logger.warn("Could not stop the poller of the SSF transmitter " + this + ": " + ex);
+                logger.warn("Could not stop the poller of the SSF transmitter " + this + ": " + SsfUris.reasonOf(ex));
             }
         }
         if (this.streamRegistrar != null) {
@@ -185,7 +186,8 @@ public final class SsfTransmitter {
                 this.streamRegistrar.stop();
             }
             catch (RuntimeException ex) {
-                logger.warn("Could not stop the stream registration of the SSF transmitter " + this + ": " + ex);
+                logger.warn("Could not stop the stream registration of the SSF transmitter " + this + ": "
+                        + SsfUris.reasonOf(ex));
             }
         }
     }

@@ -591,8 +591,8 @@ public class SsfStreamRegistrar {
                 listener.streamRegistered(stream);
             }
             catch (RuntimeException ex) {
-                logger.warn("A listener failed on the registration of SSF stream " + stream.streamId() + ": " + ex);
-                logger.debug("Cause of the failed listener", ex);
+                logger.warn("A listener failed on the registration of SSF stream " + stream.streamId() + ": "
+                        + SsfUris.reasonOf(ex));
             }
         }
         return orphans;

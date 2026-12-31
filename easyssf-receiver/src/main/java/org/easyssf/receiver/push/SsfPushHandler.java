@@ -147,7 +147,6 @@ public class SsfPushHandler {
         }
         catch (SsfTransmitterUnavailableException ex) {
             logger.warn("Could not verify SET, asking the transmitter to deliver it again: " + ex.getMessage());
-            logger.debug("Cause of the failed SET verification", ex);
             return new SsfPushResponse(503, null);
         }
         catch (SsfEventHandlingException ex) {

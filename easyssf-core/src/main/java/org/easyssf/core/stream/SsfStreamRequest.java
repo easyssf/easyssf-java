@@ -114,14 +114,21 @@ public final class SsfStreamRequest {
 
     /**
      * Reads the members a receiver supplies out of what a peer sent, leniently: a member
-     * that cannot be read counts as not named.
+     * that cannot be read counts as not named. So does the endpoint of a delivery that
+     * has user information, which no request is made with, see
+     * {@link SsfStreamDelivery#push(java.net.URI)}: a transmitter may have kept such a
+     * stream from before that was so, and reads its streams with this.
      * @param claims a stream configuration or a request, may be {@code null}
      */
     public static SsfStreamRequest from(Map<String, Object> claims) {
         if (claims == null) {
             return builder().build();
         }
-        Builder builder = builder().delivery(SsfStreamDelivery.from(claims.get("delivery")));
+        SsfStreamDelivery delivery = SsfStreamDelivery.from(claims.get("delivery"));
+        if (delivery != null && delivery.endpointUrl() != null && delivery.endpointUrl().getRawUserInfo() != null) {
+            delivery = new SsfStreamDelivery(delivery.method(), null, delivery.authorizationHeader());
+        }
+        Builder builder = builder().delivery(delivery);
         if (claims.get("events_requested") instanceof Collection<?> values) {
             builder.eventsRequested = asSent(
                     values.stream().filter(String.class::isInstance).map(String.class::cast).toList());
