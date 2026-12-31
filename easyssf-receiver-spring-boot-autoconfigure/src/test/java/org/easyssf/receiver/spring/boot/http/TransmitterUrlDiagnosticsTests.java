@@ -396,4 +396,17 @@ class TransmitterUrlDiagnosticsTests {
         }
     }
 
+    @Test
+    void pollResponseThatCannotBeReadIsSaidAsAPollRequestThatFailed() {
+        try (var processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of())) {
+            SsfPoller poller = new SsfPoller((request) -> new SsfHttpResponse(200, Map.of(), "[]"), () -> "token",
+                    () -> URI.create("https://idp.example/poll"), processor);
+            assertThatExceptionOfType(IllegalStateException.class).isThrownBy(poller::pollNow);
+            assertThat(poller.getLastPollError())
+                .isEqualTo("Poll request failed: the response is not a JSON object (RFC 8936, section 2.3)");
+        }
+    }
+
 }

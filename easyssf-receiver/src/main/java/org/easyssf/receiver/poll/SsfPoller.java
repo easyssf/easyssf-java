@@ -823,7 +823,7 @@ public class SsfPoller {
             return this.tokenProvider.getAccessToken();
         }
         catch (RuntimeException ex) {
-            throw new PollFailedException(
+            throw new TokenFailedException(
                     "Poll request failed: " + SsfTransmitterTokenProvider.reasonOf(this.tokenProvider, ex), ex);
         }
     }
@@ -994,8 +994,9 @@ public class SsfPoller {
             }
             response = httpResponse.isSuccessful() ? pollResponse(httpResponse.body()) : Map.of();
         }
-        catch (PollFailedException ex) {
-            // the token provider, already in the words of the poller
+        catch (TokenFailedException ex) {
+            // already in the words of the poller; a response that cannot be read is
+            // said below, as every other reason the request failed for
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
             throw ex;
         }
@@ -1216,7 +1217,7 @@ public class SsfPoller {
      * ends a poll, an exception of a store or a handler of the application, is kept by
      * its type.
      */
-    private static final class PollFailedException extends IllegalStateException {
+    private static class PollFailedException extends IllegalStateException {
 
         private static final long serialVersionUID = 1L;
 
@@ -1225,6 +1226,20 @@ public class SsfPoller {
         }
 
         PollFailedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+
+    }
+
+    /**
+     * A poll that failed as the token provider did, which the poller has already said in
+     * full.
+     */
+    private static final class TokenFailedException extends PollFailedException {
+
+        private static final long serialVersionUID = 1L;
+
+        TokenFailedException(String message, Throwable cause) {
             super(message, cause);
         }
 
