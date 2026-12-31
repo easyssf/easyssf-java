@@ -7,9 +7,11 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.easyssf.core.support.SsfAssert;
@@ -71,6 +73,16 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     private final InstantSource clock;
 
+    private final SsfStreamStore streamStore;
+
+    private final SsfTransmitterLock streamLock;
+
+    /**
+     * how long the lock of the streams is held at most while what waits for a stream is
+     * handed over
+     */
+    private static final Duration STREAM_LOCK_LEASE = Duration.ofSeconds(30);
+
     /**
      * A delivery that is not started: {@link Builder#build()} starts the one it built,
      * and a subclass that is made without it calls {@link #start()} once it is complete.
@@ -80,7 +92,9 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         this.clock = builder.clock;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         this.observations = builder.observations;
-        this.pushDrainer = pushDrainer(builder);
+        this.streamStore = builder.streamStore;
+        this.streamLock = builder.lock;
+        this.pushDrainer = pushDrainer(builder, this::handOver);
         this.pollDrainer = drainer(builder, builder.pollSettings, null);
         this.afterCommit = builder.afterCommit;
     }
@@ -88,7 +102,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
     /**
      * The drainer that pushes, {@code null} where this delivery does not push.
      */
-    private static SsfOutboxDrainer pushDrainer(Builder builder) {
+    private static SsfOutboxDrainer pushDrainer(Builder builder, Consumer<SsfEventStream> noLongerPushed) {
         if (!builder.pushDrainerEnabled) {
             return null;
         }
@@ -97,6 +111,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
             .metrics(builder.metrics)
             .statusIndependentEventTypes(builder.statusIndependentEventTypes)
             .pushEndpointRefusal(builder.pushEndpointRefusal)
+            .noLongerPushed(noLongerPushed)
             .secretStore(builder.secretStore)
             .observations(builder.observations)
             .receiverRegistrationStore(builder.receiverRegistrationStore)
@@ -264,6 +279,35 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         else {
             // the same for a paused stream: the event that says so stays due
             this.store.hold(owner, this.statusIndependentEventTypes.apply(stream));
+        }
+    }
+
+    /**
+     * The drainer found a SET that waits to be pushed for a stream that is polled by now:
+     * the stream was changed while the SET was queued in a transaction that had not
+     * committed, so that the change did not see it. What waits for the stream is put
+     * right as for any change of it, under the lock streams are changed under and for the
+     * stream as it is then; the entry the drainer holds goes with the others. If the lock
+     * is not to be had, somebody is changing a stream: the drainer puts the SET off and
+     * comes here again.
+     */
+    private void handOver(SsfEventStream seen) {
+        String name = SsfTransmitterLock.streamsOf(seen.issuer());
+        String holder = UUID.randomUUID().toString();
+        if (!this.streamLock.tryAcquire(name, holder, STREAM_LOCK_LEASE)) {
+            return;
+        }
+        try {
+            Optional<SsfEventStream> current = this.streamStore.find(seen.issuer(), seen.streamId());
+            if (current.isPresent()) {
+                streamChanged(current.get());
+            }
+            else {
+                streamDeleted(seen);
+            }
+        }
+        finally {
+            this.streamLock.release(name, holder);
         }
     }
 

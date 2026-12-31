@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.easyssf.core.support.SsfAssert;
@@ -32,9 +33,10 @@ import org.easyssf.transmitter.stream.SsfStreamStore;
  *
  * <p>
  * The stream of a SET is read when the SET is pushed, so that it goes to the endpoint and
- * with the authorization the stream has then. A SET whose stream is gone, disabled or no
- * longer pushed to is given up as orphaned, and so is one for an endpoint the transmitter
- * does not push to any more.
+ * with the authorization the stream has then. A SET whose stream is gone or disabled is
+ * given up as orphaned, and so is one for an endpoint the transmitter does not push to
+ * any more. A SET whose stream is polled by now is not given up: it is one of the stream
+ * still, and is handed over, see {@link Builder#noLongerPushed(Consumer)}.
  */
 public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
 
@@ -43,6 +45,12 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
      * holds what waits, so that is a SET queued while the stream was being paused
      */
     private static final Duration PAUSED_DELAY = Duration.ofSeconds(30);
+
+    /**
+     * how long a SET of a stream that is polled by now is put off if it could not be
+     * handed over at once
+     */
+    private static final Duration HAND_OVER_DELAY = Duration.ofSeconds(5);
 
     private final SsfStreamStore streamStore;
 
@@ -53,6 +61,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
     private final Function<SsfEventStream, Set<String>> statusIndependentEventTypes;
 
     private final Function<SsfEventStream, Optional<String>> pushEndpointRefusal;
+
+    private final Consumer<SsfEventStream> noLongerPushed;
 
     private final SsfSecretStore secretStore;
 
@@ -109,6 +119,7 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         this.metrics = builder.metrics;
         this.statusIndependentEventTypes = builder.statusIndependentEventTypes;
         this.pushEndpointRefusal = builder.pushEndpointRefusal;
+        this.noLongerPushed = builder.noLongerPushed;
         this.secretStore = builder.secretStore;
         this.receiverRegistrations = builder.receiverRegistrationStore;
         this.observations = builder.observations;
@@ -141,6 +152,9 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
                 SsfTransmitterSettings.statusIndependentEventTypes(false));
 
         private Function<SsfEventStream, Optional<String>> pushEndpointRefusal = (stream) -> Optional.empty();
+
+        private Consumer<SsfEventStream> noLongerPushed = (stream) -> {
+        };
 
         private SsfSecretStore secretStore = SsfSecretStore.plain();
 
@@ -188,6 +202,22 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         public Builder pushEndpointRefusal(Function<SsfEventStream, Optional<String>> pushEndpointRefusal) {
             SsfAssert.notNull(pushEndpointRefusal, "pushEndpointRefusal must not be null");
             this.pushEndpointRefusal = pushEndpointRefusal;
+            return this;
+        }
+
+        /**
+         * @param noLongerPushed is told of a stream that has a SET waiting to be pushed
+         * and is polled by now, so that what waits for it is handed over to the poll. A
+         * stream is changed while a SET for it is queued in a transaction that has not
+         * committed: the change does not see the SET, and the drainer may come to it
+         * before anything else does. The SET is put off and not given up; whoever is told
+         * moves it, {@link org.easyssf.transmitter.delivery.SsfOutboxSetDelivery} does.
+         * By default nobody is told, and the SET waits until the delivery hears of the
+         * stream another way
+         */
+        public Builder noLongerPushed(Consumer<SsfEventStream> noLongerPushed) {
+            SsfAssert.notNull(noLongerPushed, "noLongerPushed must not be null");
+            this.noLongerPushed = noLongerPushed;
             return this;
         }
 
@@ -256,7 +286,12 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
             return orphaned(entry, "queued before the stream was disabled");
         }
         if (!stream.isPush()) {
-            return orphaned(entry, "the stream is not pushed to");
+            // not given up: the SET is one of the stream, which is polled by now. What
+            // is told moves it to the poll, and the entry with it, so that putting it
+            // off changes nothing then; if it could not be moved, it is looked at again
+            this.noLongerPushed.accept(stream);
+            return SsfOutboxDelivery
+                .settled(SsfOutboxResult.defer(HAND_OVER_DELAY, "the stream is polled now, the SET is handed over"));
         }
         if (!stream.isEnabled() && !aboutStatus) {
             return SsfOutboxDelivery.settled(SsfOutboxResult.defer(PAUSED_DELAY, "the stream is paused"));

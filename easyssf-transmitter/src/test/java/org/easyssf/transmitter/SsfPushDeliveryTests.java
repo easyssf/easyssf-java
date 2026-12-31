@@ -288,6 +288,44 @@ class SsfPushDeliveryTests {
         assertThat(handler.prepare(entry).execute().outcome()).isEqualTo(SsfOutboxOutcome.ORPHANED);
     }
 
+    /**
+     * The handler alone, as an application may use it: a SET whose stream is polled by
+     * now is put off and whoever is to hand it over is told of the stream; it is not
+     * given up, as it is one of the stream still.
+     */
+    @Test
+    void setQueuedForAStreamThatIsPolledNowIsPutOffAndNotGivenUp() {
+        SsfStreamConfiguration stream = createPushStream(null);
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.PUSH, this.transmitter.getIssuer(), stream.streamId());
+        this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
+        publish();
+        SsfOutboxEntry entry = this.outbox.findPending(owner, 1).get(0);
+        // the stream is polled without the delivery hearing of it
+        InMemorySsfStreamStore streams = new InMemorySsfStreamStore();
+        SsfStreamRequest request = SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null);
+        Map<String, Object> configuration = new java.util.LinkedHashMap<>(request.claims());
+        configuration.put("stream_id", stream.streamId());
+        configuration.put("iss", this.transmitter.getIssuer());
+        configuration.put("aud", "receiver");
+        org.easyssf.transmitter.stream.SsfEventStream polled = org.easyssf.transmitter.stream.SsfEventStream
+            .builder("receiver")
+            .configuration(SsfStreamConfiguration.from(configuration))
+            .request(request)
+            .metadata(org.easyssf.transmitter.stream.SsfStreamMetadata.createdAt(this.clock.instant()))
+            .build();
+        streams.save(polled);
+        List<org.easyssf.transmitter.stream.SsfEventStream> told = new java.util.ArrayList<>();
+        SsfPushDeliveryHandler handler = SsfPushDeliveryHandler.builder(streams, this.pusher)
+            .noLongerPushed(told::add)
+            .build();
+        assertThat(handler.prepare(entry).execute().outcome()).isEqualTo(SsfOutboxOutcome.DEFER);
+        assertThat(told).extracting(org.easyssf.transmitter.stream.SsfEventStream::streamId)
+            .containsExactly(stream.streamId());
+        // nobody to tell: put off all the same
+        assertThat(new SsfPushDeliveryHandler(streams, this.pusher).prepare(entry).execute().outcome())
+            .isEqualTo(SsfOutboxOutcome.DEFER);
+    }
+
     @Test
     void streamThatBecomesPushedGetsWhatWaited() {
         SsfStreamConfiguration stream = this.transmitter.streamManagementService()
@@ -341,6 +379,56 @@ class SsfPushDeliveryTests {
             String now = transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).get(0);
             assertThat(pusher.pushes).hasSize(1);
             assertThat(jti(pusher.pushes.get(0))).isEqualTo(now);
+        }
+    }
+
+    /**
+     * A SET is published in a transaction for a stream that is pushed to, and before the
+     * transaction commits the receiver has its stream polled. The change does not see the
+     * SET, and after the commit the drainer may come to it before the look at what became
+     * of the stream does. The SET is one of the stream all the same: it is to be had with
+     * a poll, and not given up.
+     */
+    @Test
+    void setQueuedForAStreamThatIsPolledByTheTimeItIsPushedGoesToThePoll() {
+        java.util.concurrent.atomic.AtomicReference<Runnable> beforeQueued = new java.util.concurrent.atomic.AtomicReference<>();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public java.util.Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                // before the SET is there: what changes the stream does not see it
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+        };
+        List<Runnable> afterCommit = new java.util.ArrayList<>();
+        RecordingSetPusher pusher = new RecordingSetPusher();
+        try (SsfTransmitter transmitter = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder("https://other.example").build(), signer)
+            .outboxStore(outbox)
+            .pusher(pusher)
+            .pushExecutor(Runnable::run)
+            .afterCommit(afterCommit::add)
+            .build()) {
+            String streamId = transmitter.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null))
+                .streamId();
+            afterCommit.clear();
+            beforeQueued.set(() -> transmitter.streamManagementService()
+                .updateStream("receiver", streamId,
+                        SsfStreamRequest.builder().delivery(SsfStreamDelivery.poll()).build()));
+            String jti = transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).get(0);
+            // the commit: the drainer first, then the look at the stream
+            List.copyOf(afterCommit).forEach(Runnable::run);
+
+            assertThat(pusher.pushes).isEmpty();
+            assertThat(outbox.countByStatus(SsfOutboxKinds.PUSH, transmitter.getIssuer()))
+                .doesNotContainKey(SsfOutboxStatus.DEAD_LETTER);
+            Map<String, Object> polled = transmitter.pollService()
+                .poll("receiver", streamId, Map.of("maxEvents", 10, "returnImmediately", true));
+            assertThat(((Map<?, ?>) polled.get("sets")).keySet()).hasToString("[" + jti + "]");
         }
     }
 
