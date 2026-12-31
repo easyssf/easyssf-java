@@ -27,6 +27,21 @@ class SsfHttpClientTests {
             .withNoCause();
     }
 
+    /**
+     * An exception of easyssf that an implementation made itself is not one easyssf
+     * wrote: its words are not shown either.
+     */
+    @Test
+    void uncheckedExceptionOfEasyssfThatAClientThrowsIsNamedByItsTypeAsWell() {
+        SsfHttpClient client = (request) -> {
+            throw new org.easyssf.core.SsfSettingsException(org.easyssf.core.SsfSettingsException.Setting.EVENT_ALIAS,
+                    "alias", "GET failed for " + request.uri(), "no");
+        };
+        assertThatExceptionOfType(SsfHttpException.class).isThrownBy(() -> client.send(REQUEST))
+            .withMessage("The request failed: org.easyssf.core.SsfSettingsException")
+            .withNoCause();
+    }
+
     @Test
     void checkedExceptionAndResponseOfAClientArePassedOn() throws Exception {
         IOException failure = new IOException("no route");

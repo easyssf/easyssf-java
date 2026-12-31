@@ -39,7 +39,10 @@ The notable changes of every release. The section of a version is the text of it
     a SET that could not be renewed, and the push handler logs no stack trace of keys it could
     not retrieve.
   - The processor names a handler that failed with the type of its exception and logs no
-    stack trace: what a handler throws may quote what it called. The exception is still the
+    stack trace: what a handler throws may quote what it called. That is so whatever the type
+    is, as it is for what an `SsfHttpClient`, a store of acknowledgements or a listener of a
+    stream registration throws: an exception of easyssf that an application made itself has the
+    words of the application. The exception is still the
     cause of the `SsfEventHandlingException`.
   - `SsfStreamRequest.from` and `SsfStreamConfiguration.request()` read a push endpoint with
     user information as one that is not named, rather than failing: what a peer sent is read
@@ -498,6 +501,10 @@ The notable changes of every release. The section of a version is the text of it
   unchecked exception of `execute` on as an `SsfHttpException` naming its type; the keys, the
   metadata, the token endpoint, the stream management and the poll go through it. The Quarkus
   extension gets this with the library and has nothing to change.
+- A SET that is verified with a key the receiver has kept no longer ends an outage of the JWK
+  Set. While the keys of a transmitter that has changed its key could not be read, a SET of the
+  old key in between made the receiver refuse the next SET of the new key with 400
+  `invalid_key`. Whether the keys can be had is noted where they are read now.
 - `JdbcSsfTokenRevocationStore` kept the older of two revocations of the same session or subject
   that two instances recorded at the same moment: the instance with the more recent time found no
   row, the other one wrote its row, and the first then took that row for a more recent

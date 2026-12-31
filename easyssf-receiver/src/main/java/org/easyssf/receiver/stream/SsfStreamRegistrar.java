@@ -592,7 +592,7 @@ public class SsfStreamRegistrar {
             }
             catch (RuntimeException ex) {
                 logger.warn("A listener failed on the registration of SSF stream " + stream.streamId() + ": "
-                        + SsfUris.reasonOf(ex));
+                        + ex.getClass().getName());
             }
         }
         return orphans;

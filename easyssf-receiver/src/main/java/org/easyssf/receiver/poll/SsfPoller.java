@@ -843,9 +843,10 @@ public class SsfPoller {
                 // by its type: a store of the application is asked under a key that may
                 // be
                 // the poll endpoint, and may name it in what it throws
-                logger.warn("Could not process polled SET " + abbreviate(set.getKey()) + ": " + SsfUris.reasonOf(ex));
+                logger
+                    .warn("Could not process polled SET " + abbreviate(set.getKey()) + ": " + ex.getClass().getName());
                 // kept for the health: a handler of the application is named by its type
-                failures.add("Could not process SET " + abbreviate(set.getKey()) + ": " + SsfUris.reasonOf(ex));
+                failures.add("Could not process SET " + abbreviate(set.getKey()) + ": " + ex.getClass().getName());
             }
         }
         return settled;

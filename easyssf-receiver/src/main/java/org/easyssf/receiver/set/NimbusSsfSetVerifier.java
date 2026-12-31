@@ -282,14 +282,11 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
         JWTClaimsSet claims;
         try {
             claims = processor.process(jwt, null);
-            this.keysUnavailable = false;
         }
         catch (BadJWSException ex) {
-            this.keysUnavailable = false;
             throw invalid(SsfSetVerificationException.INVALID_KEY, "The signature of the SET is invalid", ex);
         }
         catch (BadJOSEException ex) {
-            this.keysUnavailable = false;
             // Nimbus reports a key that is unknown, too small or of another algorithm
             // this way
             boolean noAcceptableKey = String.valueOf(ex.getMessage()).contains("no matching key");
@@ -468,10 +465,21 @@ public class NimbusSsfSetVerifier implements SsfSetVerifier {
     }
 
     private Resource fetchJwkSet(URI jwkSetUri) throws java.io.IOException {
-        SsfHttpResponse response = this.httpClient.send(SsfHttpRequest.get(jwkSetUri));
+        // whether the keys can be had is known here and nowhere else: a SET that is
+        // verified with a key that was kept says nothing about it
+        SsfHttpResponse response;
+        try {
+            response = this.httpClient.send(SsfHttpRequest.get(jwkSetUri));
+        }
+        catch (java.io.IOException ex) {
+            this.keysUnavailable = true;
+            throw ex;
+        }
         if (!response.isSuccessful()) {
+            this.keysUnavailable = true;
             throw new SsfHttpException("The JWK Set endpoint answered with status " + response.status());
         }
+        this.keysUnavailable = false;
         return new Resource(response.body(), response.header("Content-Type"));
     }
 

@@ -2,8 +2,6 @@ package org.easyssf.core.http;
 
 import java.io.IOException;
 
-import org.easyssf.core.support.SsfUris;
-
 /**
  * Sends HTTP requests to the other side: a receiver to its transmitter (metadata, keys,
  * stream management, poll), a transmitter to the push endpoint of a receiver. All calls
@@ -31,8 +29,9 @@ public interface SsfHttpClient {
      * tells a call that failed, which is tried again, from an answer that is wrong by the
      * {@link IOException}; an HTTP client that fails with a {@code RuntimeException}
      * would otherwise pass for neither. The exception of the client is named by its type
-     * and is no cause of what is thrown: its message may quote the URL that was called,
-     * see {@link SsfUris#reasonOf(Throwable)}.
+     * and is no cause of what is thrown: its message may quote the URL that was called.
+     * An implementation that has something to say throws an {@link SsfHttpException} from
+     * {@code execute}.
      * @throws IOException if no response was received
      */
     default SsfHttpResponse send(SsfHttpRequest request) throws IOException {
@@ -40,7 +39,9 @@ public interface SsfHttpClient {
             return execute(request);
         }
         catch (RuntimeException ex) {
-            throw new SsfHttpException("The request failed: " + SsfUris.reasonOf(ex));
+            // the type and never the words, whatever the type: an implementation may
+            // throw an exception of easyssf with words of its own
+            throw new SsfHttpException("The request failed: " + ex.getClass().getName());
         }
     }
 
