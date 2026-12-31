@@ -422,4 +422,23 @@ class SsfStreamRequestTests {
             .claims());
     }
 
+    /**
+     * A transmitter reads the streams it keeps leniently. One of before user information
+     * was refused must not keep it from reading the others: its endpoint counts as not
+     * named, and the rest of the request is read.
+     */
+    @Test
+    void endpointWithUserInformationCountsAsNotNamedWhenReadLeniently() {
+        SsfStreamRequest read = SsfStreamRequest.from(java.util.Map.of("delivery",
+                java.util.Map.of("method", SsfDeliveryMethod.PUSH.uri(), "endpoint_url",
+                        "https://user:pw0rd@receiver.example/push", "authorization_header", "Bearer kept"),
+                "description", "from before"));
+        SsfStreamDelivery delivery = read.delivery().orElseThrow();
+        assertThat(delivery.isPush()).isTrue();
+        assertThat(delivery.endpointUrl()).isNull();
+        assertThat(delivery.authorizationHeader()).isEqualTo("Bearer kept");
+        assertThat(read.description()).contains("from before");
+        assertThat(read.claims().toString()).doesNotContain("pw0rd");
+    }
+
 }

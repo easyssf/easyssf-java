@@ -10,6 +10,7 @@ import java.util.Set;
 
 import org.easyssf.core.metadata.SsfTransmitterMetadata;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.receiver.set.IssuerRoutingSsfSetVerifier;
 import org.easyssf.receiver.set.SsfSetVerifier;
 import org.easyssf.receiver.stream.SsfStreamVerification;
@@ -154,7 +155,7 @@ public final class SsfTransmitters {
                 transmitter.stop();
             }
             catch (RuntimeException ex) {
-                logger.warn("Could not stop the SSF transmitter " + transmitter + ": " + ex);
+                logger.warn("Could not stop the SSF transmitter " + transmitter + ": " + SsfUris.reasonOf(ex));
             }
         }
     }

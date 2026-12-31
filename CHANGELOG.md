@@ -34,6 +34,13 @@ The notable changes of every release. The section of a version is the text of it
   - The poller names a SET it could not process, and an acknowledgement it could not record
     before stopping, with the type of the exception and logs no stack trace of it: a store of
     acknowledgements is asked under a key that may be the poll endpoint.
+    The same goes for the lines about a poller, a stream registration or a transmitter that
+    could not be stopped, a listener that failed on the registration of a stream and a claim of
+    a SET that could not be renewed, and the push handler logs no stack trace of keys it could
+    not retrieve.
+  - `SsfStreamRequest.from` and `SsfStreamConfiguration.request()` read a push endpoint with
+    user information as one that is not named, rather than failing: what a peer sent is read
+    leniently.
   - The issuer of a transmitter, its endpoints and the push endpoint of a stream
     (`SsfStreamDelivery.push`, `easyssf.receiver.push.delivery-endpoint-url`,
     `SsfStreamRequest.Builder.delivery` for a delivery made with the constructor) are refused
