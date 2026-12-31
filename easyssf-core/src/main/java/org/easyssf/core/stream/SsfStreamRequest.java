@@ -257,6 +257,13 @@ public final class SsfStreamRequest {
          * @param delivery how the SETs are delivered, {@code null} to leave it open
          */
         public Builder delivery(SsfStreamDelivery delivery) {
+            // also for a delivery that was made with its constructor: what a receiver
+            // asks a transmitter to push to has no user information, see
+            // SsfStreamDelivery.push
+            SsfAssert.isTrue(
+                    delivery == null || delivery.endpointUrl() == null
+                            || delivery.endpointUrl().getRawUserInfo() == null,
+                    "The endpoint of the delivery must not have user information");
             this.delivery = delivery;
             return this;
         }

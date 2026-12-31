@@ -102,15 +102,40 @@ public final class SsfDeliveryProtocol {
      */
     public static final String ERROR_ACCESS_DENIED = "access_denied";
 
+    /**
+     * A verification event carries another {@code state} than the receiver asked with. No
+     * code of a specification: SSF 1.0 says what a receiver compares (section 8.1.4.2)
+     * and not what it answers, and the receiver of easyssf answers with this one.
+     */
+    public static final String ERROR_INVALID_STATE = "invalid_state";
+
+    // ---- the members by the message they belong to
+
+    /**
+     * The members of a poll request (RFC 8936, section 2.2).
+     */
+    public static final Set<String> POLL_REQUEST_MEMBERS = Set.of(MAX_EVENTS, RETURN_IMMEDIATELY, ACK, SET_ERRS);
+
+    /**
+     * The members of a poll response (RFC 8936, section 2.3).
+     */
+    public static final Set<String> POLL_RESPONSE_MEMBERS = Set.of(SETS, MORE_AVAILABLE);
+
+    /**
+     * The members of an error: of the response to a push or a poll that is refused (RFC
+     * 8935, section 2.3; RFC 8936, section 2.5.1), and of an entry of {@link #SET_ERRS}
+     * (RFC 8936, section 2.6).
+     */
+    public static final Set<String> ERROR_MEMBERS = Set.of(ERR, DESCRIPTION);
+
     private SsfDeliveryProtocol() {
     }
 
     /**
      * The error codes easyssf knows: the ones of RFC 8935, section 2.4, the ones an OAuth
      * 2.0 protected resource or token endpoint answers with (RFC 6749, section 5.2; RFC
-     * 6750, section 3.1), and the ones the transmitter of easyssf has besides for its
-     * stream management, as a receiver of easyssf may well talk to one: SSF 1.0 names no
-     * codes for those answers.
+     * 6750, section 3.1), and the ones easyssf has besides where no specification names
+     * one, as a receiver and a transmitter of easyssf may well talk to each other.
      */
     private static final Set<String> KNOWN_ERROR_CODES = Set.of(
             // RFC 8935, section 2.4: what a receiver answers a SET with, and reports in
@@ -124,6 +149,9 @@ public final class SsfDeliveryProtocol {
             // OAuth 2.0: an authorization server that cannot answer (RFC 6749, section
             // 4.1.2.1)
             "server_error", "temporarily_unavailable",
+            // easyssf: what its receiver refuses a verification event with whose state
+            // is not the one it asked with (SSF 1.0, section 8.1.4.2 has no code for it)
+            ERROR_INVALID_STATE,
             // easyssf: what its transmitter answers a stream management request with,
             // for which SSF 1.0 names no codes
             "not_found", "conflict", "too_many_requests");

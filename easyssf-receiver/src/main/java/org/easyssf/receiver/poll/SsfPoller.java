@@ -840,8 +840,10 @@ public class SsfPoller {
             catch (RuntimeException ex) {
                 // a store that fails on this SET, for instance: not acknowledged, and the
                 // SETs that came with it are processed all the same
-                logger.warn("Could not process polled SET " + abbreviate(set.getKey()) + ": " + ex);
-                logger.debug("Cause of the failed SET", ex);
+                // by its type: a store of the application is asked under a key that may
+                // be
+                // the poll endpoint, and may name it in what it throws
+                logger.warn("Could not process polled SET " + abbreviate(set.getKey()) + ": " + SsfUris.reasonOf(ex));
                 // kept for the health: a handler of the application is named by its type
                 failures.add("Could not process SET " + abbreviate(set.getKey()) + ": " + SsfUris.reasonOf(ex));
             }
@@ -1088,7 +1090,7 @@ public class SsfPoller {
             // that
             // is shutting down for instance, keeps the poller from stopping
             logger.debug("Could not acknowledge the pending SETs before stopping, they are sent with the next poll: "
-                    + ex.getMessage());
+                    + SsfUris.reasonOf(ex));
         }
         finally {
             if (locked) {

@@ -33,7 +33,7 @@ public class SsfSetVerificationException extends RuntimeException {
      * The state of a verification event is not the expected one (SSF 1.0, section
      * 8.1.4.1).
      */
-    public static final String INVALID_STATE = "invalid_state";
+    public static final String INVALID_STATE = SsfDeliveryProtocol.ERROR_INVALID_STATE;
 
     private final String errorCode;
 

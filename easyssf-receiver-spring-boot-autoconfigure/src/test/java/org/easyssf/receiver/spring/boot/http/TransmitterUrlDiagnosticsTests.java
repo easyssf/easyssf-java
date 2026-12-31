@@ -119,4 +119,56 @@ class TransmitterUrlDiagnosticsTests {
         }
     }
 
+    @Test
+    void failedAckWriteKeepsThePollEndpointOutOfLogs(CapturedOutput output) {
+        URI endpoint = URI.create("https://idp.example/poll?token=write-secret");
+        SsfHttpClient client = (request) -> new SsfHttpResponse(200, Map.of(), "{\"sets\":{\"id\":\"bad\"}}");
+        SsfSetProcessor processor = new SsfSetProcessor((encoded) -> {
+            throw new org.easyssf.receiver.set.SsfSetVerificationException("invalid_request", "bad SET");
+        }, null, List.of());
+        SsfPoller poller = new SsfPoller(client, () -> "token", () -> endpoint, processor);
+        poller.setAckStore(new org.easyssf.receiver.poll.InMemorySsfPollAckStore() {
+
+            @Override
+            public void record(String key, org.easyssf.receiver.poll.SsfPendingAck ack) {
+                throw new IllegalStateException("Cannot record for " + key);
+            }
+
+        });
+        assertThat(poller.pollNow()).isOne();
+        assertThat(poller.getLastPollError()).contains("IllegalStateException").doesNotContain("write-secret");
+        assertThat(output).doesNotContain("write-secret");
+    }
+
+    @Test
+    void failedAckFlushKeepsThePollEndpointOutOfLogs(CapturedOutput output) {
+        URI endpoint = URI.create("https://idp.example/poll?token=flush-secret");
+        SsfSetProcessor processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of());
+        SsfPoller poller = new SsfPoller((request) -> {
+            throw new AssertionError();
+        }, () -> "token", () -> endpoint, processor);
+        poller.setInitialDelay(java.time.Duration.ofHours(1));
+        poller.setAckStore(new org.easyssf.receiver.poll.InMemorySsfPollAckStore() {
+
+            @Override
+            public int size(String key) {
+                throw new IllegalStateException("Cannot count for " + key);
+            }
+
+        });
+        Logger logger = (Logger) LoggerFactory.getLogger(SsfPoller.class);
+        Level original = logger.getLevel();
+        try {
+            logger.setLevel(Level.DEBUG);
+            poller.start();
+            poller.stop();
+            assertThat(output).doesNotContain("flush-secret");
+        }
+        finally {
+            logger.setLevel(original);
+        }
+    }
+
 }
