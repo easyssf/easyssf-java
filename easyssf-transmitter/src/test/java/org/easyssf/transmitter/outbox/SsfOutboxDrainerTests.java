@@ -200,7 +200,8 @@ class SsfOutboxDrainerTests {
         };
         assertThat(drainer(settings().build()).tick().retried()).isEqualTo(1);
         assertThat(stored(entry).attempts()).isEqualTo(1);
-        assertThat(stored(entry).lastError()).contains("IllegalStateException").contains("boom");
+        // by its type: what an exception of somebody else says may name the endpoint
+        assertThat(stored(entry).lastError()).isEqualTo("java.lang.IllegalStateException");
     }
 
     @Test
@@ -443,6 +444,19 @@ class SsfOutboxDrainerTests {
         assertThat(stored(entry).status()).isEqualTo(SsfOutboxStatus.DELIVERED);
         // the listener after the failing one is still told
         assertThat(this.told).containsExactly("delivered a1");
+    }
+
+    @Test
+    void uncheckedPushFailureDoesNotCopyTheEndpointIntoTheOutbox() {
+        SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        var pusher = new org.easyssf.transmitter.delivery.push.SsfHttpSetPusher((request) -> {
+            throw new IllegalStateException("Cannot POST to " + request.uri());
+        });
+        var endpoint = java.net.URI.create("https://receiver.example/push?token=push-secret");
+        this.delivery = (item) -> org.easyssf.transmitter.delivery.push.SsfPushDeliveryHandler
+            .resultOf(pusher.push(endpoint, null, "set"));
+        assertThat(drainer(settings().build()).tick().retried()).isEqualTo(1);
+        assertThat(stored(entry).lastError()).doesNotContain("push-secret");
     }
 
 }

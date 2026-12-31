@@ -146,6 +146,11 @@ public class SsfHttpSetPusher implements SsfSetPusher {
             // the push endpoint with its query, and is named by its type
             return new Result(Outcome.FAILED, 0, SsfUris.reasonOf(ex), null);
         }
+        catch (RuntimeException ex) {
+            // an HTTP client may fail with an exception that is not checked, and name the
+            // endpoint in it as well: the push has failed, and why is said by its type
+            return new Result(Outcome.FAILED, 0, SsfUris.reasonOf(ex), null);
+        }
     }
 
     /**

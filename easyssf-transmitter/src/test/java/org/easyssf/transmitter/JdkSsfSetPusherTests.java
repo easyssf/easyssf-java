@@ -159,4 +159,12 @@ class JdkSsfSetPusherTests {
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(4));
     }
 
+    @Test
+    void verificationRefusalKeepsTheReceiversInvalidStateCode() {
+        this.answer.set(answer(400, "{\"err\":\"invalid_state\"}"));
+        Result result = this.pusher.push(this.endpoint, null, "set");
+        assertThat(result.outcome()).isEqualTo(Outcome.REFUSED);
+        assertThat(result.error()).isEqualTo("invalid_state");
+    }
+
 }

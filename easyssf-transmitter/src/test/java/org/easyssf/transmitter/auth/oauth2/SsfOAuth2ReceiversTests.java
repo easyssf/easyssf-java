@@ -112,10 +112,6 @@ class SsfOAuth2ReceiversTests {
     }
 
     /**
-     * Checked when the authenticators are put together and not with the first token,
-     * where it would be a warning in the log and a 401 for the receiver.
-     */
-    /**
      * An issuer with user information is refused whatever is read of it: also where the
      * keys are named or the tokens are asked about, and the metadata of the issuer is not
      * read at all.
@@ -129,6 +125,10 @@ class SsfOAuth2ReceiversTests {
                 client("acme", issuer).introspection(introspection(ACME + "/introspect")).build());
     }
 
+    /**
+     * Checked when the authenticators are put together and not with the first token,
+     * where it would be a warning in the log and a 401 for the receiver.
+     */
     @Test
     void jwkSetUriThatIsNotSecureOrNamedTwiceIsRefused() {
         assertRefused("acme", Setting.JWK_SET_URI,

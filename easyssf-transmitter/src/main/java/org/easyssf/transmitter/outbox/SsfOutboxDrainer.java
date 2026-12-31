@@ -21,6 +21,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.easyssf.transmitter.thread.SsfTransmitterThreads;
@@ -400,11 +401,11 @@ public class SsfOutboxDrainer implements AutoCloseable {
             return (result != null) ? result : SsfOutboxResult.retry("the delivery had no result");
         }
         catch (RuntimeException ex) {
-            // what a destination answered may be in the message: not above DEBUG
+            // by its type, in the log and with the entry: the message of a handler or of
+            // what it calls is text of somebody else, and may name where it delivers to
             logger.warn("Delivering entry " + entry.id() + " (" + entry.kind() + ", " + entry.correlationId()
-                    + ") failed with " + ex.getClass().getName());
-            logger.debug("Delivering entry " + entry.id() + " failed", ex);
-            return SsfOutboxResult.retry(ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                    + ") failed with " + SsfUris.reasonOf(ex));
+            return SsfOutboxResult.retry(SsfUris.reasonOf(ex));
         }
     }
 
