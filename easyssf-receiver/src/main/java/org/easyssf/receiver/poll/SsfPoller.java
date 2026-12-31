@@ -673,7 +673,7 @@ public class SsfPoller {
                     if (!isCurrentThread()) {
                         return;
                     }
-                    logger.warn("Could not poll the SSF transmitter: " + SsfUris.reasonOf(ex));
+                    logger.warn("Could not poll the SSF transmitter: " + said(ex));
                 }
                 if (isCurrentThread() && pause.isPositive()) {
                     pause(pause);
@@ -803,7 +803,7 @@ public class SsfPoller {
             // anything else, whatever the type. A store of the application is asked
             // under a key that may be the poll endpoint, and may name that key in what
             // it throws, also in an exception of easyssf it made itself
-            this.lastPollError = (ex instanceof PollFailedException) ? ex.getMessage() : ex.getClass().getName();
+            this.lastPollError = said(ex);
             throw ex;
         }
     }
@@ -819,8 +819,27 @@ public class SsfPoller {
         if (endpoint.equals(this.checkedEndpoint)) {
             return;
         }
-        this.uriPolicy.checkEndpoint(endpoint, "The poll endpoint");
+        try {
+            this.uriPolicy.checkEndpoint(endpoint, "The poll endpoint");
+        }
+        catch (IllegalArgumentException ex) {
+            // what the policy of easyssf says, which never names the URL: said by the
+            // poller, so that it is what the log and the health show
+            throw new RefusedEndpointException(ex.getMessage());
+        }
         this.checkedEndpoint = endpoint;
+    }
+
+    /**
+     * What ended a poll, for the log and for the last error the health shows: what the
+     * poller says itself, and the type of anything else, whatever the type. A store of
+     * the application is asked under a key that may be the poll endpoint and may name
+     * that key in what it throws, also in an exception of easyssf it made itself; so the
+     * poller goes by its own two exceptions and not by where an exception is from.
+     */
+    private static String said(RuntimeException ex) {
+        return (ex instanceof PollFailedException || ex instanceof RefusedEndpointException) ? ex.getMessage()
+                : ex.getClass().getName();
     }
 
     /**
@@ -1154,10 +1173,24 @@ public class SsfPoller {
     }
 
     /**
-     * A poll that failed, said by the poller itself: an exception of easyssf, so that
-     * what it says is what is kept as the last error of the poller, see
-     * {@link SsfUris#reasonOf(Throwable)}. Anything else that ends a poll, an exception
-     * of a store or a handler of the application, is kept by its type.
+     * A poll endpoint the policy refuses, in the words of the policy, which do not name
+     * it.
+     */
+    private static final class RefusedEndpointException extends IllegalArgumentException {
+
+        private static final long serialVersionUID = 1L;
+
+        RefusedEndpointException(String message) {
+            super(message);
+        }
+
+    }
+
+    /**
+     * A poll that failed, said by the poller itself: what it says is what is kept as the
+     * last error of the poller, see {@link #said(RuntimeException)}. Anything else that
+     * ends a poll, an exception of a store or a handler of the application, is kept by
+     * its type.
      */
     private static final class PollFailedException extends IllegalStateException {
 

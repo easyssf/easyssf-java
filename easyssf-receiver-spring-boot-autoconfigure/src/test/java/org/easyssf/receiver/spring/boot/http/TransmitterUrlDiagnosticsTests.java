@@ -285,4 +285,52 @@ class TransmitterUrlDiagnosticsTests {
         }
     }
 
+    @Test
+    void scheduledAckReadKeepsThePollEndpointOutOfWarnings(CapturedOutput output) {
+        URI endpoint = URI.create("https://idp.example/poll?token=scheduled-secret");
+        try (var processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of())) {
+            SsfPoller poller = new SsfPoller((request) -> {
+                throw new AssertionError();
+            }, () -> "token", () -> endpoint, processor);
+            poller.setAckStore(new org.easyssf.receiver.poll.InMemorySsfPollAckStore() {
+
+                @Override
+                public List<org.easyssf.receiver.poll.SsfPendingAck> pending(String key, int limit) {
+                    throw new SsfTransmitterUnavailableException("Cannot read for " + key, null);
+                }
+
+            });
+            poller.setFlushOnStop(false);
+            poller.setInterval(java.time.Duration.ofHours(1));
+            try {
+                poller.start();
+                org.awaitility.Awaitility.await()
+                    .atMost(java.time.Duration.ofSeconds(5))
+                    .until(() -> output.getAll().contains("Could not poll the SSF transmitter"));
+                assertThat(poller.getLastPollError()).isEqualTo(SsfTransmitterUnavailableException.class.getName());
+                assertThat(output).doesNotContain("scheduled-secret");
+            }
+            finally {
+                poller.stop();
+            }
+        }
+    }
+
+    @Test
+    void pollHealthExplainsARefusedEndpointWithoutQuotingIt() {
+        URI endpoint = URI.create("http://idp.example/poll?token=private");
+        try (var processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of())) {
+            SsfPoller poller = new SsfPoller((request) -> {
+                throw new AssertionError();
+            }, () -> "token", () -> endpoint, processor);
+            assertThatExceptionOfType(IllegalArgumentException.class).isThrownBy(poller::pollNow)
+                .withMessageContaining("must use https");
+            assertThat(poller.getLastPollError()).contains("must use https").doesNotContain("private");
+        }
+    }
+
 }
