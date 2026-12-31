@@ -246,7 +246,7 @@ public class DefaultSsfStreamService
         }
         catch (RuntimeException ex) {
             logger.warn("Could not remove the secret of stream " + context.streamId() + " of receiver "
-                    + context.receiver() + ": " + SsfUris.reasonOf(ex));
+                    + context.receiver() + ": " + ex.getClass().getName());
         }
     }
 
