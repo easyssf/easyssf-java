@@ -459,4 +459,20 @@ class SsfOutboxDrainerTests {
         assertThat(stored(entry).lastError()).doesNotContain("push-secret");
     }
 
+    /**
+     * A handler of the application may throw an exception of easyssf with words of its
+     * own. They are not kept with the entry either.
+     */
+    @Test
+    void handlerThatThrowsAnExceptionOfEasyssfIsNamedByItsTypeAsWell() {
+        SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        this.delivery = (failing) -> {
+            throw new org.easyssf.transmitter.stream.SsfTransmitterException(
+                    org.easyssf.transmitter.stream.SsfTransmitterException.Reason.INVALID_REQUEST,
+                    "POST https://receiver.example/push?token=push-secret failed");
+        };
+        assertThat(drainer(settings().build()).tick().retried()).isEqualTo(1);
+        assertThat(stored(entry).lastError()).isEqualTo("org.easyssf.transmitter.stream.SsfTransmitterException");
+    }
+
 }
