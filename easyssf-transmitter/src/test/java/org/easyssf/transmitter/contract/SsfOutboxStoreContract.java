@@ -493,6 +493,26 @@ public abstract class SsfOutboxStoreContract {
         assertThat(this.store.changeKind(ALICE, SsfOutboxKinds.PUSH)).isZero();
     }
 
+    /**
+     * An entry a tick holds is one that waits as well: it goes with the others when its
+     * stream is delivered in another way, and is not that tick's any more. The drainer
+     * relies on it for a SET it finds waiting to be pushed for a stream that is polled by
+     * now, which it hands over while it holds it.
+     */
+    @Test
+    public void entryATickHoldsChangesItsKindAsWellAndIsNotThatTicksAnyMore() {
+        enqueue(ALICE, "a1");
+        SsfOutboxEntry held = claim("t1", 10).get(0);
+        assertThat(this.store.changeKind(ALICE, SsfOutboxKinds.POLL)).isEqualTo(1);
+        // what the tick says of it afterwards changes nothing
+        assertThat(this.store.defer(held.id(), "t1", this.clock.instant().plusSeconds(5), "handed over")).isEmpty();
+        assertThat(this.store.markDeadLetter(held.id(), "t1", "orphaned", false)).isEmpty();
+        SsfOutboxOwner polled = ALICE.withKind(SsfOutboxKinds.POLL);
+        assertThat(correlationIds(this.store.findPending(polled, 10))).containsExactly("a1");
+        assertThat(this.store.count(polled, SsfOutboxStatus.PENDING)).isEqualTo(1);
+        assertThat(claim("t2", 10)).isEmpty();
+    }
+
     @Test
     public void pendingEntriesAreReadWhetherOrNotTheyAreDue() {
         SsfOutboxOwner polled = ALICE.withKind(SsfOutboxKinds.POLL);
