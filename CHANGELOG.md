@@ -31,9 +31,13 @@ The notable changes of every release. The section of a version is the text of it
     it is one of RFC 8935, RFC 6749 or RFC 6750, or one of the transmitter of easyssf
     (`SsfDeliveryProtocol.knownErrorCode`), and not the
     description; the issuer a transmitter returns for a stream is not quoted either.
+  - The poller names a SET it could not process, and an acknowledgement it could not record
+    before stopping, with the type of the exception and logs no stack trace of it: a store of
+    acknowledgements is asked under a key that may be the poll endpoint.
   - The issuer of a transmitter, its endpoints and the push endpoint of a stream
-    (`SsfStreamDelivery.push`, `easyssf.receiver.push.delivery-endpoint-url`) are refused with user
-    information (`https://user:password@host/`). An issuer names a transmitter, a push is
+    (`SsfStreamDelivery.push`, `easyssf.receiver.push.delivery-endpoint-url`,
+    `SsfStreamRequest.Builder.delivery` for a delivery made with the constructor) are refused
+    with user information (`https://user:password@host/`). An issuer names a transmitter, a push is
     authorized with the `authorization_header` of the stream and a poll with an access token:
     nothing of SSF needs a password in a URL, and RFC 9110, section 4.2.4 deprecates it.
   The Quarkus extension gets this with the library. An `SsfHttpClient` of its own can say what
@@ -126,6 +130,11 @@ The notable changes of every release. The section of a version is the text of it
 
 ### Added
 
+- `SsfDeliveryProtocol` groups the members it names by the message they belong to:
+  `POLL_REQUEST_MEMBERS` and `POLL_RESPONSE_MEMBERS` (RFC 8936, sections 2.2 and 2.3) and
+  `ERROR_MEMBERS` (RFC 8935, section 2.3). `ERROR_INVALID_STATE` is the code the receiver refuses
+  a verification event with whose state it did not ask with; it is among the codes
+  `knownErrorCode` takes, and `SsfSetVerificationException.INVALID_STATE` is the same value.
 - **Families of event types can be registered.** `SsfEventFamily` names the event types of a
   specification, or of an application, by what their URIs begin with: `SSF`, `CAEP`, `RISC` and
   `SCIM` are its constants, and `SsfEventFamily.register(name, namespace)` adds one, which is then

@@ -413,4 +413,13 @@ class SsfStreamRequestTests {
             .withMessageNotContaining("pw0rd");
     }
 
+    @Test
+    void constructedPushDeliveryCannotSendUserInformationInARequest() {
+        URI endpoint = URI.create("https://user:push-secret@receiver.example/push");
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfStreamRequest.builder()
+            .delivery(new SsfStreamDelivery(SsfDeliveryMethod.PUSH.uri(), endpoint, null))
+            .build()
+            .claims());
+    }
+
 }

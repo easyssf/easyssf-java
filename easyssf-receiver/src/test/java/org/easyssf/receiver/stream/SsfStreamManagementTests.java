@@ -304,6 +304,21 @@ class SsfStreamManagementTests {
                 .endsWith("status 400: invalid_request"));
     }
 
+    /**
+     * A transmitter of easyssf keeps the error code a receiver refuses a SET with if it
+     * is one it knows. The codes of this receiver are among them.
+     */
+    @Test
+    void errorCodesOfTheReceiverAreKnownToATransmitterOfEasyssf() throws Exception {
+        for (java.lang.reflect.Field code : org.easyssf.receiver.set.SsfSetVerificationException.class.getFields()) {
+            if (java.lang.reflect.Modifier.isStatic(code.getModifiers()) && code.getType() == String.class) {
+                String value = (String) code.get(null);
+                assertThat(org.easyssf.core.SsfDeliveryProtocol.knownErrorCode(value)).as(code.getName())
+                    .isEqualTo(value);
+            }
+        }
+    }
+
     @Test
     void rejectedAccessTokenIsNotSentAgainWhenThereIsNoOther() {
         ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(401, null);
