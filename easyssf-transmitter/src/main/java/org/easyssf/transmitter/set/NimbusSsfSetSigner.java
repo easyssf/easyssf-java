@@ -127,7 +127,7 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
             return new NimbusSsfSetSigner(key, algorithmOf(key));
         }
         catch (ParseException ex) {
-            throw new IllegalArgumentException("Not a JWK: " + ex.getMessage(), ex);
+            throw new IllegalArgumentException("Not a JWK: " + whyNot(jwk, ex));
         }
     }
 
@@ -142,7 +142,7 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
             return of(JWKSet.parse(jwkSet));
         }
         catch (ParseException ex) {
-            throw new IllegalArgumentException("Not a JWK Set: " + ex.getMessage(), ex);
+            throw new IllegalArgumentException("Not a JWK Set: " + whyNot(jwkSet, ex));
         }
     }
 
@@ -378,6 +378,61 @@ public class NimbusSsfSetSigner implements SsfSetSigner {
             JWSSigner signer,
             List<JWK> others
     ) {
+    }
+
+    /**
+     * The members of a JWK that are private: of an RSA key (RFC 7518, section 6.3.2), of
+     * an EC or an OKP key (section 6.2.2; RFC 8037, section 2) and of a symmetric one
+     * (section 6.4.1).
+     */
+    private static final List<String> PRIVATE_MEMBERS = List.of("d", "p", "q", "dp", "dq", "qi", "k", "r", "t");
+
+    /**
+     * Why a text is no key, without anything of a private key: what the parser says is
+     * for whoever configures the transmitter, and ends up in a log. A text that is no
+     * JSON is not quoted at all, as the parser quotes what it stumbled over, which may be
+     * a piece of the key; of a text that is JSON, the values of the private members are
+     * taken out of what the parser says. The exception of the parser is no cause of what
+     * is thrown, as it says the same.
+     */
+    static String whyNot(String text, ParseException ex) {
+        Map<String, Object> json;
+        try {
+            json = JSONObjectUtils.parse(text);
+        }
+        catch (ParseException notJson) {
+            return "it is no JSON object";
+        }
+        String reason = String.valueOf(ex.getMessage());
+        List<String> secrets = new ArrayList<>();
+        collectPrivate(json, secrets);
+        // the longest first, so that none is left over as the rest of another
+        secrets.sort((one, other) -> Integer.compare(other.length(), one.length()));
+        for (String secret : secrets) {
+            reason = reason.replace(secret, "(left out)");
+        }
+        return reason;
+    }
+
+    private static void collectPrivate(Object value, List<String> secrets) {
+        if (value instanceof Map<?, ?> members) {
+            members.forEach((name, member) -> {
+                if (PRIVATE_MEMBERS.contains(name) && !(member instanceof Map<?, ?>)
+                        && !(member instanceof Collection<?>)) {
+                    String secret = String.valueOf(member);
+                    if (!secret.isEmpty()) {
+                        secrets.add(secret);
+                    }
+                }
+                else {
+                    // the keys of a set, and the other primes of an RSA key (oth)
+                    collectPrivate(member, secrets);
+                }
+            });
+        }
+        else if (value instanceof Collection<?> values) {
+            values.forEach((member) -> collectPrivate(member, secrets));
+        }
     }
 
 }

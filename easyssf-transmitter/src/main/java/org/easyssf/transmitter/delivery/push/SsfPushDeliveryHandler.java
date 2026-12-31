@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.observation.SsfTransmitterObservations;
 import org.easyssf.transmitter.outbox.SsfOutboxDelivery;
@@ -296,7 +297,7 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
                 // where secrets are kept may be away for a moment; never pushed
                 // without the header the receiver asked for
                 this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY, Duration.ZERO);
-                return SsfOutboxResult.retry("the authorization of the push could not be had: " + ex);
+                return SsfOutboxResult.retry("the authorization of the push could not be had: " + SsfUris.reasonOf(ex));
             }
             if (authorizationHeader == null) {
                 this.metrics.pushed(entry.issuer(), receiver, SsfTransmitterMetrics.PushOutcome.RETRY, Duration.ZERO);

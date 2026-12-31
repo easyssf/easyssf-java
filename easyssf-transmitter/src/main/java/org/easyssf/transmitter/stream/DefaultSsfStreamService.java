@@ -28,6 +28,7 @@ import org.easyssf.core.stream.SsfStreamRequest;
 import org.easyssf.core.stream.SsfStreamState;
 import org.easyssf.core.stream.SsfStreamStatus;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
@@ -198,7 +199,8 @@ public class DefaultSsfStreamService
             logger.debug("SsfStreamVerification: queued for the new stream " + stream.streamId() + " jti=" + jti);
         }
         catch (RuntimeException ex) {
-            logger.warn("SsfStreamVerification: not sent to the new stream " + stream.streamId() + ": " + ex);
+            logger.warn("SsfStreamVerification: not sent to the new stream " + stream.streamId() + ": "
+                    + SsfUris.reasonOf(ex));
         }
     }
 
@@ -244,7 +246,7 @@ public class DefaultSsfStreamService
         }
         catch (RuntimeException ex) {
             logger.warn("Could not remove the secret of stream " + context.streamId() + " of receiver "
-                    + context.receiver() + ": " + ex);
+                    + context.receiver() + ": " + SsfUris.reasonOf(ex));
         }
     }
 

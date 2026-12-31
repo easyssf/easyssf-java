@@ -44,6 +44,8 @@ class JdbcSsfStreamStoresTests {
 
     private static final String OTHER_ISSUER = "https://transmitter.example/tenants/other";
 
+    private static final String STREAM_TABLE_UPDATE_REQUEST = "UPDATE EASYSSF_STREAM SET REQUEST = ? WHERE STREAM_ID = ?";
+
     private SsfJdbcOperations jdbc;
 
     private JdbcSsfStreamStore streams;
@@ -124,6 +126,28 @@ class JdbcSsfStreamStoresTests {
                 Map.entry("approved-by", "ops"));
         assertThat(this.streams.findByReceiver(ISSUER, "alice")).containsExactly(stored);
         assertThat(this.streams.findAll(ISSUER)).containsExactly(stored);
+    }
+
+    /**
+     * A push endpoint with user information was taken before it was refused. A stream
+     * that was kept with one must not keep the streams of its issuer from being read, or
+     * no event of the issuer is dispatched.
+     */
+    @Test
+    void streamOfBeforeUserInformationWasRefusedDoesNotKeepTheOthersFromBeingRead() {
+        this.streams.save(stream(ISSUER, "legacy", "alice"));
+        this.streams.save(stream(ISSUER, "s2", "bob"));
+        assertThat(
+                this.jdbc.update(STREAM_TABLE_UPDATE_REQUEST,
+                        "{\"delivery\":{\"method\":\"" + SsfDeliveryMethod.PUSH.uri()
+                                + "\",\"endpoint_url\":\"https://user:pw0rd@receiver.example/push\"}}",
+                        "legacy"))
+            .isEqualTo(1);
+
+        assertThat(this.streams.findAll(ISSUER)).extracting(SsfEventStream::streamId)
+            .containsExactlyInAnyOrder("legacy", "s2");
+        SsfStreamRequest legacy = this.streams.find(ISSUER, "legacy").orElseThrow().request();
+        assertThat(legacy.delivery().orElseThrow().endpointUrl()).isNull();
     }
 
     @Test

@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.receiver.SsfReceiverRegistration;
 import org.slf4j.Logger;
@@ -198,7 +199,7 @@ public class IntrospectionSsfReceiverAuthenticator extends AccessTokenSsfReceive
             claims = this.introspector.introspect(token);
         }
         catch (RuntimeException ex) {
-            logger.warn("Could not introspect an access token at " + this.issuer + ": " + ex.getMessage());
+            logger.warn("Could not introspect an access token at " + this.issuer + ": " + SsfUris.reasonOf(ex));
             return null;
         }
         // RFC 7662, section 2.2: active is a boolean, and the one member that is required

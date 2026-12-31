@@ -15,6 +15,7 @@ import org.easyssf.core.http.SsfHttpException;
 import org.easyssf.core.http.SsfHttpRequest;
 import org.easyssf.core.http.SsfHttpResponse;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
@@ -179,7 +180,9 @@ public final class NimbusSsfAccessTokenVerifier implements SsfAccessTokenVerifie
         }
         catch (JOSEException ex) {
             // not the token's fault: the keys could not be read
-            throw new IllegalStateException(ex.getMessage(), ex);
+            // by its type: what Nimbus says of keys it could not read quotes what the
+            // HTTP client said, which may quote the URL
+            throw new IllegalStateException("The keys of the issuer could not be read: " + SsfUris.reasonOf(ex), ex);
         }
     }
 

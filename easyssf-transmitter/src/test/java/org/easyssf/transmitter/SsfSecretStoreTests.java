@@ -65,7 +65,7 @@ class SsfSecretStoreTests {
         @Override
         public String resolve(Context context, String reference) {
             if (this.away) {
-                throw new IllegalStateException("the vault is away");
+                throw new IllegalStateException("the vault is away: https://vault.example/v1/secret?token=v4ult");
             }
             assertThat(reference).isEqualTo("vault:" + context.receiver() + "/" + context.streamId());
             return this.secrets.get(reference);
@@ -140,7 +140,9 @@ class SsfSecretStoreTests {
             .entries(SsfOutboxKinds.PUSH, SsfOutboxStatus.PENDING, 10)
             .get(0);
         assertThat(waiting.attempts()).isEqualTo(1);
-        assertThat(waiting.lastError()).contains("the authorization of the push could not be had");
+        // by its type: what a secret store throws may name where it keeps the secrets
+        assertThat(waiting.lastError())
+            .isEqualTo("the authorization of the push could not be had: java.lang.IllegalStateException");
 
         // tried again like a push that failed
         this.vault.away = false;
