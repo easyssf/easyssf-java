@@ -21,4 +21,22 @@ public interface SsfTransmitterTokenProvider {
     default void invalidate() {
     }
 
+    /**
+     * What a provider that failed has to say in a message that is logged or shown, the
+     * last error of a poll in the health of an application for instance: the message of
+     * the exception if the provider is the one of easyssf,
+     * {@link ClientCredentialsSsfTransmitterTokenProvider} itself and no subclass, whose
+     * messages name the token endpoint without what may be a secret; the type of the
+     * exception for any other provider, whatever the type and wherever the provider is
+     * from. What an application or an integration writes into an exception are its words,
+     * and may quote the URL it called.
+     * @param provider the provider that failed
+     * @param failure what it threw
+     * @return the message or the name of the type
+     */
+    static String reasonOf(SsfTransmitterTokenProvider provider, RuntimeException failure) {
+        boolean builtIn = provider != null && provider.getClass() == ClientCredentialsSsfTransmitterTokenProvider.class;
+        return (builtIn && failure.getMessage() != null) ? failure.getMessage() : failure.getClass().getName();
+    }
+
 }

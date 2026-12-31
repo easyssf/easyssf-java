@@ -329,6 +329,41 @@ class SsfStreamManagementTests {
         assertThat(scripted.requests()).hasSize(1);
     }
 
+    /**
+     * A token provider of an application or an integration may throw an exception of
+     * easyssf with words of its own. They are not the words of easyssf, wherever the
+     * provider is from, and are not put into what the registration logs and shows.
+     */
+    @Test
+    void failureOfATokenProviderThatIsNotTheOneOfEasyssfIsNamedByItsType() {
+        SsfStreamClient client = new SsfStreamClient(new ScriptedSsfHttpClient(), () -> {
+            throw new org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException(
+                    "POST https://auth.example/token?key=provider-secret", null);
+        }, new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(client::getStreams)
+            .withMessage("Stream management request (GET) failed: "
+                    + "org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException")
+            .satisfies((ex) -> assertThat(ex.getStatusCode()).isZero());
+    }
+
+    /**
+     * The provider of easyssf says what went wrong at the token endpoint, without what
+     * may be a secret; a subclass of it is somebody else's.
+     */
+    @Test
+    void failureOfTheTokenProviderOfEasyssfIsSaidInItsWords() {
+        var failure = new org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException("the words", null);
+        var builtIn = new org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider(http,
+                java.net.URI.create("https://auth.example/token"), "client", "secret");
+        assertThat(org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider.reasonOf(builtIn, failure))
+            .isEqualTo("the words");
+        var subclass = new org.easyssf.receiver.transmitter.ClientCredentialsSsfTransmitterTokenProvider(http,
+                java.net.URI.create("https://auth.example/token"), "client", "secret") {
+        };
+        assertThat(org.easyssf.receiver.transmitter.SsfTransmitterTokenProvider.reasonOf(subclass, failure))
+            .isEqualTo("org.easyssf.receiver.transmitter.SsfTransmitterUnavailableException");
+    }
+
     @Test
     void refusesStreamCreatedWithAnotherIssuer() {
         transmitter.setStreamIssuer("https://other.example");

@@ -809,6 +809,26 @@ public class SsfPoller {
     }
 
     /**
+     * The access token of the provider, which may be one of the application: what it
+     * throws is said here, see
+     * {@link SsfTransmitterTokenProvider#reasonOf(SsfTransmitterTokenProvider, RuntimeException)}.
+     * @param invalidatePrevious whether the token the provider gave last is invalidated
+     * first, as the transmitter refused it (HTTP 401)
+     */
+    private String accessToken(boolean invalidatePrevious) {
+        try {
+            if (invalidatePrevious) {
+                this.tokenProvider.invalidate();
+            }
+            return this.tokenProvider.getAccessToken();
+        }
+        catch (RuntimeException ex) {
+            throw new PollFailedException(
+                    "Poll request failed: " + SsfTransmitterTokenProvider.reasonOf(this.tokenProvider, ex), ex);
+        }
+    }
+
+    /**
      * The access token goes to the endpoint, so the endpoint is held to the URI policy
      * first. Checked once per endpoint: the supplier returns the same one request after
      * request, and a changed one is checked again.
@@ -961,19 +981,23 @@ public class SsfPoller {
         SsfHttpResponse httpResponse;
         Map<String, Object> response;
         try {
-            String accessToken = this.tokenProvider.getAccessToken();
+            String accessToken = accessToken(false);
             httpResponse = send(endpoint, request, returnImmediately, accessToken, deadline);
             if (httpResponse.status() == 401) {
                 // the access token expired or was revoked: try once more with a new one.
                 // A provider that has no other token, a configured one for example, is
                 // not asked the same question twice
-                this.tokenProvider.invalidate();
-                String newAccessToken = this.tokenProvider.getAccessToken();
+                String newAccessToken = accessToken(true);
                 if (!Objects.equals(accessToken, newAccessToken)) {
                     httpResponse = send(endpoint, request, returnImmediately, newAccessToken, deadline);
                 }
             }
             response = httpResponse.isSuccessful() ? pollResponse(httpResponse.body()) : Map.of();
+        }
+        catch (PollFailedException ex) {
+            // the token provider, already in the words of the poller
+            this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
+            throw ex;
         }
         catch (Exception ex) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);

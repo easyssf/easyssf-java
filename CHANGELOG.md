@@ -48,7 +48,10 @@ The notable changes of every release. The section of a version is the text of it
     which the first frame of its stack trace says; an `SsfHttpException` is shown wherever it
     was made, as that is what an integration says something with. The last error of a poll and
     the line the poller logs about it are what the poller says itself, a refused poll endpoint
-    included, or a type.
+    included, or a type. What an `SsfTransmitterTokenProvider` throws is said in its words only
+    for the provider of easyssf, `ClientCredentialsSsfTransmitterTokenProvider` itself, and by
+    its type for any other (`SsfTransmitterTokenProvider.reasonOf`); the stream management
+    reports every failure of a provider as an `SsfStreamException` now.
   - `SsfStreamRequest.from` and `SsfStreamConfiguration.request()` read a push endpoint with
     user information as one that is not named, rather than failing: what a peer sent is read
     leniently.

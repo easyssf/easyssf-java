@@ -267,17 +267,36 @@ public class SsfStreamClient {
         return uri;
     }
 
+    /**
+     * The access token of the provider, which may be one of the application: what it
+     * throws is said here, see
+     * {@link SsfTransmitterTokenProvider#reasonOf(SsfTransmitterTokenProvider, RuntimeException)}.
+     * @param invalidatePrevious whether the token the provider gave last is invalidated
+     * first, as the transmitter refused it (HTTP 401)
+     */
+    private String accessToken(String method, boolean invalidatePrevious) {
+        try {
+            if (invalidatePrevious) {
+                this.tokenProvider.invalidate();
+            }
+            return this.tokenProvider.getAccessToken();
+        }
+        catch (RuntimeException ex) {
+            throw new SsfStreamException("Stream management request (" + method + ") failed: "
+                    + SsfTransmitterTokenProvider.reasonOf(this.tokenProvider, ex), 0, ex);
+        }
+    }
+
     private String exchange(String method, URI uri, Map<String, Object> body) {
         SsfHttpResponse response;
         try {
-            String accessToken = this.tokenProvider.getAccessToken();
+            String accessToken = accessToken(method, false);
             response = send(method, uri, body, accessToken);
             if (response.status() == 401) {
                 // the access token expired or was revoked: try once more with a new one.
                 // A provider that has no other token, a configured one for example, is
                 // not asked the same question twice
-                this.tokenProvider.invalidate();
-                String newAccessToken = this.tokenProvider.getAccessToken();
+                String newAccessToken = accessToken(method, true);
                 if (!Objects.equals(accessToken, newAccessToken)) {
                     response = send(method, uri, body, newAccessToken);
                 }

@@ -333,4 +333,67 @@ class TransmitterUrlDiagnosticsTests {
         }
     }
 
+    @Test
+    void scheduledTokenProviderFailureKeepsItsMessageOutOfLogsAndHealth(CapturedOutput output) {
+        try (var processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of())) {
+            SsfPoller poller = new SsfPoller((request) -> {
+                throw new AssertionError();
+            }, () -> {
+                throw new SsfTransmitterUnavailableException("POST https://auth.example/token?key=provider-secret",
+                        null);
+            }, () -> URI.create("https://idp.example/poll"), processor);
+            poller.setFlushOnStop(false);
+            poller.setInterval(java.time.Duration.ofHours(1));
+            try {
+                poller.start();
+                org.awaitility.Awaitility.await()
+                    .atMost(java.time.Duration.ofSeconds(5))
+                    .until(() -> output.getAll().contains("Could not poll the SSF transmitter"));
+                assertThat(poller.getLastPollError()).contains("Poll request failed").doesNotContain("provider-secret");
+                assertThat(output).doesNotContain("provider-secret");
+            }
+            finally {
+                poller.stop();
+            }
+        }
+    }
+
+    @Test
+    void refusedEndpointUsesTheSameSafeMessageOnScheduleAndRecovers(CapturedOutput output) {
+        var endpoint = new java.util.concurrent.atomic.AtomicReference<>(
+                URI.create("https://user:pass-secret@idp.example/poll?token=uri-secret"));
+        try (var processor = new SsfSetProcessor((encoded) -> {
+            throw new AssertionError();
+        }, null, List.of())) {
+            var requests = new java.util.concurrent.atomic.AtomicInteger();
+            SsfPoller poller = new SsfPoller((request) -> {
+                requests.incrementAndGet();
+                return new SsfHttpResponse(200, Map.of(), "{\"sets\":{}}");
+            }, () -> "token", endpoint::get, processor);
+            poller.setFlushOnStop(false);
+            poller.setInterval(java.time.Duration.ofHours(1));
+            try {
+                poller.start();
+                org.awaitility.Awaitility.await()
+                    .atMost(java.time.Duration.ofSeconds(5))
+                    .until(() -> output.getAll().contains("Could not poll the SSF transmitter"));
+                assertThat(poller.getLastPollError()).isEqualTo("The poll endpoint must not have user information");
+                assertThat(output).contains(poller.getLastPollError()).doesNotContain("pass-secret", "uri-secret");
+            }
+            finally {
+                poller.stop();
+            }
+            endpoint.set(URI.create("https://idp.example/poll?token=uri-secret#part"));
+            assertThatExceptionOfType(IllegalArgumentException.class).isThrownBy(poller::pollNow);
+            assertThat(poller.getLastPollError()).isEqualTo("The poll endpoint must not have a fragment");
+            assertThat(requests.get()).isZero();
+            endpoint.set(URI.create("https://idp.example/poll"));
+            assertThat(poller.pollNow()).isZero();
+            assertThat(poller.getLastPollError()).isNull();
+            assertThat(requests.get()).isEqualTo(1);
+        }
+    }
+
 }
