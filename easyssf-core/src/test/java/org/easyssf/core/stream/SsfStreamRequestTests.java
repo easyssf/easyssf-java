@@ -406,6 +406,11 @@ class SsfStreamRequestTests {
             .isThrownBy(() -> SsfStreamDelivery.push(java.net.URI.create("https://user:pw0rd@receiver.example/push")))
             .withMessageContaining("user information")
             .withMessageNotContaining("pw0rd");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> SsfStreamDelivery.push(java.net.URI.create("https://receiver.example/push"))
+                .withEndpointUrl(java.net.URI.create("https://user:pw0rd@receiver.example/push")))
+            .withMessageContaining("user information")
+            .withMessageNotContaining("pw0rd");
     }
 
 }

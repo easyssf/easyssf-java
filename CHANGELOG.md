@@ -26,8 +26,11 @@ The notable changes of every release. The section of a version is the text of it
     from it and the token endpoint, is still named, without query, fragment and user information.
   - What somebody else says is not quoted. An exception of an HTTP client, a parser or a handler
     is named by its type where a message is stored or shown, as its message may quote the URL it
-    called; Spring's `RestClient` does. Of an error response of the transmitter the error code is
-    taken and not the description.
+    called; Spring's `RestClient` does. That goes for the exceptions of the JDBC stores as well,
+    which quote the database. Of an error response of the transmitter the error code is taken if
+    it is one of RFC 8935, RFC 6749 or RFC 6750, or one of the transmitter of easyssf
+    (`SsfDeliveryProtocol.knownErrorCode`), and not the
+    description; the issuer a transmitter returns for a stream is not quoted either.
   - The issuer of a transmitter, its endpoints and the push endpoint of a stream
     (`SsfStreamDelivery.push`, `easyssf.receiver.push.delivery-endpoint-url`) are refused with user
     information (`https://user:password@host/`). An issuer names a transmitter, a push is

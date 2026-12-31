@@ -260,6 +260,25 @@ class SsfPollerTests {
             .withMessageNotContaining("pw0rd");
     }
 
+    /**
+     * The acknowledgement store is asked under a key, which is the poll endpoint where
+     * the poller has no name of its transmitter. A store of the application may name that
+     * key in what it throws: what is kept as the last error is its type.
+     */
+    @Test
+    void failureOfAStoreIsKeptByItsTypeAndNotByItsMessage() {
+        this.poller.setAckStore(new InMemorySsfPollAckStore() {
+
+            @Override
+            public List<SsfPendingAck> pending(String key, int limit) {
+                throw new IllegalStateException("no acknowledgements for " + key + "?token=s3cr3t");
+            }
+
+        });
+        assertThatIllegalStateException().isThrownBy(this.poller::pollNow);
+        assertThat(this.poller.getLastPollError()).isEqualTo("java.lang.IllegalStateException");
+    }
+
     @Test
     void doesNotFlushAcknowledgementsOnStopToAPollEndpointWithoutTls() {
         // the endpoint moves to a host without TLS while acknowledgements are pending, as

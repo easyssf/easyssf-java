@@ -1,6 +1,7 @@
 package org.easyssf.receiver.stream;
 
 import org.easyssf.core.stream.SsfStreamConfiguration;
+import org.easyssf.core.support.SsfUris;
 
 /**
  * Thrown when the transmitter returned a stream whose issuer is not the issuer the
@@ -12,8 +13,10 @@ public class SsfStreamIssuerMismatchException extends SsfStreamException {
     private final transient SsfStreamConfiguration stream;
 
     public SsfStreamIssuerMismatchException(String expectedIssuer, SsfStreamConfiguration stream) {
-        super("The transmitter returned stream " + stream.streamId() + " with the issuer '" + stream.issuer()
-                + "' instead of '" + expectedIssuer + "'", 0, null);
+        // not the issuer it returned, which is text of the transmitter: it is at
+        // getStream().issuer() for whoever handles this
+        super("The transmitter returned stream " + stream.streamId() + " with another issuer than "
+                + SsfUris.forMessage(expectedIssuer), 0, null);
         this.stream = stream;
     }
 

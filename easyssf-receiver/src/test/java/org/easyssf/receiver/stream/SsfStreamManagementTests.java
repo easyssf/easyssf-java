@@ -261,8 +261,9 @@ class SsfStreamManagementTests {
         assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
             .satisfies((ex) -> assertThat(ex.getStatusCode()).isEqualTo(400))
             .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("top-secret")
-                // the error code and no more: the description is text of the transmitter
-                .endsWith("failed with status 400: invalid_delivery"));
+                // no description, which is text of the transmitter, and no code that is
+                // none easyssf knows: the transmitter may put anything there
+                .endsWith("failed with status 400"));
         assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
             .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("top-secret").endsWith("status 500"));
     }
@@ -284,6 +285,25 @@ class SsfStreamManagementTests {
                 .endsWith("failed with status 400: invalid_request"));
     }
 
+    /**
+     * What a transmitter puts where an error code belongs is taken if it is a code that
+     * is known. A header of one word that it echoes there is none.
+     */
+    @Test
+    void echoedCredentialWhereACodeBelongsIsNotQuoted() {
+        ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(400, "{\"err\":\"push-credential-123\"}")
+            .respond(400, "{\"error\":\"invalid_request\",\"err\":\"push-credential-123\"}");
+        SsfStreamClient client = new SsfStreamClient(scripted, () -> "token",
+                new SsfTransmitterMetadataResolver(transmitter.issuer(), null, http));
+        SsfStreamRequest stream = SsfStreamRequest.push(PUSH_ENDPOINT, "push-credential-123",
+                List.of("CaepSessionRevoked"), null);
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("push-credential").endsWith("status 400"));
+        assertThatExceptionOfType(SsfStreamException.class).isThrownBy(() -> client.createStream(stream))
+            .satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("push-credential")
+                .endsWith("status 400: invalid_request"));
+    }
+
     @Test
     void rejectedAccessTokenIsNotSentAgainWhenThereIsNoOther() {
         ScriptedSsfHttpClient scripted = new ScriptedSsfHttpClient().respond(401, null);
@@ -302,7 +322,10 @@ class SsfStreamManagementTests {
                     () -> this.streamClient.createStream(SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null)))
             .satisfies((ex) -> assertThat(ex.getStream().streamId())
                 .isEqualTo(transmitter.streams().get(0).get("stream_id")))
-            .withMessageContaining("https://other.example");
+            // the issuer it returned is text of the transmitter and is not quoted
+            .withMessageContaining("with another issuer than")
+            .withMessageNotContaining("other.example")
+            .satisfies((ex) -> assertThat(ex.getStream().issuer()).contains("other.example"));
     }
 
     @Test
@@ -353,7 +376,7 @@ class SsfStreamManagementTests {
         finally {
             registrar.stop();
         }
-        assertThat(registrar.getLastError()).contains("https://other.example");
+        assertThat(registrar.getLastError()).contains("with another issuer than").doesNotContain("other.example");
         assertThat(this.receiverStream.getStreamId()).isNull();
         // the stream is not this registrar's to delete
         assertThat(transmitter.streams()).hasSize(1);

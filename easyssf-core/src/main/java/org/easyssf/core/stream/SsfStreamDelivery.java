@@ -144,7 +144,13 @@ public record SsfStreamDelivery(
         return new SsfStreamDelivery(method, endpointUrl, (String) header);
     }
 
+    /**
+     * @param endpointUrl the endpoint, {@code null} for none; without user information,
+     * as with {@link #push(URI)}
+     */
     public SsfStreamDelivery withEndpointUrl(URI endpointUrl) {
+        SsfAssert.isTrue(endpointUrl == null || endpointUrl.getRawUserInfo() == null,
+                "endpointUrl must not have user information");
         return new SsfStreamDelivery(this.method, endpointUrl, this.authorizationHeader, this.additionalProperties);
     }
 

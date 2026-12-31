@@ -673,7 +673,7 @@ public class SsfPoller {
                     if (!isCurrentThread()) {
                         return;
                     }
-                    logger.warn("Could not poll the SSF transmitter: " + ex.getMessage());
+                    logger.warn("Could not poll the SSF transmitter: " + SsfUris.reasonOf(ex));
                 }
                 if (isCurrentThread() && pause.isPositive()) {
                     pause(pause);
@@ -799,9 +799,11 @@ public class SsfPoller {
             return new PollResult(fetched, settled, false, false);
         }
         catch (RuntimeException ex) {
-            // shown by health checks. The message is one of easyssf: where it is made of
-            // something else, an exception of the HTTP client, that is named by its type
-            this.lastPollError = ex.getMessage();
+            // shown by health checks: what the poller says itself, and the type of
+            // anything
+            // else. A store of the application is asked under a key that may be the poll
+            // endpoint, and may name that key in what it throws
+            this.lastPollError = SsfUris.reasonOf(ex);
             throw ex;
         }
     }
@@ -952,12 +954,12 @@ public class SsfPoller {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
             // without the endpoint, which is a URL of the transmitter and may hold a
             // token
-            throw new IllegalStateException("Poll request failed: " + SsfUris.reasonOf(ex), ex);
+            throw new PollFailedException("Poll request failed: " + SsfUris.reasonOf(ex), ex);
         }
         if (!httpResponse.isSuccessful()) {
             this.metrics.pollCompleted(this.transmitter, Duration.ofNanos(System.nanoTime() - started), false);
             pauseIfAsked(httpResponse);
-            throw new IllegalStateException("Poll request failed with status " + httpResponse.status());
+            throw new PollFailedException("Poll request failed with status " + httpResponse.status(), null);
         }
         // only a poll response tells that the transmitter took the acknowledgements:
         // after
@@ -991,12 +993,12 @@ public class SsfPoller {
                 // not JSON
             }
             if (response == null) {
-                throw new PollResponseException("the response is not a JSON object (RFC 8936, section 2.3)");
+                throw new PollFailedException("the response is not a JSON object (RFC 8936, section 2.3)");
             }
         }
         if (empty || !response.containsKey(SsfDeliveryProtocol.SETS)) {
             if (!this.allowEmptyResponse) {
-                throw new PollResponseException(empty ? "the response has no body (RFC 8936, section 2.3)"
+                throw new PollFailedException(empty ? "the response has no body (RFC 8936, section 2.3)"
                         : "the response has no 'sets' member (RFC 8936, section 2.3)");
             }
             if (this.emptyResponseSeen.compareAndSet(false, true)) {
@@ -1007,7 +1009,7 @@ public class SsfPoller {
             return empty ? Map.of() : response;
         }
         if (!(response.get(SsfDeliveryProtocol.SETS) instanceof Map<?, ?>)) {
-            throw new PollResponseException(
+            throw new PollFailedException(
                     "the 'sets' member of the response is not a JSON object (RFC 8936, " + "section 2.3)");
         }
         return response;
@@ -1146,16 +1148,21 @@ public class SsfPoller {
     }
 
     /**
-     * A response that is no poll response, said by the poller itself: an exception of
-     * easyssf, so that what it says is part of the message of the failed poll, see
-     * {@link SsfUris#reasonOf(Throwable)}.
+     * A poll that failed, said by the poller itself: an exception of easyssf, so that
+     * what it says is what is kept as the last error of the poller, see
+     * {@link SsfUris#reasonOf(Throwable)}. Anything else that ends a poll, an exception
+     * of a store or a handler of the application, is kept by its type.
      */
-    private static final class PollResponseException extends IllegalStateException {
+    private static final class PollFailedException extends IllegalStateException {
 
         private static final long serialVersionUID = 1L;
 
-        PollResponseException(String message) {
+        PollFailedException(String message) {
             super(message);
+        }
+
+        PollFailedException(String message, Throwable cause) {
+            super(message, cause);
         }
 
     }
