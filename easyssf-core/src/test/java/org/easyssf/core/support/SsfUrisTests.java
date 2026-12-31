@@ -58,4 +58,28 @@ class SsfUrisTests {
         assertThat(SsfUris.reasonOf(null)).isEqualTo("unknown");
     }
 
+    /**
+     * An application can make an exception of easyssf, in a store or a token provider of
+     * its own. What it says there are not the words of easyssf.
+     */
+    @Test
+    void exceptionOfEasyssfThatSomebodyElseMadeIsNamedByItsType() {
+        var ofAnApplication = new org.easyssf.core.stream.SsfStreamRequestException("delivery",
+                "GET https://vault.example/v1?token=s3cr3t failed");
+        // made here, in a package of easyssf: shown
+        assertThat(SsfUris.reasonOf(ofAnApplication)).contains("s3cr3t");
+        ofAnApplication
+            .setStackTrace(new StackTraceElement[] { new StackTraceElement("com.acme.Vault", "read", "Vault.java", 7),
+                    new StackTraceElement("org.easyssf.receiver.poll.SsfPoller", "poll", "SsfPoller.java", 1) });
+        assertThat(SsfUris.reasonOf(ofAnApplication)).isEqualTo("org.easyssf.core.stream.SsfStreamRequestException");
+        // without a stack trace nobody can say who made it
+        ofAnApplication.setStackTrace(new StackTraceElement[0]);
+        assertThat(SsfUris.reasonOf(ofAnApplication)).isEqualTo("org.easyssf.core.stream.SsfStreamRequestException");
+        // the one type an integration says something with
+        SsfHttpException ofAnIntegration = new SsfHttpException("the vault answered with status 503");
+        ofAnIntegration.setStackTrace(
+                new StackTraceElement[] { new StackTraceElement("com.acme.Vault", "read", "Vault.java", 7) });
+        assertThat(SsfUris.reasonOf(ofAnIntegration)).isEqualTo("the vault answered with status 503");
+    }
+
 }

@@ -42,7 +42,10 @@ The notable changes of every release. The section of a version is the text of it
     stack trace: what a handler throws may quote what it called. That is so whatever the type
     is, as it is for what an `SsfHttpClient`, a store of acknowledgements or a listener of a
     stream registration throws: an exception of easyssf that an application made itself has the
-    words of the application. The exception is still the
+    words of the application. `SsfUris.reasonOf` shows the message of an exception of easyssf
+    only if easyssf made it, which the first frame of its stack trace says; an
+    `SsfHttpException` is shown wherever it was made, as that is what an integration says
+    something with. The last error of a poll is what the poller says itself, or a type. The exception is still the
     cause of the `SsfEventHandlingException`.
   - `SsfStreamRequest.from` and `SsfStreamConfiguration.request()` read a push endpoint with
     user information as one that is not named, rather than failing: what a peer sent is read
