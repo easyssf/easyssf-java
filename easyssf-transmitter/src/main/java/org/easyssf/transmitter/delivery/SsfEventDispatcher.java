@@ -28,6 +28,7 @@ import org.easyssf.core.event.SsfSubject;
 import org.easyssf.core.event.SsfSubjectIdentifier;
 import org.easyssf.core.event.SsfSubjectIdentifiers;
 import org.easyssf.core.support.SsfAssert;
+import org.easyssf.core.support.SsfUris;
 import org.easyssf.transmitter.delivery.push.SsfSetPusher;
 import org.easyssf.transmitter.lock.SsfTransmitterLock;
 import org.easyssf.transmitter.metrics.SsfTransmitterMetrics;
@@ -476,7 +477,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
         catch (RuntimeException ex) {
             logger.warn("Could not see what became of the stream " + queuedFor.streamId() + " after a SET was queued "
-                    + "for it, which is tried again: " + ex.getMessage());
+                    + "for it, which is tried again: " + SsfUris.reasonOf(ex));
             reconcileLater(queuedFor, true);
         }
         finally {
@@ -497,7 +498,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
             // the SET is published: the publisher is not told of a store that is away
             // for a moment, as publishing again would find the SET and look no further
             logger.warn("Could not see what became of the stream " + queuedFor.streamId() + " after a SET was queued "
-                    + "for it, which is tried again: " + ex.getMessage());
+                    + "for it, which is tried again: " + SsfUris.reasonOf(ex));
             reconcileLater(queuedFor, true);
         }
     }
@@ -524,7 +525,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
         }
         catch (RuntimeException ex) {
             logger.warn("Could not read the streams of " + this.issuer + " to see what waits for them, which is "
-                    + "tried again: " + ex.getMessage());
+                    + "tried again: " + SsfUris.reasonOf(ex));
             this.reconcileThreads.newThread(this::reconcileStreamsLater).start();
             return;
         }
@@ -543,7 +544,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                     return;
                 }
                 catch (RuntimeException ex) {
-                    logger.debug("Could not read the streams of " + this.issuer + ": " + ex.getMessage());
+                    logger.debug("Could not read the streams of " + this.issuer + ": " + SsfUris.reasonOf(ex));
                 }
             }
         }
@@ -584,7 +585,7 @@ public class SsfEventDispatcher implements SsfStreamDispatch, AutoCloseable {
                     catch (RuntimeException ex) {
                         // the store is away: tried again
                         logger.warn("Could not see what waits for the stream " + stream.streamId() + ": "
-                                + ex.getMessage());
+                                + SsfUris.reasonOf(ex));
                     }
                 }
                 if (!this.unsettled.isEmpty()) {

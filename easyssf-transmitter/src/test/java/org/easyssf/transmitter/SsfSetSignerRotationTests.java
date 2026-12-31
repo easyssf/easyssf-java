@@ -172,6 +172,34 @@ class SsfSetSignerRotationTests {
     }
 
     /**
+     * What is wrong with a key ends up in a log. A parser quotes what it stumbled over,
+     * and in a file that is no JSON that may be a piece of the private key.
+     */
+    @Test
+    void reasonAKeyCannotBeReadHasNothingOfThePrivateKey() {
+        // no JSON: a quote is missing, and the parser would name what follows
+        String broken = "{\"kty\":\"EC\",\"d\":pr1vate-scalar-of-the-key}";
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk(broken))
+            .withMessage("Not a JWK: it is no JSON object")
+            .withNoCause();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> NimbusSsfSetSigner.ofJwkSet("{\"keys\":[" + broken + "]}"))
+            .withMessage("Not a JWK Set: it is no JSON object")
+            .withNoCause();
+        // JSON: the parser names the key type it does not know, which is here what a
+        // private member holds as well
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> NimbusSsfSetSigner.ofJwk("{\"kty\":\"pr1vate-scalar\",\"d\":\"pr1vate-scalar\"}"))
+            .withMessageStartingWith("Not a JWK: ")
+            .withMessageContaining("(left out)")
+            .withMessageNotContaining("pr1vate-scalar")
+            .withNoCause();
+        // and what is not private is still said
+        assertThatIllegalArgumentException().isThrownBy(() -> NimbusSsfSetSigner.ofJwk("{\"kty\":\"none\"}"))
+            .withMessageContaining("none");
+    }
+
+    /**
      * The keys as a file or a secret holds them: what is no key, or no key to sign with,
      * is refused with a reason, whatever framework reads the file.
      */
