@@ -4,10 +4,12 @@ import java.net.URI;
 import java.util.List;
 import java.util.Map;
 
+import org.easyssf.core.SsfDeliveryProtocol;
 import org.easyssf.transmitter.auth.SsfAuthenticationRequest;
 import org.easyssf.transmitter.auth.oauth2.SsfAuthorizationServerMetadata;
 import org.easyssf.transmitter.http.SsfEndpointRequest;
 import org.easyssf.transmitter.settings.SsfPushEndpointPatterns;
+import org.easyssf.transmitter.stream.SsfTransmitterException;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,6 +65,22 @@ class SsfUrlsInMessagesTests {
             .headers(Map.of("Authorization", "Bearer s3cr3t-token"))
             .build()
             .toString()).contains("https://transmitter.example/streams").doesNotContain("s3cr3t");
+    }
+
+    /**
+     * A receiver of easyssf shows the error code of a failed stream management request if
+     * it is one it knows. The codes of this transmitter are among them, so that the two
+     * understand each other.
+     */
+    @Test
+    void errorCodesOfTheEndpointsAreKnownToAReceiverOfEasyssf() {
+        for (SsfTransmitterException.Reason reason : SsfTransmitterException.Reason.values()) {
+            String code = reason.name().toLowerCase(java.util.Locale.ROOT);
+            assertThat(SsfDeliveryProtocol.knownErrorCode(code)).as(code).isEqualTo(code);
+        }
+        assertThat(SsfDeliveryProtocol.knownErrorCode("not_found")).isEqualTo("not_found");
+        assertThat(SsfDeliveryProtocol.knownErrorCode("push-credential-123")).isNull();
+        assertThat(SsfDeliveryProtocol.knownErrorCode(42)).isNull();
     }
 
 }

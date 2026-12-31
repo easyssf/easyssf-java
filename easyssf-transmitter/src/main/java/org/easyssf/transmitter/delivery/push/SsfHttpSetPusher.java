@@ -129,11 +129,12 @@ public class SsfHttpSetPusher implements SsfSetPusher {
             // object; anything else says nothing about the SET
             if (status == 400) {
                 Map<String, Object> error = parse(response.body());
+                // kept with the entry of the outbox: the error code if it is one that is
+                // known, and not the description, which is text of the receiver and may
+                // quote the push endpoint with its query or the header of the push
+                String code = SsfDeliveryProtocol.knownErrorCode(error.get(SsfDeliveryProtocol.ERR));
                 return new Result(Outcome.REFUSED, status,
-                        (error.get(SsfDeliveryProtocol.ERR) instanceof String err) ? err
-                                : SsfDeliveryProtocol.ERROR_INVALID_REQUEST,
-                        (error.get(SsfDeliveryProtocol.DESCRIPTION) instanceof String description) ? description
-                                : null);
+                        (code != null) ? code : SsfDeliveryProtocol.ERROR_INVALID_REQUEST, null);
             }
             return new Result(Outcome.FAILED, status, "HTTP " + status, null, retryAfter(response));
         }

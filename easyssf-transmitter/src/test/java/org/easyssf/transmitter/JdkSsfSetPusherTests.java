@@ -93,7 +93,16 @@ class JdkSsfSetPusherTests {
         Result result = this.pusher.push(this.endpoint, null, "set");
         assertThat(result.outcome()).isEqualTo(Outcome.REFUSED);
         assertThat(result.error()).isEqualTo("invalid_key");
-        assertThat(result.description()).isEqualTo("Key ID 12345 has been revoked.");
+        // the description is text of the receiver and is not kept with the entry
+        assertThat(result.description()).isNull();
+        // nor is something that is no error code where one belongs, the header of the
+        // push it echoes for instance
+        this.answer.set(answer(400, "{\"err\":\"push-credential-123\",\"description\":\"POST to "
+                + "https://receiver.example/push?key=push-secret refused\"}"));
+        Result echoed = this.pusher.push(this.endpoint, "push-credential-123", "set");
+        assertThat(echoed.outcome()).isEqualTo(Outcome.REFUSED);
+        assertThat(echoed.error()).isEqualTo("invalid_request");
+        assertThat(echoed.description()).isNull();
     }
 
     @Test
