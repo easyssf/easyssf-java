@@ -238,6 +238,19 @@ class SsfStreamRequestTests {
             .satisfies(SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"), null)))
             .isFalse();
         assertThat(SsfStreamConfiguration.from(Map.of()).satisfies(SsfStreamRequest.poll(List.of(), null))).isFalse();
+        // or sends another one than the receiver asks for, of the same length or not
+        Map<String, Object> withHeader = new LinkedHashMap<>(PUSH);
+        withHeader.put("authorization_header", "Bearer secret");
+        SsfStreamConfiguration authorized = SsfStreamConfiguration
+            .from(Map.of("delivery", withHeader, "events_requested", List.of(SsfEventTypes.CAEP_SESSION_REVOKED)));
+        for (String other : List.of("Bearer secreT", "Bearer secret2", "Bearer", "Bearer s\u00e9cret")) {
+            assertThat(authorized
+                .satisfies(SsfStreamRequest.push(PUSH_ENDPOINT, other, List.of("CaepSessionRevoked"), null))).as(other)
+                .isFalse();
+        }
+        assertThat(authorized
+            .satisfies(SsfStreamRequest.push(PUSH_ENDPOINT, "Bearer secret", List.of("CaepSessionRevoked"), null)))
+            .isTrue();
     }
 
     @Test
