@@ -324,10 +324,10 @@ registration of the receiver says it gets those whatever the status
 
 ### Push
 
-A drainer pushes one SET per request, the SETs of one stream in the order they were queued. It
-runs when a SET is queued and every five seconds. One tick claims the entries that are due, which
-marks them as its own for five minutes without locking anything. It then pushes them and records
-each result if the entry is still its own:
+A drainer pushes one SET per request, the SETs of one stream in the order they were queued unless a
+push failed (see [Limits](#limits)). It runs when a SET is queued and every five seconds. One tick
+claims the entries that are due, which marks them as its own for five minutes without locking
+anything. It then pushes them and records each result if the entry is still its own:
 
 | The receiver | The entry |
 |---|---|

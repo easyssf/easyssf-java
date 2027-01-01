@@ -160,8 +160,8 @@ survive a failed push or a restart.
 | `DELIVERED` | the receiver accepted the push, or acknowledged the SET in a poll request |
 | `DEAD_LETTER` | given up: the receiver refused it, every attempt failed, or it waited too long |
 
-For a pushed stream a drainer sends one SET per request, in the order the SETs were queued. It
-runs when a SET is published and every five seconds. A push that fails is tried again after 1 s,
+For a pushed stream a drainer sends one SET per request, in the order the SETs were queued unless
+a push failed (see below). It runs when a SET is published and every five seconds. A push that fails is tried again after 1 s,
 5 s, 30 s, 2 min, 10 min, 1 h, 6 h and 24 h, and the SET is given up after the ninth attempt. A
 receiver that answers 429 or 503 with `Retry-After` is left alone until then. A receiver that
 refuses a SET with 400 does not get it again.
