@@ -330,6 +330,15 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
 
     @Override
     public int changeKind(SsfOutboxOwner owner, String kind) {
+        return changeKind(owner, kind, false);
+    }
+
+    @Override
+    public int handOver(SsfOutboxOwner owner, String kind) {
+        return changeKind(owner, kind, true);
+    }
+
+    private int changeKind(SsfOutboxOwner owner, String kind, boolean held) {
         SsfAssert.notNull(owner, "owner must not be null");
         SsfAssert.hasText(kind, "kind must not be empty");
         if (owner.kind().equals(kind)) {
@@ -337,9 +346,10 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
         }
         this.lock.lock();
         try {
+            Instant now = this.clock.instant();
             int changed = 0;
             for (SsfOutboxEntry entry : List.copyOf(this.entries.values())) {
-                if (entry.ownedBy().equals(owner) && entry.status().isQueued()) {
+                if (entry.ownedBy().equals(owner) && entry.status().isQueued() && (held || !isClaimed(entry, now))) {
                     this.entries.put(entry.id(), entry.toBuilder().kind(kind).claim(null, null).build());
                     changed++;
                 }

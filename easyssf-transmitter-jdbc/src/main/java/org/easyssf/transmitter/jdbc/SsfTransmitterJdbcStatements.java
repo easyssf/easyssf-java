@@ -443,13 +443,24 @@ public interface SsfTransmitterJdbcStatements {
     }
 
     /**
-     * Moves what waits for an owner to another kind: its stream is pushed to where it was
-     * polled, or the other way round.
+     * Moves what waits for an owner and no tick holds to another kind: its stream is
+     * pushed to where it was polled, or the other way round.
+     *
+     * <p>
+     * Parameters: the new KIND, the KIND until now, OWNER_KEY, now.
+     */
+    default String outboxChangeKind() {
+        return outboxHandOver() + " AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)";
+    }
+
+    /**
+     * Moves what waits for an owner to another kind, what a tick holds included, which is
+     * no tick's afterwards.
      *
      * <p>
      * Parameters: the new KIND, the KIND until now, OWNER_KEY.
      */
-    default String outboxChangeKind() {
+    default String outboxHandOver() {
         return "UPDATE " + outboxTable() + " SET KIND = ?, " + OUTBOX_UNCLAIMED
                 + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS IN " + OUTBOX_QUEUED;
     }

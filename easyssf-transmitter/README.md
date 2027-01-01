@@ -341,7 +341,9 @@ After a failure the drainer leaves the other SETs of that stream for the next ti
 that is down is tried once per tick, not once per SET. A SET whose stream is gone is given up
 as orphaned. A SET whose stream is polled by now is not given up: the drainer hands it over to the
 poll with whatever else waits for that stream, and if that fails it looks at the SET again a
-moment later, without counting an attempt. A SET is pushed to the endpoint its stream has when it is
+moment later, without counting an attempt. A push that is under way when its stream becomes a
+polled one is finished first: if the receiver accepts the SET it is delivered and not offered to the
+poll as well, and if the push fails the SET is handed over with the next look at it. A SET is pushed to the endpoint its stream has when it is
 pushed. Delivery is at least once: a node that dies between the push and recording it leaves the
 entry to be pushed again when its claim has run out, and receivers ignore a `jti` they have seen.
 

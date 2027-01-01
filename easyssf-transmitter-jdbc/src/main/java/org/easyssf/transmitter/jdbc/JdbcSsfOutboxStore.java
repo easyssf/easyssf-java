@@ -395,7 +395,17 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         if (owner.kind().equals(kind)) {
             return 0;
         }
-        return update(this.sql.outboxChangeKind(), kind, owner.kind(), ownerKey(owner));
+        return update(this.sql.outboxChangeKind(), kind, owner.kind(), ownerKey(owner), now());
+    }
+
+    @Override
+    public int handOver(SsfOutboxOwner owner, String kind) {
+        SsfAssert.notNull(owner, "owner must not be null");
+        SsfAssert.hasText(kind, "kind must not be empty");
+        if (owner.kind().equals(kind)) {
+            return 0;
+        }
+        return update(this.sql.outboxHandOver(), kind, owner.kind(), ownerKey(owner));
     }
 
     @Override

@@ -259,11 +259,25 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
 
     @Override
     public void streamChanged(SsfEventStream stream) {
+        streamChanged(stream, false);
+    }
+
+    /**
+     * @param held whether the entries a tick holds go the way of the stream as well: for
+     * the tick that found one of its own to be of a stream that is not pushed to any
+     * more. For a change of the stream they stay, as a push may be under way for them
+     */
+    private void streamChanged(SsfEventStream stream, boolean held) {
         SsfAssert.notNull(stream, "stream must not be null");
         SsfOutboxOwner owner = ownerOf(stream);
         // what waited under the other delivery method goes the way of the stream
-        this.store.changeKind(owner.withKind(stream.isPush() ? SsfOutboxKinds.POLL : SsfOutboxKinds.PUSH),
-                owner.kind());
+        SsfOutboxOwner other = owner.withKind(stream.isPush() ? SsfOutboxKinds.POLL : SsfOutboxKinds.PUSH);
+        if (held) {
+            this.store.handOver(other, owner.kind());
+        }
+        else {
+            this.store.changeKind(other, owner.kind());
+        }
         if (stream.isDisabled()) {
             // a disabled stream keeps nothing (SSF 1.0, section 8.1.2), but for what
             // tells its receiver that it is disabled: this is called for every change of
@@ -300,7 +314,7 @@ public class SsfOutboxSetDelivery implements SsfSetDelivery {
         try {
             Optional<SsfEventStream> current = this.streamStore.find(seen.issuer(), seen.streamId());
             if (current.isPresent()) {
-                streamChanged(current.get());
+                streamChanged(current.get(), true);
             }
             else {
                 streamDeleted(seen);

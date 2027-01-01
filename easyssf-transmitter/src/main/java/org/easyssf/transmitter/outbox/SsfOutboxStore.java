@@ -193,12 +193,26 @@ public interface SsfOutboxStore {
 
     /**
      * Makes what waits for an owner entries of another kind: its stream is delivered in
-     * another way now.
+     * another way now. An entry a tick holds stays as it is and that tick's: a push that
+     * is under way is noted when it is over, and the SET is not delivered a second time
+     * the other way. If the push fails, the drainer finds the entry for a stream that is
+     * not pushed to any more and {@link #handOver(SsfOutboxOwner, String) hands it over}.
      * @param owner the owner, with the kind the entries have
      * @param kind the kind they get
      * @return how many entries were changed
      */
     int changeKind(SsfOutboxOwner owner, String kind);
+
+    /**
+     * Makes what waits for an owner entries of another kind as
+     * {@link #changeKind(SsfOutboxOwner, String)} does, the entries a tick holds
+     * included, which are no tick's afterwards: for the tick that holds an entry and
+     * finds that it is not its to deliver.
+     * @param owner the owner, with the kind the entries have
+     * @param kind the kind they get
+     * @return how many entries were changed
+     */
+    int handOver(SsfOutboxOwner owner, String kind);
 
     /**
      * Reads what is pending for an owner, whether or not it is due and without claiming
