@@ -64,6 +64,10 @@ The notable changes of every release. The section of a version is the text of it
   The Quarkus extension gets this with the library. An `SsfHttpClient` of its own can say what
   went wrong with an `SsfHttpException`, whose message is shown; any other exception is shown by
   its type.
+- `SsfStreamConfiguration.satisfies` compares the `authorization_header` of a push delivery in
+  constant time, as the push endpoint does with the header of a request. The receiver asks it
+  whether the stream a transmitter returned is the one it wants, with the header it expects.
+  Found in the JavaScript port.
 
 ### Breaking changes
 

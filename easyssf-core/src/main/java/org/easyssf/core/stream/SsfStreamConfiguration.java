@@ -2,6 +2,8 @@ package org.easyssf.core.stream;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.HashSet;
@@ -186,7 +188,9 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
                 return false;
             }
             String header = requested.authorizationHeader();
-            if (header != null && !header.equals(delivery.authorizationHeader())) {
+            // a secret: compared without saying how much of it is the same by the time
+            // it takes
+            if (header != null && !sameSecret(header, delivery.authorizationHeader())) {
                 return false;
             }
             if (!holds(SsfTypeUtil.asMap(this.claims.get("delivery")), requested.additionalProperties())) {
@@ -199,6 +203,11 @@ public record SsfStreamConfiguration(Map<String, Object> claims) {
         return request.eventsRequested()
             .map((events) -> eventTypes(events).equals(eventTypes(eventsRequested())))
             .orElse(true);
+    }
+
+    private static boolean sameSecret(String expected, String actual) {
+        return actual != null && MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                actual.getBytes(StandardCharsets.UTF_8));
     }
 
     /**
