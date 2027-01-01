@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 import org.easyssf.core.event.SsfEventFamily;
 import org.easyssf.core.event.SsfEventToken;
@@ -153,6 +154,9 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
      */
     public static final class Builder {
 
+        /** the scheme an absolute URI starts with (RFC 3986, section 3.1) */
+        private static final Pattern URI_START = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*:");
+
         private Duration maxAge;
 
         private final Map<SsfEventFamily, Duration> byFamily = new LinkedHashMap<>();
@@ -207,10 +211,17 @@ public final class SsfSetMaxAgePolicy implements SsfSetPolicy {
          * of a profile or of an application,
          * {@code https://schemas.openid.net/secevent/wise/event-type/} for instance
          * @param maxAge how old a SET with an event of such a type may be
+         * @throws IllegalArgumentException for a namespace that does not start with the
+         * scheme of a URI, {@code foo/} for instance, as it is the start of no event type
          */
         public Builder maxAgeOfNamespace(String namespace, Duration maxAge) {
             SsfAssert.hasText(namespace, "namespace must not be empty");
             SsfAssert.notNull(maxAge, "maxAge must not be null");
+            // an event type is an absolute URI (RFC 8417, section 2.2), which starts
+            // with a scheme (RFC 3986, section 3.1): what starts otherwise is the start
+            // of no event type, and would be a limit for nothing
+            SsfAssert.isTrue(URI_START.matcher(namespace).lookingAt(),
+                    "namespace must be what absolute URIs start with, a scheme at least: '" + namespace + "'");
             this.byNamespace.put(namespace, positive(maxAge));
             return this;
         }
