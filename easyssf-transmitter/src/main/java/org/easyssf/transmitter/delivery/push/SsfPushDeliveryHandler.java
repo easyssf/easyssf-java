@@ -212,7 +212,8 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
          * committed: the change does not see the SET, and the drainer may come to it
          * before anything else does. The SET is put off and not given up; whoever is told
          * moves it, {@link org.easyssf.transmitter.delivery.SsfOutboxSetDelivery} does.
-         * By default nobody is told, and the SET waits until the delivery hears of the
+         * If it throws, the SET is put off all the same and no attempt is counted. By
+         * default nobody is told, and the SET waits until the delivery hears of the
          * stream another way
          */
         public Builder noLongerPushed(Consumer<SsfEventStream> noLongerPushed) {
@@ -289,9 +290,16 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
             // not given up: the SET is one of the stream, which is polled by now. What
             // is told moves it to the poll, and the entry with it, so that putting it
             // off changes nothing then; if it could not be moved, it is looked at again
-            this.noLongerPushed.accept(stream);
-            return SsfOutboxDelivery
-                .settled(SsfOutboxResult.defer(HAND_OVER_DELAY, "the stream is polled now, the SET is handed over"));
+            // What is told may fail, a store that cannot be reached for instance: that
+            // is no attempt to push, so it is put off as well and costs none
+            String reason = "the stream is polled now, the SET is handed over";
+            try {
+                this.noLongerPushed.accept(stream);
+            }
+            catch (RuntimeException ex) {
+                reason = "the stream is polled now, the SET could not be handed over: " + ex.getClass().getName();
+            }
+            return SsfOutboxDelivery.settled(SsfOutboxResult.defer(HAND_OVER_DELAY, reason));
         }
         if (!stream.isEnabled() && !aboutStatus) {
             return SsfOutboxDelivery.settled(SsfOutboxResult.defer(PAUSED_DELAY, "the stream is paused"));

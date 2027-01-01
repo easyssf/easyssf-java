@@ -326,6 +326,39 @@ class SsfPushDeliveryTests {
             .isEqualTo(SsfOutboxOutcome.DEFER);
     }
 
+    /**
+     * The hand-over may fail, a store that is away for a moment. That is no attempt to
+     * push: with a single attempt allowed the SET would be given up without ever having
+     * been pushed, and nothing would move it to the poll afterwards.
+     */
+    @Test
+    void handOverThatFailsCostsNoAttempt() {
+        SsfStreamConfiguration stream = createPushStream(null);
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.PUSH, this.transmitter.getIssuer(), stream.streamId());
+        this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
+        publish();
+        SsfOutboxEntry entry = this.outbox.findPending(owner, 1).get(0);
+        InMemorySsfStreamStore streams = new InMemorySsfStreamStore();
+        SsfStreamRequest request = SsfStreamRequest.poll(List.of("CaepSessionRevoked"), null);
+        Map<String, Object> configuration = new java.util.LinkedHashMap<>(request.claims());
+        configuration.put("stream_id", stream.streamId());
+        configuration.put("iss", this.transmitter.getIssuer());
+        configuration.put("aud", "receiver");
+        streams.save(org.easyssf.transmitter.stream.SsfEventStream.builder("receiver")
+            .configuration(SsfStreamConfiguration.from(configuration))
+            .request(request)
+            .metadata(org.easyssf.transmitter.stream.SsfStreamMetadata.createdAt(this.clock.instant()))
+            .build());
+        SsfPushDeliveryHandler handler = SsfPushDeliveryHandler.builder(streams, this.pusher)
+            .noLongerPushed((polled) -> {
+                throw new IllegalStateException("jdbc:postgresql://db.internal/outbox is away");
+            })
+            .build();
+        org.easyssf.transmitter.outbox.SsfOutboxResult result = handler.prepare(entry).execute();
+        assertThat(result.outcome()).isEqualTo(SsfOutboxOutcome.DEFER);
+        assertThat(result.message()).contains(IllegalStateException.class.getName()).doesNotContain("db.internal");
+    }
+
     @Test
     void streamThatBecomesPushedGetsWhatWaited() {
         SsfStreamConfiguration stream = this.transmitter.streamManagementService()
@@ -422,6 +455,68 @@ class SsfPushDeliveryTests {
             String jti = transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).get(0);
             // the commit: the drainer first, then the look at the stream
             List.copyOf(afterCommit).forEach(Runnable::run);
+
+            assertThat(pusher.pushes).isEmpty();
+            assertThat(outbox.countByStatus(SsfOutboxKinds.PUSH, transmitter.getIssuer()))
+                .doesNotContainKey(SsfOutboxStatus.DEAD_LETTER);
+            Map<String, Object> polled = transmitter.pollService()
+                .poll("receiver", streamId, Map.of("maxEvents", 10, "returnImmediately", true));
+            assertThat(((Map<?, ?>) polled.get("sets")).keySet()).hasToString("[" + jti + "]");
+        }
+    }
+
+    @Test
+    void failedHandOverDoesNotSpendTheLastPushAttempt() {
+        AtomicReference<Runnable> beforeQueued = new AtomicReference<>();
+        var failNextMove = new java.util.concurrent.atomic.AtomicBoolean();
+        InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
+            @Override
+            public int changeKind(SsfOutboxOwner owner, String kind) {
+                if (SsfOutboxKinds.POLL.equals(kind) && failNextMove.getAndSet(false)) {
+                    throw new IllegalStateException("temporary store failure");
+                }
+                return super.changeKind(owner, kind);
+            }
+
+            @Override
+            public Optional<SsfOutboxEntry> enqueueIfAbsent(SsfOutboxEntry entry) {
+                // before the SET is there: what changes the stream does not see it
+                Runnable change = beforeQueued.getAndSet(null);
+                if (change != null) {
+                    change.run();
+                }
+                return super.enqueueIfAbsent(entry);
+            }
+        };
+        List<Runnable> afterCommit = new ArrayList<>();
+        RecordingSetPusher pusher = new RecordingSetPusher();
+        try (SsfTransmitter transmitter = SsfTransmitter
+            .builder(SsfTransmitterSettings.builder("https://other.example").build(), signer)
+            .outboxStore(outbox)
+            .pushSettings(org.easyssf.transmitter.outbox.SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
+                .interval(null)
+                .backoff(new SsfOutboxBackoff(1, List.of(Duration.ofSeconds(1))))
+                .build())
+            .pusher(pusher)
+            .pushExecutor(Runnable::run)
+            .afterCommit(afterCommit::add)
+            .build()) {
+            String streamId = transmitter.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null))
+                .streamId();
+            afterCommit.clear();
+            beforeQueued.set(() -> transmitter.streamManagementService()
+                .updateStream("receiver", streamId,
+                        SsfStreamRequest.builder().delivery(SsfStreamDelivery.poll()).build()));
+            String jti = transmitter.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).get(0);
+            // the commit: the drainer first, then the look at the stream
+            failNextMove.set(true);
+            List.copyOf(afterCommit).forEach(Runnable::run);
+            assertThat(failNextMove.get()).isFalse();
+            // The store is back. Reconcile synchronously even if the background check has
+            // yet to run.
+            transmitter.streamManagementService()
+                .updateStream("receiver", streamId, SsfStreamRequest.builder().description("reconcile").build());
 
             assertThat(pusher.pushes).isEmpty();
             assertThat(outbox.countByStatus(SsfOutboxKinds.PUSH, transmitter.getIssuer()))
