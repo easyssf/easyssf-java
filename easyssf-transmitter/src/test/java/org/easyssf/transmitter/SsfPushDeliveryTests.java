@@ -359,6 +359,40 @@ class SsfPushDeliveryTests {
         assertThat(result.message()).contains(IllegalStateException.class.getName()).doesNotContain("db.internal");
     }
 
+    /**
+     * After a push that failed the handler looks at the stream once more, as it may be
+     * polled by now. If the stream cannot be read, the attempt is not counted: it might
+     * be the last one of a SET that is to be fetched.
+     */
+    @Test
+    void failedPushOfAStreamThatCannotBeReadAfterwardsCostsNoAttempt() {
+        SsfStreamConfiguration stream = createPushStream(null);
+        SsfOutboxOwner owner = new SsfOutboxOwner(SsfOutboxKinds.PUSH, this.transmitter.getIssuer(), stream.streamId());
+        this.pusher.result = new Result(Outcome.FAILED, 0, "down", null);
+        publish();
+        SsfOutboxEntry entry = this.outbox.findPending(owner, 1).get(0);
+        org.easyssf.transmitter.stream.SsfEventStream pushed = this.transmitter.streamReaderService()
+            .getEventStream("receiver", stream.streamId());
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        InMemorySsfStreamStore streams = new InMemorySsfStreamStore() {
+            @Override
+            public Optional<org.easyssf.transmitter.stream.SsfEventStream> find(String issuer, String streamId) {
+                if (reads.incrementAndGet() > 1) {
+                    throw new IllegalStateException("jdbc:postgresql://db.internal/streams is away");
+                }
+                return super.find(issuer, streamId);
+            }
+        };
+        streams.save(pushed);
+        org.easyssf.transmitter.outbox.SsfOutboxResult result = SsfPushDeliveryHandler.builder(streams, this.pusher)
+            .build()
+            .prepare(entry)
+            .execute();
+        assertThat(reads).hasValue(2);
+        assertThat(result.outcome()).isEqualTo(SsfOutboxOutcome.DEFER);
+        assertThat(result.message()).contains(IllegalStateException.class.getName()).doesNotContain("db.internal");
+    }
+
     @Test
     void streamThatBecomesPushedGetsWhatWaited() {
         SsfStreamConfiguration stream = this.transmitter.streamManagementService()
