@@ -230,7 +230,7 @@ class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
                 int updated = JdbcSsfOutboxStoreTests.this.jdbc.update(statement, args);
                 if (statement.contains("SET CLAIM_TOKEN = ?") && raced.compareAndSet(false, true)) {
                     assertThat(JdbcSsfOutboxStoreTests.this.jdbc.update(sql.outboxClaim(), "elsewhere",
-                            now + LEASE.toMillis(), second.id(), now))
+                            now + LEASE.toMillis(), second.id(), SsfOutboxKinds.PUSH, now))
                         .isEqualTo(1);
                 }
                 return updated;
@@ -302,6 +302,35 @@ class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
         assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-1", lease)).isFalse();
         this.clock.advance(Duration.ofSeconds(1));
         assertThat(lock.tryAcquire("easyssf-outbox:ssf-push", "node-1", lease)).isTrue();
+    }
+
+    @Test
+    void aStalePushClaimCannotStrandAnEntryOnThePollSide() {
+        SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        SsfOutboxOwner polled = ALICE.withKind(SsfOutboxKinds.POLL);
+        var sql = SsfJdbcDialect.of(this.jdbc.databaseProductName())
+            .statements(JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
+        AtomicBoolean switched = new AtomicBoolean();
+        var changing = new DataSourceSsfJdbcOperations(database().current()) {
+            @Override
+            public int update(String statement, Object... args) {
+                if (statement.equals(sql.outboxClaim()) && switched.compareAndSet(false, true)) {
+                    // Another node changes the stream after selection and before the
+                    // claim update.
+                    assertThat(store.changeKind(ALICE, SsfOutboxKinds.POLL)).isEqualTo(1);
+                }
+                return super.update(statement, args);
+            }
+        };
+        var drainer = new JdbcSsfOutboxStore(changing, sql, this.clock);
+        drainer.claimDue(new SsfOutboxClaim(SsfOutboxKinds.PUSH, null, "tick", LEASE, 1, 0));
+        assertThat(switched).isTrue();
+        // The stream switches back before this tick releases its unprocessed entries.
+        this.store.changeKind(polled, SsfOutboxKinds.PUSH);
+        drainer.releaseClaims(List.of(entry.id()), "tick");
+        this.clock.advance(LEASE.plusSeconds(1));
+        assertThat(this.store.find(entry.id()).orElseThrow().kind()).isEqualTo(SsfOutboxKinds.PUSH);
+        assertThat(claim("next", 1)).extracting(SsfOutboxEntry::correlationId).containsExactly("a1");
     }
 
 }

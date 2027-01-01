@@ -278,14 +278,16 @@ public interface SsfTransmitterJdbcStatements {
     }
 
     /**
-     * Takes one entry for a tick if it is still pending and unclaimed; of two that try,
-     * one changes a row.
+     * Takes one entry for a tick if it is still pending, unclaimed and of the kind the
+     * tick delivers; of two that try, one changes a row. The kind, as the entry was read
+     * before and may have gone the way of its stream since: a tick that pushes would hold
+     * an entry that is to be fetched, which nothing moves while it is held.
      *
      * <p>
-     * Parameters: CLAIM_TOKEN, CLAIMED_UNTIL, ID, now.
+     * Parameters: CLAIM_TOKEN, CLAIMED_UNTIL, ID, KIND, now.
      */
     default String outboxClaim() {
-        return "UPDATE " + outboxTable() + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID = ?"
+        return "UPDATE " + outboxTable() + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID = ? AND KIND = ?"
                 + " AND STATUS = 'PENDING' AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)";
     }
 
