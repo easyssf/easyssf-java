@@ -370,6 +370,169 @@ class JdbcSsfTransmitterTests {
         }
     }
 
+    /**
+     * A data source that is one connection with a transaction open, for an outbox that
+     * queues in the transaction of the application.
+     */
+    private static javax.sql.DataSource transactionOn(java.sql.Connection connection) {
+        java.sql.Connection kept = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                java.sql.Connection.class.getClassLoader(), new Class<?>[] { java.sql.Connection.class },
+                (proxy, method, args) -> {
+                    if (method.getName().equals("close")) {
+                        return null;
+                    }
+                    try {
+                        return method.invoke(connection, args);
+                    }
+                    catch (java.lang.reflect.InvocationTargetException ex) {
+                        throw ex.getCause();
+                    }
+                });
+        return (javax.sql.DataSource) java.lang.reflect.Proxy.newProxyInstance(
+                javax.sql.DataSource.class.getClassLoader(), new Class<?>[] { javax.sql.DataSource.class },
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getConnection")) {
+                        return kept;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+    }
+
+    /**
+     * A SET is queued for a pushed stream in a transaction that is still open, on a
+     * connection of its own, while another node makes the stream a polled one on another
+     * connection. What that node moves to the poll does not include the SET: it does not
+     * see it, or waits for it, depending on the database. After the commit the drainer
+     * finds a SET to push for a stream that is polled, and hands it over.
+     */
+    @Test
+    void setQueuedInAnOpenTransactionWhileItsStreamBecomesPolledIsFetched() throws Exception {
+        List<Runnable> afterCommit = new java.util.ArrayList<>();
+        SsfJdbcDialect dialect = SsfJdbcDialect.of(this.jdbc.databaseProductName());
+        try (java.sql.Connection connection = database().current().getConnection();
+                SsfTransmitter node = transmitter();
+                SsfTransmitter publisher = SsfTransmitter
+                    .builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+                    .streamStore(new JdbcSsfStreamStore(this.jdbc))
+                    .subjectStore(new JdbcSsfStreamSubjectStore(this.jdbc))
+                    .outboxStore(new JdbcSsfOutboxStore(
+                            new org.easyssf.core.jdbc.DataSourceSsfJdbcOperations(transactionOn(connection)), dialect,
+                            JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock))
+                    .lock(new JdbcSsfTransmitterLock(this.jdbc, dialect, JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX,
+                            this.clock))
+                    .clock(this.clock)
+                    .pusher((endpoint, authorizationHeader, encodedSet) -> {
+                        this.pushes.add(endpoint);
+                        return this.answer;
+                    })
+                    .pushExecutor(Runnable::run)
+                    .afterCommit(afterCommit::add)
+                    .build()) {
+            SsfStreamConfiguration stream = node.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
+            connection.setAutoCommit(false);
+            String jti = publisher.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).get(0);
+            // not committed: nobody else sees the SET
+            assertThat(pushed()).isEmpty();
+            java.util.concurrent.CompletableFuture<Void> polledNow = java.util.concurrent.CompletableFuture
+                .runAsync(() -> node.streamManagementService()
+                    .updateStream("receiver", stream.streamId(),
+                            SsfStreamRequest.builder()
+                                .delivery(org.easyssf.core.stream.SsfStreamDelivery.poll())
+                                .build()));
+            try {
+                polledNow.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (java.util.concurrent.TimeoutException ex) {
+                // a database that has the update wait for the row of the open transaction
+            }
+            boolean waited = !polledNow.isDone();
+            connection.commit();
+            connection.setAutoCommit(true);
+            polledNow.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            // the commit: the drainer of the publisher, and its look at the stream
+            List.copyOf(afterCommit).forEach(Runnable::run);
+
+            assertThat(this.pushes).as("update waited for the transaction: " + waited).isEmpty();
+            assertThat(pushed()).as("update waited for the transaction: " + waited).isEmpty();
+            assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER))
+                .containsOnly(Map.entry(SsfOutboxStatus.PENDING, 1L));
+            assertThat(sets(node.pollService().poll("receiver", stream.streamId(), Map.of()))).containsOnlyKeys(jti);
+        }
+    }
+
+    /**
+     * One node publishes for a pushed stream, and pushes at once, while another makes the
+     * stream a polled one, again and again. Whichever is first: the SET is pushed, or it
+     * is there to be fetched, and it is never given up or left where nobody delivers it.
+     * Not both: the change leaves a SET whose push is under way to the tick that pushes
+     * it.
+     */
+    @Test
+    void setPublishedWhileItsStreamBecomesPolledIsPushedOrFetched() throws Exception {
+        int rounds = 40;
+        int pushedSets = 0;
+        int fetchedSets = 0;
+        try (SsfTransmitter one = transmitter();
+                SsfTransmitter other = transmitter();
+                java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            SsfStreamConfiguration stream = one.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
+            for (int round = 0; round < rounds; round++) {
+                one.streamManagementService()
+                    .updateStream("receiver", stream.streamId(),
+                            SsfStreamRequest.builder()
+                                .delivery(org.easyssf.core.stream.SsfStreamDelivery.push(ENDPOINT))
+                                .build());
+                this.pushes.clear();
+                java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+                java.util.concurrent.Future<List<String>> published = executor.submit(() -> {
+                    start.await();
+                    return other.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER);
+                });
+                // a little later each round, so that the change comes before the SET is
+                // queued, while it is pushed and after
+                long delay = round * 250_000L;
+                java.util.concurrent.Future<?> polledNow = executor.submit(() -> {
+                    start.await();
+                    java.util.concurrent.locks.LockSupport.parkNanos(delay);
+                    one.streamManagementService()
+                        .updateStream("receiver", stream.streamId(),
+                                SsfStreamRequest.builder()
+                                    .delivery(org.easyssf.core.stream.SsfStreamDelivery.poll())
+                                    .build());
+                    return null;
+                });
+                String jti = published.get(30, java.util.concurrent.TimeUnit.SECONDS).get(0);
+                polledNow.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                // what could not be handed over at once is, a moment later
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+                while (pushed().containsKey(SsfOutboxStatus.PENDING)) {
+                    assertThat(System.nanoTime()).as("round " + round + ": a SET is left to be pushed: " + pushed())
+                        .isLessThan(deadline);
+                    Thread.sleep(20);
+                }
+                assertThat(pushed()).as("round " + round).doesNotContainKey(SsfOutboxStatus.DEAD_LETTER);
+                Map<String, String> waiting = sets(one.pollService().poll("receiver", stream.streamId(), Map.of()));
+                if (this.pushes.isEmpty()) {
+                    assertThat(waiting).as("round " + round).containsOnlyKeys(jti);
+                    fetchedSets++;
+                }
+                else {
+                    // a push that was under way when the stream changed is noted when it
+                    // is over: the SET is not there to be fetched as well
+                    assertThat(this.pushes).as("round " + round).hasSize(1);
+                    assertThat(waiting).as("round " + round).isEmpty();
+                    pushedSets++;
+                }
+                one.pollService().poll("receiver", stream.streamId(), Map.of("ack", List.of(jti), "maxEvents", 0));
+                assertThat(this.outbox.countByStatus(SsfOutboxKinds.POLL, ISSUER)).as("round " + round)
+                    .doesNotContainKey(SsfOutboxStatus.PENDING);
+            }
+        }
+        assertThat(pushedSets + fetchedSets).isEqualTo(rounds);
+    }
+
     @Test
     void twoNodesPushASetOnce() {
         try (SsfTransmitter one = transmitter(); SsfTransmitter other = transmitter()) {
