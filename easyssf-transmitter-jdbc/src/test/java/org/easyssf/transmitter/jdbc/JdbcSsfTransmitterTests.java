@@ -474,7 +474,28 @@ class JdbcSsfTransmitterTests {
         int pushedSets = 0;
         int fetchedSets = 0;
         try (SsfTransmitter one = transmitter();
-                SsfTransmitter other = transmitter();
+                // the delivery of the other node by hand, to have its drainer look
+                // again when the test says so and not when five seconds are over
+                org.easyssf.transmitter.delivery.SsfOutboxSetDelivery delivery = org.easyssf.transmitter.delivery.SsfOutboxSetDelivery
+                    .builder(new JdbcSsfStreamStore(this.jdbc))
+                    .store(outbox())
+                    .clock(this.clock)
+                    .lock(new JdbcSsfTransmitterLock(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+                            JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock))
+                    .started(false)
+                    .executor(Runnable::run)
+                    .pusher((endpoint, authorizationHeader, encodedSet) -> {
+                        this.pushes.add(endpoint);
+                        return this.answer;
+                    })
+                    .build();
+                SsfTransmitter other = SsfTransmitter.builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+                    .streamStore(new JdbcSsfStreamStore(this.jdbc))
+                    .subjectStore(new JdbcSsfStreamSubjectStore(this.jdbc))
+                    .outboxStore(outbox())
+                    .clock(this.clock)
+                    .delivery(delivery)
+                    .build();
                 java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             SsfStreamConfiguration stream = one.streamManagementService()
                 .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null));
@@ -505,13 +526,16 @@ class JdbcSsfTransmitterTests {
                 });
                 String jti = published.get(30, java.util.concurrent.TimeUnit.SECONDS).get(0);
                 polledNow.get(30, java.util.concurrent.TimeUnit.SECONDS);
-                // what could not be handed over at once is, a moment later
-                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
-                while (pushed().containsKey(SsfOutboxStatus.PENDING)) {
-                    assertThat(System.nanoTime()).as("round " + round + ": a SET is left to be pushed: " + pushed())
-                        .isLessThan(deadline);
-                    Thread.sleep(20);
+                // what could not be handed over at once, as the streams were being
+                // changed, is put off and handed over with the next look
+                for (int look = 0; look < 3 && pushed().containsKey(SsfOutboxStatus.PENDING); look++) {
+                    // the clock of the test stands still: the SET is due when it is
+                    // moved on, and the drainer looks when it is told to
+                    this.clock.advance(Duration.ofSeconds(6));
+                    delivery.pushDrainer().tick();
                 }
+                assertThat(pushed()).as("round " + round + ": a SET is left to be pushed")
+                    .doesNotContainKey(SsfOutboxStatus.PENDING);
                 assertThat(pushed()).as("round " + round).doesNotContainKey(SsfOutboxStatus.DEAD_LETTER);
                 Map<String, String> waiting = sets(one.pollService().poll("receiver", stream.streamId(), Map.of()));
                 if (this.pushes.isEmpty()) {
