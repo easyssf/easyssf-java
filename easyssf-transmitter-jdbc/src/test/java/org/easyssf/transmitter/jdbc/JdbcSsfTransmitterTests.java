@@ -550,4 +550,63 @@ class JdbcSsfTransmitterTests {
         }
     }
 
+    @Test
+    void failedLastPushIsFetchedWhenTheStreamBecamePolledDuringThePush() {
+        checkFailedPushAcrossChange(null);
+    }
+
+    @Test
+    void retryAfterOfPreviousEndpointDoesNotExpireASetOfAPolledStream() {
+        checkFailedPushAcrossChange(Duration.ofHours(1));
+    }
+
+    private void checkFailedPushAcrossChange(Duration retryAfter) {
+        var streams = new JdbcSsfStreamStore(this.jdbc);
+        var settings = org.easyssf.transmitter.outbox.SsfOutboxSettings.builder(SsfOutboxKinds.PUSH)
+            .backoff(new SsfOutboxBackoff(1, List.of(Duration.ofSeconds(1))))
+            .pendingMaxAge(Duration.ofMinutes(5))
+            .build();
+        var streamId = new AtomicReference<String>();
+        try (SsfTransmitter other = transmitter();
+                var delivery = org.easyssf.transmitter.delivery.SsfOutboxSetDelivery.builder(streams)
+                    .store(this.outbox)
+                    .clock(this.clock)
+                    .lock(new JdbcSsfTransmitterLock(this.jdbc, SsfJdbcDialect.of(this.jdbc.databaseProductName()),
+                            JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX, this.clock))
+                    .pushSettings(settings)
+                    .started(false)
+                    .executor(task -> {
+                    })
+                    .pusher((endpoint, authorization, encoded) -> {
+                        this.pushes.add(endpoint);
+                        other.streamManagementService()
+                            .updateStream("receiver", streamId.get(),
+                                    SsfStreamRequest.builder()
+                                        .delivery(org.easyssf.core.stream.SsfStreamDelivery.poll())
+                                        .build());
+                        return new SsfSetPusher.Result(SsfSetPusher.Outcome.FAILED, 503, "HTTP 503", null, retryAfter);
+                    })
+                    .build();
+                SsfTransmitter publisher = SsfTransmitter
+                    .builder(SsfTransmitterSettings.builder(ISSUER).build(), signer)
+                    .streamStore(streams)
+                    .outboxStore(this.outbox)
+                    .clock(this.clock)
+                    .delivery(delivery)
+                    .build()) {
+            streamId.set(other.streamManagementService()
+                .createStream("receiver", SsfStreamRequest.push(ENDPOINT, null, List.of("CaepSessionRevoked"), null))
+                .streamId());
+            String jti = publisher.publish(SsfCaepEvent.of("CaepSessionRevoked", null), USER).getFirst();
+            delivery.pushDrainer().tick();
+            this.clock.advance(Duration.ofSeconds(6));
+            delivery.pushDrainer().tick();
+            this.clock.advance(Duration.ofMinutes(5));
+            delivery.pushDrainer().tick();
+            assertThat(this.pushes).containsExactly(ENDPOINT);
+            assertThat(pushed()).doesNotContainKey(SsfOutboxStatus.DEAD_LETTER);
+            assertThat(sets(other.pollService().poll("receiver", streamId.get(), Map.of()))).containsOnlyKeys(jti);
+        }
+    }
+
 }

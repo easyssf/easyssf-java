@@ -17,6 +17,7 @@ import org.easyssf.transmitter.outbox.SsfOutboxDelivery;
 import org.easyssf.transmitter.outbox.SsfOutboxDeliveryHandler;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
+import org.easyssf.transmitter.outbox.SsfOutboxOutcome;
 import org.easyssf.transmitter.outbox.SsfOutboxResult;
 import org.easyssf.transmitter.outbox.SsfOutboxSetMetadata;
 import org.easyssf.transmitter.receiver.InMemorySsfReceiverRegistrationStore;
@@ -287,19 +288,7 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
             return orphaned(entry, "queued before the stream was disabled");
         }
         if (!stream.isPush()) {
-            // not given up: the SET is one of the stream, which is polled by now. What
-            // is told moves it to the poll, and the entry with it, so that putting it
-            // off changes nothing then; if it could not be moved, it is looked at again
-            // What is told may fail, a store that cannot be reached for instance: that
-            // is no attempt to push, so it is put off as well and costs none
-            String reason = "the stream is polled now, the SET is handed over";
-            try {
-                this.noLongerPushed.accept(stream);
-            }
-            catch (RuntimeException ex) {
-                reason = "the stream is polled now, the SET could not be handed over: " + ex.getClass().getName();
-            }
-            return SsfOutboxDelivery.settled(SsfOutboxResult.defer(HAND_OVER_DELAY, reason));
+            return SsfOutboxDelivery.settled(handedOver(stream));
         }
         if (!stream.isEnabled() && !aboutStatus) {
             return SsfOutboxDelivery.settled(SsfOutboxResult.defer(PAUSED_DELAY, "the stream is paused"));
@@ -313,8 +302,53 @@ public class SsfPushDeliveryHandler implements SsfOutboxDeliveryHandler {
         SsfTransmitterObservations.QueuedSet set = new SsfTransmitterObservations.QueuedSet(entry.issuer(),
                 stream.receiver(), stream.streamId(), entry.correlationId(), entry.type());
         Map<String, String> carried = SsfOutboxSetMetadata.carried(entry.metadata());
-        return () -> this.observations.push(set, carried, () -> push(entry, stream, endpoint, authorizationReference),
+        return () -> this.observations.push(set, carried,
+                () -> unlessPolledNow(entry, push(entry, stream, endpoint, authorizationReference)),
                 (result) -> result.outcome().name().toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * The SET of a stream that is polled by now is not given up: it is one of the stream.
+     * What is told moves it to the poll, and the entry with it, so that putting it off
+     * changes nothing then; if it could not be moved, it is looked at again. What is told
+     * may fail, a store that cannot be reached for instance: that is no attempt to push,
+     * so the SET is put off as well and no attempt is counted.
+     */
+    private SsfOutboxResult handedOver(SsfEventStream stream) {
+        String reason = "the stream is polled now, the SET is handed over";
+        try {
+            this.noLongerPushed.accept(stream);
+        }
+        catch (RuntimeException ex) {
+            reason = "the stream is polled now, the SET could not be handed over: " + ex.getClass().getName();
+        }
+        return SsfOutboxResult.defer(HAND_OVER_DELAY, reason);
+    }
+
+    /**
+     * A push that failed is tried again by the rules of a push, and given up by them:
+     * after the last attempt, or when the receiver asked for more patience than a SET may
+     * wait. None of that is for a stream that became a polled one while the push was
+     * under way. A change of the stream leaves the entry of such a push to its tick, so
+     * the tick looks at the stream once more before it says that the push failed, and
+     * hands the SET over. A SET the receiver refused is given up all the same: the
+     * receiver has seen it (RFC 8935, section 2.3).
+     */
+    private SsfOutboxResult unlessPolledNow(SsfOutboxEntry entry, SsfOutboxResult result) {
+        if (result.outcome() != SsfOutboxOutcome.RETRY && result.outcome() != SsfOutboxOutcome.DEFER) {
+            return result;
+        }
+        SsfEventStream current;
+        try {
+            current = this.streamStore.find(entry.issuer(), entry.owner()).orElse(null);
+        }
+        catch (RuntimeException ex) {
+            // not known: put off without an attempt counted, as the attempt that
+            // would be counted may be the last one of a SET that is to be fetched
+            return SsfOutboxResult.defer(HAND_OVER_DELAY,
+                    "the push failed and the stream could not be read: " + ex.getClass().getName());
+        }
+        return (current != null && !current.isPush()) ? handedOver(current) : result;
     }
 
     private SsfOutboxResult push(SsfOutboxEntry entry, SsfEventStream stream, URI endpoint,
