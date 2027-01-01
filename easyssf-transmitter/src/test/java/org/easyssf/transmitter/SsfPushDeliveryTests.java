@@ -471,11 +471,11 @@ class SsfPushDeliveryTests {
         var failNextMove = new java.util.concurrent.atomic.AtomicBoolean();
         InMemorySsfOutboxStore outbox = new InMemorySsfOutboxStore() {
             @Override
-            public int changeKind(SsfOutboxOwner owner, String kind) {
+            public int handOver(SsfOutboxOwner owner, String kind) {
                 if (SsfOutboxKinds.POLL.equals(kind) && failNextMove.getAndSet(false)) {
                     throw new IllegalStateException("temporary store failure");
                 }
-                return super.changeKind(owner, kind);
+                return super.handOver(owner, kind);
             }
 
             @Override

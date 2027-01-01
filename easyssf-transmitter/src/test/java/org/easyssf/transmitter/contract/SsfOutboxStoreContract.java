@@ -494,16 +494,39 @@ public abstract class SsfOutboxStoreContract {
     }
 
     /**
-     * An entry a tick holds is one that waits as well: it goes with the others when its
-     * stream is delivered in another way, and is not that tick's any more. The drainer
-     * relies on it for a SET it finds waiting to be pushed for a stream that is polled by
-     * now, which it hands over while it holds it.
+     * An entry a tick holds does not change its kind with its stream: a push may be under
+     * way for it, and what the tick says of it afterwards has to count, or the SET would
+     * be delivered the other way as well. One whose tick is gone, its claim run out, goes
+     * with the others.
      */
     @Test
-    public void entryATickHoldsChangesItsKindAsWellAndIsNotThatTicksAnyMore() {
+    public void entryATickHoldsKeepsItsKindWhenItsStreamChangesUntilTheClaimHasRunOut() {
+        enqueue(ALICE, "a1");
+        SsfOutboxEntry held = claim("t1", 1).get(0);
+        enqueue(ALICE, "a2");
+        SsfOutboxOwner polled = ALICE.withKind(SsfOutboxKinds.POLL);
+        assertThat(this.store.changeKind(ALICE, SsfOutboxKinds.POLL)).isEqualTo(1);
+        assertThat(correlationIds(this.store.findPending(polled, 10))).containsExactly("a2");
+        // the push went well, and the tick says so
+        assertThat(this.store.markDelivered(held.id(), "t1")).isPresent();
+        assertThat(this.store.count(ALICE, SsfOutboxStatus.DELIVERED)).isEqualTo(1);
+
+        enqueue(ALICE, "a3");
+        claim("t2", 1);
+        this.clock.advance(LEASE.plusSeconds(1));
+        assertThat(this.store.changeKind(ALICE, SsfOutboxKinds.POLL)).isEqualTo(1);
+        assertThat(correlationIds(this.store.findPending(polled, 10))).containsExactly("a2", "a3");
+    }
+
+    /**
+     * A tick that finds an entry it holds to be of a stream that is not pushed to any
+     * more hands it over with the others, and the entry is not that tick's any more.
+     */
+    @Test
+    public void entryATickHoldsIsHandedOverAndIsNotThatTicksAnyMore() {
         enqueue(ALICE, "a1");
         SsfOutboxEntry held = claim("t1", 10).get(0);
-        assertThat(this.store.changeKind(ALICE, SsfOutboxKinds.POLL)).isEqualTo(1);
+        assertThat(this.store.handOver(ALICE, SsfOutboxKinds.POLL)).isEqualTo(1);
         // what the tick says of it afterwards changes nothing
         assertThat(this.store.defer(held.id(), "t1", this.clock.instant().plusSeconds(5), "handed over")).isEmpty();
         assertThat(this.store.markDeadLetter(held.id(), "t1", "orphaned", false)).isEmpty();
@@ -511,6 +534,7 @@ public abstract class SsfOutboxStoreContract {
         assertThat(correlationIds(this.store.findPending(polled, 10))).containsExactly("a1");
         assertThat(this.store.count(polled, SsfOutboxStatus.PENDING)).isEqualTo(1);
         assertThat(claim("t2", 10)).isEmpty();
+        assertThat(this.store.handOver(polled, SsfOutboxKinds.POLL)).isZero();
     }
 
     @Test
