@@ -392,6 +392,16 @@ class NimbusSsfSetVerifierTests {
             .withMessageContaining("CaepSesionRevoked");
         assertThatIllegalArgumentException()
             .isThrownBy(() -> SsfSetMaxAgePolicy.builder().maxAge("NoSuchAlias", Duration.ofMinutes(5)));
+        // nor is what ends like a namespace and is the start of no URI
+        for (String noNamespace : List.of("foo/", "/", ":", "caep events:", "1abc:")) {
+            assertThatIllegalArgumentException()
+                .isThrownBy(() -> SsfSetMaxAgePolicy.builder().maxAgeOf(noNamespace, Duration.ofMinutes(5)))
+                .withMessageContaining(noNamespace);
+            assertThatIllegalArgumentException()
+                .isThrownBy(() -> SsfSetMaxAgePolicy.builder().maxAgeOfNamespace(noNamespace, Duration.ofMinutes(5)));
+        }
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfSetMaxAgePolicy.builder()
+            .maxAgeOfNamespace("schemas.openid.net/secevent/", Duration.ofMinutes(5)));
         assertThat(SsfSetVerificationException.ACCESS_DENIED).isEqualTo("access_denied");
         assertThat(SsfSetVerificationException.AUTHENTICATION_FAILED).isEqualTo("authentication_failed");
         assertThat(SsfSetMaxAgePolicy.builder().build().isEmpty()).isTrue();

@@ -208,7 +208,8 @@ The notable changes of every release. The section of a version is the text of it
   builder reads the names a configuration has for them with `maxAgeOf(name, maxAge)`, which the
   Quarkus extension can use in place of its own parsing: an alias is found whatever its case is,
   and a name that is no event type, family or start of URIs is refused, so that a limit is never
-  one for nothing. The
+  one for nothing; what URIs start with begins with a scheme, so `foo/` is refused as well, also by
+  `maxAgeOfNamespace`. The
   starter makes it of `easyssf.receiver.set-validation.max-age` and
   `set-validation.event-max-age.<event or family>`, and gives it and the `SsfSetPolicy` beans of
   the application to the verifier each transmitter has in the end, also one the application
