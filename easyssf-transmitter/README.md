@@ -345,10 +345,11 @@ later, without counting an attempt. A push that is under way when its stream bec
 finished first: if the receiver accepts the SET it is delivered and not offered to the poll as well,
 and if the push fails the SET is handed over with the next look at it. A stream that is paused while
 a push is under way leaves that push to finish as well: a SET the receiver accepts is delivered and
-not pushed again when the stream is enabled, and one whose push fails waits with the others. A SET
-is pushed to the endpoint its stream has when it is pushed. Delivery is at least once: a node that
-dies between the push and recording it leaves the entry to be pushed again when its claim has run
-out, and receivers ignore a `jti` they have seen.
+not pushed again when the stream is enabled, and one whose push fails is tried again when the stream
+is enabled, or given up if that was its last attempt: the push was made while the stream was
+enabled, and it counts. A SET is pushed to the endpoint its stream has when it is pushed. Delivery
+is at least once: a node that dies between the push and recording it leaves the entry to be pushed
+again when its claim has run out, and receivers ignore a `jti` they have seen.
 
 `SsfOutboxSettings` changes the numbers, per kind of entry (`ssf-push`, `ssf-poll`): batch size,
 backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch
