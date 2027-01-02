@@ -404,15 +404,17 @@ public interface SsfTransmitterJdbcStatements {
     }
 
     /**
-     * Holds what waits for an owner: its stream was paused.
+     * Holds what waits for an owner and no tick holds: its stream was paused.
      *
      * <p>
-     * Parameters: KIND, OWNER_KEY, an ENTRY_TYPE for each type that is left as it is.
+     * Parameters: KIND, OWNER_KEY, now, an ENTRY_TYPE for each type that is left as it
+     * is.
      * @param exceptTypes how many types are left as they are
      */
     default String outboxHold(int exceptTypes) {
         return "UPDATE " + outboxTable() + " SET STATUS = 'HELD', " + OUTBOX_UNCLAIMED
-                + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'PENDING'" + outboxExceptTypes(exceptTypes);
+                + " WHERE KIND = ? AND OWNER_KEY = ? AND STATUS = 'PENDING'"
+                + " AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)" + outboxExceptTypes(exceptTypes);
     }
 
     /**

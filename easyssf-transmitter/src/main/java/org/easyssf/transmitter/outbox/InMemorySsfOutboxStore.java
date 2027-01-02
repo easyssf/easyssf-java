@@ -295,7 +295,10 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     @Override
     public int hold(SsfOutboxOwner owner, Collection<String> exceptTypes) {
         SsfAssert.notNull(exceptTypes, "exceptTypes must not be null");
-        return change(ownedBy(owner, SsfOutboxStatus.PENDING).and((entry) -> !exceptTypes.contains(entry.type())),
+        Instant now = this.clock.instant();
+        return change(
+                ownedBy(owner, SsfOutboxStatus.PENDING)
+                    .and((entry) -> !exceptTypes.contains(entry.type()) && !isClaimed(entry, now)),
                 (entry) -> entry.toBuilder().status(SsfOutboxStatus.HELD).claim(null, null).build());
     }
 

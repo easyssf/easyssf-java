@@ -364,7 +364,11 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
 
     @Override
     public int hold(SsfOutboxOwner owner, Collection<String> exceptTypes) {
-        return update(this.sql.outboxHold(exceptTypes.size()), ofOwner(owner, exceptTypes));
+        SsfAssert.notNull(owner, "owner must not be null");
+        SsfAssert.notNull(exceptTypes, "exceptTypes must not be null");
+        List<Object> args = new ArrayList<>(List.of(owner.kind(), ownerKey(owner), now()));
+        args.addAll(exceptTypes);
+        return update(this.sql.outboxHold(exceptTypes.size()), args.toArray());
     }
 
     @Override

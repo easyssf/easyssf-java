@@ -453,14 +453,31 @@ public abstract class SsfOutboxStoreContract {
         assertThat(this.store.discardQueued(ALICE)).isEqualTo(1);
     }
 
+    /**
+     * An entry a tick holds is not held with the others when its stream is paused: a push
+     * may be under way for it, and what the tick says of it afterwards has to count, or a
+     * SET the receiver has would be pushed again when the stream is enabled. One whose
+     * tick is gone, its claim run out, is held.
+     */
     @Test
-    public void holdingTakesAnEntryFromTheTickThatHasIt() {
+    public void holdingLeavesAnEntryToTheTickThatHasItUntilTheClaimHasRunOut() {
         SsfOutboxEntry entry = enqueue(ALICE, "a1");
-        claim("t1", 10);
-        this.store.hold(ALICE);
-        assertThat(this.store.findClaimed(entry.id(), "t1")).isEmpty();
-        assertThat(this.store.markDelivered(entry.id(), "t1")).isEmpty();
-        assertThat(this.store.find(entry.id()).orElseThrow().status()).isEqualTo(SsfOutboxStatus.HELD);
+        claim("t1", 1);
+        enqueue(ALICE, "a2");
+        assertThat(this.store.hold(ALICE)).isEqualTo(1);
+        assertThat(this.store.findClaimed(entry.id(), "t1")).isPresent();
+        assertThat(this.store.find(entry.id()).orElseThrow().status()).isEqualTo(SsfOutboxStatus.PENDING);
+        // the push went well, and the tick says so
+        assertThat(this.store.markDelivered(entry.id(), "t1")).isPresent();
+        assertThat(this.store.count(ALICE, SsfOutboxStatus.DELIVERED)).isEqualTo(1);
+        assertThat(this.store.count(ALICE, SsfOutboxStatus.HELD)).isEqualTo(1);
+
+        assertThat(this.store.release(ALICE)).isEqualTo(1);
+        SsfOutboxEntry abandoned = claim("t2", 1).get(0);
+        this.clock.advance(LEASE.plusSeconds(1));
+        assertThat(this.store.hold(ALICE)).isEqualTo(1);
+        assertThat(this.store.find(abandoned.id()).orElseThrow().status()).isEqualTo(SsfOutboxStatus.HELD);
+        assertThat(this.store.markDelivered(abandoned.id(), "t2")).isEmpty();
     }
 
     @Test

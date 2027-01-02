@@ -204,18 +204,24 @@ class SsfOutboxDrainerTests {
         assertThat(stored(entry).lastError()).isEqualTo("java.lang.IllegalStateException");
     }
 
+    /**
+     * A stream that is paused while its SET is under way does not take the entry from the
+     * tick: the receiver has the SET, and it is not pushed again when the stream is
+     * enabled.
+     */
     @Test
-    void resultForAnEntryThatWasHeldMeanwhileIsDropped() {
+    void resultForAnEntryWhoseStreamWasPausedMeanwhileCounts() {
         SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        SsfOutboxEntry later = enqueue(ALICE, "a2");
         this.delivery = (delivering) -> {
             // the stream is paused while its SET is under way
-            this.store.hold(ALICE);
+            assertThat(this.store.hold(ALICE)).isEqualTo(1);
             return SsfOutboxResult.delivered();
         };
-        SsfOutboxTickSummary summary = drainer(settings().build()).tick();
-        assertThat(summary.delivered()).isZero();
-        assertThat(stored(entry).status()).isEqualTo(SsfOutboxStatus.HELD);
-        assertThat(this.told).isEmpty();
+        SsfOutboxTickSummary summary = drainer(settings().batchSize(1).build()).tick();
+        assertThat(summary.delivered()).isEqualTo(1);
+        assertThat(stored(entry).status()).isEqualTo(SsfOutboxStatus.DELIVERED);
+        assertThat(stored(later).status()).isEqualTo(SsfOutboxStatus.HELD);
     }
 
     @Test
