@@ -352,10 +352,13 @@ is at least once: a node that dies between the push and recording it leaves the 
 again when its claim has run out, and receivers ignore a `jti` they have seen.
 
 `SsfOutboxSettings` changes the numbers, per kind of entry (`ssf-push`, `ssf-poll`): batch size,
-backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch
-so that one stream cannot fill it, the number of streams a tick pushes to at the same time, and
-how long entries may wait and are kept. A polled SET nobody fetched is given up after a week. The
-time a settled entry is kept counts from when it was settled, that is delivered or given up.
+backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch so
+that one stream cannot fill it, the number of streams a tick pushes to at the same time, and how
+long entries may wait and are kept. A polled SET nobody fetched is given up after a week. The time a
+settled entry is kept counts from when it was settled, that is delivered or given up. A kind is kept
+in lower case, whatever way it is written (`SsfOutboxKinds.of`): an application that keeps entries
+of its own in the outbox under a kind of its own gets the same kind for `APP-MAIL` and `app-mail` in
+memory and in every database.
 
 ### Another store, another transport
 

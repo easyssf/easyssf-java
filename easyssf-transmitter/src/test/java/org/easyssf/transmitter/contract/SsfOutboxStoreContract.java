@@ -16,12 +16,14 @@ import org.easyssf.transmitter.outbox.SsfOutboxEntry;
 import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
+import org.easyssf.transmitter.outbox.SsfOutboxSettings;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
 import org.easyssf.transmitter.outbox.SsfOutboxStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * What every {@link SsfOutboxStore} has to do, whatever it keeps the entries in. A store
@@ -496,6 +498,40 @@ public abstract class SsfOutboxStoreContract {
         assertThat(this.store.count(BOB, SsfOutboxStatus.PENDING)).isEqualTo(1);
         // what was discarded can be queued again
         assertThat(enqueue(ALICE, "a2").status()).isEqualTo(SsfOutboxStatus.PENDING);
+    }
+
+    /**
+     * Whether two kinds that differ in case only are one kind is not for the place the
+     * outbox is kept to say, a database that compares text without regard to case or one
+     * that does not: a kind is kept in lower case, and is found however it is written.
+     */
+    @Test
+    public void kindIsTheSameHoweverItIsWritten() {
+        SsfOutboxOwner written = new SsfOutboxOwner("APP-Mail", ALICE.issuer(), ALICE.name());
+        assertThat(written.kind()).isEqualTo("app-mail");
+        assertThat(written).isEqualTo(written.withKind("app-MAIL"));
+        assertThat(SsfOutboxSettings.builder("APP-Mail").build().kind()).isEqualTo("app-mail");
+        assertThatIllegalArgumentException().isThrownBy(() -> SsfOutboxKinds.of(" "));
+
+        SsfOutboxEntry entry = enqueue(written, "m1");
+        assertThat(entry.kind()).isEqualTo("app-mail");
+        assertThat(this.store.find(entry.id()).orElseThrow().kind()).isEqualTo("app-mail");
+        // one entry for the owner, not a second one of another kind
+        assertThat(this.store.enqueueIfAbsent(
+                SsfOutboxEntry.builder(written.withKind("app-mail"), "m1", "urn:example:event", "set").build()))
+            .isEmpty();
+        for (String kind : List.of("app-mail", "APP-MAIL", "App-Mail")) {
+            assertThat(this.store.countByStatus(kind, null)).as(kind)
+                .containsOnly(Map.entry(SsfOutboxStatus.PENDING, 1L));
+            assertThat(this.store.findByStatus(kind, null, SsfOutboxStatus.PENDING, 10)).as(kind).hasSize(1);
+            assertThat(this.store.count(written.withKind(kind), SsfOutboxStatus.PENDING)).as(kind).isEqualTo(1);
+        }
+        assertThat(this.store.countByStatus(SsfOutboxKinds.PUSH, null)).isEmpty();
+        assertThat(correlationIds(this.store.claimDue(new SsfOutboxClaim("APP-MAIL", null, "t1", LEASE, 10, 0))))
+            .containsExactly("m1");
+        assertThat(this.store.markDelivered(entry.id(), "t1")).isPresent();
+        assertThat(this.store.purge("App-Mail", null, SsfOutboxStatus.DELIVERED, this.clock.instant().plusSeconds(1)))
+            .isEqualTo(1);
     }
 
     @Test

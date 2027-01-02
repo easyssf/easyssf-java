@@ -42,7 +42,7 @@ public record SsfOutboxClaim(
 ) {
 
     public SsfOutboxClaim {
-        SsfAssert.hasText(kind, "kind must not be empty");
+        kind = SsfOutboxKinds.of(kind);
         SsfAssert.hasText(token, "token must not be empty");
         SsfAssert.isTrue(lease != null && lease.isPositive(), "lease must be positive");
         SsfAssert.isTrue(limit > 0, "limit must be positive");

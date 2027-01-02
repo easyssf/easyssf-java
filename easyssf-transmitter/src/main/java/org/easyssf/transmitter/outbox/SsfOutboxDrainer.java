@@ -136,7 +136,7 @@ public class SsfOutboxDrainer implements AutoCloseable {
                 : Executors.newThreadPerTaskExecutor(this.threads.outboxTick(this.settings.kind()));
         this.lockName = "easyssf-outbox:" + this.settings.kind()
                 + ((this.settings.issuer() != null) ? ":" + this.settings.issuer() : "");
-        SsfAssert.isTrue(this.handler == null || this.settings.kind().equals(this.handler.kind()),
+        SsfAssert.isTrue(this.handler == null || this.settings.kind().equals(SsfOutboxKinds.of(this.handler.kind())),
                 "the handler has to be one for the kind " + this.settings.kind());
     }
 

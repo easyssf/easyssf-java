@@ -70,7 +70,7 @@ public final class SsfOutboxEntry {
         SsfAssert.notNull(builder.status, "status must not be null");
         SsfAssert.isTrue(builder.attempts >= 0, "attempts must not be negative");
         this.id = builder.id;
-        this.kind = builder.kind;
+        this.kind = SsfOutboxKinds.of(builder.kind);
         this.issuer = builder.issuer;
         this.owner = builder.owner;
         this.container = builder.container;

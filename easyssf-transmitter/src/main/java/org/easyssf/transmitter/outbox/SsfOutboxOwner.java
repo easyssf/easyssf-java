@@ -20,7 +20,7 @@ public record SsfOutboxOwner(
 ) {
 
     public SsfOutboxOwner {
-        SsfAssert.hasText(kind, "kind must not be empty");
+        kind = SsfOutboxKinds.of(kind);
         SsfAssert.hasText(issuer, "issuer must not be empty");
         SsfAssert.hasText(name, "name must not be empty");
     }
