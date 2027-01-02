@@ -337,15 +337,18 @@ anything. It then pushes them and records each result if the entry is still its 
 | answers 429 or 503 with `Retry-After` | is put off until then; no attempt is counted |
 | fails in another way, or cannot be reached | is tried again after 1 s, 5 s, 30 s, 2 min, 10 min, 1 h, 6 h and 24 h, and given up after the ninth attempt |
 
-After a failure the drainer leaves the other SETs of that stream for the next tick: a receiver
-that is down is tried once per tick, not once per SET. A SET whose stream is gone is given up
-as orphaned. A SET whose stream is polled by now is not given up: the drainer hands it over to the
-poll with whatever else waits for that stream, and if that fails it looks at the SET again a
-moment later, without counting an attempt. A push that is under way when its stream becomes a
-polled one is finished first: if the receiver accepts the SET it is delivered and not offered to the
-poll as well, and if the push fails the SET is handed over with the next look at it. A SET is pushed to the endpoint its stream has when it is
-pushed. Delivery is at least once: a node that dies between the push and recording it leaves the
-entry to be pushed again when its claim has run out, and receivers ignore a `jti` they have seen.
+After a failure the drainer leaves the other SETs of that stream for the next tick: a receiver that
+is down is tried once per tick, not once per SET. A SET whose stream is gone is given up as
+orphaned. A SET whose stream is polled by now is not given up: the drainer hands it over to the poll
+with whatever else waits for that stream, and if that fails it looks at the SET again a moment
+later, without counting an attempt. A push that is under way when its stream becomes a polled one is
+finished first: if the receiver accepts the SET it is delivered and not offered to the poll as well,
+and if the push fails the SET is handed over with the next look at it. A stream that is paused while
+a push is under way leaves that push to finish as well: a SET the receiver accepts is delivered and
+not pushed again when the stream is enabled, and one whose push fails waits with the others. A SET
+is pushed to the endpoint its stream has when it is pushed. Delivery is at least once: a node that
+dies between the push and recording it leaves the entry to be pushed again when its claim has run
+out, and receivers ignore a `jti` they have seen.
 
 `SsfOutboxSettings` changes the numbers, per kind of entry (`ssf-push`, `ssf-poll`): batch size,
 backoff, interval, how long a claim lasts, a time budget per tick, a share per stream in a batch

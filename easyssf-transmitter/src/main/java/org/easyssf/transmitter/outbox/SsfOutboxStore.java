@@ -151,8 +151,11 @@ public interface SsfOutboxStore {
     // -- what happens to the entries of an owner
 
     /**
-     * Holds what is pending for an owner: its stream was paused. A claim on such an entry
-     * ends.
+     * Holds what is pending for an owner: its stream was paused. An entry a tick holds
+     * stays pending and that tick's, as for {@link #changeKind(SsfOutboxOwner, String)}:
+     * a push that is under way is noted when it is over, and the SET is not pushed again
+     * when the stream is enabled. If the push fails the entry is put off for as long as
+     * the stream is paused, by whoever delivers it.
      * @return how many entries are held now that were not
      */
     default int hold(SsfOutboxOwner owner) {
@@ -161,7 +164,8 @@ public interface SsfOutboxStore {
 
     /**
      * Holds what is pending for an owner, but for entries of some types: its stream was
-     * paused, and what tells the receiver so still has to reach it.
+     * paused, and what tells the receiver so still has to reach it. An entry a tick holds
+     * stays pending, see {@link #hold(SsfOutboxOwner)}.
      * @param exceptTypes the {@link SsfOutboxEntry#type() types} of the entries that stay
      * pending
      * @return how many entries are held now that were not
