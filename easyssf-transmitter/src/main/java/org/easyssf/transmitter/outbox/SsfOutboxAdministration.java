@@ -80,7 +80,7 @@ public final class SsfOutboxAdministration {
      */
     public Map<SsfOutboxStatus, Long> counts(String kind) {
         check(SsfTransmitterOperation.OUTBOX_READ);
-        return this.store.countByStatus(kind, this.issuer);
+        return this.store.countByStatus(SsfOutboxKinds.of(kind), this.issuer);
     }
 
     /**
@@ -101,7 +101,7 @@ public final class SsfOutboxAdministration {
      */
     public List<SsfOutboxEntry> entries(String kind, SsfOutboxStatus status, int limit) {
         check(SsfTransmitterOperation.OUTBOX_READ);
-        return this.store.findByStatus(kind, this.issuer, status, limit);
+        return this.store.findByStatus(SsfOutboxKinds.of(kind), this.issuer, status, limit);
     }
 
     /**
@@ -131,7 +131,7 @@ public final class SsfOutboxAdministration {
      */
     public int retry(String kind, Collection<String> ids) {
         check(SsfTransmitterOperation.OUTBOX_RETRY);
-        int queued = this.store.requeue(kind, own(ids));
+        int queued = this.store.requeue(SsfOutboxKinds.of(kind), own(ids));
         if (queued > 0) {
             this.requeued.run();
         }
@@ -146,7 +146,7 @@ public final class SsfOutboxAdministration {
      */
     public int delete(String kind, Collection<String> ids) {
         check(SsfTransmitterOperation.OUTBOX_DELETE);
-        return this.store.delete(kind, own(ids));
+        return this.store.delete(SsfOutboxKinds.of(kind), own(ids));
     }
 
     private List<String> own(Collection<String> ids) {

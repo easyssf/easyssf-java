@@ -58,8 +58,7 @@ public final class SsfOutboxSettings {
      * @param kind the kind of the entries, see {@link SsfOutboxKinds}
      */
     public static Builder builder(String kind) {
-        SsfAssert.hasText(kind, "kind must not be empty");
-        return new Builder(kind);
+        return new Builder(SsfOutboxKinds.of(kind));
     }
 
     public Builder toBuilder() {

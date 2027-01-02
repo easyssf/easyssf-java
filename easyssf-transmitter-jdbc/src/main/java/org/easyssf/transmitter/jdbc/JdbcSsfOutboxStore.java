@@ -26,6 +26,7 @@ import org.easyssf.core.jdbc.SsfJdbcOperations;
 import org.easyssf.core.support.SsfAssert;
 import org.easyssf.transmitter.outbox.SsfOutboxClaim;
 import org.easyssf.transmitter.outbox.SsfOutboxEntry;
+import org.easyssf.transmitter.outbox.SsfOutboxKinds;
 import org.easyssf.transmitter.outbox.SsfOutboxListener.DeadLetterCause;
 import org.easyssf.transmitter.outbox.SsfOutboxOwner;
 import org.easyssf.transmitter.outbox.SsfOutboxStatus;
@@ -393,9 +394,9 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int changeKind(SsfOutboxOwner owner, String kind) {
+    public int changeKind(SsfOutboxOwner owner, String ofKind) {
         SsfAssert.notNull(owner, "owner must not be null");
-        SsfAssert.hasText(kind, "kind must not be empty");
+        String kind = SsfOutboxKinds.of(ofKind);
         if (owner.kind().equals(kind)) {
             return 0;
         }
@@ -403,9 +404,9 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int handOver(SsfOutboxOwner owner, String kind) {
+    public int handOver(SsfOutboxOwner owner, String ofKind) {
         SsfAssert.notNull(owner, "owner must not be null");
-        SsfAssert.hasText(kind, "kind must not be empty");
+        String kind = SsfOutboxKinds.of(ofKind);
         if (owner.kind().equals(kind)) {
             return 0;
         }
@@ -466,9 +467,9 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public List<SsfOutboxEntry> expireQueued(String kind, String issuer, Instant createdBefore, int limit,
+    public List<SsfOutboxEntry> expireQueued(String ofKind, String issuer, Instant createdBefore, int limit,
             String reason) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(createdBefore, "createdBefore must not be null");
         if (limit <= 0) {
             return List.of();
@@ -489,8 +490,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int purge(String kind, String issuer, SsfOutboxStatus status, Instant before) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public int purge(String ofKind, String issuer, SsfOutboxStatus status, Instant before) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.isTrue(status != null && SsfOutboxStatus.TERMINAL.contains(status),
                 "only DELIVERED and DEAD_LETTER entries are purged");
         SsfAssert.notNull(before, "before must not be null");
@@ -502,8 +503,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int requeue(String kind, Collection<String> ids) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public int requeue(String ofKind, Collection<String> ids) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(ids, "ids must not be null");
         long now = now();
         int requeued = 0;
@@ -514,8 +515,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public List<SsfOutboxEntry> findByStatus(String kind, String issuer, SsfOutboxStatus status, int limit) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public List<SsfOutboxEntry> findByStatus(String ofKind, String issuer, SsfOutboxStatus status, int limit) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(status, "status must not be null");
         if (limit <= 0) {
             return List.of();
@@ -529,8 +530,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int delete(String kind, Collection<String> ids) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public int delete(String ofKind, Collection<String> ids) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(ids, "ids must not be null");
         int deleted = 0;
         for (String id : ids) {
@@ -540,8 +541,8 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public Map<SsfOutboxStatus, Long> countByStatus(String kind, String issuer) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public Map<SsfOutboxStatus, Long> countByStatus(String ofKind, String issuer) {
+        String kind = SsfOutboxKinds.of(ofKind);
         List<Object> args = new ArrayList<>(List.of(kind));
         if (issuer != null) {
             args.add(SsfJdbcKeys.of(issuer));

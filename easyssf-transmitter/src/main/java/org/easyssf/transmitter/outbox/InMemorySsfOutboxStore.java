@@ -341,9 +341,9 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
         return changeKind(owner, kind, true);
     }
 
-    private int changeKind(SsfOutboxOwner owner, String kind, boolean held) {
+    private int changeKind(SsfOutboxOwner owner, String ofKind, boolean held) {
         SsfAssert.notNull(owner, "owner must not be null");
-        SsfAssert.hasText(kind, "kind must not be empty");
+        String kind = SsfOutboxKinds.of(ofKind);
         if (owner.kind().equals(kind)) {
             return 0;
         }
@@ -451,9 +451,9 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public List<SsfOutboxEntry> expireQueued(String kind, String issuer, Instant createdBefore, int limit,
+    public List<SsfOutboxEntry> expireQueued(String ofKind, String issuer, Instant createdBefore, int limit,
             String reason) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(createdBefore, "createdBefore must not be null");
         this.lock.lock();
         try {
@@ -484,8 +484,8 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int purge(String kind, String issuer, SsfOutboxStatus status, Instant before) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public int purge(String ofKind, String issuer, SsfOutboxStatus status, Instant before) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.isTrue(status != null && SsfOutboxStatus.TERMINAL.contains(status),
                 "only DELIVERED and DEAD_LETTER entries are purged");
         SsfAssert.notNull(before, "before must not be null");
@@ -510,8 +510,8 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int requeue(String kind, Collection<String> ids) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public int requeue(String ofKind, Collection<String> ids) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(ids, "ids must not be null");
         Set<String> wanted = Set.copyOf(ids);
         Instant now = this.clock.instant();
@@ -531,8 +531,8 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public List<SsfOutboxEntry> findByStatus(String kind, String issuer, SsfOutboxStatus status, int limit) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public List<SsfOutboxEntry> findByStatus(String ofKind, String issuer, SsfOutboxStatus status, int limit) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(status, "status must not be null");
         this.lock.lock();
         try {
@@ -548,8 +548,8 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public int delete(String kind, Collection<String> ids) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public int delete(String ofKind, Collection<String> ids) {
+        String kind = SsfOutboxKinds.of(ofKind);
         SsfAssert.notNull(ids, "ids must not be null");
         this.lock.lock();
         try {
@@ -570,8 +570,8 @@ public class InMemorySsfOutboxStore implements SsfOutboxStore {
     }
 
     @Override
-    public Map<SsfOutboxStatus, Long> countByStatus(String kind, String issuer) {
-        SsfAssert.hasText(kind, "kind must not be empty");
+    public Map<SsfOutboxStatus, Long> countByStatus(String ofKind, String issuer) {
+        String kind = SsfOutboxKinds.of(ofKind);
         this.lock.lock();
         try {
             Map<SsfOutboxStatus, Long> counts = new EnumMap<>(SsfOutboxStatus.class);
