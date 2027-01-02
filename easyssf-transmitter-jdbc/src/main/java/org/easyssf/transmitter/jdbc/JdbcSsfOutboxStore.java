@@ -176,7 +176,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         List<SsfOutboxEntry> claimed = new ArrayList<>();
         for (SsfOutboxEntry entry : choose(owners, claim.limit(), claim.perOwnerLimit())) {
             // taken only if it still is as it was read: another node may have been faster
-            if (update(this.sql.outboxClaim(), claim.token(), until, entry.id(), claim.kind(), now) == 1) {
+            if (update(this.sql.outboxClaim(), claim.token(), until, entry.id(), claim.kind(), now, now) == 1) {
                 claimed.add(entry.toBuilder().claim(claim.token(), Instant.ofEpochMilli(until)).build());
             }
         }
@@ -228,7 +228,7 @@ public class JdbcSsfOutboxStore implements SsfOutboxStore {
         List<SsfOutboxEntry> claimed = new ArrayList<>();
         for (String id : this.jdbc.query(this.sql.outboxSelectHeads(forIssuer, claim.excludedOwners().size()),
                 claim.limit(), (row) -> row.getString(1), args.toArray())) {
-            if (update(this.sql.outboxClaim(), claim.token(), until, id, claim.kind(), now) == 1) {
+            if (update(this.sql.outboxClaim(), claim.token(), until, id, claim.kind(), now, now) == 1) {
                 find(id).ifPresent(claimed::add);
             }
         }

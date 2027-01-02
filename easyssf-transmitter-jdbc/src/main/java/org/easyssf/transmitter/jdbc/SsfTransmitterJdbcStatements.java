@@ -278,17 +278,21 @@ public interface SsfTransmitterJdbcStatements {
     }
 
     /**
-     * Takes one entry for a tick if it is still pending, unclaimed and of the kind the
-     * tick delivers; of two that try, one changes a row. The kind, as the entry was read
-     * before and may have gone the way of its stream since: a tick that pushes would hold
-     * an entry that is to be fetched, which nothing moves while it is held.
+     * Takes one entry for a tick if it is still pending, unclaimed, due and of the kind
+     * the tick delivers; of two that try, one changes a row. The entry was read before
+     * and may be another by now. It may have gone the way of its stream: a tick that
+     * pushes would hold an entry that is to be fetched, which nothing moves while it is
+     * held. And another node may have pushed it, failed and put it off: it would be
+     * pushed again at once, whatever the backoff or the receiver's {@code Retry-After}
+     * says, and an attempt counted early.
      *
      * <p>
-     * Parameters: CLAIM_TOKEN, CLAIMED_UNTIL, ID, KIND, now.
+     * Parameters: CLAIM_TOKEN, CLAIMED_UNTIL, ID, KIND, now, now.
      */
     default String outboxClaim() {
         return "UPDATE " + outboxTable() + " SET CLAIM_TOKEN = ?, CLAIMED_UNTIL = ? WHERE ID = ? AND KIND = ?"
-                + " AND STATUS = 'PENDING' AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)";
+                + " AND STATUS = 'PENDING' AND NEXT_ATTEMPT_AT <= ?"
+                + " AND (CLAIM_TOKEN IS NULL OR CLAIMED_UNTIL <= ?)";
     }
 
     /**
