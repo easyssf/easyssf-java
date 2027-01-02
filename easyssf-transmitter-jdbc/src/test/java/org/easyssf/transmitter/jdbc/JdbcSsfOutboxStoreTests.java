@@ -230,7 +230,7 @@ class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
                 int updated = JdbcSsfOutboxStoreTests.this.jdbc.update(statement, args);
                 if (statement.contains("SET CLAIM_TOKEN = ?") && raced.compareAndSet(false, true)) {
                     assertThat(JdbcSsfOutboxStoreTests.this.jdbc.update(sql.outboxClaim(), "elsewhere",
-                            now + LEASE.toMillis(), second.id(), SsfOutboxKinds.PUSH, now))
+                            now + LEASE.toMillis(), second.id(), SsfOutboxKinds.PUSH, now, now))
                         .isEqualTo(1);
                 }
                 return updated;
@@ -331,6 +331,43 @@ class JdbcSsfOutboxStoreTests extends SsfOutboxStoreContract {
         this.clock.advance(LEASE.plusSeconds(1));
         assertThat(this.store.find(entry.id()).orElseThrow().kind()).isEqualTo(SsfOutboxKinds.PUSH);
         assertThat(claim("next", 1)).extracting(SsfOutboxEntry::correlationId).containsExactly("a1");
+    }
+
+    /**
+     * The entries that are due are read, and then taken one by one. Between the two
+     * another node may have pushed an entry, failed and put it off: it is not due any
+     * more, and taking it would push it again at once, against the backoff or what the
+     * receiver asked for with Retry-After, and count an attempt early.
+     */
+    @Test
+    void entryAnotherNodePutOffAfterItWasReadIsNotTakenBeforeItIsDue() {
+        SsfOutboxEntry entry = enqueue(ALICE, "a1");
+        var sql = SsfJdbcDialect.of(this.jdbc.databaseProductName())
+            .statements(JdbcSsfTransmitterSchema.DEFAULT_TABLE_PREFIX);
+        AtomicBoolean putOff = new AtomicBoolean();
+        var interleaved = new DataSourceSsfJdbcOperations(database().current()) {
+            @Override
+            public int update(String statement, Object... args) {
+                if (statement.equals(sql.outboxClaim()) && putOff.compareAndSet(false, true)) {
+                    // the other node: takes the entry, fails to push it, and says so
+                    assertThat(claim("other", 1)).hasSize(1);
+                    assertThat(store.recordFailure(entry.id(), "other", clock.instant().plus(Duration.ofHours(1)),
+                            "HTTP 503"))
+                        .isPresent();
+                }
+                return super.update(statement, args);
+            }
+        };
+        var node = new JdbcSsfOutboxStore(interleaved, sql, this.clock);
+        assertThat(node.claimDue(new SsfOutboxClaim(SsfOutboxKinds.PUSH, null, "tick", LEASE, 1, 0))).isEmpty();
+        assertThat(putOff).isTrue();
+        this.clock.advance(Duration.ofMinutes(59));
+        assertThat(claim("early", 1)).isEmpty();
+        this.clock.advance(Duration.ofMinutes(1));
+        assertThat(claim("due", 1)).singleElement().satisfies((due) -> {
+            assertThat(due.correlationId()).isEqualTo("a1");
+            assertThat(due.attempts()).isEqualTo(1);
+        });
     }
 
 }
