@@ -154,8 +154,9 @@ public interface SsfOutboxStore {
      * Holds what is pending for an owner: its stream was paused. An entry a tick holds
      * stays pending and that tick's, as for {@link #changeKind(SsfOutboxOwner, String)}:
      * a push that is under way is noted when it is over, and the SET is not pushed again
-     * when the stream is enabled. If the push fails the entry is put off for as long as
-     * the stream is paused, by whoever delivers it.
+     * when the stream is enabled. If the push fails, the attempt counts as any other: the
+     * entry is put off for as long as the stream is paused, by whoever delivers it, or
+     * given up if that was its last attempt.
      * @return how many entries are held now that were not
      */
     default int hold(SsfOutboxOwner owner) {
